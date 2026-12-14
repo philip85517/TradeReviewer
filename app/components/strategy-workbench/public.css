@@ -1,0 +1,22 @@
+/* V2.5 public presentation tokens, shared by strategy catalog, observe and results. */
+:root{--sw-font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+:where(.catalog,.sw-root,.sw-results){--sw-page:#0b1019;--sw-surface:#111a26;--sw-overlay:#162233;--sw-line:#283448;--sw-text:#e6edf7;--sw-muted:#a8b6cb;--sw-hover:#1c2b42;--sw-pressed:#243b5c;--sw-focus:#a9c8ff;font:14px/20px var(--sw-font-family);color:var(--sw-text)}
+:where(.catalog,.sw-root,.sw-results) :where(button,input:not([type=checkbox]):not([type=radio]),select,textarea){font:inherit;color:inherit;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-overlay)}
+:where(.catalog,.sw-root,.sw-results) :where(button,input:not([type=checkbox]):not([type=radio]),select){min-height:36px}
+:where(.catalog,.sw-root,.sw-results) button{cursor:pointer}
+:where(.catalog,.sw-root,.sw-results) button:hover:not(:disabled){background:var(--sw-hover)}
+:where(.catalog,.sw-root,.sw-results) button:active:not(:disabled){background:var(--sw-pressed)}
+:where(.catalog,.sw-root,.sw-results) :is(button,input,select,textarea):focus-visible{outline:2px solid var(--sw-focus);outline-offset:2px}
+:is(.catalog,.sw-root,.sw-results) :is(button,input,select,textarea):disabled:disabled{color:#53647b;background:#202b3a;border-color:#202b3a;opacity:1;cursor:not-allowed}
+:is(.catalog,.sw-root,.sw-results) button:is(.primary,.sw-primary){background:#6ca8ff;border-color:#6ca8ff;color:var(--sw-page)}
+:is(.catalog,.sw-root,.sw-results) button:is(.primary,.sw-primary):hover:not(:disabled){background:var(--sw-hover);color:var(--sw-text)}
+:is(.catalog,.sw-root,.sw-results) button:is(.primary,.sw-primary):active:not(:disabled){background:var(--sw-pressed);color:var(--sw-text)}
+:where(.catalog,.sw-root,.sw-results) :is(small,.sw-muted){font-size:12px;line-height:16px}
+:where(.catalog,.sw-root,.sw-results) :is(th,.wizard-preview-head,.catalog-strategy-head,.experiment-head){font-size:12px;line-height:16px}
+:where(.catalog,.sw-root,.sw-results) :is(td,.wizard-preview-table){font-size:14px;line-height:20px;font-variant-numeric:tabular-nums}
+@media(max-width:759px){:where(.catalog,.sw-root,.sw-results) :where(button,input:not([type=checkbox]):not([type=radio]),select){min-height:44px}}
+
+/* Keep control text independent of surrounding prose line-height. */
+:where(.catalog,.sw-root,.sw-results) :is(button,input:not([type=checkbox]):not([type=radio]),select,textarea){font-family:var(--sw-font-family);font-size:14px;line-height:20px}
+/* Native selects reserve their own arrow slot; custom popover buttons are unaffected. */
+:is(.catalog,.sw-root,.sw-results):is(.catalog,.sw-root,.sw-results) select:where(:not([multiple])) { appearance:none; padding-right:36px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%23a8b6cb' stroke-width='1.5'/%3E%3C/svg%3E"); background-position:right 12px center; background-size:16px 16px; background-repeat:no-repeat; }

@@ -1,4 +1,5 @@
 "use client";
+import { NavigationIcon } from "./navigation-icon";
 import {useLibraryDataScope} from './workspace/library-data-scope';
 import {fullLibraryActivityEntries,fullLibraryBrowse} from './homepage-preview/full-library';
 import { summarizeRecallDocument, type RecallReviewSummary } from "../lib/recall/summary";
@@ -352,6 +353,7 @@ type InstrumentMarketState = {
 
 type Props = {
   initialFrame: DemoReplayFrame;
+  initialView?: "library" | "insights" | "data";
   showDemo?: boolean;
   homeLibraryEntry?: {accounts:string[];market:string;from:string|null;to:string|null;instrumentId?:string;returnTo?:string;notice?:string};
   /** Optional future data-management module, such as the FX updater. */
@@ -1223,6 +1225,7 @@ async function fetchCashData(client: CashClient, request: CashDataRequest): Prom
 export function TradeReviewWorkspace({
   initialFrame,
   homeLibraryEntry,
+  initialView,
   showDemo = true,
   fxSlot,
   screenshotImportDependencies,
@@ -1313,9 +1316,7 @@ export function TradeReviewWorkspace({
   }, []);
   const [activeView, setActiveViewState] = useState<
     "dashboard" | "review" | "library" | "insights" | "data"
-  >(homeLibraryEntry ? "library" : showDemo ? "review" : "dashboard");
-  // A homepage deep link opens the real library, not the hidden legacy dashboard.
-  // Retain each panel after its first visit so its drafts and local state survive.
+  >(homeLibraryEntry ? "library" : showDemo ? "review" : initialView ?? "dashboard");
   const [dashboardOpened, setDashboardOpened] = useState(!showDemo && !homeLibraryEntry);
   const [dataOpened, setDataOpened] = useState(!homeLibraryEntry);
   const recallLeaveGuardRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -1323,28 +1324,33 @@ export function TradeReviewWorkspace({
   const registerRecallLeaveGuard = useCallback((guard: (() => Promise<boolean>) | null) => {
     recallLeaveGuardRef.current = guard;
   }, []);
-  function setActiveView(next: typeof activeView, fullDataReady = false) {
+  function navigateAwayFromReview(action: (attempt: number) => void, leavingReview: boolean) {
     const attempt = ++navigationAttemptRef.current;
-    if (!fullDataReady && libraryDataScope.isScoped && next !== "library") {
-      void libraryDataScope.ensureFull().then(() => { if (attempt === navigationAttemptRef.current) setActiveView(next, true); }).catch(() => undefined);
-      return;
-    }
-    if (activeView === "review" && next !== "review") {
+    if (activeView === "review" && leavingReview) {
       invalidatePendingImportedReplayRestore();
+      setPlaying(false);
     }
-    if (activeView !== "review" || next === "review" || !recallLeaveGuardRef.current) {
-      if (next === "dashboard") setDashboardOpened(true);
-      if (next === "data") setDataOpened(true);
-      setActiveViewState(next);
+    if (activeView !== "review" || !leavingReview || !recallLeaveGuardRef.current) {
+      action(attempt);
       return;
     }
     void recallLeaveGuardRef.current().then(allowed => {
-      if (allowed && attempt === navigationAttemptRef.current) {
-        if (next === "dashboard") setDashboardOpened(true);
-        if (next === "data") setDataOpened(true);
-        setActiveViewState(next);
-      }
+      if (allowed && attempt === navigationAttemptRef.current) action(attempt);
     }).catch(() => setNavigationNotice("复盘尚未保存，请重试保存后再离开。"));
+  }
+  function applyActiveView(next: typeof activeView, attempt: number) {
+    const apply = () => {
+      if (attempt !== navigationAttemptRef.current) return;
+      if (next === "dashboard") setDashboardOpened(true);
+      if (next === "data") setDataOpened(true);
+      setActiveViewState(next);
+    };
+    if (libraryDataScope.isScoped && next !== "library") {
+      void libraryDataScope.ensureFull().then(apply).catch(() => undefined);
+    } else apply();
+  }
+  function setActiveView(next: typeof activeView) {
+    navigateAwayFromReview(attempt => applyActiveView(next, attempt), next !== "review");
   }
   const [reviewReturnView, setReviewReturnView] = useState<ReviewReturnView>(
     showDemo ? "library" : "dashboard",
@@ -5327,7 +5333,7 @@ export function TradeReviewWorkspace({
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }
 
-  function returnToDashboardSource() {
+  function returnToDashboardSource(attempt?: number) {
     const source = librarySourceSnapshot;
     if (!source) {
       setActiveView("dashboard");
@@ -5338,7 +5344,8 @@ export function TradeReviewWorkspace({
     setLibrarySourceSnapshot(null);
     setLibraryTarget(undefined);
     setPlaying(false);
-    setActiveView("dashboard");
+    if (attempt === undefined) setActiveView("dashboard");
+    else applyActiveView("dashboard", attempt);
   }
 
   function returnFromReview() {
@@ -5742,38 +5749,8 @@ export function TradeReviewWorkspace({
     <p role="status">{cashNature === "simulation" && !cashSimulationRunId ? "请先选择模拟运行后编辑现金基准。" : "当前交易性质尚未核实，现金基准暂不可用。"}</p>
   );
 
-  if (storageState !== "ready") {
-    const failed = storageState === "error";
-    return (
-      <main className="trade-review-app" aria-live="polite">
-        <section className="review-workspace review-workspace-loading" aria-busy={!failed} aria-label="SQLite 存储状态">
-          <strong>{failed ? "无法打开交易数据" : storageState === "migration" ? "正在迁移浏览器交易数据" : "正在连接交易数据"}</strong>
-          <span>{failed ? storageError ?? "SQLite 存储暂时不可用。" : storageState === "migration" ? "首次升级会将现有浏览器数据安全迁移到 SQLite。" : "正在从 SQLite 读取交易记录…"}</span>
-          {failed && <button type="button" onClick={() => setBootstrapAttempt((value) => value + 1)}>重试</button>}
-          {failed && libraryDataScope.isScoped && <button type="button" onClick={()=>void libraryDataScope.ensureFull().catch(()=>undefined)}>读取完整交易库</button>}
-        </section>
-      </main>
-    );
-  }
-
-  return (
-    <main className={`trade-review-app ${activeView === "review" ? "is-review" : ""} ${activeView === "library" ? "is-library" : ""}`}
-    >
-      <input hidden ref={importFileRef} aria-label="导入交易记录" type="file" accept=".xlsx,.xls,.pdf" multiple={!supplementScope} disabled={importing} onChange={(event) => {
-        const files = Array.from(event.target.files ?? []);
-        if (files.length) startStatementBatch(files);
-        event.currentTarget.value = "";
-      }} />
-      <input hidden ref={tradingViewInputRef} aria-label="导入 TradingView 模拟交易" type="file" accept=".csv,text/csv" disabled={importing} onChange={event => {
-        const file = event.target.files?.[0];
-        if (file) { screenshotImport.cancel(); importRequestSequence.current += 1; setPendingImport(null); setImportError(null); void parseImport(file); }
-        event.currentTarget.value = "";
-      }} />
-      <input hidden ref={importScreenshotRef} aria-label="从截图恢复交易" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple disabled={importing} onChange={(event) => {
-        const files = Array.from(event.target.files ?? []);
-        if (files.length) startScreenshotImport(files);
-        event.currentTarget.value = "";
-      }} />
+  const navigation = (
+    <>
       <aside className={`app-header app-sidebar ${mobileNavOpen ? "mobile-nav-open" : ""}`} inert={stockDrawerOpen || Boolean(dataTarget)} aria-label="主导航">
         <div className="brand">
           <div className="brand-mark">
@@ -5801,18 +5778,19 @@ export function TradeReviewWorkspace({
             type="button"
             className={activeView === "dashboard" ? "active" : ""}
             aria-current={activeView === "dashboard" ? "page" : undefined}
-            aria-label="我的交易室"
-            title="我的交易室"
+            aria-label={activeView === "review" ? "我的交易室" : "首页"}
+            title={activeView === "review" ? "我的交易室" : "首页"}
             onClick={() => {
-              setPlaying(false);
               setMobileNavOpen(false);
-              if (homeLibraryEntry?.returnTo) window.location.assign(homeLibraryEntry.returnTo);
-              else if (librarySourceSnapshot) returnToDashboardSource();
-              else window.location.assign("/home");
+              navigateAwayFromReview(attempt => {
+                if (homeLibraryEntry?.returnTo) window.location.assign(homeLibraryEntry.returnTo);
+                else if (librarySourceSnapshot) returnToDashboardSource(attempt);
+                else window.location.assign("/home");
+              }, true);
             }}
           >
-            <LayoutDashboard size={16} aria-hidden="true" />
-            <span className="app-nav-label">{activeView === "library" ? "首页" : "我的交易室"}</span>
+            <NavigationIcon name="home" />
+            <span className="app-nav-label">{activeView === "review" ? "我的交易室" : "首页"}</span>
           </button>
           <button
             type="button"
@@ -5826,7 +5804,7 @@ export function TradeReviewWorkspace({
               setMobileNavOpen(false);
             }}
           >
-            <BookOpenCheck size={16} aria-hidden="true" />
+            <NavigationIcon name="library" />
             <span className="app-nav-label">交易库</span>
           </button>
           <button
@@ -5840,7 +5818,7 @@ export function TradeReviewWorkspace({
               setActiveView("insights");
             }}
           >
-            <BarChart3 size={16} aria-hidden="true" />
+            <NavigationIcon name="analysis" />
             <span className="app-nav-label">分析</span>
           </button>
           <button
@@ -5855,13 +5833,15 @@ export function TradeReviewWorkspace({
               setActiveView("data");
             }}
           >
-            <Database size={16} aria-hidden="true" />
+            <NavigationIcon name="data" />
             <span className="app-nav-label">数据</span>
           </button>
-          <button type="button" className="app-nav-disabled" disabled aria-disabled="true" aria-label="策略，未开放" title="策略功能尚未开放">
-            <Workflow size={16} aria-hidden="true" />
-            <span className="app-nav-label">策略</span>
-            <small>未开放</small>
+          <button type="button" aria-label="策略台" title="策略台" onClick={() => {
+            setMobileNavOpen(false);
+            navigateAwayFromReview(() => window.location.assign("/strategy"), true);
+          }}>
+            <NavigationIcon name="strategy" />
+            <span className="app-nav-label">策略台</span>
           </button>
         </nav>
         <div className="app-nav-secondary" aria-label="辅助导航">
@@ -5871,13 +5851,53 @@ export function TradeReviewWorkspace({
             setMobileNavOpen(false);
             setActiveView("data");
           }}>
-            <Settings2 size={16} aria-hidden="true" />
+            <NavigationIcon name="settings" />
             <span className="app-nav-label">设置</span>
           </button>
         </div>
       </aside>
 
       {mobileNavOpen && <button className="mobile-navigation-backdrop" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)} />}
+    </>
+  );
+  const workspaceTitle = activeView === "library" ? "交易库" : activeView === "insights" ? "分析" : activeView === "data" ? "数据" : null;
+  if (storageState !== "ready") {
+    const failed = storageState === "error";
+    return (
+      <main className={`trade-review-app ${activeView === "library" ? "is-library" : ""}`}>
+        {workspaceTitle && navigation}
+        <div className="app-content">
+          {workspaceTitle && <header className="library-route-title"><h1>{workspaceTitle}</h1></header>}
+          <section className="review-workspace review-workspace-loading" aria-live="polite" aria-busy={!failed} aria-label="SQLite 存储状态">
+          <strong>{failed ? "无法打开交易数据" : storageState === "migration" ? "正在迁移浏览器交易数据" : "正在连接交易数据"}</strong>
+          <span>{failed ? storageError ?? "SQLite 存储暂时不可用。" : storageState === "migration" ? "首次升级会将浏览器中的记录迁移至本机数据库。" : "正在读取交易记录…"}</span>
+          {failed && <button type="button" onClick={() => setBootstrapAttempt((value) => value + 1)}>重试</button>}
+          {failed && libraryDataScope.isScoped && <button type="button" onClick={()=>void libraryDataScope.ensureFull().catch(()=>undefined)}>读取完整交易库</button>}
+          </section>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className={`trade-review-app ${activeView === "review" ? "is-review" : ""} ${activeView === "library" ? "is-library" : ""}`}
+    >
+      <input hidden ref={importFileRef} aria-label="导入交易记录" type="file" accept=".xlsx,.xls,.pdf" multiple={!supplementScope} disabled={importing} onChange={(event) => {
+        const files = Array.from(event.target.files ?? []);
+        if (files.length) startStatementBatch(files);
+        event.currentTarget.value = "";
+      }} />
+      <input hidden ref={tradingViewInputRef} aria-label="导入 TradingView 模拟交易" type="file" accept=".csv,text/csv" disabled={importing} onChange={event => {
+        const file = event.target.files?.[0];
+        if (file) { screenshotImport.cancel(); importRequestSequence.current += 1; setPendingImport(null); setImportError(null); void parseImport(file); }
+        event.currentTarget.value = "";
+      }} />
+      <input hidden ref={importScreenshotRef} aria-label="从截图恢复交易" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple disabled={importing} onChange={(event) => {
+        const files = Array.from(event.target.files ?? []);
+        if (files.length) startScreenshotImport(files);
+        event.currentTarget.value = "";
+      }} />
+      {navigation}
       <div className="app-content">
       {aliasRecoveryState === "loading" && !showDemo && <p role="status" className="navigation-notice">正在恢复账户范围…</p>}
       {aliasRecoveryState === "error" && !showDemo && aliasRecoveryError && <p role="alert" className="navigation-notice">账户范围恢复失败：{aliasRecoveryError}<button type="button" onClick={() => setAliasRecoveryAttempt(value => value + 1)}>重试账户范围恢复</button></p>}
@@ -6057,7 +6077,7 @@ export function TradeReviewWorkspace({
           <TradeLibrary
             sourceBar={(homeLibraryEntry?.returnTo || librarySourceSnapshot || (homeActivityRange && (homeActivityRange.from || homeActivityRange.to))) && <div className="library-source-bar">
               {homeActivityRange && (homeActivityRange.from || homeActivityRange.to) && <span role="status">首页成交期间：{homeActivityRange.from ?? '最早'} 至 {homeActivityRange.to ?? '最新'}</span>}
-              {homeLibraryEntry?.returnTo && <a className="library-source-return" href={homeLibraryEntry.returnTo}>返回我的交易室</a>}{librarySourceSnapshot && <button type="button" className="library-source-return" onClick={returnToDashboardSource}>返回我的交易室</button>}
+              {homeLibraryEntry?.returnTo && <a className="library-source-return" href={homeLibraryEntry.returnTo}>返回我的交易室</a>}{librarySourceSnapshot && <button type="button" className="library-source-return" onClick={() => returnToDashboardSource()}>返回我的交易室</button>}
               {homeActivityRange && (homeActivityRange.from || homeActivityRange.to) && <button type="button" className="library-source-return" onClick={clearHomeActivityRange}>清除成交期间</button>}
             </div>}
             onRequireFullData={libraryDataScope.isScoped ? libraryDataScope.ensureFull : undefined}

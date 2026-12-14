@@ -1,0 +1,31 @@
+.catalog .start-calendar { min-width: 0; display: grid; gap: 6px; color: #a8b6cb; font-size: 12px; line-height: 16px; font-weight: 500; }
+.catalog .start-calendar-field { position: relative; min-width: 0; }
+.catalog .start-calendar-field > input { width: 100%; padding-right: 38px; color: #e6edf7; }
+.catalog .start-calendar-field > input::-webkit-calendar-picker-indicator { display: none; }
+.catalog .start-calendar-field > input[aria-invalid="true"] { border-color: #ff8592; }
+.catalog .start-calendar-toggle { position: absolute; right: 0; top: 0; width: 36px; height: 36px; padding: 0; display: grid; place-items: center; background: transparent; border: 0; color: #a8b6cb; cursor: pointer; }
+.catalog .start-calendar-popup { position: absolute; z-index: 50; box-sizing: border-box; width: 300px; height: 324px; padding: 12px 10px 10px; border: 1px solid #283448; border-radius: 8px; background: #162233; color: #e6edf7; box-shadow: 0 8px 24px #0006; }
+.catalog .start-calendar-heading { display: flex; align-items: center; justify-content: space-between; height: 24px; padding: 0 8px; }
+.catalog .start-calendar-heading strong { font-size: 16px; line-height: 24px; font-weight: 600; }
+.catalog .start-calendar-heading > div { display: flex; gap: 2px; }
+.catalog .start-calendar-popup button { min-width: 0; min-height: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.catalog .start-calendar-heading button { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; }
+.catalog .start-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); grid-template-rows: 26px repeat(6, 40px); grid-auto-rows: 40px; justify-items: center; align-items: center; margin-top: 4px; }
+.catalog .start-calendar-weekday { color: #a8b6cb; font-size: 12px; font-weight: 500; }
+.catalog .start-calendar-grid button { width: 32px; height: 32px; padding: 0; border-radius: 6px; font-size: 14px; font-weight: 500; }
+.catalog .start-calendar-grid button:disabled { color: #53647b; cursor: default; }
+.catalog .start-calendar-grid button.is-selected { background: #6ca8ff; color: #0b1019; }
+.catalog .start-calendar-grid button:not(:disabled):hover { outline: 1px solid #6ca8ff; }
+.catalog .start-calendar button:focus-visible { outline: 2px solid #a9c8ff; outline-offset: 2px; }
+
+.catalog .start-calendar-popup button:disabled:disabled { background: transparent; border-color: transparent; color: #53647b; opacity: 1; }
+.catalog .start-calendar-grid button.is-selected:not(:disabled) { background: #6ca8ff; color: #0b1019; }
+.catalog .start-calendar-grid button:not(:disabled):not(.active):not(.selected):not(.primary):hover { background: #243b5c; }
+.catalog .start-calendar-grid button.is-selected:not(:disabled):not(.active):not(.selected):not(.primary):hover { background: #6ca8ff; color: #0b1019; }
+
+.catalog .start-calendar-heading button[aria-disabled="true"] { color: #53647b; cursor: default; }
+.catalog .start-calendar-heading button[aria-disabled="true"]:not(:disabled):not(.active):not(.selected):not(.primary):hover { background: transparent; }
+
+.catalog .start-calendar-field.is-open > input { outline: 2px solid #a9c8ff; outline-offset: 2px; }
+.catalog .start-calendar-heading button[aria-disabled="true"]:not(:disabled):not(.active):not(.selected):not(.primary):hover,
+.catalog .start-calendar-heading button[aria-disabled="true"]:not(:disabled):active { color: #53647b; background: transparent; }

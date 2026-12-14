@@ -1,0 +1,168 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { CatalogUI } from './catalog-ui';
+import { createCatalog } from '../../lib/strategy-workbench/catalog';
+import { createRunRepository } from '../../lib/strategy-workbench/run-repository';
+import { dynamicJourney } from '../../lib/strategy-workbench/progressive-ledger-test-fixtures';
+import { validateRevealedLedger } from '../../lib/strategy-workbench/revealed-ledger';
+
+const serial = <T,>(fn: () => Promise<T>) => fn();
+const runKey = (id: string) => `tradereview.strategy-workbench.v12.run.${id}`;
+const inputKey = (id: string) => `tradereview.strategy-workbench.v12.input.${id}`;
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.restoreAllMocks(); });
+
+it('reads actual external saved progress without writing and updates on mode change', async () => {
+  const { experiment, first } = await dynamicJourney();
+  const source = { read: vi.fn(async () => validateRevealedLedger(first, experiment)), revealNext: vi.fn(async () => { throw Error('unexpected'); }) };
+  await createRunRepository(localStorage, experiment, serial, { ledgerSource: source }).get();
+  const repo = createCatalog(localStorage, serial); const db = await repo.read();
+  db.experiments = [experiment]; localStorage.setItem('tradereview.strategy-workbench.v12.catalog', JSON.stringify(db));
+  const before = localStorage.getItem(runKey(experiment.id));
+  const writes = vi.spyOn(Storage.prototype, 'setItem');
+  const opened = vi.fn();
+  const ui = render(<CatalogUI catalog={repo} onBack={vi.fn()} onOpenExperiment={opened} />);
+  await screen.findByText('未知');
+  ui.rerender(<CatalogUI catalog={repo} externalRunStatus onBack={vi.fn()} onOpenExperiment={opened} />);
+  await waitFor(() => expect(within(screen.getByText(experiment.name).closest('.experiment-row') as HTMLElement).getByText('暂停')).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('combobox', { name: '实验状态' }));
+  fireEvent.click(screen.getByRole('option', { name: '暂停' }));
+  fireEvent.click(screen.getByRole('button', { name: '继续观察' }));
+  expect(opened).toHaveBeenCalledWith(expect.objectContaining({ id: experiment.id }), 'observe');
+  expect(source.read).toHaveBeenCalledTimes(1);
+  expect(localStorage.getItem(runKey(experiment.id))).toBe(before);
+  expect(localStorage.getItem(inputKey(experiment.id))).toBeNull();
+  expect(writes.mock.calls.filter(([key]) => key === runKey(experiment.id) || key === inputKey(experiment.id))).toEqual([]);
+});
+
+it('preserves unsaved, legacy, corrupt and blocked records and their actions', async () => {
+  const { experiment } = await dynamicJourney();
+  const make = (id: string) => ({ ...structuredClone(experiment), id, name: id });
+  const unsaved = make('unsaved'), legacy = make('legacy'), failed = make('failed'), corrupt = make('corrupt'), blocked = make('blocked');
+  blocked.combinations[0].strategy.previewStatus = 'failed';
+  const runRepo = createRunRepository(localStorage, legacy, serial); let run = await runRepo.get();
+  while (run.market < legacy.actualEnd) run = await runRepo.advance(run.revision);
+  const failedRepo = createRunRepository(localStorage, failed, serial); const initial = await failedRepo.get(); failedRepo.failNextCombination(failed.combinations[0].id); await failedRepo.advance(initial.revision);
+  localStorage.setItem(runKey(corrupt.id), '{broken');
+  const repo = createCatalog(localStorage, serial); const db = await repo.read(); db.experiments = [unsaved, legacy, failed, corrupt, blocked];
+  localStorage.setItem('tradereview.strategy-workbench.v12.catalog', JSON.stringify(db));
+  const keys = [unsaved, legacy, failed, corrupt, blocked].flatMap(e => [runKey(e.id), inputKey(e.id)]);
+  const before = keys.map(k => localStorage.getItem(k)); const writes = vi.spyOn(Storage.prototype, 'setItem'); const opened = vi.fn();
+  const ui = render(<CatalogUI catalog={repo} onBack={vi.fn()} onOpenExperiment={opened} />);
+  const row = (name: string) => screen.getByText(name).closest('.experiment-row') as HTMLElement;
+  await waitFor(() => expect(within(row('legacy')).getByText('完成')).toBeInTheDocument());
+  expect(within(row('unsaved')).getByText('未开始')).toBeInTheDocument();
+  expect(within(row('failed')).getByText('失败')).toBeInTheDocument();
+  expect(within(row('failed')).getByRole('button', { name: '查看原因' })).toBeInTheDocument();
+  expect(within(row('corrupt')).getByText('未知')).toBeInTheDocument();
+  expect(within(row('blocked')).getByText('未知')).toBeInTheDocument();
+  fireEvent.click(within(row('legacy')).getByRole('button', { name: '查看结果' }));
+  expect(opened).toHaveBeenCalledWith(expect.objectContaining({ id: legacy.id }), 'result');
+  ui.rerender(<CatalogUI catalog={repo} externalRunStatus onBack={vi.fn()} onOpenExperiment={opened} />);
+  expect(within(row('legacy')).getByText('未知')).toBeInTheDocument();
+  expect(keys.map(k => localStorage.getItem(k))).toEqual(before);
+  expect(writes.mock.calls.filter(([key]) => keys.includes(key))).toEqual([]);
+});
+
+it('shows unknown status if access to local storage is denied', async () => {
+  const { experiment } = await dynamicJourney();
+  const repo = createCatalog(localStorage, serial); const db = await repo.read(); db.experiments = [experiment];
+  vi.spyOn(repo, 'read').mockResolvedValue(db);
+  const storage = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => { throw new DOMException('denied', 'SecurityError'); });
+  try {
+    render(<CatalogUI catalog={repo} onBack={vi.fn()} onOpenExperiment={vi.fn()} />);
+    const name = await screen.findByText(experiment.name);
+    expect(within(name.closest('.experiment-row') as HTMLElement).getByText('未知')).toBeInTheDocument();
+  } finally { storage.mockRestore(); }
+});
+
+it('sorts drafts and experiments together, preserves the choice on return, and paginates once', async () => {
+  const { experiment } = await dynamicJourney();
+  const repo = createCatalog(localStorage, serial); const db = await repo.read();
+  db.experiments = [{ ...experiment, name: '实验中间', updatedAt: '2025-02-01T00:00:00.000Z' }];
+  db.drafts = Array.from({ length: 9 }, (_, i) => ({ id: `d${i}`, submissionKey: `s${i}`, name: `草稿${i}`, step: 1, date: '', time: '15:00', timezone: 'Asia/Shanghai', market: 'A股', universe: '', duration: '1个月', selected: [], funds: {}, partial: false, updatedAt: i === 0 ? '2025-03-01T00:00:00.000Z' : undefined }));
+  localStorage.setItem('tradereview.strategy-workbench.v12.catalog', JSON.stringify(db));
+  const ui = render(<CatalogUI catalog={repo} onBack={vi.fn()} onOpenExperiment={vi.fn()} />);
+  await screen.findByText('实验中间');
+  const names = () => Array.from(document.querySelectorAll('.experiment-row:not(.experiment-head) strong')).map(e => e.textContent);
+  expect(names().slice(0, 3)).toEqual(['草稿0', '实验中间', '草稿1']);
+  fireEvent.click(screen.getByRole('combobox', { name: '实验排序' }));
+  fireEvent.click(screen.getByRole('option', { name: '最早更新' }));
+  expect(names().slice(0, 2)).toEqual(['实验中间', '草稿0']);
+  const rows = document.querySelector('.experiment-head')!.nextElementSibling as HTMLElement;
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0);
+  vi.spyOn(rows, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 484, height: 384 } as DOMRect);
+  const next = screen.getByRole('button', { name: '下一页' });
+  next.focus();
+  fireEvent.click(next);
+  expect(names()).toHaveLength(2);
+  expect(rows).toHaveStyle({ minHeight: '384px' });
+  const previous = screen.getByRole('button', { name: '上一页' });
+  expect(previous).toHaveFocus();
+  fireEvent.click(previous);
+  expect(names()).toHaveLength(8);
+  expect(next).toHaveFocus();
+  fireEvent.click(next);
+  expect(previous).toHaveFocus();
+  fireEvent.change(screen.getByPlaceholderText('搜索实验名称'), { target: { value: '草稿0' } });
+  expect(rows.style.minHeight).toBe('');
+  fireEvent.change(screen.getByPlaceholderText('搜索实验名称'), { target: { value: '' } });
+  fireEvent.click(next);
+  ui.unmount(); render(<CatalogUI catalog={repo} onBack={vi.fn()} onOpenExperiment={vi.fn()} />);
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '实验排序' })).toHaveTextContent('最早更新'));
+  expect(names()).toHaveLength(2);
+  expect(document.querySelector('.experiment-head')!.nextElementSibling).toHaveStyle({ minHeight: '384px' });
+  const scroll = document.querySelector('[data-strategy-scroll]') as HTMLElement;
+  scroll.scrollTop = 286;
+  fireEvent.scroll(scroll);
+  fireEvent.click(screen.getByRole('button', { name: '展开导航' }));
+  width.mockReturnValue(160);
+  fireEvent.click(screen.getByRole('button', { name: '策略库' }));
+  fireEvent.click(screen.getByRole('button', { name: '我的实验' }));
+  expect(document.querySelector('.experiment-head')!.nextElementSibling).toHaveStyle({ minHeight: '384px' });
+  expect(scroll.scrollTop).toBe(286);
+  fireEvent.click(screen.getByRole('button', { name: '收起导航' }));
+  width.mockReturnValue(0);
+  fireEvent.click(screen.getByRole('button', { name: '展开导航' }));
+  fireEvent.click(screen.getByRole('button', { name: '策略库' }));
+  fireEvent.click(screen.getByRole('button', { name: '我的实验' }));
+  expect(document.querySelector('.experiment-head')!.nextElementSibling).toHaveStyle({ minHeight: '384px' });
+  expect(scroll.scrollTop).toBe(286);
+  fireEvent.change(screen.getByPlaceholderText('搜索实验名称'), { target: { value: '草稿0' } });
+  expect((document.querySelector('.experiment-head')!.nextElementSibling as HTMLElement).style.minHeight).toBe('');
+});
+
+it('records activity only after a successful run write', async () => {
+  const { experiment } = await dynamicJourney();
+  const repo = createRunRepository(localStorage, experiment, serial);
+  const key = `tradereview.strategy-workbench.v12.activity.${experiment.id}`;
+  const run = await repo.get();
+  expect(localStorage.getItem(key)).toBeNull();
+  await expect(repo.advance(run.revision + 1)).rejects.toThrow();
+  expect(localStorage.getItem(key)).toBeNull();
+  await repo.advance(run.revision);
+  expect(Number.isFinite(Date.parse(localStorage.getItem(key)!))).toBe(true);
+});
+
+it('uses one remote snapshot, ignores a stale response and recovers from a failed status read', async () => {
+  const { experiment } = await dynamicJourney();
+  const repo = createCatalog(localStorage, serial);
+  const db = await repo.read();
+  db.experiments = [experiment, { ...experiment, id: 'other', name: '第二个实验' }];
+  localStorage.setItem('tradereview.strategy-workbench.v12.catalog', JSON.stringify(db));
+  let resolve!: (values: Record<string, '完成'>) => void;
+  const slow = vi.fn((_signal: AbortSignal) => new Promise<Record<string, '完成'>>(done => { resolve = done; }));
+  const props = { catalog: repo, externalRunStatus: true, onBack: vi.fn(), onOpenExperiment: vi.fn() };
+  const ui = render(<CatalogUI {...props} readRunStatuses={slow} />);
+  await waitFor(() => expect(slow).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText('未开始')).toBeNull();
+  const read = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValueOnce({ [experiment.id]: '暂停', other: '完成' });
+  ui.rerender(<CatalogUI {...props} readRunStatuses={read} />);
+  const retry = await screen.findByRole('button', { name: '重新读取状态' });
+  expect(screen.getAllByText('未知')).toHaveLength(2);
+  expect(slow.mock.calls[0][0].aborted).toBe(true);
+  resolve({ [experiment.id]: '完成' });
+  fireEvent.click(retry);
+  expect(await screen.findByText('暂停')).toBeInTheDocument();
+  expect(screen.getAllByText('完成')).toHaveLength(1);
+  expect(read).toHaveBeenCalledTimes(2);
+});

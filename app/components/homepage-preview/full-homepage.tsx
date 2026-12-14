@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState,useCallback,useMemo} from 'react';
 import {missingReasonText} from './missing-reasons';
-import {Settings2} from 'lucide-react';
+import { NavigationIcon } from '../navigation-icon';
 import type {Period} from './display-contract';
 import type {FullDetail,FullCatalogItem} from '../../lib/home/full-contracts';
 import {fullRead,searchFull,detailFull,fullPositionTarget,fullLibraryParameters,type FullLibrarySource} from './full-client';
@@ -17,8 +17,7 @@ import {FullDetailPanel} from './full-detail';
 import './homepage-preview.css';
 import './complete-mock/full-mock.css';
 import './business-pairing-confirmation.css';
-const NAV=[['交易库','M5 3h14v18H5zM8 7h8M8 11h8M8 15h5'],['分析','M3 3v18h18M6 16l5-6 4 3 6-8'],['数据','M3 6c0-4 18-4 18 0v12c0 4-18 4-18 0zM3 6c0 4 18 4 18 0M3 12c0 4 18 4 18 0'],['策略','M6 3v18M6 7h8a4 4 0 0 1 4 4v6M15 14l3 3 3-3']];
-function Icon({path}:{path:string}){return <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;}
+const NAV=[['交易库','library'],['分析','analysis'],['数据','data'],['策略台','strategy']] as const;
 function accountDisplayLabels(source:{id:string;name:string}[]){
  return source.map(account=>{
   const same=source.filter(other=>other.name===account.name);
@@ -64,7 +63,7 @@ export function FullHomepage() {
  const applyPeriod=(period:Period)=>{setPeriodOpen(false);change({period});};
   return <div className="hp-preview hpm-complete" data-home-source="real" data-home-ready={!!view} data-home-version={result?.releaseId} data-home-pending={pending}>
     <div className="hp-canvas" inert={!!detail||searchOpen}>
-      <nav className="hp-nav" aria-label="主导航"><a className="hpm-brand" href="/home" aria-label="TradeReview 首页"><span>TR</span></a><a className="hp-nav-item hp-nav-current" href="#performance-heading" aria-current="page" aria-label="首页"><Icon path="M3 10L12 3l9 7M5 9v12h5v-7h4v7h5V9"/><span>首页</span></a>{NAV.map(([label,path],index)=><button type="button" key={label}  className="hp-nav-item" disabled={index!==0} aria-label={index===0?'交易库':`${label}，尚未开放`} onClick={e=>openLibrary(e.currentTarget)}><Icon path={path}/><span>{label}</span></button>)}<button className="hp-nav-item hp-nav-settings" aria-label="设置，尚未开放" disabled><Settings2 size={24} strokeWidth={1.5}/><span>设置</span></button></nav>
+      <nav className="hp-nav" aria-label="主导航"><a className="hpm-brand" href="/home" aria-label="TradeReview 首页"><span>TR</span></a><a className="hp-nav-item hp-nav-current" href="#performance-heading" aria-current="page" aria-label="首页"><NavigationIcon name="home"/><span>首页</span></a>{NAV.map(([label,icon],index)=>index===0?<button type="button" key={label} className="hp-nav-item" aria-label="交易库" disabled={!result} title={result ? undefined : pending ? '正在读取交易范围' : '交易范围尚未就绪'} onClick={e=>openLibrary(e.currentTarget)}><NavigationIcon name={icon}/><span>{label}</span></button>:<a key={label} className="hp-nav-item" href={index===1?"/?workspace=insights":index===2?"/?workspace=data":"/strategy"} aria-label={label}><NavigationIcon name={icon}/><span>{label}</span></a>)}<button className="hp-nav-item hp-nav-settings" aria-label="设置，尚未开放" disabled><NavigationIcon name="settings"/><span>设置</span></button></nav>
       <div className="hp-workspace"><header className="hp-page-header"><h1>我的交易室</h1><div className="hp-scope" aria-label="市场范围">{([['all','全部'],['CN','A股'],['HK','港股'],['US','美股']] as const).map(([market,label])=><button type="button" key={market} aria-pressed={request.market===market} onClick={()=>state.change({market})}>{label}</button>)}</div><HeaderControls request={request} accounts={accounts} accountOptions={marketAccounts} instruments={[]} onSearch={search} detailOpen={!!detail} initialSearch={restoredSearch} onSearchContextChange={value=>{searchContext.current=value;}} capabilities={result?{...result.capabilities,assetTypeValues:['股票','ETF']}:undefined} pending={pending} error={error}  onChange={state.change} onOpenInstrument={openDetail} onSearchOpenChange={setSearchOpen}/><time className="hpm-updated" dateTime={result?.manifest.asOf}>{result?new Date(result.manifest.asOf).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour:"2-digit",minute:"2-digit"})+" 更新":""}</time></header>
       <main className="hp-main"><FilterChips request={request} onChange={state.change}/><section className="hp-performance" aria-labelledby="performance-heading"><div className="hp-section-toolbar"><h2 id="performance-heading" tabIndex={-1}>当前表现</h2><PeriodSelector applied={request.period} draft={draft} open={periodOpen} pending={pending} error={null} today={today} allRange={view?.dataRange??null} onDraftChange={setDraft} onOpenChange={open=>{if(open)setDraft({from:request.period.from,to:request.period.to});setPeriodOpen(open);}} onApply={applyPeriod}/></div>
         {view?<MetricCards view={view} status={{kind:'ready'}}/>:<MetricCards view={null} placeholderCurrency="CNY" status={pending?{kind:'pending',reason:'读取中'}:{kind:'error',reason:unavailableReason!}}/>}

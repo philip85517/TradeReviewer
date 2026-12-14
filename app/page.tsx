@@ -31,6 +31,7 @@ export default async function Home({
 
   return (
     <TradeReviewWorkspace
+      initialView={params.workspace === "library" || params.workspace === "insights" || params.workspace === "data" ? params.workspace : undefined}
       initialFrame={getDemoReplayFrame()}
       showDemo={false}
     />

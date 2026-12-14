@@ -1,0 +1,19 @@
+.sw-select-trigger { display:inline-flex; align-items:center; justify-content:space-between; gap:8px; height:36px; min-width:0; padding:0 12px; border:1px solid #283448; border-radius:6px; background:#111a26; color:#e6edf7; font-family:inherit; font-size:14px; font-weight:400; line-height:20px; cursor:pointer; transition:background-color 120ms; }
+.sw-select-trigger span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sw-select-trigger svg { flex:none; }
+.sw-select-trigger:hover,.sw-select-menu [role=option]:hover,.sw-select-menu .active { background:#1c2b42; }
+.sw-select-trigger:active,.sw-select-menu [role=option]:active { background:#243b5c; }
+.sw-select-trigger:focus-visible { outline:2px solid #a9c8ff; outline-offset:2px; }
+.sw-select-trigger:disabled { color:#53647b; border-color:#202b3a; cursor:default; }
+.sw-select-menu { box-sizing:border-box; overflow-y:auto; border:1px solid #283448; border-radius:6px; background:#162233; color:#e6edf7; box-shadow:0 8px 24px #0008; font:400 14px/20px var(--sw-font-family); animation:sw-select-enter 160ms ease-out; }
+.sw-select-menu [role=option] { padding:8px 12px; overflow-wrap:anywhere; cursor:pointer; transition:background-color 120ms; }
+.sw-select-menu [aria-disabled=true] { color:#53647b; cursor:default; }
+@media (max-width:759px) { .sw-select-trigger { min-height:44px; } .sw-select-menu [role=option] { min-height:44px; box-sizing:border-box; } }
+
+@keyframes sw-select-enter { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
+@media (prefers-reduced-motion:reduce) { .sw-select-trigger,.sw-select-menu [role=option] { transition:none; } .sw-select-menu { animation:none; } }
+/* Match the catalog's button hover specificity while the selector is pressed. */
+.catalog button.sw-select-trigger:hover:not(:disabled):not(.active):not(.selected):not(.primary):active { background:#243b5c; }
+/* Keep the public text metrics and the existing compact combination slot. */
+.sw-root .sw-select-trigger,.catalog .sw-select-trigger { font-size:14px; line-height:20px; }
+#run-more-combination { width:120px; max-width:100%; }

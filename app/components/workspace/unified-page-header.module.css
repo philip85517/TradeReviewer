@@ -42,11 +42,11 @@
 
 .identity h1 {
   margin: 0;
-  color: #f1f5fb;
+  color: #e6edf7;
   font-size: 24px;
   font-weight: 600;
   line-height: 32px;
-  letter-spacing: -.025em;
+  letter-spacing: normal;
 }
 
 .identity p {

@@ -505,8 +505,6 @@
 }
 
 .library-route-header { width: 100%; min-width: 0; }
-.library-route-title { height: 64px; box-sizing: border-box; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid var(--line); }
-.library-route-title h1 { margin: 0; font-size: 24px; line-height: 32px; }
 .library-route-tabs { height: 58px; box-sizing: border-box; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid var(--line); }
 .library-route-tools { padding: 16px 24px; display: grid; gap: 12px; }
 .library-route-status { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px; }

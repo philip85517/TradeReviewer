@@ -61,9 +61,11 @@ export default defineConfig(async ({ command }) => {
       // Worktrees may share dependencies through a symlink. PDF workers are
       // served directly from that dependency directory during development.
       fs: { allow: [process.cwd(), realpathSync("node_modules")] },
-      ...(isCodexSeatbeltSandbox
-        ? { watch: { useFsEvents: false, usePolling: true } }
-        : {}),
+      watch: {
+        // Local snapshots and acceptance reports are not application inputs.
+        ignored: ["**/.scratch/**"],
+        ...(isCodexSeatbeltSandbox ? { useFsEvents: false, usePolling: true } : {}),
+      },
     },
     plugins,
   };

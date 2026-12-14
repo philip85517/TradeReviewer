@@ -1,0 +1,115 @@
+import { describe, it, expect } from 'vitest';
+import { formatCapitalAmount } from './capital-amount';
+describe('capital summary', () => {
+ it('abbreviates large values and rounds small values according to the approved rule', () => {
+  expect(formatCapitalAmount('100000.123456789')).toBe('10.00万');
+  expect(formatCapitalAmount('10050')).toBe('1.01万');
+  expect(formatCapitalAmount('100000000')).toBe('1.00亿');
+  expect(formatCapitalAmount('0')).toBe('0.00');
+  expect(formatCapitalAmount('0.005')).toBe('<0.01');
+  expect(formatCapitalAmount('1.239')).toBe('1.24');
+  expect(formatCapitalAmount('9999.999')).toBe('10000.00');
+ });
+});
+
+import { afterEach, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { CapitalAmount } from './capital-amount';
+import { CatalogUI } from './catalog-ui';
+import { createCatalog, strategyKey } from '../../lib/strategy-workbench/catalog';
+afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
+it('shows the complete value on focus, copies it, handles failure and restores focus on close', async () => {
+ const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
+ Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+ render(<CapitalAmount value="100000.123456789" currency="CNY" />);
+ const trigger = screen.getByRole('button', {name: /本金 100000/});
+ fireEvent.focus(trigger);
+ expect(screen.getByRole('tooltip')).toHaveTextContent('100000.123456789 CNY');
+ fireEvent.click(trigger);
+ const dialog = screen.getByRole('dialog');
+ const parentKey = vi.fn(); window.addEventListener('keydown', parentKey);
+ fireEvent.keyDown(dialog, {key:'Tab', shiftKey:true});
+ expect(within(dialog).getByRole('button', {name:'复制'})).toHaveFocus();
+ expect(parentKey).not.toHaveBeenCalled();
+ window.removeEventListener('keydown', parentKey);
+ fireEvent.click(within(dialog).getByRole('button', {name:'复制'}));
+ await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已复制'));
+ expect(writeText).toHaveBeenCalledWith('100000.123456789');
+ fireEvent.click(within(dialog).getByRole('button', {name:'复制'}));
+ await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('复制失败'));
+ fireEvent.keyDown(document, {key:'Escape'});
+ expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+ expect(trigger).toHaveFocus();
+ expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+ fireEvent.blur(trigger);
+ fireEvent.focus(trigger);
+ expect(screen.getByRole('tooltip')).toBeInTheDocument();
+ fireEvent.keyDown(document, {key:'Escape'});
+ expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+});
+it('renders the shared summary in both wizard steps without changing stored capital', async () => {
+ const repo = createCatalog(localStorage, <T,>(fn: () => Promise<T>) => fn());
+ const db = await repo.read(); const strategy = db.strategies[0]; const key = strategyKey(strategy);
+ db.drafts.push({ id:'capital-test', submissionKey:'capital-test', name:'本金测试', step:3, date:'2024-06-14', time:'15:00', timezone:'Asia/Shanghai', market:'A股', universe:'沪深300', duration:'1周', selected:[key], funds:{[key]:{capital:'100000.123456789',currency:'CNY',feePercent:'0.12345678901',slippagePercent:'0.00000001987',shareRule:'whole'}}, partial:false });
+ localStorage.setItem('tradereview.strategy-workbench.v12.catalog', JSON.stringify(db));
+ render(<CatalogUI onBack={vi.fn()} onOpenExperiment={vi.fn()} />);
+ fireEvent.click(await screen.findByRole('button', {name:'继续编辑'}));
+ expect(screen.getByRole('button', {name:/本金 100000.123456789/})).toHaveTextContent('10.00万 CNY');
+ expect(screen.getByRole('button', {name:/费用 0.12345678901/})).toHaveTextContent('0.12%');
+ expect(screen.getByRole('button', {name:/滑点 0.00000001987/})).toHaveTextContent('<0.01%');
+ fireEvent.click(screen.getByRole('button', {name:'下一步'}));
+ expect(screen.getByRole('button', {name:/本金 100000.123456789/})).toHaveTextContent('10.00万 CNY');
+ expect(screen.getByRole('button', {name:/费用 0.12345678901/})).toHaveTextContent('0.12%');
+ expect(screen.getByRole('button', {name:/滑点 0.00000001987/})).toHaveTextContent('<0.01%');
+ expect((await repo.read()).drafts.find(d => d.id === 'capital-test')?.funds[key]).toMatchObject({ capital:'100000.123456789', feePercent:'0.12345678901', slippagePercent:'0.00000001987' });
+});
+
+import { formatWizardRate, WizardRate } from './capital-amount';
+it('formats wizard rates in percentage points with two decimal places at most', () => {
+ expect(formatWizardRate('0.08')).toEqual({text:'0.08%', abbreviated:false});
+ expect(formatWizardRate('0.08000')).toEqual({text:'0.08%', abbreviated:false});
+ expect(formatWizardRate('0')).toEqual({text:'0%', abbreviated:false});
+ expect(formatWizardRate('')).toEqual({text:'未提供', abbreviated:false});
+ expect(formatWizardRate(undefined)).toEqual({text:'未提供', abbreviated:false});
+ expect(formatWizardRate('0.00000001987')).toEqual({text:'<0.01%', abbreviated:true});
+ expect(formatWizardRate('0.01')).toEqual({text:'0.01%', abbreviated:false});
+ expect(formatWizardRate('0.0149')).toEqual({text:'0.01%', abbreviated:true});
+ expect(formatWizardRate('0.015')).toEqual({text:'0.02%', abbreviated:true});
+ expect(formatWizardRate('0.99999')).toEqual({text:'1%', abbreviated:true});
+});
+it('shows ordinary rates as text and exposes omitted precision with a single shared detail', async () => {
+ const writeText = vi.fn().mockResolvedValue(undefined);
+ Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{writeText} });
+ render(<div className="sw-root"><WizardRate value="0.08" label="普通费用" /><CapitalAmount value="12345" currency="CNY" /><WizardRate value="0.12345678901" label="费用" /><WizardRate value="0.00000001987" label="滑点" /></div>);
+ expect(screen.getByText('0.08%').tagName).not.toBe('BUTTON');
+ const fee = screen.getByRole('button', {name:/费用 0.12345678901/});
+ expect(fee).toHaveTextContent('0.12%');
+ fireEvent.focus(fee);
+ expect(screen.getByRole('tooltip')).toHaveTextContent('0.12345678901%');
+ fireEvent.click(fee);
+ expect(screen.getByRole('dialog', {name:'费用完整值'})).toBeInTheDocument();
+ fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name:'复制'}));
+ await waitFor(() => expect(writeText).toHaveBeenCalledWith('0.12345678901'));
+ const slippage = screen.getByRole('button', {name:/滑点 0.00000001987/});
+ fireEvent.mouseEnter(slippage);
+ expect(screen.getByRole('dialog', {name:'费用完整值'})).toBeInTheDocument();
+ expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+ fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name:'关闭费用详情'}));
+ expect(fee).toHaveFocus();
+ expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+ expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+ fireEvent.mouseLeave(slippage);
+ fireEvent.mouseEnter(slippage);
+ expect(screen.getByRole('tooltip')).toHaveTextContent('0.00000001987%');
+});
+
+it('closes a hover-only hint on Escape without moving another control’s focus', () => {
+ render(<><button type="button">其他操作</button><WizardRate value="0.123456" label="费用" /></>);
+ const other = screen.getByRole('button', {name:'其他操作'});
+ other.focus({preventScroll:true});
+ fireEvent.mouseEnter(screen.getByRole('button', {name:/费用 0.123456/}));
+ expect(screen.getByRole('tooltip')).toBeInTheDocument();
+ fireEvent.keyDown(document, {key:'Escape'});
+ expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+ expect(other).toHaveFocus();
+});

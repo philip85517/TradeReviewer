@@ -11,19 +11,20 @@ const execution: TradeExecution = { id: "a-buy", source: { platform: "futu", row
 const bootstrap: StorageBootstrap = { schemaVersion: 1, migration: null, executions: [execution], importHistory: [], instruments: [], reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [], settings: {} };
 const scoped: LibraryScopeBootstrap = { scope: { accountId: "acct", instrumentId: "US:A" }, revision: "scope", bootstrap, accountDirectory: [{id:"acct",label:"账户 A",natures:["live"]}], accountAliases: [], recallSummaries: [] };
 function deferred<T>() { let resolve!: (value:T)=>void; let reject!: (error:Error)=>void; const promise = new Promise<T>((yes,no)=>{resolve=yes;reject=no;}); return {promise,resolve,reject}; }
-function setup(scopeRead = vi.fn(async()=>scoped), from: string | null = null) {
+function setup(scopeRead = vi.fn(async()=>scoped), from: string | null = null, initialView?: "data") {
   const full = deferred<StorageBootstrap>();
   const client = {...createLegacySqliteClient(), getLibraryScope: scopeRead, getBootstrap: vi.fn(()=>full.promise)};
   const alias = vi.fn(async()=>[]);
-  render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async()=>null} activeAliasLoader={alias} homeLibraryEntry={{market:"all",accounts:["acct"],from,to:null,instrumentId:"US:A",returnTo:"/home",notice:""}} />);
+  render(<TradeReviewWorkspace initialFrame={frame} initialView={initialView} showDemo={false} storageClient={client} legacyStateExporter={async()=>null} activeAliasLoader={alias} homeLibraryEntry={{market:"all",accounts:["acct"],from,to:null,instrumentId:"US:A",returnTo:"/home",notice:""}} />);
   return {client,full,alias};
 }
 beforeEach(()=>{window.localStorage.clear();vi.stubGlobal("fetch",vi.fn(async()=>Response.json({})));});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe("real workspace scoped library lifecycle",()=>{
   it("renders real security rows without full/bootstrap/alias reads and retains search draft during upgrade",async()=>{
-    const {client,full,alias}=setup();
+    const {client,full,alias}=setup(undefined, null, "data");
     await waitFor(()=>expect(document.querySelector(".library-stock-row")?.textContent).toContain("Alpha"));
+    expect(screen.getByRole("button", {name:"交易库"})).toHaveAttribute("aria-current", "page");
     expect(client.getBootstrap).not.toHaveBeenCalled();expect(alias).not.toHaveBeenCalled();
     const row=document.querySelector<HTMLButtonElement>(".library-stock-row")!;
     fireEvent.click(row);

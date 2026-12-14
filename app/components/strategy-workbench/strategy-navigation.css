@@ -1,0 +1,32 @@
+/* The first 72px match the homepage rail in both navigation states. */
+.sw-root .sw-nav{position:sticky;top:0;height:100dvh;overflow-y:auto;overflow-x:hidden;width:72px;flex:none;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:16px 0;background:#0e1622;border-right:1px solid #283448;color:#a8b6cb;font:14px/20px system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.sw-root .sw-nav:is(.expanded,[data-nav-initial=expanded] *){width:200px;background:linear-gradient(to right,#0e1622 0 71px,#283448 71px 72px,#0e1622 72px)}
+.sw-root .sw-nav-brand{height:48px;min-height:48px;display:flex;align-items:flex-start;padding:0;white-space:nowrap}
+.sw-root .sw-nav-brand b{display:block;width:71px;text-align:center;color:#6ca8ff;font-size:20px;line-height:26px;font-weight:700}
+.sw-root .sw-nav-brand strong{position:fixed;left:84px;top:20px;font-size:14px;line-height:20px;color:#e6edf7}
+.sw-root .sw-nav > nav:not(.sw-nav-sections){display:flex;flex-direction:column;align-items:center;width:71px;flex:none;gap:8px;padding:8px 0 0}
+.sw-root .sw-nav > nav:not(.sw-nav-sections) a,.sw-root .sw-nav .sw-nav-bottom button{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:56px;height:56px;min-height:56px;flex:none;padding:0;border:1px solid transparent;border-radius:8px;color:#a8b6cb;background:transparent;text-decoration:none;white-space:nowrap;font:12px/16px system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.sw-root .sw-nav nav span,.sw-root .sw-nav-bottom span{writing-mode:horizontal-tb}
+.sw-root .sw-nav > nav a[aria-current=page]{background:#162233;color:#6ca8ff}
+.sw-root .sw-nav > nav a:hover,.sw-root .sw-nav .sw-nav-bottom button:not(:disabled):hover{background:#1c2b42}
+.sw-root .sw-nav > nav a:focus-visible,.sw-root .sw-nav .sw-nav-bottom button:focus-visible{outline:2px solid #a9c8ff;outline-offset:2px}
+.sw-root .sw-nav-bottom{box-sizing:border-box;margin-top:auto;padding:8px 0 0;width:71px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.sw-root .sw-nav .sw-nav-bottom button:disabled{cursor:not-allowed;opacity:1;color:#53647b;background:transparent;border-color:transparent}
+.sw-root .sw-nav .sw-nav-bottom .sw-nav-toggle{margin:0!important;color:#6ca8ff}
+.sw-root .sw-nav-sections{position:fixed;left:72px;top:72px;width:127px;display:flex;flex-direction:column;gap:8px;padding:0 8px}
+.sw-root .sw-nav-sections button{display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:36px;padding:0 12px;border:1px solid transparent;border-radius:6px;background:transparent;color:#a8b6cb;text-align:left}
+.sw-root .sw-nav-sections button[aria-current=page]{background:#162233;color:#e6edf7}
+.sw-root .sw-nav-sections button:hover{background:#1c2b42}
+.sw-root .sw-nav-sections button:focus-visible{outline:2px solid #a9c8ff;outline-offset:2px}
+.sw-root .sw-nav-scrim{display:none}
+@media(max-width:1023px){
+  .sw-root .sw-nav:is(.expanded,[data-nav-initial=expanded] *){z-index:10;margin-right:-128px}
+  .sw-root .sw-nav-scrim{display:block;position:fixed;inset:0 0 0 200px;z-index:9;width:auto;height:100%;padding:0;border:0;border-radius:0;background:#0008}
+  .sw-root button.sw-nav-scrim:hover:not(:disabled),.sw-root button.sw-nav-scrim:active:not(:disabled){background:#0008}
+}
+.sw-root:not([data-nav-initial=expanded]) .sw-nav:not(.expanded) :is(.sw-nav-brand strong,.sw-nav-sections,.nav-close-label),
+.sw-root[data-nav-initial=expanded] .nav-open-label{display:none}
+.sw-root[data-nav-initial=expanded] .sw-nav-toggle:has(.nav-close-label) svg{transform:scaleX(-1)}
+.sw-root .sw-nav-sections[aria-busy=true] button:disabled{opacity:1;color:#a8b6cb;background:transparent;border-color:transparent}
+.sw-root[data-initial-library] .sw-nav-sections[aria-busy=true] button:first-child:disabled,
+.sw-root:not([data-initial-library]) .sw-nav-sections[aria-busy=true] button:last-child:disabled{background:#162233;color:#e6edf7}

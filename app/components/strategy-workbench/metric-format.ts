@@ -1,0 +1,2 @@
+export const detailAmount = (value: number | null | undefined, currency?: string) => value == null ? '—' : `${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency || '币种未知'}`;
+export const detailPercent = (value: number | null | undefined) => value == null ? '—' : value !== 0 && Math.abs(value) < 0.01 ? `${value < 0 ? '-' : ''}<0.01%` : `${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`;

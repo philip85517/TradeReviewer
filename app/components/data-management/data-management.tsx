@@ -18,6 +18,7 @@ export type DataManagementProps = {
   activeTab?: "import" | "quality" | "settings";
   onTabChange?: (tab: "import" | "quality" | "settings") => void;
   importActions: Omit<ImportActionsProps, "compact">;
+  importStatus?: ReactNode;
   marketRefresh: GlobalMarketRefreshProps;
   liveIndex?: LiveIndexCardProps;
   /** Instruments retained in storage without a matching imported execution. */
@@ -56,6 +57,7 @@ export function DataManagement({
   activeTab: controlledActiveTab,
   onTabChange,
   importActions,
+  importStatus,
   marketRefresh,
   liveIndex,
   retainedInstruments = [],
@@ -155,7 +157,10 @@ export function DataManagement({
             <span>全量导入与审计，不受共享范围筛选</span>
           </div>
           <p>支持 PDF、Excel、TradingView 模拟交易和已适配的成交截图。</p>
-          <ImportActions {...importActions} compact />
+          <div className="data-management-import-row">
+            <ImportActions {...importActions} compact />
+            {importStatus}
+          </div>
           {onOpenImportHistory && (
             <button
               type="button"

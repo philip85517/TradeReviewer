@@ -6753,6 +6753,10 @@ export function TradeReviewWorkspace({
     setActiveView("data");
     return true;
   };
+  const importPanelVisible = dataOpened && activeView === "data" && dataTab === "import";
+  const importStatus = importing && (
+    <p role="status" className={importPanelVisible ? undefined : "global-import-status"}>正在处理导入记录…</p>
+  );
   const importActions = {
     disabled: importing,
     onTradingView: () => { if (prepareImportPage()) return; clearSupplement(); tradingViewInputRef.current?.click(); },
@@ -7127,7 +7131,7 @@ export function TradeReviewWorkspace({
       {mobileTradesOpen && <button className="stock-drawer-backdrop" aria-label="关闭本股交易遮罩" onClick={() => setMobileTradesOpen(false)} />}
       {importError && activeView !== "data" && <p role="alert" className="navigation-notice">{importError}</p>}
       {activeDrawingSaveError && !selectedImportedInstrument && <p role="alert" className="navigation-notice">复盘状态保存失败 · {activeDrawingSaveError}<button type="button" disabled={activeDrawingSavePending} onClick={() => void retryDrawingState(activeEpisodeId).catch(() => undefined)}>重试保存复盘状态</button></p>}
-      {importing && <p role="status" className="global-import-status">正在处理导入记录…</p>}
+      {!importPanelVisible && importStatus}
       {navigationNotice && activeView !== "data" && <p role="alert" className="navigation-notice">{navigationNotice}<button type="button" onClick={() => setNavigationNotice(null)}>关闭提示</button></p>}
       <div
         inert={Boolean(dataTarget)}
@@ -7228,6 +7232,7 @@ export function TradeReviewWorkspace({
             activeTab={dataTab}
             onTabChange={setDataTab}
             importActions={importActions}
+            importStatus={importPanelVisible ? importStatus : null}
             marketRefresh={{
               instrumentCount: importedInstruments.length,
               state: marketDataRefresh,

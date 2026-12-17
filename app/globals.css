@@ -2308,6 +2308,19 @@ input:focus-visible {
   margin-top: 16px;
 }
 
+.data-management-import-row:has(> [role="status"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.data-management-import-row > [role="status"] {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .data-management-history-button {
   margin-top: 12px;
   min-height: 36px;

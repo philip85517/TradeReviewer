@@ -361,6 +361,50 @@ afterEach(() => {
 });
 
 describe("RecallWorkspace autosave reconciliation", () => {
+  it("guides missing snapshot recovery without advancing or naming unrevealed decisions", async () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
+    const initial = createRecallDocument(replayEpisode);
+    initial.snapshots = [retainedSnapshot(replayEpisode)];
+    renderRecall(replayEpisode, initial);
+    const entries = await screen.findByRole("navigation", { name: "独立交易" });
+    const chart = screen.getByTestId("mock-replay-chart");
+    const cursor = chart.getAttribute("data-cursor");
+    openMoreRecords();
+    fireEvent.click(screen.getByRole("button", { name: "保存并完成回合复盘" }));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/下一笔决策.*留存当前快照/);
+    expect(alert).not.toHaveTextContent(/本回合记录|第[23]笔|卖/);
+    expect(chart).toHaveAttribute("data-cursor", cursor);
+    expect(chart).toHaveAttribute("data-execution-cursor", "fill-1");
+    expect(replayChartHarness.handle.capture).not.toHaveBeenCalled();
+    expect(entries).toHaveTextContent("已有记录");
+
+    fireEvent.click(screen.getByRole("button", { name: "下一笔决策" }));
+    expect(chart).toHaveAttribute("data-execution-cursor", "fill-2");
+    expect(alert).toHaveTextContent(/本回合记录.*第2笔决策.*留存当前快照/);
+    expect(alert).toHaveTextContent(/下一笔决策.*留存当前快照/);
+    expect(alert).not.toHaveTextContent(/第3笔|卖/);
+  });
+
+  it("points to the collapsed trade list only for revealed missing snapshots", async () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1280);
+    const initial = createRecallDocument(replayEpisode);
+    initial.working = { ...initial.working, executionCursor: "fill-3", cursor: replayCandles[2].knowledgeAt! };
+    initial.snapshots = [retainedSnapshot(replayEpisode)];
+    renderRecall(replayEpisode, initial);
+    await screen.findByRole("button", { name: "展开交易列表" });
+    openMoreRecords();
+    fireEvent.click(screen.getByRole("button", { name: "保存并完成回合复盘" }));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/展开交易列表.*本回合记录.*第2笔决策.*第3笔决策.*留存当前快照/);
+    expect(alert).not.toHaveTextContent(/第1笔决策|下一笔决策/);
+    fireEvent.click(screen.getByRole("button", { name: "展开交易列表" }));
+    expect(alert).not.toHaveTextContent("展开交易列表");
+    expect(screen.getByRole("navigation", { name: "独立交易" })).toHaveTextContent("待记录");
+    expect(screen.getAllByRole("button", { name: /待留存快照/ })).toHaveLength(2);
+    expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-execution-cursor", "fill-3");
+  });
+
   it("keeps the replay bar compact while preserving record actions behind More", async () => {
     const initial = createRecallDocument(replayEpisode, "2025-01-02T10:00:00.000Z");
     renderRecall(replayEpisode, initial);
@@ -1621,6 +1665,7 @@ describe("RecallWorkspace accounting safeguards", () => {
 
 describe("structured plan sidebar", () => {
   it("orders the post-review sidebar as compact summary, evaluation, then folded details", async () => {
+    vi.spyOn(summaryModule, "useEvidenceSummary").mockReturnValue({ status: "ready", digest: "verified-digest", executionCount: replayEpisode.executions.length, retry: vi.fn(), reload: vi.fn() });
     let initial = createRecallDocument(replayEpisode, "2025-01-02T10:00:00.000Z");
     initial.working.phase = "post-review";
     initial.working.hasSeenFuture = true;

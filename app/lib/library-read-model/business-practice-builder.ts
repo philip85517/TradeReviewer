@@ -88,6 +88,9 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
         for (const [id, group] of groups) {
           const first = group[0];
           let valid = true;
+          // Precision belongs to the fill, not the timestamp. Keep raw rows
+          // intact for version hashes and replay's exact timestamp lookup.
+          const dateOnly = new Set<Raw>();
           const entries = new Map<
             string,
             {
@@ -101,6 +104,7 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
             try {
               const evidence = JSON.parse(r.evidence_json);
               const s = evidence.source;
+              if (s.timePrecision === "date-only") dateOnly.add(r);
               const tradeId = practiceTradeId(s);
               source ||= s.fileName || "";
               label ||= evidence.accountLabel || r.account;
@@ -167,6 +171,8 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
                 key,
                 openedAt: p.entry.executed_at,
                 closedAt: p.exit.executed_at,
+                ...(dateOnly.has(p.entry) && { openedAtDateOnly: true as const }),
+                ...(dateOnly.has(p.exit) && { closedAtDateOnly: true as const }),
                 quantity: p.entry.quantity,
                 net: money(g.minus(f), first.currency),
               });
@@ -204,6 +210,8 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
             practiceDateSource: "来源文件名",
             historicalFrom: group[0].executed_at,
             historicalTo: group[group.length - 1].executed_at,
+            ...(dateOnly.has(first) && { historicalFromDateOnly: true as const }),
+            ...(dateOnly.has(group[group.length - 1]) && { historicalToDateOnly: true as const }),
             importedAt:
               matchingBatches.length === 1 &&
               matchingBatches[0].id === matchingBatches[0].value.id &&

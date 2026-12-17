@@ -13,6 +13,24 @@ describe("business practice builder", () => {
     expect(models[0].row.net).toEqual({state: "known", value: {amount: "7", currency: "CNY"}});
     expect(models[0].fees).toEqual({state: "known", value: {amount: "3", currency: "CNY"}});
   });
+  it("binds date precision to each source row even when two pairs share the same timestamps", () => {
+    const rows = (["entry", "entry", "exit", "exit"] as const).map((role, index) => {
+      const base = row("r", role);
+      const evidence = JSON.parse(base.evidence_json);
+      evidence.source.simulationTradeId = String(1 + index % 2);
+      evidence.source.timePrecision = ["date-only", "second", undefined, "unknown"][index];
+      return { ...base, id: String(index), evidence_json: JSON.stringify(evidence),
+        executed_at: role === "entry" ? "2021-02-18T16:00:00Z" : "2021-03-01T00:00:00+08:00" };
+    });
+    const [model] = buildBusinessPracticeModels(rows, []);
+    expect(model.row).toMatchObject({ historicalFrom: rows[0].executed_at, historicalFromDateOnly: true, historicalTo: rows[3].executed_at });
+    expect(model.row).not.toHaveProperty("historicalToDateOnly");
+    expect(model.pairs).toStrictEqual(["1", "2"].map(pairId => ({
+      key: model.row.key, pairId, openedAt: rows[0].executed_at, closedAt: rows[2].executed_at,
+      ...(pairId === "1" ? { openedAtDateOnly: true } : {}),
+      quantity: "2", net: { state: "known", value: { amount: "7", currency: "CNY" } },
+    })));
+  });
   it("preserves both full-array versions and financial results beyond 128 rows", () => {
     const rows = Array.from({ length: 65 }, (_, i) =>
       (["entry", "exit"] as const).map((role) => {

@@ -69,3 +69,62 @@ it('rejects a NULL account and leaves no read transaction open', async () => {
   expect(db.isTransaction).toBe(false);
   db.close();
 });
+
+it('atomically expires v33 date-only scopes and republishes their history and paged pairs once', async () => {
+  const { SQLITE_MIGRATIONS } = await import('../../../db/sqlite-schema');
+  const { createBusinessProjectionStore } = await import('./business-projection-store');
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL)');
+    for (const m of SQLITE_MIGRATIONS.filter(m => m.version <= 33)) {
+      db.exec(m.sql);
+      db.prepare('INSERT INTO schema_migrations VALUES (?,?,?)').run(m.version, m.name, m.checksum);
+    }
+    db.exec(`INSERT INTO instruments(id,symbol,name,market,currency)
+      VALUES ('CN-SH:1','1','Test','CN-SH','CNY'), ('CN-SH:2','2','Other','CN-SH','CNY')`);
+    const insert = db.prepare(`INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,currency,evidence_json,trade_nature,simulation_run_id)
+      VALUES (?,?,?,?,?,'100',?,'0.30','CNY',?,'simulation',?)`);
+    const start = '2021-02-18T16:00:00Z', end = '2021-03-01T00:00:00+08:00';
+    for (const [run, account, instrument, count] of [
+      ['r', 'a', 'CN-SH:1', 7], ['r', 'b', 'CN-SH:1', 1], ['s', 'a', 'CN-SH:1', 1], ['r', 'a', 'CN-SH:2', 1],
+    ] as const) {
+      for (let i = 1; i <= count; i++) for (const role of ['entry', 'exit']) {
+        const source = { platform: 'tradingview', simulationRunId: run, simulationRole: role,
+          sourceTradeId: String(i), fileName: 'test_20261217.csv', timePrecision: count === 7 ? 'date-only' : 'second' };
+        insert.run([run, account, instrument, i, role].join('-'), instrument, account, role === 'entry' ? 'buy' : 'sell',
+          role === 'entry' ? start : end, role === 'entry' ? '10' : '11', JSON.stringify({ source }), run);
+      }
+    }
+    const projection = createBusinessProjectionStore(db), port = createBusinessProjectionReadPort(db);
+    projection.publish(projection.capturePending());
+    // Reproduce v33 serialized rows without the new display metadata.
+    db.exec(`UPDATE library_projection_practices SET model_json=json_remove(model_json,'$.row.historicalFromDateOnly','$.row.historicalToDateOnly');
+      UPDATE library_projection_pairs SET pair_json=json_remove(pair_json,'$.openedAtDateOnly','$.closedAtDateOnly')`);
+    const context = { signal: new AbortController().signal };
+    const page = await port.readPracticePage({ from: '', to: '', accountId: 'a', market: 'all', search: '', pageIndex: 1, pageSize: 6, sort: 'date-asc' }, context);
+    const { key } = page.rows.find(row => row.executionCount === 14)!;
+    const versions = db.prepare('SELECT * FROM library_projection_versions ORDER BY run_id,account,instrument_id');
+    const facts = db.prepare('SELECT * FROM executions ORDER BY id');
+    const before = versions.all(), original = facts.all();
+    db.exec(`CREATE TRIGGER interrupt BEFORE INSERT ON schema_migrations WHEN NEW.version=34
+      BEGIN SELECT RAISE(ABORT, 'interrupt v34'); END`);
+    expect(() => initializeSqlite(db)).toThrow('interrupt v34');
+    expect(versions.all()).toEqual(before);
+    expect(db.prepare('SELECT max(version) AS n FROM schema_migrations').get()).toEqual({ n: 33 });
+    db.exec('DROP TRIGGER interrupt');
+    initializeSqlite(db);
+    const changed = versions.all();
+    expect(changed).toEqual([{ ...before[0], version: Number(before[0].version) + 1, dirty: 1 }, ...before.slice(1)]);
+    await expect(port.readPracticeDetail(key, context)).rejects.toMatchObject({ reason: 'updating' });
+    expect(projection.publish(projection.capturePending())).toBe('published');
+    await expect(port.readPracticeDetail(key, { ...context, snapshotVersion: page.snapshotVersion })).rejects.toMatchObject({ code: 'version-expired' });
+    const detail = await port.readPracticeDetail(key, context);
+    expect(detail.practice).toMatchObject({ key, historicalFrom: start, historicalTo: end, historicalFromDateOnly: true, historicalToDateOnly: true });
+    const pairs = await port.readPairPage(key, { pageIndex: 2, pageSize: 6 }, context);
+    expect(pairs.rows).toMatchObject([{ pairId: '7', openedAt: start, closedAt: end, openedAtDateOnly: true, closedAtDateOnly: true, net: { value: { amount: '99.4' } } }]);
+    initializeSqlite(db);
+    expect(versions.all()).toEqual([{ ...changed[0], dirty: 0 }, ...before.slice(1)]);
+    expect(await port.readPracticeDetail(key, context)).toEqual(detail);
+    expect(facts.all()).toEqual(original);
+  } finally { db.close(); }
+});

@@ -51,7 +51,7 @@ it('returns only the market and selected pair prefix, restores a step and keeps 
     expect(bar).toMatchObject({ executions: [], step: 1 });
     expect(bar.candles.at(-1)?.knowledgeAt).toBe('2021-02-19T07:00:00.000Z');
     const entry = await replay('trade', 0);
-    expect(entry).toMatchObject({ step: 2, executions: [{ id: 'false-true' }], net: null });
+    expect(entry).toMatchObject({ step: 2, executions: [{ id: 'false-true', executedAt: '2021-02-18T16:00:00Z', source: { timePrecision: 'date-only', marketCalendarDate: '2021-02-19' } }], net: null });
     expect(JSON.stringify(entry)).not.toMatch(/SECRET|Report|false-false|fileName/);
     const exit = await replay('trade', 2);
     expect(exit).toMatchObject({ step: 5, canTrade: false, canBar: false, net: { value: { amount: '98' } } });

@@ -1993,6 +1993,10 @@
   .recall-size-mode__buttons { grid-template-columns: minmax(52px, 1fr) 1.35fr 1.9fr; }
   .recall-size-mode__buttons button { padding-inline: 4px; }
 
+  /* The records scroller can align a summary flush with its bottom edge. */
+  .recall-replay-more__panel > summary:focus-visible { outline-offset: -3px; }
+  .recall-snapshot-actions button:focus-visible { outline-offset: 0; }
+
   /* The chart takes all spare height until the user explicitly opens records. */
   .recall-layout .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="false"]) > .recall-chart-and-plan {
     flex: 1 1 0;

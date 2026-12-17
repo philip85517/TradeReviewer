@@ -25,6 +25,20 @@ describe('HTTP read port', () => {
  it('maps network errors and preserves aborts', async () => { const fetcher = vi.fn().mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new DOMException('Aborted','AbortError')); vi.stubGlobal('fetch',fetcher); const port=createHttpLibraryReadPort(); const call=()=>port.readOptions({mode:'simulation',from:'',to:''},{signal}); await expect(call()).rejects.toMatchObject({code:'network',retryable:true}); await expect(call()).rejects.toMatchObject({name:'AbortError'}); });
  it('maps typed server errors', async () => { vi.stubGlobal('fetch',vi.fn().mockResolvedValue(json({error:{code:'not-found',message:'missing',retryable:false}},404))); await expect(createHttpLibraryReadPort().readPracticeDetail(key,{signal})).rejects.toMatchObject({code:'not-found',message:'missing',retryable:false}); });
  it('rejects malformed success and half keys', async () => { vi.stubGlobal('fetch',vi.fn().mockResolvedValue(json({snapshotVersion:'v',rows:[]}))); const port=createHttpLibraryReadPort(); await expect(port.readPracticePage(query,{signal})).rejects.toMatchObject({code:'contract'}); await expect(port.readPracticeDetail({practiceId:'A',revisionId:'r'},{signal})).rejects.toMatchObject({code:'contract'}); });
+ it('accepts optional date-only flags in detail and pages, rejecting malformed flags', async () => {
+  const detail = await createMockReadPort('reference').readPracticeDetail(key, context);
+  const pairs = { ...detail.pairs, rows: detail.pairs.rows.map(row => ({ ...row, openedAtDateOnly: true })) };
+  const value = { ...detail, practice: { ...detail.practice, historicalToDateOnly: true }, pairs };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(value)).mockResolvedValueOnce(json(pairs))
+    .mockResolvedValueOnce(json({ ...value, practice: { ...value.practice, historicalFromDateOnly: 'false' } }))
+    .mockResolvedValueOnce(json({ ...pairs, rows: pairs.rows.map(row => ({ ...row, closedAtDateOnly: 1 })) })));
+  const port = createHttpLibraryReadPort();
+  const page = () => port.readPairPage(key, { pageIndex: 1, pageSize: 6 }, context);
+  await expect(port.readPracticeDetail(key, context)).resolves.toEqual(value);
+  await expect(page()).resolves.toEqual(pairs);
+  await expect(port.readPracticeDetail(key, context)).rejects.toMatchObject({ code: 'contract' });
+  await expect(page()).rejects.toMatchObject({ code: 'contract' });
+ });
  it('rejects wrong detail and embedded pair identities', async () => { const mock=createMockReadPort('reference'); const d=await mock.readPracticeDetail(key,context); const p=await mock.readPairPage(key,{pageIndex:1,pageSize:6},context); const fetcher=vi.fn().mockResolvedValueOnce(json(d)).mockResolvedValueOnce(json({...p,rows:p.rows.map(r=>({...r,key:{...r.key,revisionId:'wrong'}}))})); vi.stubGlobal('fetch',fetcher); const port=createHttpLibraryReadPort(); await expect(port.readPracticeDetail({...key,practiceId:'wrong'},context)).rejects.toMatchObject({code:'contract'}); await expect(port.readPairPage(key,{pageIndex:1,pageSize:6},context)).rejects.toMatchObject({code:'contract'}); });
  it('validates statistics selection, page, and five distribution counts', async () => {
   const selection = { metric: 'amount' as const, bucket: 3, page: 1 };

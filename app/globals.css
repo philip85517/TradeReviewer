@@ -1703,6 +1703,25 @@ input:focus-visible {
   margin-top: 0;
 }
 
+@media (width > 720px) {
+  .import-confirm-dialog .modal-header .icon-button {
+    width: 36px;
+    height: 36px;
+  }
+
+  .import-confirm-dialog .modal-footer button {
+    min-height: 36px;
+  }
+
+  .import-confirm-dialog .import-stat-grid {
+    grid-template-columns: 150px repeat(4, minmax(0, 1fr));
+  }
+
+  .import-confirm-dialog .import-stat-grid > div {
+    align-content: start;
+  }
+}
+
 .history-dialog {
   width: min(660px, 100%);
 }

@@ -557,4 +557,20 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
       WHERE version=recall_evidence_head.facts_version
     );
   `),
+  migration(34, "invalidate-library-practice-time-precision", `
+    -- Rebuild only scopes with date-only fills. Do not rewrite the original
+    -- execution timestamps used for pairing, version hashes and replay.
+    UPDATE library_projection_versions AS p
+    SET version=version+1, dirty=1
+    WHERE EXISTS (
+      SELECT 1 FROM executions e
+      WHERE e.trade_nature='simulation'
+        AND e.simulation_run_id=p.run_id
+        AND json_quote(e.account) IS p.account
+        AND e.instrument_id=p.instrument_id
+        AND CASE WHEN json_valid(e.evidence_json) THEN
+          json_extract(e.evidence_json,'$.source.timePrecision')='date-only'
+        ELSE 0 END
+    );
+  `),
 ];

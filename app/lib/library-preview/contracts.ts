@@ -21,6 +21,8 @@ export type PracticeRow = {
   practiceDateSource: string;
   historicalFrom: string;
   historicalTo: string;
+  historicalFromDateOnly?: true;
+  historicalToDateOnly?: true;
   importedAt: string;
   displayTimezone: string;
   executionCount: number;
@@ -46,7 +48,16 @@ export type PairPage = {
   pageIndex: number;
   pageCount: number;
   totalCount: number;
-  rows: readonly { pairId: string; key: PracticeKey; openedAt: string; closedAt: string; quantity: string; net: Money }[];
+  rows: readonly {
+    pairId: string;
+    key: PracticeKey;
+    openedAt: string;
+    closedAt: string;
+    openedAtDateOnly?: true;
+    closedAtDateOnly?: true;
+    quantity: string;
+    net: Money;
+  }[];
   completeness: Fact<"complete" | "partial">;
 };
 export type PracticeDetail = {

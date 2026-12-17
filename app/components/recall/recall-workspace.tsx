@@ -81,6 +81,7 @@ import {
   RecallRepositoryError,
 } from "../../lib/recall/repository";
 import type {
+  RecallDecision,
   RecallDocument,
   RecallPhase,
   RecallPlanInput,
@@ -716,6 +717,34 @@ function decisionForExecution(document: RecallDocument, executionId: string) {
   return document.decisions.find((decision) => decision.executionIds.includes(executionId))?.id;
 }
 
+// Recovery instructions must follow the same visibility boundary as the list,
+// even when the user rewinds or opens the list while the alert is visible.
+const missingSnapshots = Symbol("missing-snapshots");
+
+function missingSnapshotNotice(
+  decisions: RecallDecision[],
+  missing: string[],
+  isListed: (decision: RecallDecision) => boolean,
+  navigation: "compact" | "expanded" | "collapsed",
+) {
+  if (!missing.length) return null;
+  const missingIds = new Set(missing);
+  const labels = decisions.flatMap((decision, index) =>
+    missingIds.has(decision.id) && isListed(decision) ? [`第${index + 1}笔决策`] : []);
+  if (navigation === "compact") {
+    return `仍缺少决策快照：${labels.join("、")}。请在本回合记录中选择对应决策并留存快照。`;
+  }
+  const steps = ["仍缺少决策快照。"];
+  if (labels.length) {
+    const open = navigation === "collapsed" ? "先展开交易列表，再" : "";
+    steps.push(`请${open}在「本回合记录」中选择${labels.join("、")}，${labels.length > 1 ? "逐笔" : ""}点击「留存当前快照」。`);
+  }
+  if (labels.length < missing.length) {
+    steps.push("请用「下一笔决策」逐笔揭示，对缺少快照的决策点击「留存当前快照」。");
+  }
+  return steps.join("");
+}
+
 function currentDecisionExecution(
   document: RecallDocument,
   executions: TradeExecution[],
@@ -1090,7 +1119,7 @@ export function RecallWorkspace({
   const [activeTool, setActiveTool] = useState<DrawingTool>("cursor");
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | typeof missingSnapshots | null>(null);
   // The queue may resume before React renders the error. Stop queued, debounced
   // and leave-triggered writes until an explicit retry or repository reload.
   const saveBlockedRef = useRef(false);
@@ -2895,11 +2924,7 @@ export function RecallWorkspace({
       return;
     }
     if (missing.length > 0) {
-      const labels = missing.map(id => {
-        const index = document.decisions.findIndex(decision => decision.id === id);
-        return index >= 0 ? `第${index + 1}笔决策` : "待核对决策";
-      });
-      setError(`仍缺少决策快照：${labels.join("、")}。请在本回合记录中选择对应决策并留存快照。`);
+      setError(missingSnapshots);
       return;
     }
     if (document.snapshots.some((snapshot) => snapshot.decisionId === "unassigned")) {
@@ -3195,7 +3220,7 @@ export function RecallWorkspace({
     return <section className="recall-workspace recall-loading" aria-busy="true"><ClipboardPenLine size={20} /><strong>正在读取复盘草稿…</strong></section>;
   }
   if (!document || !replay) {
-    return <section className="recall-workspace recall-loading" role="alert"><CircleAlert size={20} /><strong>{error ?? "复盘草稿不可用"}</strong></section>;
+    return <section className="recall-workspace recall-loading" role="alert"><CircleAlert size={20} /><strong>{typeof error === "string" ? error : "复盘草稿不可用"}</strong></section>;
   }
 
   const reviewFailure = !reviewStateSave?.pending && reviewStateSave?.error;
@@ -3204,6 +3229,13 @@ export function RecallWorkspace({
   const decisionSnapshots = document.snapshots.filter((snapshot) => snapshot.decisionId !== "global");
   const globalSnapshot = document.snapshots.find((snapshot) => snapshot.decisionId === "global");
   const revealedExecutionIds = new Set(chartExecutions.map((execution) => execution.id));
+  const isListed = (decision: RecallDecision) =>
+    !desktopPanels || decision.executionIds.some(id => revealedExecutionIds.has(id));
+  const alertMessage = error === missingSnapshots
+    ? historyMode
+      ? "请先返回回放，再补齐决策快照。"
+      : missingSnapshotNotice(document.decisions, missing, isListed, !desktopPanels ? "compact" : navOpen ? "expanded" : "collapsed")
+    : error;
   const selectedExecutionCandidate = currentDecisionExecution(document, displayEpisode.executions, selectedDecisionId);
   const selectedExecution = selectedExecutionCandidate && revealedExecutionIds.has(selectedExecutionCandidate.id)
     ? selectedExecutionCandidate
@@ -3445,7 +3477,7 @@ export function RecallWorkspace({
         </div>
       )}
 
-      {error && <div className="recall-alert" role="alert"><CircleAlert size={16} /><span>{error}</span><button type="button" aria-label="关闭提示" onClick={() => setError(null)}><X size={14} /></button></div>}
+      {alertMessage && <div className="recall-alert" role="alert"><CircleAlert size={16} /><span>{alertMessage}</span><button type="button" aria-label="关闭提示" onClick={() => setError(null)}><X size={14} /></button></div>}
       {phaseResolutionNotice && <div className="recall-phase-provenance" role="status">{phaseResolutionNotice}</div>}
       {document.reconciliation?.stale && (
         <section className="recall-reconciliation" aria-label="行情变更处理" role="status">
@@ -3499,7 +3531,7 @@ export function RecallWorkspace({
               <nav aria-label="独立交易">
                 {entryFills.map((fill, index) => {
                   const decision = openingDecisions.find(item => item.executionIds.includes(fill.id));
-                  const progress = decision && (decisionSnapshots.some(item => item.decisionId === decision.id) ||
+                  const hasRecord = decision && (decisionSnapshots.some(item => item.decisionId === decision.id) ||
                     decisionDraftFor(document.working.decisionDrafts, decision.id) ||
                     (decision.id === planDecisionId && (planDraft || frozenPlan || planEdit)));
                   const time = executionHasExactTime(fill) ? formatMarketCursor(fill.executedAt, instrument.market).slice(0, 19) : fill.executedAt.slice(0, 10);
@@ -3510,7 +3542,7 @@ export function RecallWorkspace({
                     onClick={() => decision && selectDecision(decision.id, { boundaryExecutionId: fill.id })}>
                     <span className="recall-nav-index">{index + 1}</span>
                     <span><strong>{instrument.symbol} · {openingSide === "buy" ? "做多" : "做空"}</strong><small>{time}</small>
-                      <small>{progress ? "进行中" : "待复盘"}</small></span>
+                      <small>{hasRecord ? "已有记录" : "待记录"}</small></span>
                   </button>;
                 }).reverse()}
                 {!entryFills.length && <p className="recall-nav-help">{directionUncertain ? "入场方向待核对" : "暂无可见入场"}</p>}
@@ -3528,7 +3560,7 @@ export function RecallWorkspace({
               const missingSnapshot = snapshots.length === 0;
               const unmatched = unmatchedDecisionIds.has(decision.id);
               const detailsVisible = historyMode || decisionExecutions.some((execution) => revealedExecutionIds.has(execution.id));
-              if (desktopPanels && !decision.executionIds.some(id => revealedExecutionIds.has(id))) return null;
+              if (!isListed(decision)) return null;
               const decisionTitle = detailsVisible
                 ? decisionExecutions.filter((execution) => revealedExecutionIds.has(execution.id)).map(executionLabel).join(" · ") || `决策 ${index + 1}`
                 : `决策 ${index + 1}`;

@@ -94,7 +94,7 @@ test("dev server exposes a working SQLite storage API", async (t) => {
     const response = await waitForServer(child, `http://127.0.0.1:${port}`);
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.equal(body.schemaVersion, 33);
+    assert.equal(body.schemaVersion, 34);
     const db = new DatabaseSync(databasePath, { readOnly: true });
     try {
       const versions = db.prepare("select version from schema_migrations order by version").all();

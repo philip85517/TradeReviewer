@@ -277,6 +277,25 @@ describe('practice detail', () => {
     expect(screen.getByText('收益率缺失')).toBeInTheDocument();
   });
 
+  it('uses the Shanghai trading date for date-only evidence and retains actual midnight', async () => {
+    const detail = await load();
+    const openedAt = '2021-02-18T16:00:00Z', closedAt = '2021-03-01T00:00:00+08:00';
+    const practice = { ...detail.practice, displayTimezone: 'Asia/Shanghai', historicalFrom: openedAt, historicalTo: closedAt,
+      historicalFromDateOnly: true as const, historicalToDateOnly: true as const };
+    const pairs = { ...detail.pairs, rows: [
+      { ...detail.pairs.rows[0], openedAt, closedAt, openedAtDateOnly: true as const },
+      { ...detail.pairs.rows[1], openedAt, closedAt, closedAtDateOnly: true as const },
+    ] };
+    const { container } = render(<PracticeDetailView detail={{ ...detail, practice, pairs }} pairs={pairs} status="ready" error="" {...callbacks()} />);
+    const times = Array.from(container.querySelectorAll('time'), time => [time.textContent, time.dateTime, time.title]);
+    const day = (value: string) => [value, value, value + ' · Asia/Shanghai'];
+    expect(times).toEqual([
+      day('2021-02-19'), ['2021-03-01 00:00', closedAt, closedAt + ' · Asia/Shanghai'],
+      ['2021-02-19 00:00', openedAt, openedAt + ' · Asia/Shanghai'], day('2021-03-01'),
+      day('2021-02-19'), day('2021-03-01'),
+    ]);
+  });
+
   it('keeps long identity intact and formats ISO pair and history times in the display timezone', async () => {
     const detail = await load();
     const identity = 'revision-' + 'abcdef'.repeat(24);

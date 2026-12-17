@@ -1250,7 +1250,7 @@ type ActiveMarketRefreshRun = {
   controller: AbortController;
   promise: Promise<void>;
   snapshotIds: ReadonlySet<string>;
-  batch: boolean;
+  globalRefresh: boolean;
   includeIntraday: boolean;
 };
 
@@ -1258,6 +1258,7 @@ type MarketDataUpdateOptions = {
   executions?: TradeExecution[];
   refreshMetadata?: boolean;
   batch?: boolean;
+  automaticImport?: boolean;
   /** Homepage quote retry only refreshes the current holding's daily data. */
   includeIntraday?: boolean;
   priority?: HomeMarketReadPriority;
@@ -4311,7 +4312,7 @@ export function TradeReviewWorkspace({
 
   function cancelMarketDataUpdate() {
     const run = [...activeMarketRefreshRuns.current.values()].find(
-      (candidate) => candidate.batch,
+      (candidate) => candidate.globalRefresh,
     );
     if (!run) return;
     refreshCancellation.current.cancel(run.key);
@@ -4363,15 +4364,18 @@ export function TradeReviewWorkspace({
     const inventorySnapshotIds = new Set(
       snapshotSummaries.map((summary) => summary.instrument.id),
     );
-    const key = options.batch
+    // Single-stock imports share global progress and cancellation, but keep
+    // the direct, cache-first download policy of a single instrument.
+    const globalRefresh = Boolean(options.batch || options.automaticImport);
+    const key = globalRefresh
       ? includeIntraday ? "all" : "all:daily"
       : `instrument:${mode}:${[...uniqueInstrumentIds].sort().join(",")}`;
     const globalRun = [...activeMarketRefreshRuns.current.values()].find(
-      (run) => run.batch && run.includeIntraday === includeIntraday,
+      (run) => run.globalRefresh && run.includeIntraday === includeIntraday,
     );
     if (
       globalRun &&
-      !options.batch &&
+      !globalRefresh &&
       uniqueInstrumentIds.some((id) => globalRun.snapshotIds.has(id))
     ) {
       return globalRun.promise;
@@ -4392,7 +4396,7 @@ export function TradeReviewWorkspace({
       controller: cancellation.controller,
       promise: completion,
       snapshotIds,
-      batch: Boolean(options.batch),
+      globalRefresh,
       includeIntraday,
     });
     try {
@@ -4412,7 +4416,7 @@ export function TradeReviewWorkspace({
     const cancelledRestoreWrites: Promise<void>[] = [];
     const cancelledRestoreStorageFailures = new Set<string>();
 
-    if (options.batch) {
+    if (globalRefresh) {
       setFailedMarketDataIds([]);
       setMarketDataRefresh({
         ...EMPTY_MARKET_DATA_REFRESH,
@@ -4556,7 +4560,7 @@ export function TradeReviewWorkspace({
         if (!summary) {
           throw new Error(`找不到待更新的标的：${instrumentId}`);
         }
-        if (options.batch) {
+        if (globalRefresh) {
           setMarketDataRefresh((current) => ({
             ...current,
             current: summary.instrument.name,
@@ -4568,7 +4572,7 @@ export function TradeReviewWorkspace({
         marketDataAbortControllers.current[instrumentId]?.abort();
         const abortController = new AbortController();
         marketDataAbortControllers.current[instrumentId] = abortController;
-        if (options.batch) {
+        if (globalRefresh) {
           refreshSnapshots.set(instrumentId, {
             state: marketStates[instrumentId] ?? emptyMarketState(),
             sequence: requestSequence,
@@ -4960,7 +4964,7 @@ export function TradeReviewWorkspace({
           ...current,
           [instrumentId]: next,
         }));
-        if (persistedTerminalJob && !options.batch) {
+        if (persistedTerminalJob && !globalRefresh) {
           refreshSavedGlobalMarketSummary();
         }
         if (
@@ -4981,7 +4985,7 @@ export function TradeReviewWorkspace({
           options.batch ? 3 : 2,
           uniqueInstrumentIds.length,
         ),
-        onItemStarted: options.batch
+        onItemStarted: globalRefresh
           ? ({ item, active }) => {
               const summary = summariesById.get(item);
               setMarketDataRefresh((current) => ({
@@ -4991,7 +4995,7 @@ export function TradeReviewWorkspace({
               }));
             }
           : undefined,
-              onItemSettled: options.batch
+        onItemSettled: globalRefresh
           ? ({ completed, active, result }) => {
               const outcome =
                 result.status === "fulfilled" ? result.value : undefined;
@@ -5034,7 +5038,7 @@ export function TradeReviewWorkspace({
               refreshSnapshots.delete(result.item);
             }
           : undefined,
-        signal: options.batch ? cancellation.signal : undefined,
+        signal: globalRefresh ? cancellation.signal : undefined,
       },
     );
 
@@ -5046,7 +5050,7 @@ export function TradeReviewWorkspace({
       await Promise.allSettled(cancelledRestoreWrites);
     }
 
-    if (options.batch) {
+    if (globalRefresh) {
       const failedIds = [
         ...new Set([
           ...failedRefreshItems(
@@ -6394,6 +6398,7 @@ export function TradeReviewWorkspace({
     }
     void startMarketDataUpdate(automaticSyncIds, {
       executions: mergedExecutions,
+      automaticImport: true,
       batch: automaticSyncIds.length > 1,
     });
     setPendingImport(null);

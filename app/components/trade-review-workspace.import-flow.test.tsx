@@ -16,6 +16,7 @@ import type { EnrichedImportResult } from "../lib/import/enrich-import";
 import type { StatementParseResult } from "../lib/import/contracts";
 import { fingerprintBytes } from "../lib/import/file-fingerprint";
 import { parseTradingViewSimulationCsv } from "../lib/import/tradingview-simulation";
+import * as marketDataService from "../lib/market/market-data-service";
 import { requiredMarketDataRange } from "../lib/market/sync-range";
 import type { DemoReplayFrame } from "../lib/demo/replay-frame";
 import {
@@ -24,6 +25,7 @@ import {
 } from "../lib/storage/import-library";
 import type { StoredInstrument, StorageMigrationStatus } from "../lib/storage/sqlite-contracts";
 import { loadImportHistory } from "../lib/storage/import-history";
+import { loadMarketDataJobs } from "../lib/storage/market-data-jobs";
 import { IndexedDbMarketDataRepository } from "../lib/storage/indexeddb-market-data-repository";
 import { buildTradeEpisodes } from "../lib/trades/episodes";
 import type { TradeExecution } from "../lib/trades/types";
@@ -302,6 +304,15 @@ async function uploadStatement(user: TestUser, file: File) {
   await user.upload(input, file);
 }
 
+// Wait for the terminal job write so unmount cannot persist a cancellation
+// into the next fixture's browser storage.
+async function waitForImportedDailySync(instrumentId: string) {
+  await waitFor(() => {
+    const job = loadMarketDataJobs().find(item => item.instrumentId === instrumentId);
+    expect(job?.intervals).toContainEqual(expect.objectContaining({ interval: "1D", status: "complete" }));
+  });
+}
+
 describe("TradeReviewWorkspace", () => {
   it("reviews a monthly statement before enrichment and cancels without saving", async () => {
     const user = userEvent.setup();
@@ -572,6 +583,44 @@ describe("TradeReviewWorkspace", () => {
       tradeNature: "simulation",
     });
     expect(loadImportHistory()[0].sourceLabel).toBe('TradingView · 模拟盘');
+    await waitForImportedDailySync("CN-SH:123456");
+  });
+
+  it("shows and cancels a single-stock automatic import update without changing its download policy", async () => {
+    const user = userEvent.setup();
+    await configureCurrentTradingViewCsvImport();
+    const refresh = vi.spyOn(marketDataService, "refreshMarketData");
+    const pending = deferred<void>();
+    mockMarketDataSync.mockImplementationOnce(async () => {
+      await pending.promise;
+      return { source: "cache", status: "complete", candles: [], requestedRanges: [] };
+    });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} initialView="data" />);
+    const file = new File([csv], "演示回放_SSE_123456_2099-01-15.csv", { type: "text/csv" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new TextEncoder().encode(csv).buffer });
+    await user.upload(await screen.findByLabelText("导入 TradingView 模拟交易"), file);
+    await user.click(await screen.findByRole("button", { name: "确认导入并开始更新行情" }));
+
+    try {
+      await waitFor(() => expect(mockMarketDataSync).toHaveBeenCalledOnce());
+      const [request] = refresh.mock.calls[0];
+      expect(request).toMatchObject({ instrumentId: "CN-SH:123456", fetcher: fetch, forceRefresh: false });
+      const update = screen.getByRole("button", { name: "正在更新全部行情" });
+      expect(update).toBeDisabled();
+      expect(screen.getByText("本次更新 · 1 只")).toBeVisible();
+      expect(screen.getByText("正在更新：示例标的")).toBeVisible();
+      expect(screen.getByText("1 个进行中")).toBeVisible();
+      await user.click(update);
+      expect(refresh).toHaveBeenCalledOnce();
+      await user.click(screen.getByRole("button", { name: "取消全部行情更新" }));
+      expect(request.signal?.aborted).toBe(true);
+    } finally {
+      pending.resolve();
+    }
+    expect(await screen.findByRole("button", { name: "更新全部数据" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "恢复未完成行情" })).toBeEnabled();
+    expect(loadImportedExecutions()).toHaveLength(2);
+    expect(loadImportHistory()).toHaveLength(1);
   });
 
   it("previews a migrated TradingView CSV as a safe no-op and keeps the old source rows", async () => {
@@ -850,6 +899,7 @@ describe("TradeReviewWorkspace", () => {
         }),
       ),
     );
+    await waitForImportedDailySync(cmsExecution.instrument.id);
     expect(loadImportHistory()).toEqual([
       expect.objectContaining({
         sourceLabel: "A股招商证券",
@@ -1578,6 +1628,7 @@ describe("TradeReviewWorkspace", () => {
       await within(stockSidebar!).findByText("小米并发更新名称"),
     ).toBeInTheDocument();
     expect(within(stockSidebar!).getByText("中国海油")).toBeInTheDocument();
+    await waitForImportedDailySync(imported.instrument.id);
   });
 
   it("keeps UI and durable executions unchanged when refreshed-name persistence fails", async () => {

@@ -10,6 +10,7 @@ import {
   renderCanonicalChartCapture,
   type CanonicalCaptureScene,
   type CanonicalChartMarker,
+  type MarkerProjection,
 } from "./canonical-chart-capture";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -108,6 +109,7 @@ type Props = {
   phaseKey?: string;
   focusRange?: EpisodeViewport;
   revealRequest?: ReplayChartRevealRequest;
+  avoidMarkerCandleOverlap?: boolean;
   locateRequest?: ReviewChartLocateRequest;
   onLocateResult?: (result: ReviewChartLocateResult) => void;
   onLocateTimeframeChange?: (timeframe: Timeframe) => void;
@@ -405,9 +407,11 @@ function actionLabelForExecution(
   }
 }
 
+const VOLUME_TOP = 0.82;
+
 type ReplayExecutionMarkerPrimitive = ISeriesPrimitive<Time> & {
   setMarkers: (markers: readonly ReplayChartMarker[]) => void;
-  setOwnedMarkers: (markers: readonly ReplayChartMarker[]) => void;
+  setOwnedMarkers: (markers: readonly ReplayChartMarker[], avoidCandles?: boolean) => void;
   executionIdsAt: (x: number, y: number) => string[];
 };
 
@@ -420,6 +424,9 @@ export function createExecutionMarkerPrimitive(
   let markers: readonly ReplayChartMarker[] = [];
   const markerPainter = createExecutionMarkerPainter();
   let ownedScene: ReturnType<typeof markerPainter.createOwnedScene>;
+  // Only the pair renderer needs measured text to position diamonds. Hit-test
+  // exactly the painted frame and discard it when the revealed markers change.
+  let painted: Map<CanonicalChartMarker, { x: number; y: number }> | undefined;
   const prepareResolver = () => {
     const times = getCandleData().map((candle) => Number(candle.time)).filter(Number.isFinite);
     const sorted = times.every((time, index) => index === 0 || times[index - 1] <= time);
@@ -456,6 +463,21 @@ export function createExecutionMarkerPrimitive(
         : chart.timeScale().logicalToCoordinate(logical as Logical) ?? null;
     };
   };
+  const createHitGeometry = () => {
+    const timeToX = createTimeToX();
+    return (marker: ReplayChartMarker) => {
+      if (painted) return painted.get(marker);
+      if (!chart || !series) return;
+      const anchorX = timeToX(marker.time);
+      const anchorY = series.priceToCoordinate(marker.price);
+      if (anchorX === null || anchorY === null) return;
+      const maxX = chart.timeScale().width?.();
+      return markerDisplayGeometry({
+        anchorX, anchorY, position: marker.position, offsetX: marker.offsetX, offsetY: marker.offsetY,
+        maxX, rightLabelBoundaryX: markerRightLabelBoundary(maxX ?? NaN, series.priceScale?.().width?.()),
+      });
+    };
+  };
   const renderer: IPrimitivePaneRenderer = {
     draw(target: CanvasRenderingTarget2D) {
       if (!chart || !series) return;
@@ -467,7 +489,7 @@ export function createExecutionMarkerPrimitive(
         const prices = new Map<number, number | null>();
         const plotWidth = liveChart.timeScale().width?.();
         const priceScaleWidth = liveSeries.priceScale().width?.();
-        const projection = {
+        const projection: MarkerProjection = {
           timeToX: (time: Time) => {
             if (!times.has(time)) times.set(time, resolveTime(time));
             return times.get(time)!;
@@ -482,6 +504,18 @@ export function createExecutionMarkerPrimitive(
             ? markerRightLabelBoundary(plotWidth as number, priceScaleWidth)
             : mediaSize.width,
         };
+        painted?.clear();
+        if (painted && markers.length) {
+          const scale = liveChart.timeScale();
+          projection.candlePane = {
+            painted,
+            candles: getCandleData(),
+            indexAt: x => scale.coordinateToLogical(x),
+            xAt: i => scale.logicalToCoordinate(i as Logical),
+            barSpacing: scale.options().barSpacing,
+            bottom: mediaSize.height * VOLUME_TOP,
+          };
+        }
         if (ownedScene) markerPainter.drawOwned(context, ownedScene, projection);
         else markerPainter.draw(context, markers, projection);
       });
@@ -493,13 +527,15 @@ export function createExecutionMarkerPrimitive(
   };
   return {
     setMarkers(nextMarkers: readonly ReplayChartMarker[]) {
+      painted = undefined;
       ownedScene = undefined;
       markerPainter.releaseOwnedScene();
       markers = nextMarkers;
       if (!markers.length) markerPainter.clear();
       requestUpdate?.();
     },
-    setOwnedMarkers(nextMarkers: readonly ReplayChartMarker[]) {
+    setOwnedMarkers(nextMarkers: readonly ReplayChartMarker[], avoidCandles = false) {
+      painted = avoidCandles ? new Map() : undefined;
       markerPainter.releaseOwnedScene();
       ownedScene = markerPainter.createOwnedScene(nextMarkers);
       markers = ownedScene ? ownedScene.markers as readonly ReplayChartMarker[] : nextMarkers;
@@ -512,6 +548,7 @@ export function createExecutionMarkerPrimitive(
       requestUpdate = parameters.requestUpdate;
     },
     detached() {
+      painted?.clear();
       ownedScene = undefined;
       markerPainter.clear();
       chart = null;
@@ -522,33 +559,21 @@ export function createExecutionMarkerPrimitive(
     executionIdsAt(x: number, y: number) {
       if (!chart || !series) return [];
       const ids: string[] = [];
-      const timeToX = createTimeToX();
+      const geometryFor = createHitGeometry();
       for (const marker of markers) {
-        const anchorX = timeToX(marker.time);
-        const anchorY = series.priceToCoordinate(marker.price);
-        if (anchorX === null || anchorY === null) continue;
-        const geometry = markerDisplayGeometry({ anchorX, anchorY, position: marker.position, offsetX: marker.offsetX, offsetY: marker.offsetY, maxX: chart.timeScale().width?.(), rightLabelBoundaryX: markerRightLabelBoundary(chart.timeScale().width?.() ?? NaN, series.priceScale?.().width?.()) });
+        const geometry = geometryFor(marker);
+        if (!geometry) continue;
         if (Math.hypot(x - geometry.x, y - geometry.y) <= 14) ids.push(...(marker.executionIds ?? []));
       }
       return [...new Set(ids)];
     },
     hitTest(x: number, y: number) {
       if (!chart || !series) return null;
-      const timeToX = createTimeToX();
+      const geometryFor = createHitGeometry();
       let nearest: { marker: ReplayChartMarker; distance: number } | null = null;
       for (const marker of markers) {
-        const markerX = timeToX(marker.time);
-        const markerAnchorY = series.priceToCoordinate(marker.price);
-        if (markerX === null || markerAnchorY === null) continue;
-        const geometry = markerDisplayGeometry({
-          anchorX: markerX,
-          anchorY: markerAnchorY,
-          position: marker.position,
-          offsetX: marker.offsetX,
-          offsetY: marker.offsetY,
-          maxX: chart.timeScale().width?.(),
-          rightLabelBoundaryX: markerRightLabelBoundary(chart.timeScale().width?.() ?? NaN, series.priceScale?.().width?.()),
-        });
+        const geometry = geometryFor(marker);
+        if (!geometry) continue;
         const distance = Math.hypot(x - geometry.x, y - geometry.y);
         if (distance <= 14 && (!nearest || distance < nearest.distance)) nearest = { marker, distance };
       }
@@ -1015,6 +1040,7 @@ export function ReplayChart({
   phaseKey,
   focusRange,
   revealRequest,
+  avoidMarkerCandleOverlap = false,
   locateRequest,
   onLocateResult,
   onLocateTimeframeChange,
@@ -1269,7 +1295,7 @@ export function ReplayChart({
           priceLineVisible: false,
         });
         volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: 0.82, bottom: 0 },
+          scaleMargins: { top: VOLUME_TOP, bottom: 0 },
         });
         const executionMarkerPrimitive = createExecutionMarkerPrimitive(
           () => appliedCandleDataRef.current,
@@ -1704,11 +1730,11 @@ export function ReplayChart({
     visibleExecutionIdsRef.current = new Set(
       markerData.flatMap((marker) => marker.executionIds ?? []),
     );
-    markerPrimitive.setOwnedMarkers(markerData);
+    markerPrimitive.setOwnedMarkers(markerData, avoidMarkerCandleOverlap);
     setExecutionCandidates([]);
   // Keep every data-effect dependency so markers are reinstalled after setData.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chartReady, requestLogicalRange, prepared.valueToken, positionToken, settings.showExecutions, highlightedExecutionId, viewportKey]);
+  }, [chartReady, requestLogicalRange, prepared.valueToken, positionToken, settings.showExecutions, highlightedExecutionId, viewportKey, avoidMarkerCandleOverlap]);
 
   useEffect(() => {
     const scale = chartRef.current?.timeScale();

@@ -116,6 +116,7 @@ function Player({ query, instrument, practiceLabel, pairNumber, displayTimezone,
       </div>
       <div className={styles.plot}>
         {frame && (last || fill) && <ReplayChart
+          avoidMarkerCandleOverlap
           candles={frame.candles} executions={frame.executions} cursor={cursor}
           averageCost={0} drawings={[]} activeTool="cursor" settings={chartSettings}
           episodeId={target.pairId} timeframe="1D" revealRequest={{ id: frame.step, time: cursor }}

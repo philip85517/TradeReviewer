@@ -22,9 +22,9 @@ vi.mock("lightweight-charts", () => ({
         // The chart clears the old scene before installing the next owned scene.
         for (const method of ["setMarkers", "setOwnedMarkers"] as const) {
           const install = primitive[method].bind(primitive);
-          primitive[method] = (markers) => {
-            install(markers);
-            engine.primitiveMarkers = [...markers];
+          primitive[method] = (...args: Parameters<typeof primitive.setOwnedMarkers>) => {
+            install(...args);
+            engine.primitiveMarkers = [...args[0]];
           };
         }
         primitive.attached?.({ chart: { timeScale: () => ({ timeToCoordinate: () => 100, logicalToCoordinate: () => 100, width: () => 300 }) }, series: { priceToCoordinate: () => 100 }, requestUpdate: () => {} } as never);
@@ -878,6 +878,67 @@ it("hit-tests the diamond shifted away from the price-label strip", () => {
   expect(primitive.executionIdsAt(390, 190)).toEqual([]);
 });
 
+
+it.each(["belowBar", "aboveBar"] as const)("clears local candles and hit-tests the painted pair marker %s", position => {
+  const buy = position === "belowBar";
+  const direction = buy ? 1 : -1;
+  // At x=390 the axis pushes the diamond to 314 and the 24px text to 280–304.
+  const candles = Array.from({ length: 14 }, (_, i) => ({
+    time: (i + 1) as Time, high: 205, low: 195,
+  }));
+  candles[0] = { time: 1 as Time, high: 350, low: 50 }; // outside the label span
+  const primitive = createExecutionMarkerPrimitive(() => candles);
+  const chart = { timeScale: () => ({
+    width: () => 400, options: () => ({ barSpacing: 10 }),
+    timeToCoordinate: (time: number) => 250 + time * 10,
+    logicalToCoordinate: (i: number) => 260 + i * 10,
+    coordinateToLogical: (x: number) => (x - 260) / 10,
+  }) };
+  const series = { priceToCoordinate: (price: number) => 400 - price, priceScale: () => ({ width: () => 80 }) };
+  primitive.attached?.({ chart, series, requestUpdate: vi.fn() } as never);
+  const text = buy ? "买入" : "卖出";
+  const marker = { time: 14 as Time, price: buy ? 195 : 205, position, color: "red", shape: "diamond" as const, actionLabel: text, text, executionIds: ["fill"] };
+  const stack: number[][] = [];
+  let dash: number[] = [];
+  const strokes: number[][] = [];
+  const context = {
+    save: () => stack.push(dash), restore: () => { dash = stack.pop()!; },
+    setLineDash: (pattern: number[]) => { dash = pattern; },
+    stroke: () => strokes.push(dash), fill: () => expect(dash).toEqual([]),
+    beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), closePath: vi.fn(), fillText: vi.fn(), measureText: () => ({ width: 24 }),
+  };
+  const target = { useMediaCoordinateSpace: (callback: (scope: unknown) => void) => callback({ context, mediaSize: { width: 400, height: 400 } }) };
+  const draw = () => primitive.paneViews!()[0].renderer()!.draw(target as never);
+  const originalY = 200 + direction * 15;
+  const clearY = 200 + direction * 72;
+  candles[3].low = 140;
+  candles[3].high = 260;
+  primitive.setOwnedMarkers([marker]);
+  draw();
+  expect(context.fillText).toHaveBeenLastCalledWith(text, 304, originalY);
+  primitive.setOwnedMarkers([marker], true);
+  draw();
+  expect(context.fillText).toHaveBeenLastCalledWith(text, 304, clearY);
+  // Leave 4px of daylight beyond the real wick before the dashed leader.
+  expect(context.moveTo).toHaveBeenCalledWith(390, 200 + direction * 9);
+  expect(strokes).toEqual([[], [4, 4]]);
+  expect(context.lineTo).toHaveBeenCalledWith(390, clearY);
+  expect(context.lineTo).toHaveBeenCalledWith(314, clearY);
+  expect(primitive.hitTest?.(314, clearY)).toMatchObject({ externalId: "fill" });
+  expect(primitive.executionIdsAt(314, clearY)).toEqual(["fill"]);
+  expect(primitive.hitTest?.(314, originalY)).toBeNull();
+  expect(primitive.executionIdsAt(314, originalY)).toEqual([]);
+  // Only the old candle changes, all marker witnesses stay identical.
+  candles[3].low = 195;
+  candles[3].high = 205;
+  draw();
+  expect(context.fillText).toHaveBeenLastCalledWith(text, 304, originalY);
+  expect(primitive.executionIdsAt(314, clearY)).toEqual([]);
+  expect(primitive.executionIdsAt(314, originalY)).toEqual(["fill"]);
+  expect(strokes.at(-1)).toEqual([]);
+  primitive.setMarkers([]);
+  expect(primitive.executionIdsAt(314, originalY)).toEqual([]);
+});
 
 it("reinstalls execution markers after price, volume and viewport data resets", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });

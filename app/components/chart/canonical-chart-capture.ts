@@ -3,7 +3,7 @@ import { formatPrice } from '../../lib/market/format-price';
 import type { NormalizedDrawing } from '../../lib/chart/drawings';
 import type { Candle } from '../../lib/market/types';
 import { containingCandleTime } from '../../lib/chart/chart-scale';
-import { markerDisplayGeometry, markerLogicalPosition, markerRightLabelBoundary, markerTimelineTimes } from '../../lib/chart/marker-geometry';
+import { clearMarkerCandles, type MarkerCandlePane, markerDisplayGeometry, markerLogicalPosition, markerRightLabelBoundary, markerTimelineTimes } from '../../lib/chart/marker-geometry';
 import { canvasTextFont, textCardGeometry, textCardLayout, textCardLayoutOptions } from '../../lib/chart/text-geometry';
 import { paintDrawingScene } from './drawing-canvas';
 export const CANONICAL_CAPTURE_FRAME = { version: 1, width: 1280, height: 720, pixelRatio: 2 } as const;
@@ -54,7 +54,16 @@ export type MarkerProjection = {
   maxY?: number;
   /** Left edge of the measured right-axis label keep-out area. */
   rightLabelBoundaryX?: number;
+  /** Live simulated pairs only. Canonical capture retains the standard layout. */
+  candlePane?: MarkerCandlePane & { painted: Map<CanonicalChartMarker, { x: number; y: number }> };
 };
+
+function markerTextPlacement(x: number, radius: number, textWidth: number, boundary: number) {
+    const rightTextX = x + radius + 4;
+    const leftTextX = x - radius - 4;
+    const preferLeft = rightTextX + textWidth > boundary && leftTextX - textWidth >= 0;
+    return { rightTextX, leftTextX, preferLeft };
+}
 
 type MarkerBox = { left: number; right: number; top: number; bottom: number };
 
@@ -98,7 +107,7 @@ class MarkerBoxIndex<T> {
 export function createExecutionMarkerPainter() {
     type Layout = { textX: number; textY: number; shouldPlaceLeft: boolean } | null;
     let previous: { key: unknown[]; layouts: Layout[] } | undefined;
-    type Projected = { marker: CanonicalChartMarker; geometry: ReturnType<typeof markerDisplayGeometry>; anchorX: number; anchorY: number };
+    type Projected = { marker: CanonicalChartMarker; geometry: ReturnType<typeof markerDisplayGeometry>; anchorX: number; anchorY: number; elbow?: boolean };
     type State = { steps: Array<['time', Time] | ['price', number]>; witness?: unknown[]; projected?: Projected[]; widths?: number[]; layouts?: Layout[] };
     type Scene = { readonly markers: readonly CanonicalChartMarker[] };
     let scenes = new WeakMap<Scene, State>();
@@ -110,7 +119,7 @@ export function createExecutionMarkerPainter() {
             if (state) {
                 const times = new Map<Time, number | null>();
                 const prices = new Map<number, number | null>();
-                witness = [projection.maxX, projection.maxY, projection.rightLabelBoundaryX];
+                witness = [projection.maxX, projection.maxY, projection.rightLabelBoundaryX, !!projection.candlePane];
                 for (const [kind, value] of state.steps) {
                     if (kind === 'time') { const result = projection.timeToX(value); times.set(value, result); witness.push(result); }
                     else { const result = projection.priceToY(value); prices.set(value, result); witness.push(result); }
@@ -118,7 +127,7 @@ export function createExecutionMarkerPainter() {
                 sameWitness = !!state.witness && witness.every((value, i) => Object.is(value, state.witness![i]));
                 currentProjection = { ...projection, timeToX: time => times.get(time)!, priceToY: price => prices.get(price)! };
             }
-            const projectedMarkers = sameWitness && state?.projected ? state.projected : markers.flatMap(marker => {
+            const anchors = sameWitness && state?.projected ? state.projected : markers.flatMap(marker => {
                 const x = currentProjection.timeToX(marker.time);
                 const anchorY = currentProjection.priceToY(marker.price);
                 if (x === null || anchorY === null || !Number.isFinite(x) || !Number.isFinite(anchorY)) return [];
@@ -138,14 +147,26 @@ export function createExecutionMarkerPainter() {
             try {
                 context.font = canvasTextFont(12);
                 context.textBaseline = 'middle';
-                for (const { marker } of projectedMarkers) {
+                for (const { marker } of anchors) {
                     if (!widths.has(marker.text)) widths.set(marker.text, typeof context.measureText === 'function'
                         ? context.measureText(marker.text).width
                         : Array.from(marker.text).length * 12);
                 }
             } finally { context.restore(); }
+            // A nearby wick can move without changing any marker witness. Keep the
+            // cached anchors immutable and include the adjusted Y in the layout key.
+            const { candlePane, maxX = Infinity, rightLabelBoundaryX = maxX } = projection;
+            const projectedMarkers: Projected[] = candlePane ? anchors.map(item => {
+                const { geometry, anchorX, anchorY, marker } = item;
+                if (anchorX < 0 || anchorX > maxX || anchorY < 0 || anchorY > candlePane.bottom) return item;
+                const width = widths.get(marker.text)!;
+                const { rightTextX, leftTextX, preferLeft } = markerTextPlacement(geometry.x, geometry.radius, width, rightLabelBoundaryX);
+                const textEdge = preferLeft ? leftTextX - width : rightTextX + width;
+                const y = clearMarkerCandles(candlePane, projection.priceToY, geometry, anchorX, anchorY, textEdge, marker.position);
+                return y === geometry.y ? item : { ...item, geometry: { ...geometry, y }, elbow: true };
+            }) : anchors;
             const measuredWidths = state ? Array.from(widths.values()) : undefined;
-            let layouts = sameWitness && state?.layouts && state.widths && measuredWidths &&
+            let layouts = !candlePane && sameWitness && state?.layouts && state.widths && measuredWidths &&
                 measuredWidths.length === state.widths.length && measuredWidths.every((value, i) => Object.is(value, state.widths![i]))
                 ? state.layouts : undefined;
             let key: unknown[] | undefined;
@@ -168,9 +189,7 @@ export function createExecutionMarkerPainter() {
                     const { x, y, radius } = geometry;
                     if (bounded && (anchorX < 0 || anchorX > maxX || y < 0 || y > maxY)) return null;
                     const textWidth = widths.get(marker.text)!;
-                    const rightTextX = x + radius + 4;
-                    const leftTextX = x - radius - 4;
-                    const preferLeft = rightTextX + textWidth > rightLabelBoundaryX && leftTextX - textWidth >= 0;
+                    const { rightTextX, leftTextX, preferLeft } = markerTextPlacement(x, radius, textWidth, rightLabelBoundaryX);
                     function place(shouldPlaceLeft: boolean, textY: number): Layout {
                         const textX = shouldPlaceLeft ? leftTextX : rightTextX;
                         const bounds = { left: shouldPlaceLeft ? textX - textWidth : textX, right: shouldPlaceLeft ? textX : textX + textWidth, top: textY - 8, bottom: textY + 8 };
@@ -202,7 +221,7 @@ export function createExecutionMarkerPainter() {
                 });
                 previous = { key: key!, layouts };
             }
-            if (state) { state.witness = witness; state.projected = projectedMarkers; state.widths = measuredWidths; state.layouts = layouts; }
+            if (state) { state.witness = witness; state.projected = anchors; state.widths = measuredWidths; state.layouts = layouts; }
             const inheritedFill = context.fillStyle;
             const inheritedStroke = context.strokeStyle;
             const colors = new Map<string, { fill: typeof inheritedFill; stroke: typeof inheritedStroke }>();
@@ -210,7 +229,7 @@ export function createExecutionMarkerPainter() {
             try {
                 context.font = canvasTextFont(12);
                 context.textBaseline = 'middle';
-                projectedMarkers.forEach(({ marker, geometry, anchorX, anchorY }, index) => {
+                projectedMarkers.forEach(({ marker, geometry, anchorX, anchorY, elbow }, index) => {
                     const { x: xWithOffset, y, radius } = geometry;
                     let color = colors.get(marker.color);
                     if (!color) {
@@ -226,13 +245,23 @@ export function createExecutionMarkerPainter() {
                     // Only the display diamond moves out of the price-label strip. Keep a
                     // leader to the real time/price anchor so the shift cannot imply a fill
                     // occurred on another candle. Hit-testing uses this same geometry.
-                    if (Number.isFinite(projection.rightLabelBoundaryX) && anchorX > (projection.rightLabelBoundaryX as number) - radius && anchorX <= (projection.maxX ?? Infinity)) {
+                    if (elbow || (Number.isFinite(projection.rightLabelBoundaryX) && anchorX > (projection.rightLabelBoundaryX as number) - radius && anchorX <= maxX)) {
                         context.strokeStyle = color.stroke;
                         context.lineWidth = 1;
                         context.beginPath();
-                        context.moveTo(anchorX, anchorY);
+                        // A solid vertical leader would look like a longer wick.
+                        const gap = elbow ? Math.sign(y - anchorY) * 4 : 0;
+                        context.moveTo(anchorX, anchorY + gap);
+                        if (elbow) context.lineTo(anchorX, y);
                         context.lineTo(xWithOffset, y);
-                        context.stroke();
+                        if (elbow) {
+                            context.save();
+                            try {
+                                context.setLineDash([4, 4]);
+                                context.lineDashOffset = 0;
+                                context.stroke();
+                            } finally { context.restore(); }
+                        } else context.stroke();
                     }
                     const layout = layouts![index];
                     if (layout && Math.abs(layout.textY - y) >= 8) {
@@ -251,6 +280,7 @@ export function createExecutionMarkerPainter() {
                     context.lineTo(xWithOffset - radius, y);
                     context.closePath();
                     context.fill();
+                    candlePane?.painted.set(marker, { x: xWithOffset, y });
                     if (layout) {
                         context.fillStyle = '#dbe5f3';
                         context.textAlign = layout.shouldPlaceLeft ? 'right' : 'left';

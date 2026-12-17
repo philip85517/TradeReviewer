@@ -57,19 +57,28 @@ export function PracticeList({ historyRevision, page, error, onRefresh, pending 
   const pages = Array.from({ length: Math.min(3, pageCount) }, (_, i) => firstPage + i);
   return (
     <div className="card practice-list">
-      <div className="toolbar practice-list-toolbar">
-        <div>
-          <h2 id="practice-list-heading" tabIndex={-1}>{page?.totalCount ?? '—'} 次练习</h2>
-          <div className="scope-summary">已生效：{dates} · {label(query.market, options?.markets, '全部市场')} · {label(query.accountId, options?.accounts, '全部账户')} · {query.search ? `搜索：${query.search}` : '无搜索条件'}</div>
+      <div className="practice-list-toolbar">
+        <div className="toolbar">
+          <div>
+            <h2 id="practice-list-heading" tabIndex={-1}>{page?.totalCount ?? '—'} 次练习</h2>
+            <div className="scope-summary">已生效：{dates} · {label(query.market, options?.markets, '全部市场')} · {label(query.accountId, options?.accounts, '全部账户')} · {query.search ? `搜索：${query.search}` : '无搜索条件'}</div>
+          </div>
+          <PracticeSearch key={historyRevision} query={query} onRefresh={onRefresh} onQueryChange={onQueryChange} />
         </div>
-        <PracticeSearch key={historyRevision} query={query} onRefresh={onRefresh} onQueryChange={onQueryChange} />
+        <div className="practice-list-total">
+          <span>范围总盈亏（CNY）</span>
+          {page ? <MetricValue value={page.scopeNet} /> : <span>—</span>}
+          <span>当前筛选全部练习，非当前页</span>
+        </div>
+        <div className="practice-list-feedback">
+          {page && (error ? <span>上次结果 · 更新未生效</span> : pending ? <span>上次结果 · 更新中</span> : null)}
+          <div className="practice-list-status" role="status">
+            {error ? <>{error} {onRetry && <button type="button" onClick={onRetry}>重试</button>}</> : pending ? '加载中…' : notice || (!page ? '加载中…' : !page.rows.length ? (query.search ? '没有匹配的练习' : '暂无练习') : '')}
+          </div>
+        </div>
       </div>
       {!onQueryChange && <span id="practice-query-reason" className="practice-list-reason">当前阶段搜索和分页尚不可用</span>}
       {!onOpen && <span id="practice-open-reason" className="practice-list-reason">当前阶段练习详情尚不可用</span>}
-      <div className="practice-list-total"><span>范围总盈亏（CNY）</span>{page ? <MetricValue value={page.scopeNet} /> : <span>—</span>}<span>当前筛选全部练习，非当前页</span>{page && (error ? <span>上次结果 · 更新未生效</span> : pending ? <span>上次结果 · 更新中</span> : null)}</div>
-      <div className="practice-list-status" role="status">
-        {error ? <>{error} {onRetry && <button type="button" onClick={onRetry}>重试</button>}</> : pending ? '加载中…' : notice || (!page ? '加载中…' : !page.rows.length ? (query.search ? '没有匹配的练习' : '暂无练习') : '')}
-      </div>
       <div className="table-scroll practice-list-scroll">
         <table>
           <colgroup><col /><col /><col /><col /><col /><col /><col /></colgroup>

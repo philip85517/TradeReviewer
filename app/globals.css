@@ -5301,9 +5301,14 @@ body { font-size: 14px; }
   .review-queue-result { text-align: left; }
 }
 .import-menu { position: relative; }
+.import-menu > .primary-action[aria-disabled="true"] { opacity: .55; cursor: wait; }
 .import-menu-options { position: absolute; top: calc(100% + 8px); right: 0; z-index: 45; background: var(--surface-elevated); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 15px 40px #0008; padding: 6px; min-width: 250px; display: grid; }
 .import-menu-options button { text-align: left; background: transparent; padding: 12px; border: 0; font-size: 13px; cursor: pointer; border-radius: 6px; }
 .import-menu-options button:hover { background: var(--blue-soft); }
+@media (min-width: 1060px) {
+  .data-management-card .import-menu { width: fit-content; }
+  .data-management-card .import-menu-options { top: 0; right: auto; left: calc(100% + 8px); }
+}
 @media(min-width:1260px) {
 .workspace:not(.layout-left-hidden) .review-chart-heading .episode-selector { display: none; }
 

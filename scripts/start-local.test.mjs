@@ -6,7 +6,8 @@ import {
   isMainModule,
   resolveExtraCaCertificates,
 } from "./start-local.mjs";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
@@ -199,7 +200,7 @@ async function managedFixture(workerMode='running',extraEnv={},args=[]){
   for(const name of ['start-local.mjs','runtime-config.mjs','runtime-database-identity.mjs'])copyFileSync(fileURLToPath(new URL(name,import.meta.url)),join(directory,name));
   writeFileSync(join(directory,'start-production.mjs'),`import {writeFileSync} from 'node:fs';import {spawn} from 'node:child_process';if(process.env.FIXTURE_WEB_DESCENDANT==='1'){const child=spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});process.stdout.write('ready');setInterval(()=>{},1000)"],{stdio:['ignore','pipe','ignore']});child.stdout.once('data',()=>writeFileSync(process.env.FIXTURE_DIR+'/descendant.pid',String(child.pid)));}writeFileSync(process.env.FIXTURE_DIR+'/web.pid',String(process.pid));if(process.argv.includes('--help'))setTimeout(()=>process.exit(0),200);process.on('SIGTERM',()=>setTimeout(()=>process.exit(0),Number(process.env.FIXTURE_WEB_STOP_DELAY??0)));setInterval(()=>{},1000);`);
   writeFileSync(join(directory,'home-worker.mjs'),`import {writeFileSync} from 'node:fs';import {spawn} from 'node:child_process';writeFileSync(process.env.FIXTURE_DIR+'/worker.pid',String(process.pid));if(process.env.FIXTURE_WORKER==='fail')process.exit(17);if(process.env.FIXTURE_WORKER_STOP_DELAY)process.on('SIGTERM',()=>setTimeout(()=>process.exit(0),Number(process.env.FIXTURE_WORKER_STOP_DELAY)));const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});writeFileSync(process.env.FIXTURE_DIR+'/descendant.pid',String(child.pid));setInterval(()=>{},1000);`);
-  writeFileSync(join(directory,'library-worker.mjs'),`import {writeFileSync} from 'node:fs';import {spawn} from 'node:child_process';writeFileSync(process.env.FIXTURE_DIR+'/library.pid',JSON.stringify({pid:process.pid,path:process.env.TRADEREVIEW_DB_PATH}));if(process.env.FIXTURE_LIBRARY==='fail')process.exit(19);if(process.env.FIXTURE_LIBRARY==='zero')process.exit(0);const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});writeFileSync(process.env.FIXTURE_DIR+'/library-descendant.pid',String(child.pid));setInterval(()=>{},1000);`);
+  writeFileSync(join(directory,'library-worker.mjs'),`import {realpathSync,writeFileSync} from 'node:fs';import {spawn} from 'node:child_process';writeFileSync(process.env.FIXTURE_DIR+'/library.pid',JSON.stringify({pid:process.pid,path:realpathSync(process.env.TRADEREVIEW_DB_PATH)}));if(process.env.FIXTURE_LIBRARY==='fail')process.exit(19);if(process.env.FIXTURE_LIBRARY==='zero')process.exit(0);const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});writeFileSync(process.env.FIXTURE_DIR+'/library-descendant.pid',String(child.pid));setInterval(()=>{},1000);`);
   // The native EPERM was captured once but fresh empty-group probes returned
   // ESRCH. Inject that OS result in the actual launcher, retaining real groups
   // and real ps membership rather than simulating the shutdown algorithm.
@@ -315,10 +316,10 @@ async function managedFixture(workerMode='running',extraEnv={},args=[]){
   }};
 }
 test('managed startup rejects invalid launch specifications before either program can run',async()=>{
-  const f=await managedFixture('running',{},['--port','invalid']);try{await f.wait(()=>f.child.exitCode!==null);expect(f.child.exitCode,f.log()).not.toBe(0);expect(f.exists('worker')).toBe(false);expect(f.exists('web')).toBe(false);}finally{await f.cleanup();}
+  const f=await managedFixture('running',{},['--port','invalid']);try{await f.wait(()=>f.child.exitCode!==null);expect(f.child.exitCode,f.log()).not.toBe(0);expect(f.exists('worker')).toBe(false);expect(f.exists('web')).toBe(false);expect(existsSync(f.databasePath)).toBe(false);}finally{await f.cleanup();}
 },10000);
 test('managed startup handles help without running a worker',async()=>{
-  const f=await managedFixture('fail',{},['-h']);try{await f.wait(()=>f.child.exitCode!==null);expect(f.child.exitCode,f.log()).toBe(0);expect(f.exists('web')).toBe(true);expect(f.exists('worker')).toBe(false);}finally{await f.cleanup();}
+  const f=await managedFixture('fail',{},['-h']);try{await f.wait(()=>f.child.exitCode!==null);expect(f.child.exitCode,f.log()).toBe(0);expect(f.exists('web')).toBe(true);expect(f.exists('worker')).toBe(false);expect(existsSync(f.databasePath)).toBe(false);}finally{await f.cleanup();}
 },10000);
 test('managed startup preserves worker failure and cleans a SIGKILLed worker descendant',async()=>{
   const f=await managedFixture();try{await f.wait(()=>f.exists('worker')&&f.exists('web')&&f.exists('descendant'));const worker=f.pid('worker'),descendant=f.pid('descendant'),web=f.pid('web');process.kill(worker,'SIGKILL');
@@ -467,15 +468,56 @@ test('startup binds child and identity to one config snapshot', async () => {
 }, 10000);
 
 test('library worker defaults on and shares explicit database',async()=>{
- const f=await managedFixture('running',{TRADEREVIEW_HOME_WORKER:'0'}); try {await f.wait(()=>f.exists('library')&&f.exists('library-descendant')&&f.exists('web')); expect(f.libraryInfo().path).toBe(f.databasePath); f.child.kill('SIGTERM'); const [code]=await f.exited; expect(code,f.log()).toBe(0); await f.wait(()=>f.gone(f.pid('library'))&&f.gone(f.pid('library-descendant'))&&f.gone(f.pid('web'))); } finally {await f.cleanup();}
+  const f=await managedFixture('running',{TRADEREVIEW_HOME_WORKER:'0'});
+  try {
+    await f.wait(()=>f.exists('library')&&f.exists('library-descendant')&&f.exists('web'));
+    expect(f.libraryInfo().path).toBe(f.databasePath);
+    if (process.platform !== 'win32') expect(statSync(f.databasePath).mode & 0o777).toBe(0o600);
+    const db = new DatabaseSync(f.databasePath, {readOnly:true});
+    try {
+      expect(db.prepare('PRAGMA journal_mode').get().journal_mode).toBe('wal');
+      expect(db.prepare('SELECT count(*) AS n FROM sqlite_master').get().n).toBe(0);
+    } finally { db.close(); }
+    f.child.kill('SIGTERM');
+    const [code]=await f.exited;
+    expect(code,f.log()).toBe(0);
+    await f.wait(()=>f.gone(f.pid('library'))&&f.gone(f.pid('library-descendant'))&&f.gone(f.pid('web')));
+  } finally {await f.cleanup();}
 },12000);
+
+test('managed startup preserves existing databases and refuses orphan sidecars',async()=>{
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'managed-target-')));
+  const path = join(dir,'existing.sqlite');
+  try {
+    const db = new DatabaseSync(path);
+    try { db.exec('CREATE TABLE sentinel(value)'); } finally { db.close(); }
+    const original = readFileSync(path);
+    const env = {TRADEREVIEW_DB_PATH:path,TRADEREVIEW_DB_ROLE:'test',TRADEREVIEW_HOME_WORKER:'0'};
+    const f = await managedFixture('running',env);
+    try {
+      await f.wait(()=>f.exists('library')&&f.exists('web'));
+      expect(readFileSync(path)).toEqual(original);
+    } finally { await f.cleanup(); }
+
+    const missing = join(dir,'missing.sqlite');
+    writeFileSync(missing+'-wal','sentinel');
+    const blocked = await managedFixture('running',{...env,TRADEREVIEW_DB_PATH:missing});
+    try {
+      await blocked.wait(()=>blocked.child.exitCode!==null);
+      expect(blocked.child.exitCode).not.toBe(0);
+      expect(blocked.log()).toMatch(/Orphan SQLite sidecar/);
+      expect(blocked.exists('library')||blocked.exists('web')||existsSync(missing)).toBe(false);
+      expect(readFileSync(missing+'-wal','utf8')).toBe('sentinel');
+    } finally { await blocked.cleanup(); }
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+},15000);
 test.each(['fail','zero'])('library worker %s exit stops other owned processes',async mode=>{
  const f=await managedFixture('running',{FIXTURE_LIBRARY:mode}); try {await f.wait(()=>f.child.exitCode!==null);expect(f.child.exitCode,f.log()).not.toBe(0);if(f.exists('web'))await f.wait(()=>f.gone(f.pid('web')));if(f.exists('worker'))await f.wait(()=>f.gone(f.pid('worker'))); } finally {await f.cleanup();}
 },12000);
 test('library worker can be disabled and help never starts it',async()=>{
  for(const [env,args] of [[{TRADEREVIEW_LIBRARY_WORKER:'0'},[]],[{},['--help']]]) {const f=await managedFixture('running',env,args);try {await f.wait(()=>f.exists('web'));if(!args.length)f.child.kill('SIGTERM');await f.exited;expect(f.exists('library')).toBe(false);}finally{await f.cleanup();}}
 },12000);
-test('invalid library worker configuration starts nothing',async()=>{const f=await managedFixture('running',{TRADEREVIEW_LIBRARY_WORKER:'bad'});try{await f.exited;expect(f.child.exitCode).not.toBe(0);expect(f.exists('library')).toBe(false);expect(f.exists('worker')).toBe(false);expect(f.exists('web')).toBe(false);}finally{await f.cleanup();}},10000);
+test('invalid library worker configuration starts nothing',async()=>{const f=await managedFixture('running',{TRADEREVIEW_LIBRARY_WORKER:'bad'});try{await f.exited;expect(f.child.exitCode).not.toBe(0);expect(f.exists('library')).toBe(false);expect(f.exists('worker')).toBe(false);expect(f.exists('web')).toBe(false);expect(existsSync(f.databasePath)).toBe(false);}finally{await f.cleanup();}},10000);
 
 test('unexpected web exit stops both workers and descendants',async()=>{
  const f=await managedFixture();try{await f.wait(()=>f.exists('worker')&&f.exists('library')&&f.exists('library-descendant')&&f.exists('web')); process.kill(f.pid('web'),'SIGKILL'); await f.exited; expect(f.child.exitCode,f.log()).not.toBe(0); await f.wait(()=>f.gone(f.pid('worker'))&&f.gone(f.pid('library'))&&f.gone(f.pid('library-descendant'))); }finally{await f.cleanup();}

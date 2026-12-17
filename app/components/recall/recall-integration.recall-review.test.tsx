@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { completeRecallDocument, createRecallDocument, validateRecallDocument } from "../../lib/recall/document";
+import { freezeRecallSnapshotBundle } from "../../lib/recall/retained-bundles";
 import type { RecallDocument, RecallSnapshot } from "../../lib/recall/types";
 import type { NormalizedDrawing } from "../../lib/chart/drawings";
 import type { Candle } from "../../lib/market/types";
@@ -212,6 +213,23 @@ function documentWithDecisionSnapshots(sourceEpisode = episode): RecallDocument 
     ...base,
     snapshots: sourceEpisode.executions.map((item) => snapshot(`snapshot-${item.id}`, item.id)),
   };
+}
+
+function documentWithLaterHoldingSnapshot(sourceEpisode: TradeEpisode): RecallDocument {
+  const initial = createRecallDocument(sourceEpisode);
+  const later: RecallSnapshot = {
+    ...snapshot("holding-later", initial.decisions[1].id),
+    phase: "holding",
+    hasSeenFuture: false,
+    executionCursor: "fill-2",
+    cursor: secondCandle.knowledgeAt!,
+  };
+  initial.snapshots = [later];
+  return freezeRecallSnapshotBundle(initial, later.id, {
+    bundleId: "holding-later-bundle",
+    retainedAt: later.createdAt,
+    episode: sourceEpisode,
+  });
 }
 
 function completedDocument(sourceEpisode = episode): RecallDocument {
@@ -1052,6 +1070,35 @@ it("marks a legacy holding cutoff at the first buy as future when returning to p
   await waitFor(() => expect(persisted.working).toMatchObject({ phase: "pre-entry", hasSeenFuture: true }), { timeout: 2000 });
 });
 
+it("distinguishes failed, denied and empty market reads from the end of replay", async () => {
+  const repository = repositoryFor(createRecallDocument(episode));
+  repository.load.mockResolvedValue(null);
+  const view = (candles: Candle[], daily?: "failed" | "denied") => (
+    <RecallWorkspace
+      episode={episode} episodes={[episode]} instrument={episode.instrument} instruments={[episode.instrument]}
+      timeframeAvailability={{ ...availability, "15m": { enabled: false, reason: "daily only" } }}
+      importedTimelineCandles={candles} candlesByTimeframe={{ "1D": candles }}
+      marketReadIssues={{ daily }} onRetryMarketRead={vi.fn()}
+      settings={settings} repository={repository}
+      onEpisodeChange={vi.fn()} onInstrumentChange={vi.fn()} onSettingsChange={vi.fn()}
+    />
+  );
+  const rendered = render(view([], "failed"));
+  await settleLoad();
+  const next = screen.getByRole("button", { name: "下一根 K 线" });
+  expect(next).toBeDisabled();
+  expect(next).toHaveAttribute("title", expect.stringContaining("行情读取失败"));
+  expect(screen.queryByText(/行情末尾|行情与决策末尾/)).not.toBeInTheDocument();
+  rendered.rerender(view([], "denied"));
+  expect(next).toHaveAttribute("title", expect.stringContaining("无权限读取行情"));
+  rendered.rerender(view([]));
+  expect(next).toHaveAttribute("title", expect.stringContaining("本地暂无行情数据"));
+  expect(screen.getByRole("button", { name: "下一笔决策" })).toBeEnabled();
+  rendered.rerender(view([candle, secondCandle]));
+  await waitFor(() => expect(next).toBeEnabled());
+  expect(screen.queryByText(/本地暂无行情数据/)).not.toBeInTheDocument();
+});
+
 it("explains terminal replay controls and offers a non-destructive early return", async () => {
   const initial = createRecallDocument(episode);
   const repository = repositoryFor(initial);
@@ -1090,7 +1137,15 @@ it("plays exactly one replay bar per second", async () => {
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", "0");
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", "1");
+  expect(screen.getByTestId("review-chart").getAttribute("data-execution-ids")).toContain("fill-1");
+  expect(play).toHaveAttribute("aria-pressed", "false");
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", "1");
+  fireEvent.click(play);
+  expect(play).toHaveAttribute("aria-pressed", "true");
+  await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", "1");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", "2");
   expect(screen.getByRole("button", { name: "播放" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "播放" })).toHaveAttribute("aria-pressed", "false");
@@ -1286,7 +1341,7 @@ it("uses the clicked execution boundary while retaining that decision's Text dra
 });
 
 it("ignores chart execution selection while editing a retained snapshot", async () => {
-  const initial = documentWithDecisionSnapshots(episode);
+  const initial = documentWithLaterHoldingSnapshot(episode);
   renderRecall(episode, initial, repositoryFor(initial));
   await settleLoad();
 
@@ -1294,6 +1349,8 @@ it("ignores chart execution selection while editing a retained snapshot", async 
   fireEvent.click(screen.getByRole("button", { name: "编辑决策 2快照" }));
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-cursor", "fill-2");
 
+  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-ids", JSON.stringify(["fill-1", "fill-2"]));
+  expect(chartHarness.onExecutionSelect).toBeTypeOf("function");
   await act(async () => chartHarness.onExecutionSelect?.("fill-1"));
 
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-cursor", "fill-2");
@@ -1317,18 +1374,28 @@ it("leaves explicit full history when a chart execution is selected", async () =
 
 it("marks future exposure when an early view opens a later holding snapshot", async () => {
   const episode = episodeWithExecutions("holding-exposure");
-  const initial = createRecallDocument(episode);
-  initial.snapshots = [{ ...snapshot("holding-later", initial.decisions[1].id), phase: "holding", hasSeenFuture: false, executionCursor: "fill-2", cursor: secondCandle.knowledgeAt! }];
+  const initial = documentWithLaterHoldingSnapshot(episode);
+  const earlyCursor = new Date(Date.parse(episode.executions[0]!.executedAt) - 1).toISOString();
+  initial.working = {
+    ...initial.working,
+    phase: "pre-entry",
+    cursor: earlyCursor,
+    executionCursor: NO_REVEALED_EXECUTIONS,
+    hasSeenFuture: false,
+  };
   const repository = repositoryFor(initial);
   renderRecall(episode, initial, repository);
   await settleLoad();
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "买入前判断" })));
-  const earlyCursor = screen.getByTestId("review-chart").getAttribute("data-cursor")!;
+  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-cursor", earlyCursor);
+  expect(screen.getByTestId("review-chart")).not.toHaveAttribute("data-execution-cursor");
+  expect(screen.queryByText(/已看后续补记/)).toBeNull();
   openMoreRecords();
   fireEvent.click(screen.getByText("全部记录与快照（1）"));
   fireEvent.click(screen.getByRole("button", { name: "编辑决策 2快照" }));
   expect(screen.getByTestId("review-chart").getAttribute("data-execution-cursor")).toBe("fill-2");
   fireEvent.click(screen.getByRole("button", { name: "返回工作图" }));
+  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-cursor", earlyCursor);
+  expect(screen.getByTestId("review-chart")).not.toHaveAttribute("data-execution-cursor");
   chartHarness.nextDrawing = { ...drawing("exposed-text", "后来补充"), createdAtCursor: earlyCursor };
   fireEvent.click(screen.getByRole("button", { name: "add text" }));
   expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)[0].recallHasSeenFuture).toBe(true);

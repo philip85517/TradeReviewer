@@ -60,6 +60,14 @@ function money(value: string, currency: string) {
   return <>{amount} <small>{currency}</small></>;
 }
 
+function placePriceHint(cell: HTMLElement | null) {
+  if (!cell) return;
+  const owner = cell.closest(".workspace.library-mode") ?? cell.closest(".trade-library");
+  const top = Math.max(0, owner?.getBoundingClientRect().top ?? 0);
+  // The hint needs 20px of text, 2px of border and a 2px gap.
+  cell.toggleAttribute("data-price-below", cell.getBoundingClientRect().top - top < 24);
+}
+
 export function LiveFillTable({
   page, instrument, state, expandedId, onToggle, children, onPage, descending, onSort,
   from, to, onDates, busy,
@@ -101,13 +109,16 @@ export function LiveFillTable({
               <button type="button" className={`library-fill-row ${styles.row}`}
                 data-library-focus={`fill:${row.id}`} aria-expanded={expanded}
                 aria-description={fullPrice && `原价 ${fullPrice}`}
+                onFocus={fullPrice ? event => placePriceHint(event.currentTarget.querySelector("[data-full-price]")) : undefined}
                 disabled={busy} onClick={() => onToggle(row)}>
                 <span>{row.tradingDate}</span>
                 <span>{instrumentPresentation(stock).primaryName}</span>
                 <span>{stock.symbol}</span>
                 <span>{row.side === "buy" ? "买入" : "卖出"}</span>
                 <span>{row.quantity}</span>
-                <span data-full-price={fullPrice}>{money(price, row.currency)}</span>
+                <span data-full-price={fullPrice} onMouseEnter={fullPrice ? event => placePriceHint(event.currentTarget) : undefined}>
+                  {money(price, row.currency)}
+                </span>
                 <span>{row.fee === null ? "费用待核对" : money(row.fee, row.feeCurrency)}</span>
                 <span className={styles.status} data-status={status}>{statusLabels[status]}</span>
               </button>

@@ -3250,6 +3250,11 @@ export function RecallWorkspace({
   const hasNextDecision = phase === "pre-entry"
     ? Boolean(firstDecision)
     : replaySource.hasNextDecision(document.decisions, replay);
+  const daily = timeframe === "1D" || timeframe === "1W";
+  const marketIssue = marketReadIssues?.[daily ? "daily" : "intraday"];
+  const emptyMarketReason = marketIssue === "denied" ? "无权限读取行情，请确认访问权限。"
+    : marketIssue === "failed" ? "行情读取失败，请重新读取行情。"
+    : "本地暂无行情数据，请检查或补齐行情。";
   const atReplayEnd = replay.revealedCandles.length >= allCandles.length;
   const replayControlReason = historyMode
     ? "完整历史查看中；返回回放后才能继续揭示。"
@@ -3257,11 +3262,13 @@ export function RecallWorkspace({
       ? "正在编辑快照；返回工作图后才能继续揭示。"
       : phase === "post-review"
         ? `事后复盘已揭示完整历史；可回到${preEntryLabel}保留计划、快照和后续补记。`
-        : !hasNextDecision && atReplayEnd
-          ? `已到当前行情与决策末尾；可回到${preEntryLabel}重新检查计划。`
-          : !hasNextDecision
-            ? `已到最后一笔决策；可回到${preEntryLabel}重新检查计划。`
-            : `已到可用行情末尾；可回到${preEntryLabel}重新检查计划。`;
+        : !allCandles.length
+          ? emptyMarketReason
+          : !hasNextDecision && atReplayEnd
+            ? `已到当前行情与决策末尾；可回到${preEntryLabel}重新检查计划。`
+            : !hasNextDecision
+              ? `已到最后一笔决策；可回到${preEntryLabel}重新检查计划。`
+              : `已到可用行情末尾；可回到${preEntryLabel}重新检查计划。`;
   const showReplayControlReason = historyMode || Boolean(editingSnapshotId) || phase === "post-review" || atReplayEnd || !hasNextDecision;
   const reviewingEarlier = phase === "holding" && !showReplayControlReason &&
     !selectedDetailsVisible && Boolean(currentDecision?.executionIds.length);
@@ -3291,8 +3298,6 @@ export function RecallWorkspace({
   const alignedMarketCutoff = marketCutoff ? formatMarketCursor(marketCutoff, instrument.market) : "尚未揭示";
   const alignedMarketCutoffShort = marketCutoff ? formatMarketCursorShort(marketCutoff, instrument.market) : "尚未揭示";
   const visibleExecution = chartExecutions.at(-1);
-  const daily = timeframe === "1D" || timeframe === "1W";
-  const marketIssue = marketReadIssues?.[daily ? "daily" : "intraday"];
   const marketDetail = dataDetails.find(detail => (detail.nativeInterval === "1D") === daily);
   const showMarketNotice = !editingSnapshotId && (marketIssue || !allCandles.length || unmatchedDecisionIds.size > 0);
   const snapshotUnmatched = Boolean(selectedDecisionId && selectedDecisionId !== "global" && unmatchedDecisionIds.has(selectedDecisionId));
@@ -3710,7 +3715,7 @@ export function RecallWorkspace({
             </div>
 
             <div className="recall-controls recall-replay-bar__primary" aria-label="回放控制">
-              <button type="button" aria-label="上一根 K 线" disabled={phase === "post-review" || historyMode || Boolean(editingSnapshotId) || replay.revealedCandles.length === 0} title={editingSnapshotId || historyMode || phase === "post-review" ? replayControlReason : !replay.revealedCandles.length ? "已到可用行情起点" : undefined} onClick={() => {
+              <button type="button" aria-label="上一根 K 线" disabled={phase === "post-review" || historyMode || Boolean(editingSnapshotId) || replay.revealedCandles.length === 0} title={editingSnapshotId || historyMode || phase === "post-review" || !allCandles.length ? replayControlReason : !replay.revealedCandles.length ? "已到可用行情起点" : undefined} onClick={() => {
                 setWorking(eventReplaySource().rewindBar(replay));
               }}><ChevronLeft size={17} />上一根</button>
               <button type="button" className={playing ? "active" : ""} onClick={() => setPlaying((current) => !current)} disabled={phase === "post-review" || historyMode || Boolean(editingSnapshotId) || atReplayEnd} title={editingSnapshotId || atReplayEnd ? replayControlReason : undefined} aria-pressed={playing}>{playing ? "暂停" : "播放"}</button>

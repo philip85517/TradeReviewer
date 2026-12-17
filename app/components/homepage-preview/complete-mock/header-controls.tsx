@@ -33,7 +33,7 @@ export function FilterChips({request,onChange,pending=false}:{request:HomeReques
   </div> : null;
 }
 type SearchItem = Pick<MockInstrument,'id'|'name'|'code'|'exchange'|'currency'|'accountId'|'open'> & {assetType:string;identity?:{venue:string;label:string}};
-export function HeaderControls({request,accounts,accountOptions=accounts,instruments,pending,error,onChange,onOpenInstrument,scenario='normal',onSearchOpenChange,onSearch,capabilities,detailOpen=false,initialSearch,onSearchContextChange}:{request:HomeRequest;accounts:{id:string;name:string;fullLabel?:string}[];accountOptions?:{id:string;name:string;fullLabel?:string}[];instruments:SearchItem[];pending:boolean;error:string|null;onChange:(patch:Partial<HomeRequest>)=>void;onOpenInstrument:OpenInstrument;scenario?:Scenario;onSearchOpenChange?:(open:boolean)=>void;onSearch?:(query:string,signal:AbortSignal)=>Promise<SearchItem[]>;initialSearch?:{query:string;open:boolean;selectedId?:string};onSearchContextChange?:(value:{query:string;open:boolean})=>void;detailOpen?:boolean;capabilities?:{globalOpenOnly:boolean;review:boolean;assetTypes:boolean;assetTypeValues?:string[];reasons:string[]}}) {
+export function HeaderControls({request,accounts,accountOptions=accounts,instruments,pending,error,onChange,onOpenInstrument,scenario='normal',onSearchOpenChange,onSearch,retryInitialRead,capabilities,detailOpen=false,initialSearch,onSearchContextChange}:{request:HomeRequest;accounts:{id:string;name:string;fullLabel?:string}[];accountOptions?:{id:string;name:string;fullLabel?:string}[];instruments:SearchItem[];pending:boolean;error:string|null;onChange:(patch:Partial<HomeRequest>)=>void;onOpenInstrument:OpenInstrument;scenario?:Scenario;onSearchOpenChange?:(open:boolean)=>void;onSearch?:(query:string,signal:AbortSignal)=>Promise<SearchItem[]>;retryInitialRead?:()=>void;initialSearch?:{query:string;open:boolean;selectedId?:string};onSearchContextChange?:(value:{query:string;open:boolean})=>void;detailOpen?:boolean;capabilities?:{globalOpenOnly:boolean;review:boolean;assetTypes:boolean;assetTypeValues?:string[];reasons:string[]}}) {
   const [accountOpen,setAccountOpen]=useState(false),[filtersOpen,setFiltersOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false);
   const [draft,setDraft]=useState<AdditionalFilters>(request.filters??EMPTY_FILTERS),[submitted,setSubmitted]=useState<HomeRequest|'failed'|null>(null);
   const [query,setQuery]=useState(''),[debouncedTerm,setTerm]=useState(''),[composing,setComposing]=useState(false),[searchFailed,setSearchFailed]=useState(false);
@@ -98,7 +98,13 @@ export function HeaderControls({request,accounts,accountOptions=accounts,instrum
   const [response,setResponse]=useState<{lookup:NonNullable<typeof lookup>;items:typeof instruments;failed:boolean}>();
   const activeResponse=lookup&&response?.lookup===lookup?response:null;
   const remoteResults=activeResponse?.items;
-  const searchLoading=!term||(!!lookup&&!activeResponse);
+  const searchLoading=!term||(retryInitialRead?pending:!!lookup&&!activeResponse);
+  const lookupFailed=retryInitialRead?!pending:onSearch?activeResponse?.failed:searchFailed;
+  const retrySearch=()=>{
+    if(retryInitialRead){retryInitialRead();return;}
+    setSearchFailed(false);
+    setSearchRetry(v=>v+1);
+  };
   useEffect(()=>{
     if(!lookup)return;
     const c=new AbortController();
@@ -176,7 +182,7 @@ export function HeaderControls({request,accounts,accountOptions=accounts,instrum
     }}>
       <header><h2>找到标的</h2><button type="button" className="hpm-icon" aria-label="关闭全局搜索" onClick={closeSearch}><X size={16}/></button></header>
       <label className="hpm-search-input"><Search size={18}/><input ref={searchInput} type="search" aria-label="搜索全部标的" placeholder="搜索名称、代码或交易所" value={query} onChange={e=>setQuery(e.target.value)} onCompositionStart={()=>setComposing(true)} onCompositionEnd={e=>{setComposing(false);setQuery(e.currentTarget.value);}}/>{query&&<button type="button" aria-label="清除全局搜索" onClick={()=>{setQuery('');setTerm('');searchInput.current?.focus();}}><X size={16}/></button>}</label>
-      <div className="hpm-search-results" aria-live="polite">{!inputTerm?<p>输入名称或代码查找标的</p>:searchLoading?<p>正在搜索…</p>:(onSearch?activeResponse?.failed:searchFailed)?<div className="hpm-search-state" role="alert">暂时无法读取标的<button type="button" onClick={()=>{setSearchFailed(false);setSearchRetry(v=>v+1);}}>重试搜索</button></div>:!results.length?<p>没有匹配的标的</p>:results.map(row=><button type="button" key={row.id} data-home-object={row.id} className="hpm-search-result" aria-label={`${row.name} ${row.code} ${row.exchange} ${row.currency} ${row.assetType} ${row.open?'未平仓':'已平仓'}${row.identity?' · '+row.identity.venue:''}${accounts.find(a=>a.id===row.accountId)?.fullLabel?' · '+accounts.find(a=>a.id===row.accountId)?.fullLabel:''}`} onClick={e=>onOpenInstrument(row.id,e.currentTarget)}><span><strong>{row.name}</strong><small>{row.identity?.label??`${row.exchange}:${row.code}`}</small></span><span>{row.currency} · {row.assetType}<small title={accounts.find(a=>a.id===row.accountId)?.fullLabel}>{row.open?'未平仓':'已平仓'} · {accounts.find(a=>a.id===row.accountId)?.name??row.accountId}</small></span></button>)}</div>
+      <div className="hpm-search-results" aria-live="polite">{!inputTerm?<p>输入名称或代码查找标的</p>:searchLoading?<p>正在搜索…</p>:lookupFailed?<div className="hpm-search-state" role="alert">暂时无法读取标的<button type="button" onClick={retrySearch}>重试搜索</button></div>:!results.length?<p>没有匹配的标的</p>:results.map(row=><button type="button" key={row.id} data-home-object={row.id} className="hpm-search-result" aria-label={`${row.name} ${row.code} ${row.exchange} ${row.currency} ${row.assetType} ${row.open?'未平仓':'已平仓'}${row.identity?' · '+row.identity.venue:''}${accounts.find(a=>a.id===row.accountId)?.fullLabel?' · '+accounts.find(a=>a.id===row.accountId)?.fullLabel:''}`} onClick={e=>onOpenInstrument(row.id,e.currentTarget)}><span><strong>{row.name}</strong><small>{row.identity?.label??`${row.exchange}:${row.code}`}</small></span><span>{row.currency} · {row.assetType}<small title={accounts.find(a=>a.id===row.accountId)?.fullLabel}>{row.open?'未平仓':'已平仓'} · {accounts.find(a=>a.id===row.accountId)?.name??row.accountId}</small></span></button>)}</div>
       <p className="hpm-search-hint">输入框内 × 清空查询 · 关闭退出搜索 · ↑ ↓ 选择 · Enter 查看 · Esc 关闭</p>
     </div></div>,document.body)}
   </>;

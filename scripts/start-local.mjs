@@ -1,6 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { inspectDatabaseIdentity } from "./runtime-database-identity.mjs";
@@ -69,6 +70,31 @@ export function buildVinextArguments(args = [], options = {}) {
   ];
 }
 
+// The library worker resolves the file immediately. Publish only a closed,
+// empty WAL database so siblings do not race the first journal-mode switch.
+function prepareNewDatabase(path) {
+  if (lstatSync(path, { throwIfNoEntry: false })) return;
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    if (lstatSync(path + suffix, { throwIfNoEntry: false })) {
+      throw new Error(`Orphan SQLite sidecar: ${path + suffix}`);
+    }
+  }
+  const parent = dirname(path);
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const staging = mkdtempSync(join(parent, ".start-db-"));
+  try {
+    const file = join(staging, "empty.sqlite");
+    writeFileSync(file, "", { flag: "wx", mode: 0o600 });
+    const db = new DatabaseSync(file);
+    try {
+      if (db.prepare("PRAGMA journal_mode = WAL").get().journal_mode !== "wal") {
+        throw new Error("Cannot enable WAL on new SQLite database");
+      }
+    } finally { db.close(); }
+    linkSync(file, path); // Atomic, fails if another creator won the name.
+  } finally { rmSync(staging, { recursive: true, force: true }); }
+}
+
 export function startLocalServer(args = process.argv.slice(2)) {
   const command = process.platform === "win32" ? "vinext.cmd" : "vinext";
   const runtime = resolveRuntimeConfig();
@@ -76,7 +102,12 @@ export function startLocalServer(args = process.argv.slice(2)) {
   // Complete all configuration and argument validation before either spawn.
   const launchArguments = buildVinextArguments(args, { runtime });
   if (!launchArguments.includes('--help')) {
-    const identity = inspectDatabaseIdentity(runtime.databasePath, runtime.databasePathSource === 'environment');
+    const explicit = runtime.databasePathSource === "environment";
+    const needsFile = environment.TRADEREVIEW_LIBRARY_WORKER === "1";
+    if (explicit && needsFile && runtime.databaseRole !== "deployment") {
+      prepareNewDatabase(runtime.databasePath);
+    }
+    const identity = inspectDatabaseIdentity(runtime.databasePath, explicit && !needsFile);
     console.log('[TradeReview database] ' + JSON.stringify({ role: runtime.databaseRole, pathSource: runtime.databasePathSource, ...identity }));
     environment.TRADEREVIEW_MANAGED_DATABASE = JSON.stringify({ path: runtime.databasePath, role: runtime.databaseRole });
   }

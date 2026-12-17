@@ -115,7 +115,18 @@ it('keeps a slow market read cancelable and announces progress to screen readers
  const data=await response();let reads=0;vi.stubGlobal('fetch',vi.fn(async()=>{if(reads++===0)return Response.json(data);return new Promise<Response>(()=>{});}));render(<FullHomepage/>);await screen.findByRole('button',{name:/查看.*详情/});vi.useFakeTimers();fireEvent.click(screen.getByRole('button',{name:'A股'}));expect(screen.queryByText('更新中，仍显示上次完整结果')).not.toBeInTheDocument();await act(async()=>vi.advanceTimersByTimeAsync(499));expect(screen.queryByText('更新中，仍显示上次完整结果')).not.toBeInTheDocument();await act(async()=>vi.advanceTimersByTimeAsync(1));expect(screen.getByText('更新中，仍显示上次完整结果').parentElement).toHaveClass('hp-performance-chart__sr-only');fireEvent.click(screen.getByRole('button',{name:'取消读取'}));expect(screen.queryByText('更新中，仍显示上次完整结果')).not.toBeInTheDocument();
 });
 it('restores search context and exact selected result on a fresh homepage read after library return',async()=>{
- const data=await response('HK');const item={id:'position-search-201',instrumentId:'US:NVDA',accountId:'US-account',market:'US',name:'NVIDIA',code:'NVDA',exchange:'NASDAQ',currency:'USD',assetType:'stock',positionKey:'position-search-201',tradeSetId:'trades-201',open:false};sessionStorage.setItem('tradereview-full-home-context-v1',JSON.stringify({request:data.request,search:{query:'NVDA',open:true,selectedId:item.id},scroll:0,focus:{id:item.id,source:'performance-heading'}}));const fetcher=vi.fn(async(input:RequestInfo|URL)=>String(input).includes('/search')?Response.json({schema:'full-home-v1',releaseId:data.releaseId,items:[item]}):Response.json(data));vi.stubGlobal('fetch',fetcher);render(<FullHomepage/>);const result=await screen.findByRole('button',{name:/NVIDIA NVDA NASDAQ USD 股票 已平仓/});expect(screen.getByRole('searchbox',{name:'搜索全部标的'})).toHaveValue('NVDA');await waitFor(()=>expect(result).toHaveFocus());expect(JSON.parse(new URL(String(fetcher.mock.calls[0][0]),'http://localhost').searchParams.get('request')!).selection.market).toBe('HK');expect(new URL(String(fetcher.mock.calls[0][0]),'http://localhost').searchParams.has('version')).toBe(false);
+ const data=await response('HK');const item={id:'position-search-201',instrumentId:'US:NVDA',accountId:'US-account',market:'US',name:'NVIDIA',code:'NVDA',exchange:'NASDAQ',currency:'USD',assetType:'stock',positionKey:'position-search-201',tradeSetId:'trades-201',open:false};sessionStorage.setItem('tradereview-full-home-context-v1',JSON.stringify({request:data.request,search:{query:'NVDA',open:true,selectedId:item.id},scroll:0,focus:{id:item.id,source:'performance-heading'}}));
+ let publish!:(value:Response)=>void;
+ const initialRead=new Promise<Response>(resolve=>{publish=resolve;});
+ const fetcher=vi.fn(async(input:RequestInfo|URL)=>String(input).includes('/search')?Response.json({schema:'full-home-v1',releaseId:data.releaseId,items:[item]}):initialRead);
+ vi.stubGlobal('fetch',fetcher);
+ render(<FullHomepage/>);
+ await act(async()=>{});
+ expect(screen.getByText('正在搜索…')).toBeVisible();
+ expect(screen.queryByText('没有匹配的标的')).not.toBeInTheDocument();
+ expect(fetcher.mock.calls.some(([input])=>String(input).includes('/search'))).toBe(false);
+ await act(async()=>publish(Response.json(data)));
+ const result=await screen.findByRole('button',{name:/NVIDIA NVDA NASDAQ USD 股票 已平仓/});expect(screen.getByRole('searchbox',{name:'搜索全部标的'})).toHaveValue('NVDA');await waitFor(()=>expect(result).toHaveFocus());expect(JSON.parse(new URL(String(fetcher.mock.calls[0][0]),'http://localhost').searchParams.get('request')!).selection.market).toBe('HK');expect(new URL(String(fetcher.mock.calls[0][0]),'http://localhost').searchParams.has('version')).toBe(false);
 });
 it('restores focus to a holding trigger after a fresh homepage read',async()=>{
  const data=await response();

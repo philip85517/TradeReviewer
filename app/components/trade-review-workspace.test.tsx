@@ -4108,6 +4108,7 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getByLabelText(/行情时间 2025-01-03/)).toBeInTheDocument();
     expect(screen.queryByText("No candle is available at or before the replay cursor.")).not.toBeInTheDocument();
     expect(screen.getByText(/有成交找不到对应 K 线/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "留存当前快照" })).toBeDisabled();
   });
 
   it("extends an open episode through cached data after its latest fill", async () => {
@@ -6545,20 +6546,20 @@ describe("TradeReviewWorkspace", () => {
     const [episode] = buildTradeEpisodes(executions);
     await new IndexedDbMarketDataRepository().commitSyncResult({
       instrumentId: "US:XPEV",
-      candles: [{
+      candles: ["2025-01-02", "2025-01-03"].map((tradingDate) => ({
         instrumentId: "US:XPEV",
-        tradingDate: "2025-01-03",
+        tradingDate,
         open: "11",
         high: "13",
         low: "10",
         close: "12",
         volume: "1000",
         currency: "USD",
-        provider: "yahoo",
+        provider: "yahoo" as const,
         providerSymbol: "XPEV",
-        adjustmentMode: "raw",
+        adjustmentMode: "raw" as const,
         fetchedAt: "2025-01-04T00:00:00Z",
-      }],
+      })),
       coverage: [{
         startDate: "2025-01-01",
         endDate: "2025-02-01",
@@ -6609,6 +6610,7 @@ describe("TradeReviewWorkspace", () => {
     expect(await screen.findByLabelText("图表工具栏")).toBeInTheDocument();
     expect(screen.getByLabelText("阶段快照")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "交易回合" })).toHaveValue(episode.id);
+    expect(screen.queryByText(/有成交找不到对应 K 线/)).not.toBeInTheDocument();
     const retainButton = screen.getByRole("button", { name: "留存当前快照" });
     expect(retainButton).toBeEnabled();
     expectOnlyLocalFxFetches();

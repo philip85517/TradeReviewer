@@ -93,7 +93,7 @@ function deferred<T>() {
 function refreshExecution(): TradeExecution {
   return {
     id: "refresh-fixture-buy",
-    source: { platform: "futu", row: 1 },
+    source: { platform: "futu", row: 1, tradeNature: "live" },
     accountId: "refresh-account",
     accountLabel: "测试账户",
     instrument: {

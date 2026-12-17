@@ -57,7 +57,7 @@ describe("GlobalMarketRefresh", () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it("offers retry only for failed items and reports cancelled work and new imports", async () => {
+  it("offers the retry queue and reports cancelled work and new imports", async () => {
     const onRetryFailed = vi.fn();
     const user = userEvent.setup();
 
@@ -79,9 +79,12 @@ describe("GlobalMarketRefresh", () => {
     );
 
     expect(screen.getByText(/已取消/)).toBeVisible();
+    expect(screen.getByText("本次取消了 2 个标的的更新任务。")).toBeVisible();
     expect(screen.getByText(/成功 2\/5；已处理 5\/5/)).toBeVisible();
     expect(screen.getByText(/新增 1 只股票/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "重试失败的行情更新" }));
+    await user.click(screen.getByText("查看待重试明细（1 个标的）"));
+    expect(screen.getByText("同步状态写入后可查看待重试明细。")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "重试队列中的 1 个标的" }));
     expect(onRetryFailed).toHaveBeenCalledOnce();
   });
 
@@ -109,6 +112,8 @@ describe("GlobalMarketRefresh", () => {
     expect(screen.getByText("部分可用 151 个标的")).toBeVisible();
     expect(screen.getByText("更新失败 4 个标的")).toBeVisible();
     expect(screen.getByText("待重试 155 个标的")).toBeVisible();
+    expect(screen.getByText("查看待重试明细（155 个标的）")).toBeVisible();
+    expect(screen.getByRole("button", { name: "重试队列中的 155 个标的" })).toBeEnabled();
   });
 
   it("keeps unfinished items separate and exposes explicit recovery", async () => {

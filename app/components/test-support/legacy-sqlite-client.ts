@@ -1,10 +1,13 @@
+import { applyMonthlyHistoryEvidence, selectMonthlyEvidenceHistory } from "../../lib/import/statement-evidence";
+import { buildInstrumentTradeSummaries } from "../../lib/trades/instruments";
+import { buildTradeEpisodes } from "../../lib/trades/episodes";
 import { loadChartSettings, saveChartSettings } from "../../lib/storage/chart-settings";
 import { exportLegacyBrowserState } from "../../lib/storage/browser-state-export";
 import { IndexedDbEpisodeReviewRepository } from "../../lib/storage/indexeddb-episode-review-repository";
 import { IndexedDbMarketDataRepository } from "../../lib/storage/indexeddb-market-data-repository";
 import { IndexedDbTagSuggestionRepository } from "../../lib/storage/indexeddb-tag-suggestion-repository";
-import { saveImportHistoryEntry } from "../../lib/storage/import-history";
-import { saveImportedExecutions } from "../../lib/storage/import-library";
+import { loadImportHistory, saveImportHistoryEntry } from "../../lib/storage/import-history";
+import { loadImportedExecutions, saveImportedExecutions } from "../../lib/storage/import-library";
 import { saveMarketDataJob, type MarketDataJob } from "../../lib/storage/market-data-jobs";
 import { saveReviewState } from "../../lib/storage/review-storage";
 import type { SqliteHttpClient } from "../../lib/storage/sqlite-http-client";
@@ -38,6 +41,23 @@ export function createLegacySqliteClient(): SqliteHttpClient {
   return {
     async getStatus() { return { schemaVersion: 1, migration: null, counts: {} }; },
     getBootstrap: bootstrap,
+    async getRecallEvidence(_scope, episodeId, _token, signal) {
+      signal?.throwIfAborted();
+      throw new Error(`Legacy fixture has no recall evidence for ${episodeId}`);
+    },
+    async retryRecallEvidence(_scope, _token, signal) {
+      signal?.throwIfAborted();
+      throw new Error("Legacy fixture cannot retry recall evidence");
+    },
+    async getLibraryScope(scope, signal) {
+      signal?.throwIfAborted();
+      const data = await bootstrap();
+      signal?.throwIfAborted();
+      const effective = applyMonthlyHistoryEvidence(data.executions.filter(e => e.source.platform !== "demo"), selectMonthlyEvidenceHistory(data.importHistory));
+      const effectiveExecutions = effective.filter(e => e.accountId === scope.accountId && e.instrument.id === scope.instrumentId);
+      const evidenceEpisodes = buildInstrumentTradeSummaries(effective).flatMap(s => buildTradeEpisodes(s.executions)).filter(e => e.accountId === scope.accountId && e.instrument.id === scope.instrumentId);
+      return { scope, revision: "test", effectiveExecutions, evidenceEpisodes, bootstrap: { ...data, executions: data.executions.filter(row => row.accountId === scope.accountId && row.instrument.id === scope.instrumentId) }, accountDirectory: [], accountAliases: [], recallSummaries: [] };
+    },
     async migrate(payload) {
       state = payload;
       return { sourceFingerprint: payload.sourceFingerprint, inserted: 0, duplicate: 0, conflict: 0, failed: 0, validationDigest: "test" };
@@ -48,8 +68,13 @@ export function createLegacySqliteClient(): SqliteHttpClient {
         executions: source.executions,
         importHistory: source.importHistory,
         instruments: source.instruments,
-      } : { executions: [], importHistory: [], instruments: [] };
-      const executions = input.executions;
+      } : { executions: loadImportedExecutions(), importHistory: loadImportHistory(), instruments: [] };
+      const replaced = new Set(input.replaceExecutionIds ?? []);
+      const incoming = new Map(input.executions.map(execution => [execution.id, execution]));
+      const executions = [
+        ...current.executions.filter(execution => !replaced.has(execution.id) && !incoming.has(execution.id)),
+        ...input.executions,
+      ];
       const importHistory = input.importHistory
         ? [...input.importHistory, ...current.importHistory.filter((entry) => !input.importHistory?.some((next) => next.id === entry.id))]
         : current.importHistory;

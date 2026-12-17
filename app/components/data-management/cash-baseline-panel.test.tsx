@@ -46,6 +46,7 @@ describe("CashBaselinePanel", () => {
     expect(screen.getByRole("heading", { name: "现金基准" })).toBeInTheDocument();
     expect(screen.getByText(/不等于参考分配资本/)).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "100000" })).toBeInTheDocument();
+    expect(screen.queryByText("当前范围还没有现金基准记录。")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument();
   });
 
@@ -118,6 +119,16 @@ describe("CashBaselinePanel", () => {
       balance: "100000",
       asOf: "2026-01-01T00:00:00.000Z",
     }));
+  });
+
+  it("does not report an empty balance list while loading or when the read failed", () => {
+    const props = { state: emptyCashBaselineState(), accounts: [{ id: "account-a", label: "账户 A" }], nature: "live" as const, simulationRunId: null, onSave: vi.fn() };
+    const view = render(<CashBaselinePanel {...props} loading />);
+    expect(screen.getByText("正在读取")).toBeVisible();
+    expect(screen.queryByText("当前范围还没有现金基准记录。")).not.toBeInTheDocument();
+    view.rerender(<CashBaselinePanel {...props} error="读取失败" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("读取失败");
+    expect(screen.queryByText("当前范围还没有现金基准记录。")).not.toBeInTheDocument();
   });
 
   it("keeps simulation runs isolated in the editor", () => {

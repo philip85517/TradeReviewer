@@ -17,8 +17,8 @@ it('holding is read only and post-review separates execution evaluation', () => 
 });
 
 it("does not describe a phase-readonly draft as frozen and safely displays invalid input", () => {
- render(<RecallPlanSidebar input={{...emptyRecallPlanInput("USD"),entry:"oops"}} phase="holding" readOnly onChange={()=>{}} onClose={()=>{}} />);
- expect(screen.getByText("未留存草稿；返回买入前判断继续编辑。")).toBeInTheDocument();
+ render(<RecallPlanSidebar entryVerb="卖出" input={{...emptyRecallPlanInput("USD"),entry:"oops"}} phase="holding" readOnly onChange={()=>{}} onClose={()=>{}} />);
+ expect(screen.getByText("未留存草稿；返回卖出前判断继续编辑。")).toBeInTheDocument();
  expect(screen.queryByText("原计划已冻结；后续调整需另建修订。")).not.toBeInTheDocument();
  expect(screen.getAllByText("待补充")).toHaveLength(2);
 });

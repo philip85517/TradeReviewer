@@ -22,6 +22,7 @@ import {
   loadImportedExecutions,
   saveImportedExecutions,
 } from "../lib/storage/import-library";
+import type { StoredInstrument, StorageMigrationStatus } from "../lib/storage/sqlite-contracts";
 import { loadImportHistory } from "../lib/storage/import-history";
 import { IndexedDbMarketDataRepository } from "../lib/storage/indexeddb-market-data-repository";
 import { buildTradeEpisodes } from "../lib/trades/episodes";
@@ -234,6 +235,43 @@ const cmsEnrichedResult: EnrichedImportResult = {
   cacheHits: 0,
 };
 
+// The legacy fixture replaces the entire instrument list on each merge and
+// always reports an unmigrated database. Model SQLite upserts and the migration
+// receipt separately so remounts read the committed names and original fills.
+function createInstrumentStorageFixture() {
+  const client = createLegacySqliteClient();
+  const instruments = new Map<string, StoredInstrument>();
+  let migration: StorageMigrationStatus = null;
+  const mergeExecutions = vi.fn<typeof client.mergeExecutions>(async (input) => {
+    const report = await client.mergeExecutions(input);
+    for (const row of input.instruments ?? []) {
+      instruments.set(row.id, { ...instruments.get(row.id), ...row });
+    }
+    return report;
+  });
+  const storage = {
+    ...client,
+    async migrate(payload: Parameters<typeof client.migrate>[0]) {
+      migration = await client.migrate(payload);
+      for (const row of payload.instruments) instruments.set(row.id, row);
+      return migration;
+    },
+    async getBootstrap() {
+      const data = await client.getBootstrap();
+      if (!migration) return data;
+      // sqlite-store.readExecutionRow joins the canonical name by instrument ID.
+      const executions = data.executions.map(row => ({
+        ...row,
+        instrument: { ...row.instrument, name: instruments.get(row.instrument.id)!.name },
+      }));
+      return { ...data, migration, executions, instruments: [...instruments.values()] };
+    },
+    mergeExecutions,
+  };
+  mockSqliteClient.current = storage;
+  return storage;
+}
+
 type TestUser = ReturnType<typeof userEvent.setup>;
 
 async function openImportManagement(user: TestUser) {
@@ -406,6 +444,47 @@ describe("TradeReviewWorkspace", () => {
     expect(loadImportedExecutions()[0]).toMatchObject({ id: existing.id, instrument: existing.instrument });
   });
 
+  it("saves a statement-only update without rewriting unrelated legacy executions", async () => {
+    const user = userEvent.setup();
+    const existing = { ...cmsExecution, source: { ...cmsExecution.source, sourceTradeId: "legacy-live-ipo" } };
+    saveImportedExecutions([existing]);
+    const client = createLegacySqliteClient();
+    const merge = vi.spyOn(client, "mergeExecutions");
+    mockSqliteClient.current = client;
+    const monthly = { documentId: "futu:cash-only", month: "2025-12", templateIds: ["cash-only"], positions: [], events: [], reviewRequired: false };
+    mockDispatcher.mockResolvedValue({ ...cmsParsedResult, broker: "futu", records: [], candidates: [], monthly });
+    mockEnrichment.mockResolvedValue({ ...cmsEnrichedResult, broker: "futu", importable: [], unresolved: [], exclusions: [], monthly });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "2025-12.pdf", { type: "application/pdf" }));
+    await user.click(await screen.findByRole("button", { name: "继续核对并导入" }));
+    await user.click(await screen.findByRole("button", { name: "确认导入并开始更新行情" }));
+    await waitFor(() => expect(merge).toHaveBeenCalledOnce());
+    expect(merge.mock.calls[0][0]).toMatchObject({ executions: [], instruments: [], importHistory: [{ monthly }] });
+    expect(loadImportedExecutions()).toEqual([existing]);
+  });
+
+  it("explicitly persists evidence changes on an existing execution from another statement", async () => {
+    const user = userEvent.setup();
+    const existing = { ...cmsExecution };
+    saveImportedExecutions([existing]);
+    const client = createLegacySqliteClient();
+    const merge = vi.spyOn(client, "mergeExecutions");
+    mockSqliteClient.current = client;
+    const monthly = { documentId: "new-balance-doc", accountId: existing.accountId, month: "2026-03", templateIds: ["balance"], positions: [{ documentId: "new-balance-doc", accountId: existing.accountId, market: "CN-SH" as const, symbol: "600938", date: "2026-03-01", quantity: "100", phase: "opening" as const, source: [{ page: 1, row: 1 }] }], events: [], reviewRequired: false };
+    mockDispatcher.mockResolvedValue({ ...cmsParsedResult, records: [], candidates: [], monthly });
+    mockEnrichment.mockResolvedValue({ ...cmsEnrichedResult, importable: [], unresolved: [], exclusions: [], monthly });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "balance.pdf", { type: "application/pdf" }));
+    await user.click(await screen.findByRole("button", { name: "继续核对并导入" }));
+    await user.click(await screen.findByRole("button", { name: "确认导入并开始更新行情" }));
+    await waitFor(() => expect(merge).toHaveBeenCalledOnce());
+    const input = merge.mock.calls[0][0];
+    expect(input.replaceExecutionIds).toContain(existing.id);
+    expect(input.executions).toHaveLength(1);
+    expect(input.executions[0].source.statementPositions).toEqual(monthly.positions);
+    expect(loadImportedExecutions()[0].source.statementPositions).toEqual(monthly.positions);
+  });
+
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -421,9 +500,15 @@ describe("TradeReviewWorkspace", () => {
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input) => String(input) === "/api/storage/recall/summaries"
-        ? Response.json({ summaries: [] })
-        : { ok: true, json: async () => nextFrame }),
+      vi.fn(async (input) => {
+        const path = String(input);
+        if (path === "/api/storage/tradingview-account-migration/aliases") {
+          return Response.json({ aliases: [] });
+        }
+        return path === "/api/storage/recall/summaries"
+          ? Response.json({ summaries: [] })
+          : { ok: true, json: async () => nextFrame };
+      }),
     );
     mockDispatcher.mockReset();
     mockEnrichment.mockReset();
@@ -446,10 +531,10 @@ describe("TradeReviewWorkspace", () => {
         ...options,
         resolver: async () => ({
           resolved: new Map([
-            ["CN-SH:600330", {
+            ["CN-SH:123456", {
               market: "CN-SH",
-              symbol: "600330",
-              name: "天通股份",
+              symbol: "123456",
+              name: "示例标的",
               assetType: "stock",
               source: "tencent",
               confidence: "portal",
@@ -471,10 +556,10 @@ describe("TradeReviewWorkspace", () => {
     mockDispatcher.mockImplementation(dispatcher.parseBrokerStatement);
     mockEnrichment.mockImplementation((parsed,options)=>enrichment.enrichStatementImport(parsed,{
       ...options,
-      resolver:async () => ({resolved:new Map([['CN-SH:600330',{market:'CN-SH',symbol:'600330',name:'天通股份',assetType:'stock',source:'tencent',confidence:'portal',resolvedAt:'2026-09-07T00:00:00Z'}]]),unresolved:new Map(),cacheHits:0,backgroundRefresh:Promise.resolve()}),
+      resolver:async () => ({resolved:new Map([['CN-SH:123456',{market:'CN-SH',symbol:'123456',name:'示例标的',assetType:'stock',source:'tencent',confidence:'portal',resolvedAt:'2026-09-07T00:00:00Z'}]]),unresolved:new Map(),cacheHits:0,backgroundRefresh:Promise.resolve()}),
     }));
     render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    const file=new File([csv],'回放交易_SSE_600330_2026-09-03.csv',{type:'text/csv'});
+    const file=new File([csv],'演示回放_SSE_123456_2099-01-15.csv',{type:'text/csv'});
     Object.defineProperty(file,'arrayBuffer',{value:async()=>new TextEncoder().encode(csv).buffer});
     await user.upload(await screen.findByLabelText('导入 TradingView 模拟交易'),file);
     expect(loadImportedExecutions()).toHaveLength(0);
@@ -493,7 +578,7 @@ describe("TradeReviewWorkspace", () => {
     const user = userEvent.setup();
     const dispatcher = await vi.importActual<typeof import('../lib/import/dispatcher')>('../lib/import/dispatcher');
     const enrichment = await vi.importActual<typeof import('../lib/import/enrich-import')>('../lib/import/enrich-import');
-    const fileName = '回放交易_SSE_600330_2026-09-03.csv';
+    const fileName = '演示回放_SSE_123456_2099-01-15.csv';
     const bytes = new TextEncoder().encode(csv);
     const fileFingerprint = fingerprintBytes(bytes);
     const parsed = parseTradingViewSimulationCsv(bytes, {
@@ -509,16 +594,16 @@ describe("TradeReviewWorkspace", () => {
       const role = record.source.row === 3 ? "entry" : "exit";
       return {
         ...record,
-        id: `tradingview:${fileFingerprint}:CN-SH:600330:1:${role}`,
+        id: `tradingview:${fileFingerprint}:CN-SH:123456:1:${role}`,
         source: {
           ...legacySource,
           inputKind: "statement" as const,
           tradingNature: "simulated" as const,
           simulationTradeId: "1",
           simulationRole: role as "entry" | "exit",
-          simulationRunId: `${fileFingerprint}:CN-SH:600330`,
+          simulationRunId: `${fileFingerprint}:CN-SH:123456`,
         },
-        accountId: `tradingview:${fileFingerprint}:CN-SH:600330`,
+        accountId: `tradingview:${fileFingerprint}:CN-SH:123456`,
         accountLabel: `TradingView · 模拟盘 · ${fileFingerprint.slice(0, 8)}`,
         executedAt: record.source.sourceTimestampText === "2021-02-19"
           ? "2021-02-19T07:00:00.000Z"
@@ -535,10 +620,10 @@ describe("TradeReviewWorkspace", () => {
         ...options,
         resolver: async () => ({
           resolved: new Map([
-            ["CN-SH:600330", {
+            ["CN-SH:123456", {
               market: "CN-SH",
-              symbol: "600330",
-              name: "天通股份",
+              symbol: "123456",
+              name: "示例标的",
               assetType: "stock",
               source: "tencent",
               confidence: "portal",
@@ -577,7 +662,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("confirms exact historical current-parser row IDs as a no-op without persistence", async () => {
     const user = userEvent.setup();
-    const fileName = '回放交易_SSE_600330_2026-09-03.csv';
+    const fileName = '演示回放_SSE_123456_2099-01-15.csv';
     const bytes = new TextEncoder().encode(csv);
     const fileFingerprint = fingerprintBytes(bytes);
     const parsed = parseTradingViewSimulationCsv(bytes, { fileName, sourceFileId: fileFingerprint });
@@ -614,7 +699,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("blocks a financial conflict for a historical current-parser row before writing", async () => {
     const user = userEvent.setup();
-    const fileName = '回放交易_SSE_600330_2026-09-03.csv';
+    const fileName = '演示回放_SSE_123456_2099-01-15.csv';
     const bytes = new TextEncoder().encode(csv);
     const fileFingerprint = fingerprintBytes(bytes);
     const parsed = parseTradingViewSimulationCsv(bytes, { fileName, sourceFileId: fileFingerprint });
@@ -826,13 +911,16 @@ describe("TradeReviewWorkspace", () => {
 
   it("rebuilds the scoped change summary after an unresolved retry before confirmation", async () => {
     const user = userEvent.setup();
-    const original = cmsExecution;
+    const original: TradeExecution = {
+      ...cmsExecution,
+      source: { ...cmsExecution.source, tradeNature: "live" },
+    };
     const added: TradeExecution = {
       ...cmsExecution,
       id: "cms:supplement:1",
       executedAt: "2026-03-02T07:00:00.000Z",
       source: {
-        ...cmsExecution.source,
+        ...original.source,
         fileName: "补充.pdf",
         fileFingerprint: "supplement-file",
         row: 12,
@@ -896,7 +984,7 @@ describe("TradeReviewWorkspace", () => {
     const library = await screen.findByRole("region", { name: "交易库" });
     await user.click(within(library).getByRole("tab", { name: "按标的浏览" }));
     await user.click(
-      within(library).getByRole("button", { name: "展开名称待行情源补充交易回合" }),
+      within(library).getByRole("button", { name: /^展开名称待行情源补充交易回合（[^，]+，[^）]+）$/ }),
     );
     await user.click(
       within(library).getByRole("button", { name: /^打开名称待行情源补充第\d+次交易/ }),
@@ -1105,9 +1193,14 @@ describe("TradeReviewWorkspace", () => {
 
     const cursorBefore = (await screen.findByTestId("replay-cursor")).textContent;
 
+    expect(screen.getByTestId("replay-cursor")).toHaveAttribute("data-cursor", initialFrame.cursor);
     expect(screen.queryByText("未来成交")).not.toBeInTheDocument();
     expect(screen.queryByText(/共 \d+ 根/)).not.toBeInTheDocument();
-    expect(screen.getByText("尚未成交")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "打开股票列表" }));
+    const stocks = await screen.findByRole("dialog", { name: "选择复盘股票" });
+    expect(within(stocks).getByText("尚未成交")).toBeInTheDocument();
+    expect(within(stocks).queryByText("未来成交")).not.toBeInTheDocument();
+    await user.click(within(stocks).getByRole("button", { name: "关闭股票列表" }));
 
     await user.click(
       screen.getByRole("button", { name: "下一根 K 线" }),
@@ -1116,6 +1209,7 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getByTestId("replay-cursor").textContent).not.toBe(
       cursorBefore,
     );
+    expect(screen.getByTestId("replay-cursor")).toHaveAttribute("data-cursor", nextFrame.cursor);
     expect(fetch).toHaveBeenCalledWith(
       expect.stringContaining("mode=next"),
       { cache: "no-store" },
@@ -1125,6 +1219,7 @@ describe("TradeReviewWorkspace", () => {
       screen.getByTestId("replay-cursor").textContent;
     await user.click(screen.getByRole("button", { name: "切换到 1W" }));
 
+    expect(screen.getByTestId("replay-cursor")).toHaveAttribute("data-cursor", nextFrame.cursor);
     expect(screen.getByTestId("replay-cursor")).toHaveTextContent(
       cursorAfterAdvance ?? "",
     );
@@ -1313,7 +1408,7 @@ describe("TradeReviewWorkspace", () => {
       price: "34.5",
       fee: "10",
     };
-    saveImportedExecutions([
+    const raw: TradeExecution[] = [
       base,
       {
         ...base,
@@ -1322,7 +1417,9 @@ describe("TradeReviewWorkspace", () => {
         side: "sell",
         executedAt: "2025-01-03T02:00:00.000Z",
       },
-    ]);
+    ];
+    saveImportedExecutions(raw);
+    const storage = createInstrumentStorageFixture();
     const fallbackFetch = vi.mocked(fetch).getMockImplementation();
     vi.mocked(fetch).mockImplementation((input, init) =>
       String(input) === "/api/instruments/resolve?market=HK&symbol=1810"
@@ -1349,14 +1446,18 @@ describe("TradeReviewWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "行情数据详情" }));
     await user.click(screen.getByRole("button", { name: "刷新行情数据" }));
 
+    await waitFor(() => expect(mockMarketDataSync).toHaveBeenCalled());
+    await expect(mockMarketDataSync.mock.results[0].value).rejects.toThrow("K 线更新失败");
+    await waitFor(() => expect(storage.mergeExecutions).toHaveBeenCalledWith({
+      instruments: [{ ...base.instrument, name: "小米集团-W（更新）" }],
+      executions: [],
+    }));
+    expect(loadImportedExecutions()).toEqual(raw);
     expect(
       (await screen.findAllByRole("heading", {
         name: /小米集团-W（更新）/,
       })).length,
     ).toBeGreaterThan(0);
-    expect(
-      loadImportedExecutions().map((item) => item.instrument.name),
-    ).toEqual(["小米集团-W（更新）", "小米集团-W（更新）"]);
     const metadataRequest = vi.mocked(fetch).mock.calls.find(
       ([input]) =>
         String(input) ===
@@ -1385,6 +1486,11 @@ describe("TradeReviewWorkspace", () => {
       })).length,
     ).toBeGreaterThan(0);
     expectOnlyLocalRoomFetches();
+    const reopened = await storage.getBootstrap();
+    const refreshed = { ...base.instrument, name: "小米集团-W（更新）" };
+    expect(reopened.executions).toEqual(raw.map(row => ({ ...row, instrument: refreshed })));
+    expect(reopened.instruments).toMatchObject([refreshed]);
+    expect(loadImportedExecutions()).toEqual(raw);
   });
 
   it("merges a deferred metadata name with an overlapping import confirmation without losing either", async () => {
@@ -1409,6 +1515,7 @@ describe("TradeReviewWorkspace", () => {
       fee: "10",
     };
     saveImportedExecutions([existing]);
+    const storage = createInstrumentStorageFixture();
     const fallbackFetch = vi.mocked(fetch).getMockImplementation();
     vi.mocked(fetch).mockImplementation((input, init) =>
       String(input) === "/api/instruments/resolve?market=HK&symbol=1810"
@@ -1423,6 +1530,10 @@ describe("TradeReviewWorkspace", () => {
 
     await user.click(screen.getByRole("button", { name: "行情数据详情" }));
     await user.click(screen.getByRole("button", { name: "刷新行情数据" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      "/api/instruments/resolve?market=HK&symbol=1810",
+      { cache: "no-store", signal: expect.any(AbortSignal) },
+    ));
     await uploadStatement(
       user,
       new File(["pdf"], "招商证券.pdf", { type: "application/pdf" }),
@@ -1444,20 +1555,29 @@ describe("TradeReviewWorkspace", () => {
       }),
     );
 
+    await user.click(await screen.findByRole("button", { name: "打开股票列表" }));
     const stockSidebar = screen.getByRole("heading", { name: "我的交易" }).closest("aside");
     expect(stockSidebar).not.toBeNull();
+    await waitFor(() => expect(storage.mergeExecutions).toHaveBeenCalledWith({
+      instruments: [{ ...existing.instrument, name: "小米并发更新名称" }],
+      executions: [],
+    }));
+    const saved = await storage.getBootstrap();
+    const refreshed = { ...existing.instrument, name: "小米并发更新名称" };
+    const imported = {
+      ...cmsEnrichedResult.importable[0],
+      source: { ...cmsExecution.source, batchId: "import:cms-fixture" },
+    };
+    expect(saved.instruments).toEqual(expect.arrayContaining([
+      expect.objectContaining(refreshed),
+      imported.instrument,
+    ]));
+    expect(saved.executions).toEqual([{ ...existing, instrument: refreshed }, imported]);
+    expect(loadImportedExecutions()).toEqual([existing, imported]);
     expect(
       await within(stockSidebar!).findByText("小米并发更新名称"),
     ).toBeInTheDocument();
-    expect(
-      loadImportedExecutions().map((item) => [
-        item.instrument.id,
-        item.instrument.name,
-      ]),
-    ).toEqual([
-      ["HK:1810", "小米并发更新名称"],
-      ["CN-SH:600938", "中国海油"],
-    ]);
+    expect(within(stockSidebar!).getByText("中国海油")).toBeInTheDocument();
   });
 
   it("keeps UI and durable executions unchanged when refreshed-name persistence fails", async () => {
@@ -1481,6 +1601,7 @@ describe("TradeReviewWorkspace", () => {
       fee: "10",
     };
     saveImportedExecutions([existing]);
+    const storage = createInstrumentStorageFixture();
     const fallbackFetch = vi.mocked(fetch).getMockImplementation();
     vi.mocked(fetch).mockImplementation((input, init) =>
       String(input) === "/api/instruments/resolve?market=HK&symbol=1810"
@@ -1495,13 +1616,14 @@ describe("TradeReviewWorkspace", () => {
       }))
         : fallbackFetch?.(input, init) ?? Promise.resolve(Response.json({})),
     );
-    const client = createLegacySqliteClient();
-    const mergeExecutions = vi.fn((input: { executions: TradeExecution[] }) =>
-      input.executions.length > 0
-        ? Promise.reject(new Error("quota"))
-        : Promise.resolve({ inserted: 0, duplicate: 0, conflict: 0 }),
-    );
-    mockSqliteClient.current = { ...client, mergeExecutions };
+    const { mergeExecutions } = storage;
+    const persist = mergeExecutions.getMockImplementation()!;
+    mergeExecutions.mockImplementation(async (input) => {
+      if (input.instruments?.some(row => row.name === "无法持久化的新名称")) {
+        throw new Error("quota");
+      }
+      return persist(input);
+    });
     render(<TradeReviewWorkspace initialFrame={initialFrame} />);
     await screen.findAllByRole("heading", { name: /保存前名称/ });
     await screen.findByLabelText("图表工具栏");
@@ -1510,7 +1632,17 @@ describe("TradeReviewWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "刷新行情数据" }));
 
     await waitFor(() => expect(mergeExecutions).toHaveBeenCalledTimes(2));
-    expect(mergeExecutions.mock.calls.at(-1)?.[0].executions).toHaveLength(1);
+    expect(mergeExecutions).toHaveBeenLastCalledWith({
+      instruments: [{ ...existing.instrument, name: "无法持久化的新名称" }],
+      executions: [],
+    });
+    expect(await screen.findByText(/新名称未能保存/, { selector: '[role="alert"]' })).toBeInTheDocument();
+    const unchanged = await storage.getBootstrap();
+    expect(unchanged.executions).toEqual([existing]);
+    expect(unchanged.instruments).toMatchObject([{
+      ...existing.instrument,
+      metadata: { name: "无法持久化的新名称" },
+    }]);
     expect(
       screen.getAllByRole("heading", { name: /保存前名称/ }).length,
     ).toBeGreaterThan(0);
@@ -1536,6 +1668,7 @@ describe("TradeReviewWorkspace", () => {
         id: "old-buy",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 2,
           sourceTimestampText: "旧回合买入",
         },
@@ -1552,6 +1685,7 @@ describe("TradeReviewWorkspace", () => {
         id: "old-sell",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 3,
           sourceTimestampText: "旧回合卖出",
         },
@@ -1568,6 +1702,7 @@ describe("TradeReviewWorkspace", () => {
         id: "new-buy",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 4,
           sourceTimestampText: "新回合买入",
         },
@@ -1595,7 +1730,7 @@ describe("TradeReviewWorkspace", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
     await user.click(
-      screen.getByRole("button", { name: "展开小鹏汽车交易回合" }),
+      screen.getByRole("button", { name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/ }),
     );
     await user.click(
       screen.getByRole("button", { name: /^打开小鹏汽车第2次交易/ }),
@@ -1615,7 +1750,7 @@ describe("TradeReviewWorkspace", () => {
     const executions: TradeExecution[] = [
       {
         id: "xiaomi-buy",
-        source: { platform: "futu", row: 2 },
+        source: { platform: "futu", tradeNature: "live", row: 2 },
         accountId: "acct",
         accountLabel: "富途",
         instrument: {
@@ -1633,7 +1768,7 @@ describe("TradeReviewWorkspace", () => {
       },
       {
         id: "xpev-buy",
-        source: { platform: "futu", row: 3 },
+        source: { platform: "futu", tradeNature: "live", row: 3 },
         accountId: "acct",
         accountLabel: "富途",
         instrument: {
@@ -1704,7 +1839,7 @@ describe("TradeReviewWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "交易库" }));
     await user.click(await screen.findByRole("tab", { name: "按标的浏览" }));
     await user.click(
-      screen.getByRole("button", { name: "展开小鹏汽车交易回合" }),
+      screen.getByRole("button", { name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/ }),
     );
     await user.click(
       screen.getByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }),
@@ -1720,7 +1855,7 @@ describe("TradeReviewWorkspace", () => {
     const executions: TradeExecution[] = [
       {
         id: "xpev-review-buy",
-        source: { platform: "futu", row: 2 },
+        source: { platform: "futu", tradeNature: "live", row: 2 },
         accountId: "acct",
         accountLabel: "富途",
         instrument: {
@@ -1738,7 +1873,7 @@ describe("TradeReviewWorkspace", () => {
       },
       {
         id: "xpev-review-sell",
-        source: { platform: "futu", row: 3 },
+        source: { platform: "futu", tradeNature: "live", row: 3 },
         accountId: "acct",
         accountLabel: "富途",
         instrument: {
@@ -1764,7 +1899,7 @@ describe("TradeReviewWorkspace", () => {
     await user.click(await screen.findByRole("tab", { name: "按标的浏览" }));
     await user.click(
       await screen.findByRole("button", {
-        name: "展开小鹏汽车交易回合",
+        name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/,
       }),
     );
     await user.click(
@@ -1796,6 +1931,7 @@ describe("TradeReviewWorkspace", () => {
         id: "scale-in-1",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 2,
           sourceTimestampText: "目标回合买入一",
         },
@@ -1812,6 +1948,7 @@ describe("TradeReviewWorkspace", () => {
         id: "scale-in-2",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 3,
           sourceTimestampText: "目标回合买入二",
         },
@@ -1828,6 +1965,7 @@ describe("TradeReviewWorkspace", () => {
         id: "scale-in-close",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 4,
           sourceTimestampText: "目标回合卖出",
         },

@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { getBootstrap, openSqliteDatabase } = vi.hoisted(() => ({
-  getBootstrap: vi.fn(),
+const { getBootstrapJson, openSqliteDatabase } = vi.hoisted(() => ({
+  getBootstrapJson: vi.fn(),
   openSqliteDatabase: vi.fn(),
 }));
 
 vi.mock("../../../lib/storage/sqlite-store", () => ({
-  getSqliteStore: vi.fn(() => ({ getBootstrap })),
+  getSqliteStore: vi.fn(() => ({ getBootstrapJson })),
 }));
 vi.mock("../../../../db/sqlite", () => ({ openSqliteDatabase }));
 
@@ -17,12 +17,12 @@ afterEach(() => vi.clearAllMocks());
 describe("GET /api/storage/bootstrap", () => {
   it("returns a SQLite bootstrap payload for a single user", async () => {
     openSqliteDatabase.mockReturnValue({});
-    getBootstrap.mockReturnValue({
+    getBootstrapJson.mockReturnValue(JSON.stringify({
       schemaVersion: 3,
       migration: null,
       executions: [], importHistory: [], instruments: [], reviews: [], reviewStates: [],
       tagSuggestions: [], marketDataJobs: [], settings: {},
-    });
+    }));
 
     const response = await GET();
 

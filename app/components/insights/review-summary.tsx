@@ -102,13 +102,18 @@ function emptyNote(scopeId: string, rangeId: string): ReviewSummaryNote {
   };
 }
 
-function money(value: string, currency: string, signDisplay: Intl.NumberFormatOptions["signDisplay"] = "always") {
-  return new Intl.NumberFormat("zh-CN", {
+function SummaryAmount({ value, currency, pnl = false }: { value: string | null; currency: string; pnl?: boolean }) {
+  if (value === null) return <strong data-tone="unknown">—</strong>;
+  // Keep the Decimal sum intact and derive the tone from the sign after currency rounding.
+  const parts = new Intl.NumberFormat("zh-CN", {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
-    signDisplay,
-  }).format(Number(value));
+    signDisplay: pnl ? "exceptZero" : "auto",
+  }).formatToParts(value as `${number}`);
+  const sign = pnl && parts.find(({ type }) => type === "plusSign" || type === "minusSign");
+  const tone = !sign ? "neutral" : sign.type === "plusSign" ? "positive" : "negative";
+  return <strong data-tone={tone}>{parts.map(({ value }) => value).join("")}</strong>;
 }
 
 export function ReviewSummary({
@@ -178,6 +183,7 @@ export function ReviewSummary({
     [accountOptions, entries, range, scopeId],
   );
   const scope = scopes.find(({ id }) => id === scopeId);
+  const currency = scope?.scope.currency ?? "USD";
 
   useEffect(() => {
     if (!scopeId) return;
@@ -274,7 +280,7 @@ export function ReviewSummary({
 
   return (
     <section className={`review-summary${unifiedHeader ? " unified-review-summary" : ""}`} aria-label="模式洞察">
-      {unifiedHeader ? <UnifiedPageHeader title="分析" description="阶段总结与模式分析" scopeControls={scopeControls ?? null} globalTools={globalTools} scopeTools={scopeTools} tabs={tabs} filters={filterControls} /> : <>
+      {unifiedHeader ? <UnifiedPageHeader layout="room" title="分析" description="阶段总结与模式分析" scopeControls={scopeControls ?? null} globalTools={globalTools} scopeTools={scopeTools} tabs={tabs} filters={filterControls} /> : <>
         <header><div><span className="eyebrow">Trading Insights</span><h1>模式洞察</h1></div><BookOpenCheck size={20} /></header>
         {tabs}
       </>}
@@ -306,7 +312,7 @@ export function ReviewSummary({
         日期按已平仓回合结束日；未平仓回合按开始日。
       </p>
 
-      <div className="review-summary-metrics">
+      <div className={`review-summary-metrics ${styles.metrics}`}>
         <article>
           <span>复盘覆盖</span>
           <strong>{summary.reviewedCount} / {summary.episodeCount}</strong>
@@ -316,12 +322,12 @@ export function ReviewSummary({
           <strong>{summary.trustedClosedCount}</strong>
         </article>
         <article>
-          <span>净盈亏</span>
-          <strong>{summary.trustedClosedCount ? money(summary.netPnl, scope?.scope.currency ?? "USD") : "—"}</strong>
+          <span>净盈亏（原币）</span>
+          <SummaryAmount value={summary.trustedClosedCount ? summary.netPnl : null} currency={currency} pnl />
         </article>
         <article>
-          <span>费用</span>
-          <strong>{summary.trustedClosedCount ? money(summary.fees, scope?.scope.currency ?? "USD", "auto") : "—"}</strong>
+          <span>费用（原币）</span>
+          <SummaryAmount value={summary.trustedClosedCount ? summary.fees : null} currency={currency} />
         </article>
         <article>
           <span>胜 / 负</span>

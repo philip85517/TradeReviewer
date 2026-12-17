@@ -1,9 +1,10 @@
 # 本机发布指南
 
-正式部署目录是 `/Users/zhoulin/projects/交易空间/TradingReview`，入口为
-`http://127.0.0.1:3022/`。正式业务库由 `conf/runtime.json` 和部署侧
-`config/runtime.json` 指向 `/Users/zhoulin/projects/交易空间/database/TradingReview/tradereview.sqlite`。
-本机默认采用原生 Node 生产服务。发布命令统一选择已提交的 Git 快照，并保存提交号；
+正式部署目录是 本机应用安装目录，入口为
+`http://127.0.0.1:3022/`。仓库 `conf/runtime.json` 指定的部署版本数据库为
+`conf/runtime.json` 中指定的部署版本数据库。
+已安装的原生入口优先使用部署侧 `config/runtime.json`。两处可能不同，切换前还需核对进程实际打开的文件。
+本机默认采用原生 Node 生产服务。发布命令统一选择已提交的 Git 快照，并保存提交号。
 `package.json` 的版本号不能单独证明两份代码一致。
 
 原生环境固定为 Node.js `26.0.0`、加载的 SQLite `3.53.0`，依据项目
@@ -60,8 +61,9 @@ TradingReview/
 
 `DEPLOY_ROOT=/absolute/path` 可选择另一个部署目标，`DEPLOY_SOURCE=/absolute/git/worktree`
 可选择源码仓库。目标根不能是源码仓库或普通子目录；配置、release、操作目录中的危险
-符号链接会被拒绝。初次部署可从项目 `conf/runtime.json` 初始化配置，配置的数据库必须
-已经存在，不会创建空白业务库。已有目标的 `config/runtime.json` 不被源码配置覆盖。
+符号链接会被拒绝。配置的数据库必须已经存在，不会创建空白业务库。初次部署可以读取项目
+`conf/runtime.json` 作为路径模板。仓库模板不含写入许可，单靠模板会被拒绝。
+在获准的维护窗口内预先准备私有的 `config/runtime.json`。发布不会覆盖已有配置。
 
 发布使用目标 runtime 配置。调用 shell 设置了 `TRADEREVIEW_DB_PATH` 或
 `TRADEREVIEW_RUNTIME_CONFIG` 时，发布、回滚和停止命令会拒绝执行；请先清除它们。配置监听地址
@@ -71,43 +73,80 @@ TradingReview/
 在目标侧再次发布，需要显式指定 Git 工作副本，因为 release 是不含 `.git` 的快照：
 
 ```bash
-make -C /Users/zhoulin/projects/交易空间/TradingReview deploy \
+make -C $HOME/projects/交易空间/TradingReview deploy \
   DEPLOY_SOURCE=/absolute/path/to/TradeReview REF=master
 ```
+
+## 原生发布的数据库写入许可
+
+升级前按[数据库政策](../conf/DATABASE-POLICY.md)备份、演练和核对业务数据。若部署目录内没有源码文档，
+请在对应的源码提交查阅 `conf/DATABASE-POLICY.md`。先停写并隔离旧程序、后台和容器，确认迁移及恢复方案，
+再为实际目标核准可写版本。不得直接复制测试库，不得从现有目录名或一次成功启动推断兼容性。
+
+在部署侧配置中保留 `databasePath`、`hostname`、`port`，添加 `role` 值 `deployment`。
+`databaseWriter` 对象须正好包含以下四个字段。真实许可留在部署侧，不写入仓库模板。
+
+|字段|取值和复核方法|
+|---|---|
+|`device`、`inode`|对核准的绝对物理路径调用 Node `lstatSync(path, { bigint: true })`，取 `dev` 和 `ino` 的十进制字符串。恢复备份或替换文件后重新核准。|
+|`commits`|逐一验证过能安全写入目标库的 Git 提交数组，非空、去重，每项为 40 位小写十六进制。回退版本也要单独验证。|
+|`migrationsSha256`|按 `version` 升序取 `schema_migrations` 的全部 `[version, checksum]`。版本从 1 连续递增，校验和为 64 位小写十六进制。对整个二维数组的 `JSON.stringify` 结果按 UTF-8 计算 SHA-256，取小写十六进制。与已核准的迁移序列比对。|
+
+候选的 `release.json` 必须为 `schema=1`、`accepted=false` 且提交与本次选择一致。
+已发布版本需有 `accepted=true`。两者都必须在许可内。主库、已存在的侧文件和版本记录拒绝文件别名。
+非空回滚日志或有内容的 WAL 缺少有效 SHM 时停止。检查迁移记录使用只读连接，有 WAL 时由 SQLite 协调共享内存。
+启动前还要检查端口和本机可见的主库、WAL、SHM、回滚日志占用。配置中途变化会中止启动或验收。
+
+以上检查只覆盖新版受管入口。许可依赖可信配置与版本目录，不能防止同一系统用户直接运行旧程序、改写许可或并发替换文件。
+
+### 一次性升级并停用旧版
+
+适用于允许维护停机、确认旧版退役且能控制所有写入方的安装。以下是人工操作顺序，发布命令不会自动清理旧入口、备份或迁移数据库。
+先用最终代码、控制工具及近期备份在隔离目录验证全过程。确认无法停用的写入方仍有访问权时，保持停写，先解决访问隔离。
+
+1. 核对安装端实际生效的外部配置、当前版本、进程和文件。暂停新请求、计划任务、容器重启及故障自启，撤下所有旧快捷方式。等在途操作结束，再停止旧服务、导入任务和后台进程。复查进程、端口以及主库、WAL、SHM 和回滚日志的持有者。归属不明或仍有人持库时停止升级。
+2. 对旧入口实际使用的库和目标部署库分别做包含已提交 WAL 的一致性备份。核对完整性、外键、迁移记录和业务明细。两库有独有数据或同键差异时先保留两边并复核来源。将原配置、版本、依赖、控制工具、启动项和链接与备份成套离线保管，撤出可启动目录。
+3. 仅在目标部署库执行已演练的增量迁移。核对每一步的实际落库版本、已有业务行和重入结果。使用独立的新安装目录或已移走旧版的空目录，先核准外部配置和新版写入许可。首次发布不挂接旧版作为可回退版本，不把旧提交加入许可。
+4. 在维护窗口内通过新控制器启动。核对网页和后台进程实际打开的文件、版本及角色，再复核成交、导入、业务汇总、派生索引和重启后的读数。隔离演练中验证样例写入及异常退出恢复。现场不得写入测试样例。通过后只恢复新版入口和必要的自动任务，确认旧版仍已停用。
+
+**失败时先保持停写。** 迁移中断可能已提交前几步。确认没有新增业务写入时，隔离失败库及其侧文件，用配套备份恢复原库、配置和程序，重新核准文件身份并核对业务数据。若已有新写入或无法排除，保留最新一致性备份与现场，先在副本验证向前修复。禁止用旧库覆盖新写入，禁止用旧程序打开升级后的库。
 
 ## 发布事务与版本核对
 
 每个新 release 来自准确的 Git 提交，排除依赖、构建产物、业务库、任务目录和私密配置。
 发布先独立执行 `npm ci`、`npm run build`，此时旧服务继续运行。构建成功后，工具重新
 核对正式端口上的进程归属，停止旧服务并在同一端口启动新 release；该阶段有短暂停机。
-通过实际监听 PID、物理工作目录、首页和 `/api/storage/status` 的只读健康检查后，才原子
-切换 `app/current`。部署后服务在后台持续运行，日志位于目标 `logs/`。
+控制器核对生产网页进程、启动父进程、物理工作目录及网页进程持有的目标库文件。
+若网页进程没有保持该连接，控制器无法确认归属。首页和 `/api/storage/status` 探测可能初始化数据库，
+须先完成身份核查。通过健康检查后才原子切换 `app/current`。日志位于目标 `logs/`。
 
 `release.json` 记录完整 Git 提交号、来源 ref/分支、应用版本、构建时间及前一成功 release。
 `make deploy-status` 将指针/版本记录与真实运行目录、PID 和健康状态对照。
 新发布记录还包含实际 Node/SQLite 引擎版本和 Node 执行文件路径；历史记录缺少这些字段时显示未知，不补造历史运行信息。
 缺少元数据的历史 release 显示版本未知，不能只从目录名字猜测完整提交号。
-自动回滚要求当前和前一 release 都有完整、成功验收的元数据；首次接管旧部署后，
-无法自动回滚到缺少元数据的旧 release。旧目录会保留，但不要凭目录名补造提交记录。
-
-构建失败保持旧服务；启动、健康检查或发布失败会清理候选进程并恢复旧版本。
+构建失败保持旧服务。停机后的健康检查失败以及切换链接后的收尾失败，均先停止能确认归属的候选进程。
+只在原来有服务、已确认停止且前版仍有写入许可时自动重启前版。原来空闲则保持空闲。
+无法核实前版时撤下确认仍指向该前版的 `app/current`，保留版本目录和数据。
+进程归属不明或停止失败时不启动替代进程，需人工核对残留进程和链接。
 恢复失败时同时报告发布错误与恢复错误。发布锁覆盖构建、切换、控制文件更新和恢复，
 活动部署不能并发执行。保留策略沿用现有 `RELEASES_TO_KEEP`（默认 5，至少 2），
 始终保留当前和直接前一 release，只清理名称与路径经过核对的托管目录。
 
-`deploy-rollback` 使用前一成功版本记录，执行相同进程和健康门禁；失败恢复回滚前版本。
-代码回退不恢复数据库内容，数据库迁移须保持与保留版本兼容。备份与数据恢复是独立操作。
+`deploy-rollback` 在停机前要求当前和前一版本均已验收并具备写入许可，失败时遵循上述恢复条件。
+代码回退不恢复数据库内容。只有已验证能写入当前数据库的版本才可作为回退目标。一次性升级中退役的版本仅用于配套恢复。
 发布不覆盖数据库、已有 runtime 配置、备份或历史日志，也不共享旧 release 的依赖目录。
 
 ## 桌面启动与隔离验收
 
 标准 worktree 调试执行 `make dev` 或 `npm run dev`，固定使用 `127.0.0.1:3333` 和
-`.data/tradereview-test.sqlite`。每次启动先从在线正式库制作一致性备份并验证；重启重置
-此前测试修改。端口、测试库占用或备份失败时直接退出，不自动换端口或连接正式库。
+`.data/tradereview-test.sqlite`。仅缺失时从部署版本初始化，重启保留已有测试修改。
+显式执行 `npm run dev -- --refresh-test-database` 先在 `.data/debug-backups` 制作可恢复备份。
+端口、测试库占用或备份失败时直接退出，不自动换端口或连接部署库。
 自动化测试自建隔离库、使用独立端口时调用底层 `scripts/start-local.mjs`，见源码
 [运行配置](../conf/README.md)。
 
-桌面 `tradeReview.command` 继续使用统一目录的 `ops/start-native.command`。
+桌面 `tradeReview.command` 使用统一目录的 `ops/start-native.command`。需要分别核对已安装工具和每个桌面副本。
+旧副本可能绕过检查。新版桌面入口通过受管状态检查确认已运行的服务，直接启动也先核对实际目录与写入许可。
 若正式服务已健康运行，双击只打开页面。若服务未运行，启动器在 Terminal 前台启动它；
 这种手工启动的服务关闭窗口时停止。`make deploy` 启动的后台服务不依赖该窗口，使用
 `make deploy-down` 停止。更新桌面副本：
@@ -129,11 +168,13 @@ install -m 755 deploy/ops/tradeReview.command "$HOME/Desktop/tradeReview.command
 原 Docker 实现继续保留，源工作副本通过 `make deploy-docker` 和
 `make deploy-docker-*` 使用。仅未带原生配置、CLI 或启动器的旧 Docker 目标自动使用
 Docker 后端；原生目标缺少控制文件时会失败。原生目标的无后端备份、恢复、配置命令会明确拒绝，避免误用。
-以下规则仅适用于 Docker 目标；不要同时在同一端口启动 Docker 与原生服务。
+新版工具发现原生运行配置、原生发布模块、Node 启动脚本或原生入口时，拒绝 Docker 发布、回退和恢复。
+单独运行旧脚本、直接调用 Compose 或容器自动重启仍可能绕过检查。核对实际挂载和重启策略，
+禁止多个版本同时写同一库。以下规则仅适用于独立 Docker 目标。
 
 # Docker Compose 后端
 
-默认部署根目录是 `/Users/zhoulin/projects/交易空间/TradingReview`；可在源代码工作副本中通过
+默认部署根目录是 本机应用安装目录；可在源代码工作副本中通过
 `DEPLOY_ROOT=/绝对路径` 覆盖。目标目录不能是源仓库或其普通子目录。完整部署完成后，
 目标根目录也包含独立的 `Makefile` 和 `ops/deploy.sh`，因此状态、备份、恢复、回滚、
 停止以及基于当前 release 的再次部署可以直接在目标根目录执行。
@@ -141,7 +182,7 @@ Docker 后端；原生目标缺少控制文件时会失败。原生目标的无�
 ### 目标目录
 
 ```text
-/Users/zhoulin/projects/交易空间/TradingReview/
+$HOME/projects/交易空间/TradingReview/
 ├── app/
 │   ├── releases/<release-id>/
 │   └── current -> releases/<active-release>
@@ -179,7 +220,7 @@ make deploy-docker-status
 
 ```bash
 make deploy-docker-config
-$EDITOR /Users/zhoulin/projects/交易空间/TradingReview/config/.env
+$EDITOR $HOME/projects/交易空间/TradingReview/config/.env
 make deploy-docker
 ```
 

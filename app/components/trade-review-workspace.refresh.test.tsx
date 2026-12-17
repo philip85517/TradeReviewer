@@ -161,7 +161,7 @@ async function openDefaultStockRound(user: ReturnType<typeof userEvent.setup>) {
   const library = await screen.findByRole("region", { name: "交易库" });
   const stockTab = within(library).getByRole("tab", { name: "按标的浏览" });
   if (stockTab.getAttribute("aria-selected") !== "true") await user.click(stockTab);
-  const stockToggle = within(library).getByRole("button", { name: /^(展开|收起).*交易回合$/ });
+  const stockToggle = within(library).getByRole("button", { name: /^(展开|收起).*交易回合（.+，.+）$/ });
   if (stockToggle.getAttribute("aria-expanded") !== "true") await user.click(stockToggle);
   await user.click(await within(library).findByRole("button", { name: /^打开.*第1次交易/ }));
 }
@@ -326,7 +326,7 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("restores saved result and failure details without starting provider work", async () => {
+  it("restores saved results and retry details without starting provider work", async () => {
     saveMarketDataJob({
       instrumentId: "US:REFRESH",
       symbol: "REFRESH",
@@ -367,7 +367,7 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     expect(refreshMocks.intraday).not.toHaveBeenCalled();
 
     await userEvent.setup().click(
-      screen.getByText(/查看失败明细/),
+      screen.getByText("查看待重试明细（1 个标的）"),
     );
     expect(
       screen.getByText(/最近尝试：2026年09月15日 08:00:00/),
@@ -376,6 +376,67 @@ describe("TradeReviewWorkspace global refresh seam", () => {
       screen.getByText(/2026-09-14T01:00:00.000Z 至 2026-09-15T01:00:00.000Z/),
     ).toBeVisible();
     expect(screen.getByText(/小时线源暂不可用/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "重试队列中的 1 个标的" })).toBeEnabled();
+    expect(refreshMocks.daily).not.toHaveBeenCalled();
+    expect(refreshMocks.intraday).not.toHaveBeenCalled();
+  });
+
+  it("retries only the displayed queue when its count matches the partial count but IDs differ", async () => {
+    saveImportedExecutions(["MIXED", "LATEST", "FAILED", "PENDING"].map(refreshExecutionFor));
+    saveMarketDataJob({
+      ...unfinishedJob("US:MIXED", "MIXED"),
+      status: "partial",
+      intervals: [{ interval: "1D", status: "complete" }, { interval: "1h", status: "source-unavailable" }],
+    });
+    saveMarketDataJob({
+      ...unfinishedJob("US:LATEST", "LATEST"),
+      status: "latest-available",
+      intervals: [{ interval: "1D", status: "latest-available" }],
+    });
+    saveMarketDataJob({
+      ...unfinishedJob("US:FAILED", "FAILED"),
+      status: "source-forbidden",
+      intervals: [{ interval: "1D", status: "source-forbidden" }],
+    });
+    const providerGate = deferred<void>();
+    refreshMocks.daily.mockImplementation(async () => {
+      await providerGate.promise;
+      return { source: "network", status: "complete", candles: [], requestedRanges: [] };
+    });
+    refreshMocks.intraday.mockResolvedValue({
+      source: "network", status: "complete", candles: [], coverage: [], requestedRanges: [],
+    });
+    render(
+      <TradeReviewWorkspace
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={createLegacySqliteClient()}
+      />,
+    );
+    const user = await openDataManagement();
+    expect(await screen.findByText("部分可用 2 个标的")).toBeVisible();
+    expect(screen.getByText("更新失败 1 个标的")).toBeVisible();
+    expect(screen.getByText("未完成 1 个标的")).toBeVisible();
+    const summary = screen.getByText("查看待重试明细（2 个标的）");
+    await user.click(summary);
+    const details = within(summary.closest("details")!);
+    expect(details.getByText("US:MIXED")).toBeVisible();
+    expect(details.getByText("US:FAILED")).toBeVisible();
+    expect(details.queryByText("US:LATEST")).toBeNull();
+    expect(details.queryByText("US:PENDING")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "重试队列中的 2 个标的" }));
+    try {
+      expect(screen.getByText("本次更新 · 2 只")).toBeVisible();
+      expect(screen.getByRole("button", { name: "正在更新行情" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "取消本次行情更新" })).toBeEnabled();
+      expect(screen.getByRole("progressbar", { name: "本次行情更新进度" })).toHaveAttribute("aria-valuemax", "2");
+    } finally {
+      providerGate.resolve();
+    }
+    await waitFor(() => expect(screen.getByRole("button", { name: "更新全部数据" })).toBeEnabled());
+    for (const request of [refreshMocks.daily, refreshMocks.intraday]) {
+      expect(request.mock.calls.map(([input]) => input.instrumentId).sort()).toEqual(["US:FAILED", "US:MIXED"]);
+    }
   });
 
   it("refreshes the global saved summary after a single instrument update", async () => {
@@ -495,8 +556,9 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     expect(screen.getByText("部分可用 0 个标的")).toBeVisible();
     expect(screen.getByText(/待重试 1 个标的/)).toBeVisible();
 
-    await user.click(screen.getByText(/查看失败明细/));
-    const globalFailureDetails = screen.getByText(/查看失败明细/).closest("details");
+    const summary = screen.getByText("查看待重试明细（1 个标的）");
+    await user.click(summary);
+    const globalFailureDetails = summary.closest("details");
     expect(globalFailureDetails).not.toBeNull();
     expect(within(globalFailureDetails!).getByText(/日线服务不可用/)).toBeVisible();
     expect(within(globalFailureDetails!).getByText(/小时线服务不可用/)).toBeVisible();

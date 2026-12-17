@@ -139,6 +139,7 @@ export function ImportConfirmDialog({
           </button>
         </header>
 
+        {saveError && <div className="import-warning" role="alert">{saveError}</div>}
         <div className="import-dialog-body">
           <div className="import-file-summary">
             <FileSpreadsheet size={20} />
@@ -344,7 +345,6 @@ export function ImportConfirmDialog({
             </div>
           )}
 
-          {saveError && <div className="import-warning" role="alert">{saveError}</div>}
         </div>
         <footer className="modal-footer">
           <p>{preview.monthly ? "成交和月结单证据保存到本机；无成交月份也保留账期与持仓证据。" : "仅完整成交会保存到此设备，并为新增股票启动行情更新。"}</p>

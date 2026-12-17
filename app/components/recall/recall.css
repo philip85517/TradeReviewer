@@ -36,12 +36,11 @@
 .recall-export-button { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; }
 .recall-export-button:disabled { cursor: not-allowed; opacity: .45; }
 
-.recall-alert, .recall-conflict, .recall-unmatched, .recall-history-banner { display: flex; align-items: center; gap: 8px; margin: 10px 18px 0; padding: 8px 10px; border: 1px solid rgba(243, 186, 47, .35); border-radius: 7px; background: rgba(243, 186, 47, .09); color: #eecf78; font-size: 12px; }
+.recall-alert, .recall-conflict, .recall-history-banner { display: flex; align-items: center; gap: 8px; margin: 10px 18px 0; padding: 8px 10px; border: 1px solid rgba(243, 186, 47, .35); border-radius: 7px; background: rgba(243, 186, 47, .09); color: #eecf78; font-size: 12px; }
 .recall-alert { border-color: rgba(239, 83, 80, .4); background: rgba(239, 83, 80, .09); color: #ffaaa7; }
 .recall-alert span, .recall-conflict span { flex: 1; }
 .recall-alert button, .recall-conflict button, .recall-history-banner button { border: 0; background: transparent; color: inherit; cursor: pointer; text-decoration: underline; }
 .recall-history-banner { border-color: rgba(47, 128, 237, .35); background: rgba(47, 128, 237, .09); color: #a8c8f9; }
-.recall-unmatched { margin: 10px 0 0; border-radius: 0; border-width: 1px 0; }
 .recall-reconciliation { display: grid; gap: 8px; margin: 10px 18px 0; padding: 10px; border: 1px solid rgba(243, 186, 47, .4); border-radius: 7px; background: rgba(243, 186, 47, .09); color: #eecf78; font-size: 13px; }
 .recall-reconciliation-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .recall-reconciliation-heading span { color: #c7b477; font-size: 12px; }
@@ -80,7 +79,80 @@
 .recall-main .chart-toolbar { position: sticky; top: -10px; z-index: 4; margin: -10px -14px 10px; padding: 8px 14px; background: rgba(11, 16, 24, .95); }
 .recall-chart-shell { min-height: 520px; display: flex; border: 1px solid var(--line, #243145); border-radius: 8px; overflow: hidden; background: #101722; }
 .recall-chart-shell .drawing-toolbar { flex: 0 0 48px; min-height: 520px; border-right: 1px solid var(--line, #243145); }
+.recall-workspace .recall-chart-shell .drawing-toolbar:has(.drawing-more[open]) { z-index: 10; }
 .recall-chart-column { min-width: 0; flex: 1; position: relative; }
+/* An empty series may retain the previous price scale until the next
+   resize. Keep the chart mounted, but don't show stale ticks or grid. */
+.recall-chart-column:has(> .recall-chart-empty, > .recall-market-notice.is-empty) .lightweight-chart canvas {
+  visibility: hidden;
+}
+.recall-market-notice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: #b6c5da;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.recall-market-notice strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #eecf78;
+}
+.recall-market-notice.is-empty {
+  position: absolute;
+  z-index: 3;
+  inset: 40px 12px 12px;
+  margin: auto;
+  height: fit-content;
+  max-height: calc(100% - 52px);
+  overflow: auto;
+  flex-direction: column;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.recall-market-notice.is-empty strong { font-size: 15px; }
+.recall-market-notice.is-empty span { display: block; }
+.recall-market-notice button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid #4380c6;
+  border-radius: 6px;
+  background: #142943;
+  color: #cde4ff;
+}
+.recall-market-notice button:hover:enabled { background: #203f65; }
+.recall-market-notice button:focus-visible { outline: 2px solid #86bcff; outline-offset: -3px; }
+.recall-chart-column:has(> .recall-market-notice.is-partial) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.recall-market-notice.is-partial {
+  padding: 6px 10px;
+  border-top: 1px solid var(--line, #243145);
+  background: #141e2b;
+  justify-content: space-between;
+}
+.recall-market-notice.is-partial [role="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.recall-chart-empty {
+  position: absolute;
+  inset: 44% 84px auto 12px;
+  z-index: 3;
+  margin: 0;
+  color: var(--muted, #a6b6cd);
+  text-align: center;
+  font-size: 14px;
+  line-height: 22px;
+  pointer-events: none;
+}
 .recall-chart-column .chart-stage { height: 520px; min-height: 520px; border-radius: 0; }
 .recall-chart-column .recall-drawing-layers {
   position: absolute;
@@ -142,8 +214,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.recall-fit-all { align-self: flex-start; margin: 10px; padding: 6px 8px; border: 1px solid var(--line, #243145); border-radius: 5px; background: #111b29; color: var(--muted, #8291a6); font-size: 12px; cursor: pointer; }
-.recall-fit-all:hover { color: var(--text, #e7edf6); border-color: #3b5374; }
+.recall-drawing-layers .drawing-layer-actions button {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 5px;
+}
+.recall-drawing-layers .drawing-layer-actions button svg { width: 16px; height: 16px; }
+.recall-drawing-layers .drawing-layer-actions button:enabled:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.recall-drawing-layers .drawing-layer-actions button:enabled:active { background: var(--blue-soft); }
+.recall-header .chart-toolbar > button.recall-fit-all { flex: none; width: auto; white-space: nowrap; padding: 6px 8px; border: 1px solid var(--line, #243145); border-radius: 5px; background: #111b29; color: var(--muted, #8291a6); font-size: 12px; cursor: pointer; }
+.recall-header .chart-toolbar > button.recall-fit-all:hover { color: var(--text, #e7edf6); border-color: #3b5374; }
+.recall-header .chart-toolbar > button.recall-fit-all:active { background: var(--blue-soft); }
 .recall-plan-price-action { min-width: 36px; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line, #243145); border-radius: 5px; background: #111b29; color: var(--muted, #8291a6); font-size: 12px; cursor: pointer; }
 .recall-plan-price-action:hover { color: var(--text, #e7edf6); border-color: #3b5374; }
 
@@ -383,7 +469,6 @@
   .recall-header .timeframe-group button { min-width: 44px; height: 44px; }
   .recall-chart-shell { position: relative; }
   .recall-chart-column { flex: 1 1 0; width: 0; }
-  .recall-fit-all { position: absolute; bottom: 8px; left: 52px; z-index: 3; margin: 0; }
 }
 
 @media (max-width: 900px) {
@@ -494,8 +579,6 @@
  .recall-plan-fields input, .recall-plan-fields select, .recall-plan-sidebar button { min-height: 44px; }
 }
 
-/* Fit is an overlay at all widths, never a third flex column beside the axis. */
-.recall-fit-all { position: absolute; bottom: 8px; left: 52px; z-index: 3; margin: 0; }
 @container recall-work (max-width: 1105px) {
   .recall-plan-sidebar { max-height: var(--recall-plan-form-height, 220px); box-sizing: border-box; }
 }
@@ -1508,6 +1591,8 @@
     overflow-y: auto;
   }
 
+  /* Desktop can keep a single row even with the left panel open. */
+  @container recall-layout-size (max-width: 1173px) {
   /* Keep the compact closed footer to three rows: state, controls, and the
      More/status row.  Every actual button retains the 44px touch target. */
   .recall-main > .recall-replay-bar {
@@ -1547,6 +1632,8 @@
     min-width: 0;
     min-height: var(--recall-frame-control-height, 44px);
     margin-left: 0;
+  }
+
   }
 
   /* Once open, More takes the remaining bounded footer row.  The summary is
@@ -1590,6 +1677,28 @@
     height: 36px;
     min-height: 36px;
     overflow: visible;
+  }
+
+  .recall-header .chart-toolbar > button,
+  .recall-header .chart-toolbar .timeframe-group button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .recall-header .chart-toolbar > button > svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .recall-header .chart-toolbar > button > .lucide-search {
+    width: 18px;
+    height: 18px;
+  }
+
+  .recall-header .chart-toolbar > button:focus-visible,
+  .recall-header .timeframe-group button:focus-visible,
+  .recall-drawing-layers .drawing-layer-actions button:focus-visible {
+    outline-offset: -2px;
   }
 
   .recall-header > .recall-phases {
@@ -1687,6 +1796,16 @@
   }
 }
 
+/* E19/E22: records own the remaining space instead of sharing the chart's
+   flexible track. Keep the same desktop trend height in both disclosure states. */
+@container recall-work (min-width: 1106px) {
+  .recall-main > .recall-chart-and-plan {
+    flex: 0 0 clamp(220px, calc(100dvh - 400px), 500px);
+    height: clamp(220px, calc(100dvh - 400px), 500px);
+    min-height: 220px;
+  }
+}
+
 /* When More explicitly yields the narrow plan panel, the chart keeps its
    220px trend floor and the replay bar receives the remaining main height.
    Plan visibility itself is stateful (hidden/aria-expanded); this rule only
@@ -1706,5 +1825,212 @@
     height: 220px;
     min-height: 220px;
     max-height: 220px;
+  }
+}
+
+/* NARROW-HEADER-REPLAY-CANDIDATE-V5 */
+@media (max-width: 1100px) {
+  .recall-workspace { overflow-y: auto; overflow-x: hidden; }
+  .recall-main { height: auto; flex: 0 0 auto; overflow: visible; }
+  .recall-main > .recall-chart-and-plan { flex: 0 0 auto; }
+  .recall-main > .recall-chart-and-plan.plan-open { grid-template-rows: 220px 240px; }
+  .recall-main > .recall-chart-and-plan.plan-open .recall-plan-sidebar { height: 240px; min-height: 240px; overflow-y: auto; }
+  .recall-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+  }
+  .recall-header > .recall-heading { grid-column: 1; grid-row: 1; min-height: 44px; }
+  .recall-header > .recall-header-controls {
+    grid-column: 1; grid-row: 2; display: flex; width: 100%; max-width: 100%; margin: 0; flex-wrap: wrap; overflow: visible;
+  }
+  .recall-header .recall-header-controls > label { display: grid; flex: 0 0 auto; min-width: 142px; }
+  .recall-header .recall-header-controls > label select { min-width: 142px; min-height: 44px; }
+  .recall-header .recall-header-actions { flex: 0 1 auto; flex-wrap: wrap; white-space: normal; }
+  .recall-header > .recall-phases { grid-column: 1; grid-row: 3; }
+  .recall-header > .chart-toolbar { grid-column: 1; grid-row: 4; }
+  .recall-main > .recall-replay-bar:has(> .recall-replay-more[data-open="true"]) { display: flex; flex-direction: column; flex: 0 0 auto; overflow: visible; }
+  .recall-main > .recall-replay-bar:has(> .recall-replay-more[data-open="true"]) > .recall-replay-more { flex: 0 0 auto; overflow: visible; }
+  .recall-main > .recall-replay-bar:has(> .recall-replay-more[data-open="true"]) > .recall-replay-more > .recall-replay-more__body { max-height: 300px; overflow-y: auto; }
+  .recall-main > .recall-replay-bar:has(> .recall-replay-more[data-open="true"]) > .recall-controls > button:disabled { display: inline-flex; }
+  .recall-main > .recall-replay-bar > .recall-controls {
+    flex-wrap: wrap; overflow: visible;
+  }
+}
+@media (min-width: 1101px) {
+  .recall-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-rows: auto auto;
+    align-items: center;
+  }
+  .recall-header > .recall-heading { grid-column: 1; grid-row: 1; min-width: 0; }
+  .recall-header > .recall-header-controls {
+    grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap;
+    max-width: 100%; min-width: 0; overflow: visible;
+  }
+  .recall-header .recall-header-controls > label:not(:first-child) { flex: 0 0 auto; min-width: 142px; }
+  .recall-header .recall-header-controls > label:not(:first-child) select { min-width: 142px; }
+  .recall-header .recall-header-actions { flex: 0 1 auto; flex-wrap: wrap; white-space: normal; }
+  .recall-header > .chart-toolbar { grid-column: 1; grid-row: 2; width: max-content; max-width: 100%; min-width: 0; }
+  .recall-header > .recall-phases { grid-column: 2; grid-row: 2; justify-self: end; overflow: visible; }
+}
+@media (min-width: 1101px) {
+  .recall-workspace { overflow-y: auto; overflow-x: hidden; }
+}
+@container recall-layout-size (max-width: 1379px) {
+  .recall-layout:not(.nav-collapsed) .recall-main { height: auto; flex: 0 0 auto; overflow: visible; }
+  .recall-layout:not(.nav-collapsed) .recall-main > .recall-chart-and-plan { flex: 0 0 auto; }
+  .recall-layout:not(.nav-collapsed) .recall-main > .recall-chart-and-plan.plan-open { grid-template-rows: 220px 240px; }
+  .recall-layout:not(.nav-collapsed) .recall-main > .recall-chart-and-plan.plan-open .recall-plan-sidebar { height: 240px; min-height: 240px; max-height: 240px; overflow-y: auto; }
+}
+@container recall-layout-size (max-width: 1133px) {
+  .recall-layout.nav-collapsed .recall-main { height: auto; flex: 0 0 auto; overflow: visible; }
+  .recall-layout.nav-collapsed .recall-main > .recall-chart-and-plan { flex: 0 0 auto; }
+  .recall-layout.nav-collapsed .recall-main > .recall-chart-and-plan.plan-open { grid-template-rows: 220px 240px; }
+  .recall-layout.nav-collapsed .recall-main > .recall-chart-and-plan.plan-open .recall-plan-sidebar { height: 240px; min-height: 240px; max-height: 240px; overflow-y: auto; }
+}
+@media (min-width: 1101px) {
+  /* Keep both time cutoffs and the playback buttons on the same rows
+     when the selected decision moves beyond the observation boundary. */
+  .recall-replay-bar:has(.recall-earlier-note) .recall-replay-cutoff > span:first-child {
+    flex-basis: 100%;
+  }
+  .recall-replay-bar > .recall-replay-bar__secondary[role="status"]:has(> .recall-earlier-note) {
+    flex-basis: 100%;
+    justify-content: flex-end;
+    min-height: var(--recall-frame-control-height, 36px);
+  }
+  .recall-replay-bar > .recall-position-strip,
+  .recall-replay-footer > .recall-position-strip {
+    flex-basis: 440px;
+    min-width: 408px;
+  }
+  .recall-replay-bar > .recall-position-strip > div:first-child,
+  .recall-replay-footer > .recall-position-strip > div:first-child {
+    flex: 0 0 230px;
+    min-width: 220px;
+  }
+  .recall-replay-bar .recall-replay-cutoff,
+  .recall-replay-footer .recall-replay-cutoff {
+    min-width: 216px;
+  }
+  .recall-replay-bar > .recall-position-strip > .recall-replay-summary,
+  .recall-replay-footer > .recall-position-strip > .recall-replay-summary {
+    flex: 1 1 0;
+    max-width: 190px;
+  }
+}
+@container recall-layout-size (max-width: 1379px) {
+  .recall-layout:not(.nav-collapsed) .recall-main { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; }
+}
+@container recall-layout-size (max-width: 1133px) {
+  .recall-layout.nav-collapsed .recall-main { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; }
+}
+
+/* Ordinary desktop Recall owns the full workspace. Keep demo and other
+   review surfaces on their existing application navigation. */
+@media (min-width: 1174px) {
+  .trade-review-app.is-review:has(.recall-review-host > .recall-workspace) > .app-sidebar {
+    display: none;
+  }
+}
+.recall-layout:has(.recall-trade-heading) { grid-template-columns: 224px minmax(0, 1fr); }
+.recall-layout.nav-collapsed:has(> .recall-panel-rail) { grid-template-columns: 40px minmax(0, 1fr); }
+.recall-layout:has(.recall-trade-heading, .recall-panel-rail) { --recall-frame-sidebar-width: 304px; }
+.recall-chart-and-plan:has(> .recall-panel-rail) { grid-template-columns: minmax(0, 1fr) 40px; }
+.recall-panel-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  border: 1px solid var(--line, #243145);
+  background: #101927;
+  color: #b5c9e3;
+  cursor: pointer;
+  font-size: 13px;
+}
+.recall-panel-rail span { writing-mode: vertical-rl; letter-spacing: .18em; }
+.recall-panel-rail:hover { background: #182b43; color: #e7edf6; }
+.recall-panel-rail:focus-visible { outline: 2px solid #82baff; outline-offset: -3px; }
+.recall-nav:has(.recall-trade-heading) { padding-top: 6px; }
+.recall-trade-heading { align-items: center; padding: 0 0 6px 8px; font-size: 14px; }
+.recall-round-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 8px 8px;
+  font-size: 13px;
+  color: #adc0da;
+}
+.recall-round-picker select {
+  width: 116px;
+  padding: 0 8px;
+  border: 1px solid var(--line, #243145);
+  border-radius: 6px;
+  color: var(--text, #e7edf6);
+  background: #111b29;
+}
+.recall-nav:has(.recall-trade-heading) :is(small, .recall-nav-help) { color: #9cb0ca; }
+.recall-entry-item { padding-block: 9px; color: #c6d7eb; }
+.recall-entry-item:disabled { cursor: default; }
+.recall-entry-item + .recall-entry-item { margin-top: 4px; }
+
+/* When the left panel temporarily takes the plan's place, keep the
+   remaining chart and its recovery rail on a single bounded row. */
+@container recall-layout-size (min-width: 1174px) and (max-width: 1379px) {
+  .recall-layout:has(.recall-trade-heading) .recall-main { overflow: clip; padding-bottom: 6px; }
+  .recall-layout:has(.recall-trade-heading) .recall-main > .recall-chart-and-plan {
+    flex: 1 1 0;
+    min-height: 220px;
+  }
+  .recall-layout:has(.recall-trade-heading) :is(.recall-chart-shell, .drawing-toolbar) { min-height: 0; }
+  .recall-layout:has(.recall-trade-heading) .chart-stage { height: 100%; min-height: 0; }
+}
+
+@container recall-layout-size (min-width: 1174px) {
+  .recall-size-mode__buttons { grid-template-columns: minmax(52px, 1fr) 1.35fr 1.9fr; }
+  .recall-size-mode__buttons button { padding-inline: 4px; }
+
+  /* The chart takes all spare height until the user explicitly opens records. */
+  .recall-layout .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="false"]) > .recall-chart-and-plan {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 220px;
+  }
+  .recall-main > .recall-observation {
+    display: flex;
+    align-items: center;
+    gap: 4px 20px;
+    flex-wrap: wrap;
+    min-height: 32px;
+    color: #b5c9e3;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .recall-observation .recall-replay-cutoff {
+    color: var(--text);
+    font: inherit;
+    flex: 0 0 auto;
+    gap: 20px;
+  }
+  .recall-main > .recall-replay-bar:not(:has(.recall-replay-more[data-open="true"])) {
+    display: grid;
+    grid-template-columns: minmax(185px,1fr) max-content auto;
+    /* Reserve the explanation and return action at either replay limit. */
+    min-height: 88px;
+    align-content: center;
+  }
+  .recall-main > .recall-replay-bar > .recall-position-strip {
+    min-width: 0;
+    gap: 10px;
+  }
+  .recall-main > .recall-replay-bar > .recall-position-strip > div:first-child {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+  .recall-main > .recall-replay-bar > .recall-replay-bar__secondary {
+    grid-column: 1 / -1;
   }
 }

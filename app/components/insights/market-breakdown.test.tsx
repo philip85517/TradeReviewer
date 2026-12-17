@@ -56,9 +56,27 @@ describe("MarketBreakdown", () => {
     expect(screen.getAllByText("仅描述统计：样本少于 3，不生成诊断或排名。")).toHaveLength(5);
     expect(screen.getAllByText("口径：收益率口径")).toHaveLength(5);
     expect(screen.getByText("跨币种仅合并可比较的收益率和比例指标；金额不可用时显示未知。")).toBeInTheDocument();
+    const hk = within(screen.getByRole("article", { name: "港股收益结构" }));
+    expect(hk.getByRole("img", { name: /胜率—赔率/ })).toBeInTheDocument();
+    expect(hk.queryByText(/点击点可打开/)).not.toBeInTheDocument();
   });
 
-  it("opens a market episode from its accessible transaction list", async () => {
+  it("keeps metrics, exclusions and bucket details when no returns qualify for the plot", async () => {
+    const user = userEvent.setup();
+    const facts = [{ ...fact("us-a", "US", "3"), returnPercent: null }];
+    render(<MarketBreakdown report={buildMarketBreakdownReport(facts, [])} facts={facts} onOpenEpisode={vi.fn()} />);
+    const us = within(screen.getByRole("article", { name: "美股收益结构" }));
+    expect(us.getByText(/另有 1 个回合排除/)).toBeInTheDocument();
+    expect(within(us.getByLabelText("美股核心指标")).getAllByRole("definition")).toHaveLength(11);
+    expect(us.getByText("0 / 0 / 0")).toBeInTheDocument();
+    expect(us.getByText(/无法绘制胜率—赔率关系图/)).toBeInTheDocument();
+    expect(us.queryByRole("img")).not.toBeInTheDocument();
+    expect(us.getByText(/结果分布/)).toBeInTheDocument();
+    await user.click(us.getByText("收益桶明细"));
+    expect(us.getByRole("table", { name: "美股收益桶及回合入口" })).toBeVisible();
+  });
+
+  it("opens a market episode from its plot and accessible transaction list", async () => {
     const user = userEvent.setup();
     const onOpenEpisode = vi.fn();
     const facts = [fact("us-a", "US", "3"), fact("us-b", "US", "-1")];
@@ -70,6 +88,17 @@ describe("MarketBreakdown", () => {
       />,
     );
 
+    const us = within(screen.getByRole("article", { name: "美股收益结构" }));
+    expect(us.getByRole("table", { name: "胜率—赔率关系的可读替代表格" })).toBeInTheDocument();
+    const point = us.getByRole("button", { name: "美股，非持平胜率 50%，赔率 3，2 个回合" });
+    expect(point).toHaveAttribute("cx", "50");
+    expect(Number(point.getAttribute("cy"))).toBeCloseTo(100 - 3 / 9 * 100);
+    await user.click(point);
+    point.focus();
+    await user.keyboard("{Enter} ");
+    expect(onOpenEpisode).toHaveBeenCalledTimes(3);
+    expect(onOpenEpisode).toHaveBeenLastCalledWith("US:us-a", "us-a");
+    onOpenEpisode.mockClear();
     await user.click(screen.getByRole("button", { name: "查看美股 us-a" }));
     expect(onOpenEpisode).toHaveBeenCalledWith("US:us-a", "us-a");
   });
@@ -86,6 +115,9 @@ describe("MarketBreakdown", () => {
 
     expect(screen.getByRole("heading", { name: "未知市场" })).toBeInTheDocument();
     expect(screen.getByText("未知市场字段，保留在未知组，不参与市场排名。")).toBeInTheDocument();
-    expect(within(screen.getByRole("article", { name: "未知市场收益结构" })).getByText("赔率—")).toBeInTheDocument();
+    const odds = within(screen.getByRole("article", { name: "未知市场收益结构" })).getByText("赔率", { selector: "dt" });
+    expect(odds).toBeInTheDocument();
+    expect(odds.nextElementSibling?.tagName).toBe("DD");
+    expect(odds.nextElementSibling).toHaveTextContent(/^—$/);
   });
 });

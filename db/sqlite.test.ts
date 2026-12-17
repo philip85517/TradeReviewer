@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -95,8 +95,14 @@ describe("SQLite storage foundation", () => {
     delete process.env.TRADEREVIEW_DB_PATH;
 
     try {
-      openSqliteDatabase();
-      expect(existsSync(join(directory, ".data", "tradereview.sqlite"))).toBe(true);
+      expect(() => openSqliteDatabase()).toThrow(/standard dev/i);
+      expect(existsSync(join(directory, ".data"))).toBe(false);
+      mkdirSync(join(directory, ".data"));
+      writeFileSync(join(directory, ".data", "tradereview-test.sqlite"), "");
+      const db = openSqliteDatabase();
+      db.exec("create table sample (value text); insert into sample values ('saved')");
+      db.close();
+      expect(openSqliteDatabase().prepare("select value from sample").get()).toEqual({value: "saved"});
     } finally {
       process.chdir(previousCwd);
       vi.unstubAllEnvs();
@@ -119,8 +125,14 @@ describe("SQLite storage foundation", () => {
     delete process.env.TRADEREVIEW_DB_PATH;
 
     try {
-      openSqliteDatabase();
-      expect(existsSync(join(directory, ".data", "tradereview.sqlite"))).toBe(true);
+      expect(() => openSqliteDatabase()).toThrow(/standard dev/i);
+      expect(existsSync(join(directory, ".data"))).toBe(false);
+      mkdirSync(join(directory, ".data"));
+      writeFileSync(join(directory, ".data", "tradereview-test.sqlite"), "");
+      const db = openSqliteDatabase();
+      db.exec("create table sample (value text); insert into sample values ('saved')");
+      db.close();
+      expect(openSqliteDatabase().prepare("select value from sample").get()).toEqual({value: "saved"});
     } finally {
       process.chdir(previousCwd);
       vi.unstubAllEnvs();
@@ -141,7 +153,7 @@ describe("SQLite storage foundation", () => {
     writeFileSync(configPath, JSON.stringify({ databasePath, port: 3022, hostname: "127.0.0.1" }));
 
     try {
-      expect(() => openSqliteDatabase()).toThrow(/does not exist/i);
+      expect(() => openSqliteDatabase()).toThrow(/check the explicit configuration.*initialize or restore/i);
     } finally {
       vi.unstubAllEnvs();
       if (previousConfigPath === undefined) delete process.env.TRADEREVIEW_RUNTIME_CONFIG;
@@ -194,5 +206,53 @@ describe("SQLite storage foundation", () => {
     database.prepare("update schema_migrations set checksum = ? where version = 1").run("changed");
 
     expect(() => initializeSqlite(database)).toThrow("checksum does not match");
+  });
+
+  it("invalidates only affected simulation scopes once on upgrade from v28", () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      database.exec("create table schema_migrations (version integer primary key, name text not null, checksum text not null)");
+      for (const migration of SQLITE_MIGRATIONS.filter(m => m.version <= 28)) {
+        database.exec(migration.sql);
+        database.prepare("insert into schema_migrations values (?, ?, ?)").run(migration.version, migration.name, migration.checksum);
+      }
+      database.exec("insert into instruments(id,symbol,name,market,currency) values ('US:PAIR','PAIR','Pair','US','USD')");
+      const insert = database.prepare(`
+        insert into executions(id,instrument_id,account,side,executed_at,quantity,price,fee,currency,evidence_json,trade_nature,simulation_run_id)
+        values (?,'US:PAIR',?,'buy','2026-01-01','1','10','0','USD',?,?,?)
+      `);
+      // Same run and instrument, different accounts. Null is distinct from an empty string.
+      for (const [account, source] of [
+        ["current", { sourceTradeId: "A" }],
+        ["dupe", { sourceTradeId: "2", simulationTradeId: "2" }],
+        ["invalid", { simulationTradeId: 2 }],
+        ["legacy", { simulationTradeId: "007" }],
+        [null, { sourceTradeId: null, simulationTradeId: "1" }],
+        ["", { simulationTradeId: "1" }],
+      ] as const) {
+        insert.run(`entry-${account}`, account, JSON.stringify({ source }), "simulation", "run");
+      }
+      insert.run("live", "legacy", '{"source":{"sourceTradeId":"1"}}', "live", null);
+      // Simulate persisted results, including one already scheduled for recomputation.
+      database.exec(`update library_projection_versions set version=7,dirty=(account=json_quote('invalid'))`);
+      const facts = database.prepare("select * from executions order by id");
+      const original = facts.all();
+      const versions = database.prepare("select account,version,dirty from library_projection_versions order by account");
+      initializeSqlite(database);
+      const updated = versions.all();
+      expect(updated).toEqual([
+        { account: '""', version: 7, dirty: 0 },
+        { account: '"current"', version: 8, dirty: 1 },
+        { account: '"dupe"', version: 8, dirty: 1 },
+        { account: '"invalid"', version: 8, dirty: 1 },
+        { account: '"legacy"', version: 7, dirty: 0 },
+        { account: "null", version: 8, dirty: 1 },
+      ]);
+      initializeSqlite(database);
+      expect(versions.all()).toEqual(updated);
+      expect(facts.all()).toEqual(original);
+    } finally {
+      database.close();
+    }
   });
 });

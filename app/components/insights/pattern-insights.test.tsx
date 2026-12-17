@@ -275,6 +275,55 @@ describe("PatternInsights", () => {
     expect(odds).not.toHaveTextContent("赔率0");
   });
 
+  it("keeps segmented choices scoped and supports keyboard focus without committing", async () => {
+    const user = userEvent.setup();
+    const analysisFacts = [fact("episode-win", "小鹏汽车", "XPEV", "2")];
+    const page = (data: PatternInsightReport) => (
+      <PatternInsights
+        report={data}
+        facts={analysisFacts}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />
+    );
+    const { rerender } = render(page(report({ outcomeStructure: buildOutcomeStructureReport(analysisFacts, []) })));
+    const overall = screen.getByRole("tab", { name: "总体" });
+    const ipo = screen.getByRole("tab", { name: "IPO / 非新股" });
+    expect(overall).toHaveAttribute("aria-selected", "true");
+    expect(ipo).toBeDisabled();
+    expect(screen.getByText("IPO / 非新股、市场暂无分析数据，暂不可选。")).toBeVisible();
+    await user.click(overall);
+    await user.keyboard("{ArrowRight}");
+    expect(overall).toHaveFocus();
+    expect(overall).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Escape}");
+    expect(overall).toHaveFocus();
+    const viewReturn = screen.getByRole("button", { name: "收益率" });
+    const viewPnl = screen.getByRole("button", { name: "净盈亏贡献" });
+    expect(viewReturn).toHaveAttribute("aria-pressed", "true");
+    await user.click(viewReturn);
+    await user.keyboard("{ArrowRight}");
+    expect(viewPnl).toHaveFocus();
+    expect(viewReturn).toHaveAttribute("aria-pressed", "true");
+    expect(viewPnl).toHaveAttribute("aria-pressed", "false");
+    await user.keyboard("{Escape}");
+    expect(viewReturn).toHaveFocus();
+    await user.keyboard("{End}{Enter}");
+    expect(viewPnl).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("heading", { name: "逐回合净盈亏贡献" })).toBeVisible();
+    expect(overall).toHaveAttribute("aria-selected", "true");
+
+    const { marketBreakdown } = buildPatternInsightReport(analysisFacts, []);
+    rerender(page(report({ marketBreakdown })));
+    expect(overall).toBeDisabled();
+    expect(screen.getByRole("tab", { name: "市场" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "市场" })).toBeVisible();
+  });
+
   it("shows explainable formal metrics, evidence, counterexamples, and exclusions", async () => {
     const user = userEvent.setup();
     const onOpenEpisode = vi.fn();

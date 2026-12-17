@@ -1,0 +1,50 @@
+import { Settings2 } from "lucide-react";
+import type { MouseEventHandler } from "react";
+
+// The same glyphs and visible names on the homepage and both library routes.
+const paths = {
+  首页: "M3 10L12 3l9 7M5 9v12h5v-7h4v7h5V9",
+  交易库: "M5 3h14v18H5zM8 7h8M8 11h8M8 15h5",
+  分析: "M3 3v18h18M6 16l5-6 4 3 6-8",
+  数据: "M3 6c0-4 18-4 18 0v12c0 4-18 4-18 0zM3 6c0 4 18 4 18 0M3 12c0 4 18 4 18 0",
+  策略: "M6 3v18M6 7h8a4 4 0 0 1 4 4v6M15 14l3 3 3-3",
+};
+
+export function RoomNavIcon({ name }: { name: keyof typeof paths | "设置" }) {
+  return name === "设置" ? <Settings2 aria-hidden="true" size={24} strokeWidth={1.5} /> : (
+    <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+
+type LinkedRailProps =
+  | { current: "home"; onLibrary: MouseEventHandler<HTMLButtonElement> }
+  | { current: "simulation"; homeHref: string; onHome?: () => void };
+
+// Cross-document destinations use links. The workspace handles its own guarded
+// in-place switches so that pending edits, return targets and drafts survive.
+export function LinkedRoomRail(props: LinkedRailProps) {
+  const home = props.current === "home";
+  const Tag = home ? "nav" : "aside";
+  const libraryLabel = <><RoomNavIcon name="交易库" /><span>交易库</span></>;
+  return (
+    <Tag className={home ? "hp-nav room-rail" : "room-rail"} aria-label="主导航">
+      {home ? <a className="room-logo" href="/home" aria-label="TradeReview 首页">TR</a>
+        : <strong className="room-logo">TR</strong>}
+      <a className="room-item" href={home ? "#performance-heading" : props.homeHref}
+        aria-current={home ? "page" : undefined} onClick={home ? undefined : props.onHome}>
+        <RoomNavIcon name="首页" /><span>首页</span>
+      </a>
+      {home ? <button type="button" className="room-item" onClick={props.onLibrary}>{libraryLabel}</button>
+        : <span className="room-item" aria-current="page">{libraryLabel}</span>}
+      <a className="room-item" href="/trades?view=insights"><RoomNavIcon name="分析" /><span>分析</span></a>
+      <a className="room-item" href="/trades?view=data"><RoomNavIcon name="数据" /><span>数据</span></a>
+      <button type="button" className="room-item" disabled aria-label="策略，未开放" title="策略功能尚未开放">
+        <RoomNavIcon name="策略" /><span>策略</span><small>未开放</small>
+      </button>
+      <a className="room-item room-settings" href="/trades?view=settings"><RoomNavIcon name="设置" /><span>设置</span></a>
+    </Tag>
+  );
+}

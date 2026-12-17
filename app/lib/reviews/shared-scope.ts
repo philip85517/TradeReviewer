@@ -3,6 +3,8 @@ import { tradingViewEpisodeBusinessScope } from "../trades/tradingview-account-i
 import { isCanonicalTradingViewAccountExecution } from "../trades/tradingview-account-identity";
 import { TRADINGVIEW_CANONICAL_ACCOUNT_ID } from "../trades/tradingview-account-identity";
 import type { TradeEpisode, TradeExecution } from "../trades/types";
+import { sourceExecutionsForEpisodes } from "../trades/episode-sources";
+import { resolvedEpisodeTradeNatureOf, resolvedTradeNatureOf } from "../trades/nature-resolution";
 import Decimal from "decimal.js";
 
 export type SharedTradeNature = "live" | "simulation" | "unknown";
@@ -24,8 +26,8 @@ export const DEFAULT_SHARED_SCOPE: SharedScope = {
 };
 
 function entryEpisodeNature(entry: TradeLibraryEntry, episode: TradeLibraryEntry["episodes"][number]["episode"]): SharedTradeNature {
-  const episodeNature = episode.tradeNature;
-  if (episodeNature && episodeNature !== "unknown") return episodeNature;
+  const episodeNature = resolvedEpisodeTradeNatureOf(episode);
+  if (episode.executions.length || episodeNature !== "unknown") return episodeNature;
   return entry.tradeNature ?? "unknown";
 }
 
@@ -79,7 +81,7 @@ export function filterEntriesBySharedScope(entries: readonly TradeLibraryEntry[]
     if (!sharedScopeMatchesEntry(entry, scope)) return [];
     const episodes = entry.episodes.filter(({ episode }) => sharedScopeMatchesEpisode(entry, episode, scope));
     if (episodes.length === 0) return [];
-    const executionIds = new Set(episodes.flatMap(({ episode }) => episode.executions.map(({ id }) => id)));
+    const executions = sourceExecutionsForEpisodes(entry.executions, episodes.map(({ episode }) => episode));
     const netValues = episodes.map(({ metrics }) => metrics.netPnl);
     const netPnl = netValues.every((value): value is string => value !== null)
       ? netValues.reduce((sum, value) => sum.plus(value), new Decimal(0)).toString()
@@ -91,10 +93,10 @@ export function filterEntriesBySharedScope(entries: readonly TradeLibraryEntry[]
     const rValues = episodes.map(({ rMultiple }) => rMultiple).filter((value): value is string => value !== null);
     return [{
       ...entry,
-      executions: entry.executions.filter(({ id }) => executionIds.has(id)),
+      executions,
       episodes,
       accountCount: new Set(episodes.map(({ episode }) => episode.accountId)).size,
-      tradeCount: executionIds.size,
+      tradeCount: executions.length,
       episodeCount: episodes.length,
       firstTradeAt,
       lastTradeAt,
@@ -128,16 +130,19 @@ export function filterExecutionHistoryForEpisode(
   episode: Pick<TradeEpisode, "accountId" | "tradeNature" | "simulationRunId" | "executions">,
 ): TradeExecution[] {
   if (tradingViewEpisodeBusinessScope(episode)) {
-    return executions.filter(isCanonicalTradingViewAccountExecution);
+    const instrumentId = episode.executions[0]?.instrument.id;
+    return executions.filter(execution => isCanonicalTradingViewAccountExecution(execution) &&
+      (!instrumentId || execution.instrument.id === instrumentId));
   }
   const first = episode.executions[0];
   if (!first) return [];
-  const nature = episode.tradeNature ?? first.source.tradeNature ?? (first.source.tradingNature === "simulated" ? "simulation" : first.source.tradingNature) ?? "unknown";
+  const nature = resolvedEpisodeTradeNatureOf(episode);
   const episodeRun = episode.simulationRunId ?? first.source.simulationRunId ?? null;
   return executions.filter((execution) => {
-    const executionNature = execution.source.tradeNature ?? (execution.source.tradingNature === "simulated" ? "simulation" : execution.source.tradingNature) ?? "unknown";
+    const executionNature = resolvedTradeNatureOf(execution);
     return execution.accountId === episode.accountId &&
+      execution.instrument.id === first.instrument.id &&
       executionNature === nature &&
-      (nature !== "simulation" || execution.source.simulationRunId === episodeRun);
+      (nature !== "simulation" || (execution.source.simulationRunId ?? null) === episodeRun);
   });
 }

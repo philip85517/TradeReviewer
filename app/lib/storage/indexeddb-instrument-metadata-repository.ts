@@ -19,6 +19,8 @@ function resolvedInstrument(
     market: record.market,
     symbol: record.symbol,
     name: record.name,
+    ...(record.exchange ? { exchange: record.exchange } : {}),
+    ...(record.localizedNameLookup ? { localizedNameLookup: record.localizedNameLookup } : {}),
     ...(record.localizedName ? { localizedName: record.localizedName } : {}),
     assetType: record.assetType,
     source: record.source,

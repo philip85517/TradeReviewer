@@ -1,8 +1,10 @@
 import "server-only";
+import {HOME_FULL_SCHEMA} from "./home-full-schema";
 
 import { existsSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, isAbsolute, parse, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { SQLITE_MIGRATIONS } from "./sqlite-schema";
 import { resolveRuntimeConfig } from "../scripts/runtime-config.mjs";
@@ -41,8 +43,8 @@ function ensureDatabaseDirectory(path: string): void {
 
 export function initializeSqlite(database: DatabaseSync): void {
   database.exec("pragma foreign_keys = on");
-  database.exec("pragma journal_mode = wal");
   database.exec("pragma busy_timeout = 5000");
+  database.exec("pragma journal_mode = wal");
   database.exec(`
     create table if not exists schema_migrations (
       version integer primary key,
@@ -64,8 +66,11 @@ export function initializeSqlite(database: DatabaseSync): void {
   const legacy = applied.get(4) as { checksum: string } | undefined;
   if (legacy?.checksum === simulationMigration.checksum && !applied.get(simulationMigration.version)) {
     withSqliteTransaction(database, () => {
-      database.prepare("update schema_migrations set version = ? where version = 4 and checksum = ?")
-        .run(simulationMigration.version, simulationMigration.checksum);
+      const lockedLegacy = applied.get(4) as { checksum: string } | undefined;
+      if (lockedLegacy?.checksum === simulationMigration.checksum && !applied.get(simulationMigration.version)) {
+        database.prepare("update schema_migrations set version = ? where version = 4 and checksum = ?")
+          .run(simulationMigration.version, simulationMigration.checksum);
+      }
     });
   }
 
@@ -79,14 +84,26 @@ export function initializeSqlite(database: DatabaseSync): void {
     }
 
     withSqliteTransaction(database, () => {
+      const lockedExisting = applied.get(migration.version) as { checksum: string } | undefined;
+      if (lockedExisting) {
+        if (lockedExisting.checksum !== migration.checksum) throw new Error(`SQLite migration ${migration.version} checksum does not match`);
+        return;
+      }
       database.exec(migration.sql);
       record.run(migration.version, migration.name, migration.checksum);
     });
   }
+  database.exec(HOME_FULL_SCHEMA);
 }
 
 export function openSqliteDatabase(path?: string): DatabaseSync {
   const databasePath = resolveDatabasePath(path);
+  if (!path && !process.env.TRADEREVIEW_DB_PATH?.trim()) {
+    const runtime = resolveRuntimeConfig();
+    if ((runtime.databasePathSource === "config" || runtime.databasePathSource === "worktree") && !existsSync(databasePath)) {
+      throw new Error(`Configured SQLite database does not exist: ${databasePath}; ${runtime.databasePathSource === "worktree" ? "initialize the test database with standard dev (npm run dev)" : "check the explicit configuration target and initialize or restore it separately"}`);
+    }
+  }
   const existing = databases.get(databasePath);
   if (existing?.isOpen) {
     return existing;
@@ -95,12 +112,6 @@ export function openSqliteDatabase(path?: string): DatabaseSync {
     databases.delete(databasePath);
   }
 
-  if (!path && !process.env.TRADEREVIEW_DB_PATH?.trim()) {
-    const runtime = resolveRuntimeConfig();
-    if (runtime.databasePathSource === "config" && !existsSync(databasePath)) {
-      throw new Error(`Configured SQLite database does not exist: ${databasePath}`);
-    }
-  }
   ensureDatabaseDirectory(databasePath);
   const database = new DatabaseSync(databasePath);
   try {
@@ -112,6 +123,22 @@ export function openSqliteDatabase(path?: string): DatabaseSync {
 
   databases.set(databasePath, database);
   return database;
+}
+
+/** Open an existing, fully migrated database without initialization or creation.
+ * The caller owns the connection and must close it. */
+export function openExistingSqliteDatabase(readOnly: boolean): DatabaseSync {
+  const path = resolveDatabasePath();
+  const uri = `${pathToFileURL(path).href}?mode=${readOnly ? "ro" : "rw"}`;
+  const database = new DatabaseSync(uri, { readOnly });
+  try {
+    const lookup = database.prepare("select checksum from schema_migrations where version = ?");
+    for (const migration of SQLITE_MIGRATIONS) {
+      const row = lookup.get(migration.version) as { checksum: string } | undefined;
+      if (row?.checksum !== migration.checksum) throw new Error("Database schema is not current");
+    }
+    return database;
+  } catch (error) { database.close(); throw error; }
 }
 
 export function withSqliteTransaction<T>(database: DatabaseSync, work: () => T): T {

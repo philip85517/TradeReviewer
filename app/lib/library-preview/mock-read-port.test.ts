@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import Decimal from 'decimal.js';
 import { createMockReadPort } from './mock-read-port';
 import { decodePreviewLocation } from './preview-url';
 
@@ -8,7 +9,7 @@ describe('mock list port', () => {
   it('reports practice-level totals and unknown open valuation', async () => {
     const page = await createMockReadPort('reference').readPracticePage(query, context());
     expect([page.totalCount, page.calculableCount, page.unknownCount]).toEqual([6, 5, 1]);
-    expect(page.scopeNet).toEqual({ state: 'known', value: { amount: '388', currency: 'CNY' } });
+    expect(page.scopeNet).toEqual({ state: 'unknown', reasonCode: 'incomplete-net', reason: '范围内存在未知净盈亏' });
     expect(page.scopeWinRate).toEqual({ state: 'known', value: '0.60' });
     expect(page.rows.find(row => row.key.practiceId === 'A')?.openQuantity).toEqual({ state: 'known', value: '70' });
     expect(page.rows.find(row => row.key.practiceId === 'A')?.net.state).toBe('unknown');
@@ -184,4 +185,17 @@ it('delays pair requests and preserves the first page-two failure through abort 
     expect([page.totalCount, page.rows[0].pairId]).toEqual([7, 'P1-7']);
     expect(page.rows[0].key).toEqual(key);
   } finally { vi.useRealTimers(); }
+});
+
+it('returns exact known subset and empty scope totals', async () => {
+  const port = createMockReadPort('reference');
+  const subset = await port.readPracticePage({ ...query, from: '2026-10-16' }, context());
+  // Exclude unknown A but retain E on the same date by combining the known rows independently.
+  const sameDay = await port.readPracticePage({ ...query, search: '2026-10-15 #02' }, context());
+  expect(subset.scopeNet.state).toBe('known');
+  expect(sameDay.scopeNet.state).toBe('known');
+  if (subset.scopeNet.state !== 'known' || sameDay.scopeNet.state !== 'known') throw new Error('Expected known totals');
+  expect(new Decimal(subset.scopeNet.value.amount).plus(sameDay.scopeNet.value.amount).toString()).toBe('388');
+  const empty = await port.readPracticePage({ ...query, market: 'missing' }, context());
+  expect(empty.scopeNet).toEqual({ state: 'known', value: { amount: '0', currency: 'CNY' } });
 });

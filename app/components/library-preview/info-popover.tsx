@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-export function InfoPopover({ label, children }: { label: string; children: ReactNode }) {
+export function InfoPopover({ label, children, belowMetric = false }: { label: string; children: ReactNode; belowMetric?: boolean }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const button = useRef<HTMLButtonElement>(null);
@@ -18,13 +18,14 @@ export function InfoPopover({ label, children }: { label: string; children: Reac
       if (!anchor || !box) return;
       const margin = 8;
       const left = Math.max(margin, Math.min(anchor.left, window.innerWidth - box.width - margin));
-      const below = anchor.bottom + 4;
-      const top = below + box.height <= window.innerHeight - margin ? below : Math.max(margin, Math.min(anchor.top - box.height - 4, window.innerHeight - box.height - margin));
+      const card = belowMetric ? button.current?.closest("article, .practice-detail__metrics > div")?.getBoundingClientRect() : undefined;
+      const below = (card?.bottom ?? anchor.bottom) + 4;
+      const top = below + box.height <= window.innerHeight - margin ? below : Math.max(margin, Math.min((card?.top ?? anchor.top) - box.height - 4, window.innerHeight - box.height - margin));
       setPosition({ left, top });
     };
     place(); window.addEventListener('resize', place); window.addEventListener('scroll', place, true);
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [open, children]);
+  }, [open, children, belowMetric]);
   const leave = () => { timer.current = setTimeout(() => setOpen(false), 150); };
   useEffect(() => {
     if (!open) return;

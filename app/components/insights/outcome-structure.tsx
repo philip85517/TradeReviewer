@@ -1,7 +1,10 @@
 import type { InsightEpisodeFact } from "../../lib/insights/episode-facts";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { OutcomeBucket, OutcomeStructureReport } from "../../lib/insights/outcome-structure";
 import styles from "./outcome-structure.module.css";
+import { SegmentedTabs } from "./segmented-tabs";
+
+import { stripLanes } from "./strip-lanes";
 
 type Props = {
   report: OutcomeStructureReport;
@@ -50,7 +53,7 @@ function EpisodeLinks({
   );
 }
 
-function Metric({ label, value }: { label: string; value: string | null }) {
+export function Metric({ label, value }: { label: string; value: string | null }) {
   return (
     <div className={styles.metric}>
       <dt>{label}</dt>
@@ -115,6 +118,7 @@ export function OddsWinRatePlot({
         {pointCoordinates && (
           <circle
             className={styles.oddsPoint}
+            data-insight-target={firstFact?.episodeId}
             cx={pointCoordinates.split(",")[0]}
             cy={pointCoordinates.split(",")[1]}
             r="3"
@@ -132,7 +136,10 @@ export function OddsWinRatePlot({
         )}
       </svg>
       <p className={styles.plotNote}>
-        横轴：非持平胜率；纵轴：平均盈利 ÷ 平均亏损绝对值。虚线为盈亏平衡线，点为{point.label}（{point.sampleCount} 笔）；点击点可打开代表性回合。
+        横轴为非持平胜率，纵轴为平均盈利与平均亏损绝对值之比。虚线为盈亏平衡线。
+        {pointCoordinates
+          ? <>图点代表{point.label}（{point.sampleCount} 笔）。{firstFact && "点击点可打开代表性回合。"}</>
+          : "胜率或赔率暂不可用，未绘制样本点。"}
       </p>
       <table className={styles.accessibleTable}>
         <caption>胜率—赔率关系的可读替代表格</caption>
@@ -154,6 +161,29 @@ export function OddsWinRatePlot({
 }
 
 export function OutcomeStructure({ report, facts, onOpenEpisode }: Props) {
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [stripWidth, setStripWidth] = useState(0);
+  const [targetSize, setTargetSize] = useState({width:44,height:44});
+  useLayoutEffect(() => {
+    const node = stripRef.current;
+    if (!node) return;
+    const measure = () => {
+      setStripWidth(node.getBoundingClientRect().width);
+      const targets = Array.from(node.querySelectorAll<HTMLButtonElement>("button"));
+      const width = Math.max(36, ...targets.map(target => target.getBoundingClientRect().width));
+      const height = Math.max(36, ...targets.map(target => target.getBoundingClientRect().height));
+      setTargetSize(previous => previous.width === width && previous.height === height ? previous : {width,height});
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    node.querySelectorAll("button").forEach(target => observer.observe(target));
+    return () => observer.disconnect();
+  });
+  const lanes = stripLanes(report.strip.points.map(point => Number(point.positionPercent)), stripWidth, targetSize.width + 6);
+  const medianPosition = Number(report.strip.medianPositionPercent ?? 50);
+  const laneHeight = Math.max(1, ...lanes.map(lane => lane + 1)) * (targetSize.height + 6);
   const [view, setView] = useState<"return" | "pnl">("return");
   const smallSample = report.sampleCount < 8;
   const factsByEpisode = new Map(facts.map((fact) => [fact.episodeId, fact]));
@@ -194,22 +224,28 @@ export function OutcomeStructure({ report, facts, onOpenEpisode }: Props) {
 
       <div className={styles.subsection}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
-          <h3>逐回合收益点图</h3>
-          <div role="group" aria-label="收益分布口径">
-            <button type="button" aria-pressed={view === "return"} onClick={() => setView("return")}>收益率</button>
-            <button type="button" aria-pressed={view === "pnl"} onClick={() => setView("pnl")}>净盈亏贡献</button>
-          </div>
+          <h3>{view === "return" ? "逐回合收益点图" : "逐回合净盈亏贡献"}</h3>
+          <SegmentedTabs
+            ariaLabel="收益分布口径"
+            value={view}
+            onChange={setView}
+            selection="pressed"
+            options={[
+              { id: "return", label: "收益率" },
+              { id: "pnl", label: "净盈亏贡献" },
+            ]}
+          />
         </div>
         {view === "return" ? (
-          <div role="img" aria-label="逐回合费用后收益率点图，含零收益线和中位数线" style={{ position: "relative", height: 54, margin: "16px 8px" }}>
+          <div ref={stripRef} role="img" aria-label="逐回合费用后收益率点图，含零收益线和中位数线" style={{ position: "relative", height: laneHeight + 34, margin: "16px 8px" }}>
             <div aria-hidden="true" style={{ position: "absolute", left: "0%", right: 0, top: 24, borderTop: "1px solid var(--border, #455)" }} />
-            <div aria-label="点图零收益参考线 0%" style={{ position: "absolute", left: `${report.histogram.zeroPositionPercent ?? 50}%`, top: 4, bottom: 4, borderLeft: "2px solid #d4a72c" }} />
-            {report.strip.points.map((point) => {
+            <div aria-label="点图零收益参考线 0%" style={{ position: "absolute", left: `${report.histogram.zeroPositionPercent ?? 50}%`, top: 4, height: laneHeight - 4, borderLeft: "2px solid #d4a72c" }} />
+            {report.strip.points.map((point, index) => {
               const fact = factsByEpisode.get(point.episodeId);
               if (!fact) return null;
-              return <button className={styles.stripPoint} key={point.episodeId} type="button" title={`${displayNumber(point.returnPercent, "%")} · 查看回合`} aria-label={`查看收益率 ${displayNumber(point.returnPercent, "%")} ${fact.instrumentName}`} onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)} style={{ position: "absolute", left: `${point.positionPercent}%`, top: 17, width: 14, height: 14, borderRadius: "50%", padding: 0, transform: "translateX(-50%)" }} />;
+              return <button className={styles.stripPoint} key={point.episodeId} data-insight-strip="" data-insight-target={fact.episodeId} type="button" title={`${displayNumber(point.returnPercent, "%")} · 查看回合`} aria-label={`查看收益率 ${displayNumber(point.returnPercent, "%")} ${fact.instrumentName}`} onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)} style={{ position: "absolute", left: `${point.positionPercent}%`, top: 7 + lanes[index] * (targetSize.height + 6), borderRadius: "50%", padding: 0, transform: "translateX(-50%)" }} />;
             })}
-            {report.strip.medianPercent !== null && <span style={{ position: "absolute", left: `${report.strip.medianPositionPercent ?? 50}%`, top: 36, fontSize: 12 }}>中位 {displayNumber(report.strip.medianPercent, "%")}</span>}
+            {report.strip.medianPercent !== null && <span style={{ position: "absolute", left: `${medianPosition}%`, top: laneHeight + 12, fontSize: 12, whiteSpace: "nowrap", transform: medianPosition > 90 ? "translateX(-100%)" : undefined }}>中位 {displayNumber(report.strip.medianPercent, "%")}</span>}
           </div>
         ) : (
           <p className={styles.note}>{report.netPnlContribution.currency === null ? "当前范围含多个币种，净盈亏贡献按原币分组；未合并不同币种。" : `分子：当前回合净盈亏；分母：${report.netPnlContribution.currency} 范围全部可用净盈亏合计（${displayNumber(report.netPnlContribution.totalNetPnl)}）。负分母时占比方向会随总额保留，不能当作账户收益率。`}</p>

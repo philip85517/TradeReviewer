@@ -34,7 +34,7 @@ function execution(
   options: {
     accountId?: string;
     accountLabel?: string;
-    tradeNature?: "live" | "simulation" | "unknown";
+    tradeNature?: "live" | "simulation" | "unknown" | "legacy" | "bare";
     simulationRunId?: string;
     platform?: string;
     tradingDate?: string;
@@ -45,7 +45,9 @@ function execution(
     source: {
       platform: options.platform ?? "futu",
       row: 1,
-      ...(options.tradeNature ? { tradeNature: options.tradeNature } : {}),
+      ...(options.tradeNature === "legacy"
+        ? { fileFingerprint: "f2adbe9", formatRuleId: "futu/xlsx/trades-v1" }
+        : options.tradeNature === "bare" ? {} : { tradeNature: options.tradeNature ?? "live" }),
       ...(options.simulationRunId
         ? { simulationRunId: options.simulationRunId }
         : {}),
@@ -388,20 +390,23 @@ describe("trade library browse state", () => {
     expect(cache.get("third")).toBe("three");
   });
 
-  it("infers legacy broker executions as live for stock labels", () => {
+  it("uses verified legacy fills but not broker-only rows for live stock labels", () => {
     const entries = entriesFor([
-      execution("buy", "2025-01-02T00:00:00Z", "legacy-in", { platform: "futu" }),
-      execution("sell", "2025-01-03T00:00:00Z", "legacy-out", { platform: "futu" }),
+      execution("buy", "2025-01-02T00:00:00Z", "legacy-in", { tradeNature: "legacy" }),
+      execution("sell", "2025-01-03T00:00:00Z", "legacy-out", { tradeNature: "legacy" }),
+      execution("buy", "2025-01-02T00:01:00Z", "bare", { tradeNature: "bare" }),
     ]);
     const rows = buildTradeLibraryBrowseRows(entries, DEFAULT_TRADE_LIBRARY_BROWSE_STATE, {});
     expect(rows).toHaveLength(1);
-    expect(aggregateTradeLibraryStocks(rows)[0]?.tradeNature).toBe("live");
+    const stock = aggregateTradeLibraryStocks(rows)[0];
+    expect(stock?.tradeNature).toBe("live");
+    expect(stock?.executions.map(fill => fill.id)).toEqual(["legacy-in", "legacy-out"]);
   });
 
   it("keeps an explicit unknown entry nature isolated from inferred execution nature", () => {
     const entries = entriesFor([
-      execution("buy", "2025-01-02T00:00:00Z", "unknown-in", { platform: "futu" }),
-      execution("sell", "2025-01-03T00:00:00Z", "unknown-out", { platform: "futu" }),
+      execution("buy", "2025-01-02T00:00:00Z", "unknown-in", { tradeNature: "legacy" }),
+      execution("sell", "2025-01-03T00:00:00Z", "unknown-out", { tradeNature: "legacy" }),
     ]);
     const entry = { ...entries[0]!, tradeNature: "unknown" as const };
     const row = { entry, item: entry.episodes[0]! };

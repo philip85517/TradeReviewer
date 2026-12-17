@@ -6,6 +6,7 @@ import {
   canonicalInstrumentSymbol,
   instrumentDisplayName,
 } from "../instruments/display-name";
+import { practiceDateFromFileName } from "../trades/practice-file-date";
 import {
   TRADINGVIEW_CANONICAL_ACCOUNT_ID,
   TRADINGVIEW_CANONICAL_ACCOUNT_LABEL,
@@ -272,6 +273,18 @@ function execution(
   };
 }
 
+function blockedSimulation(diagnostics: ImportDiagnostic[]): StatementParseResult {
+  return {
+    broker: "tradingview",
+    records: [],
+    candidates: [],
+    exclusions: [],
+    diagnostics,
+    blocked: true,
+    tradeNature: "simulation",
+  };
+}
+
 export function parseTradingViewSimulationCsv(
   input: ArrayBuffer | Uint8Array,
   options: {
@@ -281,35 +294,23 @@ export function parseTradingViewSimulationCsv(
   },
 ): StatementParseResult {
   const detection = detectTradingViewSimulationCsv(input);
-  if (!detection.matched) {
-    return {
-      broker: "tradingview",
-      records: [],
-      candidates: [],
-      exclusions: [],
-      diagnostics: detection.diagnostics ?? [],
-      blocked: true,
-      tradeNature: "simulation",
-    };
+  if (!detection.matched) return blockedSimulation(detection.diagnostics ?? []);
+
+  if (!practiceDateFromFileName(options.fileName)) {
+    return blockedSimulation([{
+      severity: "error",
+      code: "tradingview-invalid-practice-date",
+      message: "文件名必须包含且只包含一个有效练习日期（YYYYMMDD 或 YYYY-MM-DD），请修改文件名后重试。",
+    }]);
   }
 
   const context = options.context ?? contextFromFileName(options.fileName);
   if (!context) {
-    return {
-      broker: "tradingview",
-      records: [],
-      candidates: [],
-      exclusions: [],
-      diagnostics: [
-        {
-          severity: "error",
-          code: "tradingview-missing-instrument-context",
-          message: "文件名未包含 SSE/SZSE 与六位证券代码，请选择证券后重试",
-        },
-      ],
-      blocked: true,
-      tradeNature: "simulation",
-    };
+    return blockedSimulation([{
+      severity: "error",
+      code: "tradingview-missing-instrument-context",
+      message: "文件名未包含 SSE/SZSE 与六位证券代码，请选择证券后重试",
+    }]);
   }
 
   const rows = csvRows(input).map((row, index) => ({

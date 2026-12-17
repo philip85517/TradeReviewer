@@ -3,6 +3,8 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { isDeepStrictEqual, promisify } from "node:util";
 import {
   DEFAULT_DEPLOY_ROOT,
   acquireDeploymentLock,
@@ -16,6 +18,7 @@ import { createSourceSnapshot, resolveReleaseSource } from "./deploy-source.mjs"
 import { createNativeRuntime } from "./deploy-native-runtime.mjs";
 import { beginNativeToolkitTransaction } from "./deploy-native-toolkit.mjs";
 import { assertNativeEnvironment } from "./native-environment.mjs";
+import { assertNativeWriter } from "./deploy-writer.mjs";
 
 function optionValue(argv, index, flag) {
   const arg = argv[index];
@@ -56,7 +59,7 @@ async function validateRuntimeConfig(targetDir) {
     if (ancestorStat.isSymbolicLink()) throw new Error("runtime config ancestors must not be symlinks");
   }
   const configDetails = await lstat(configPath);
-  if (configDetails.isSymbolicLink() || !configDetails.isFile()) throw new Error("runtime.json must be an existing regular file");
+  if (!configDetails.isFile() || configDetails.nlink !== 1) throw new Error("runtime.json must be an existing regular file without aliases");
   const config = await readRuntimeConfig(targetDir);
   return validateRuntimeObject(config);
 }
@@ -115,6 +118,52 @@ async function releaseMetadata(targetDir, releaseId) {
   catch { return { fullcommit: "UNKNOWN", previousRelease: null, accepted: "unknown" }; }
 }
 
+// Port ownership alone misses workers and other SQLite clients. Never kill an
+// unrecognised holder. Check again after stopping the old service, before spawn.
+async function assertDatabaseIdle(databasePath) {
+  const files = [databasePath];
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const sidecar = databasePath + suffix;
+    try { await lstat(sidecar); files.push(sidecar); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  try {
+    await promisify(execFile)("lsof", ["-nP", "-t", "--", ...files], { timeout: 5000 });
+  } catch (error) {
+    // On macOS lsof also exits 1 when only a subset of these files is open.
+    if (error.code !== 1 || error.stderr) throw new Error("Cannot establish database ownership before startup", { cause: error });
+    if (!error.stdout) return;
+  }
+  throw new Error("Refusing to start while another process holds the database or its sidecars");
+}
+
+async function checkWriter(targetDir, expected, releaseDir, candidateCommit) {
+  const config = await validateRuntimeConfig(targetDir);
+  if (!isDeepStrictEqual(config, expected)) throw new Error("Native runtime configuration changed during deployment");
+  return assertNativeWriter({ config, releaseDir, candidateCommit });
+}
+
+async function checkBeforeStart(runtime, targetDir, config, releaseDir, candidateCommit) {
+  if (await runtime.inspect()) throw new Error(`Refusing startup with a remaining native listener on port ${config.port}`);
+  await assertDatabaseIdle(config.databasePath);
+  return checkWriter(targetDir, config, releaseDir, candidateCommit);
+}
+
+// The desktop shortcut bypasses runNativeDeployment. Check its physical cwd,
+// the same external configuration and the accepted release before npm runs.
+export async function verifyNativeShortcut(targetDir, cwd) {
+  const paths = resolveDeploymentPaths(targetDir);
+  const lock = await lstat(join(targetDir, ".deploy-lock")).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (lock) throw new Error("Native deployment in progress");
+  const current = await validateCurrent(paths);
+  if (!current || current !== cwd) throw new Error("Native shortcut does not match the active release");
+  const config = await validateRuntimeConfig(targetDir);
+  const runtime = createNativeRuntime({ targetDir: resolve(targetDir), runtimeConfig: config });
+  return checkBeforeStart(runtime, targetDir, config, current);
+}
+
 export async function nativeStatus({ targetDir }, dependencies = {}) {
   const root = realpathSync.native(resolve(targetDir));
   const config = await validateRuntimeConfig(root);
@@ -126,13 +175,19 @@ export async function nativeStatus({ targetDir }, dependencies = {}) {
   const observed = await runtime.inspect();
   const currentPath = activeRelease ? resolve(paths.releasesDir, activeRelease) : null;
   let healthy = false;
-  if (observed && currentPath && resolve(observed.cwd) === currentPath && typeof runtime.waitHealthy === "function") {
+  let writerError;
+  if (currentPath) {
+    try { await checkWriter(root, config, currentPath); }
+    catch (error) { writerError = error.message; }
+  }
+  // The status HTTP route itself opens and initializes SQLite.
+  if (!writerError && observed && currentPath && resolve(observed.cwd) === currentPath && typeof runtime.waitHealthy === "function") {
     try { await runtime.waitHealthy(currentPath, observed); healthy = true; } catch { healthy = false; }
   }
   const consistent = Boolean(observed && currentPath && resolve(observed.cwd) === currentPath && healthy);
   const measuredRuntime = assertNativeEnvironment(dependencies.nativeEnvironmentOptions);
   const serviceRuntime = observed?.executable === measuredRuntime.nodeExecutable ? measuredRuntime : null;
-  return { targetDir: root, activeRelease: activeRelease ?? null, metadata: activeRelease ? await releaseMetadata(root, activeRelease) : null, toolingRuntime: measuredRuntime, serviceRuntime, observed, healthy, consistent: consistent && Boolean(serviceRuntime), port: config.port, databasePath: config.databasePath };
+  return { targetDir: root, activeRelease: activeRelease ?? null, metadata: activeRelease ? await releaseMetadata(root, activeRelease) : null, toolingRuntime: measuredRuntime, serviceRuntime, observed, healthy, writerError, consistent: consistent && Boolean(serviceRuntime), port: config.port, databasePath: config.databasePath };
 }
 
 async function pointCurrent(paths, releaseId) {
@@ -164,6 +219,58 @@ export async function runNativeDeployment(options, dependencies = {}) {
   }
   const paths = resolveDeploymentPaths(targetDir);
   const runtimeFactory = dependencies.runtimeFactory ?? (() => createNativeRuntime({ targetDir, runtimeConfig, env: dependencies.env, healthTimeoutMs: dependencies.healthTimeoutMs, commandRunner: dependencies.commandRunner, startCommand: dependencies.startCommand, nativeEnvironmentOptions: dependencies.nativeEnvironmentOptions }));
+  // All starts, including manual and automatic recovery, use the same gate.
+  // A failed or ambiguous stop must never fall through to another start.
+  async function activate(runtime, dir, { candidateCommit, onHealthy } = {}) {
+    await checkBeforeStart(runtime, targetDir, runtimeConfig, dir, candidateCommit);
+    let handle;
+    try {
+      handle = await runtime.start(dir);
+      if (!handle?.pid || !handle.startTime || resolve(handle.cwd) !== dir) {
+        throw new Error("Cannot establish native startup identity");
+      }
+    } catch (error) {
+      // The spawn may have partially succeeded without an owned handle.
+      error.preserveRelease = true;
+      throw error;
+    }
+    try {
+      const healthy = await runtime.waitHealthy(dir, handle);
+      await checkWriter(targetDir, runtimeConfig, dir, candidateCommit);
+      await onHealthy?.(handle, healthy);
+    } catch (error) {
+      try { await runtime.stop(handle); }
+      catch (stopError) {
+        const failure = new Error(`${error.message}; candidate stop failed: ${stopError.message}`, { cause: error });
+        failure.preserveRelease = true;
+        throw failure;
+      }
+      throw error;
+    }
+  }
+
+  // After shutdown, even an idle current link can start an incompatible
+  // writer through a shortcut when the previous toolkit is restored.
+  async function verifyRecoveryTarget(previousDir) {
+    try { await checkWriter(targetDir, runtimeConfig, previousDir); }
+    catch (error) {
+      if (await validateCurrent(paths) === previousDir) await rm(paths.currentLink);
+      throw error;
+    }
+  }
+
+  async function recoverIfRunning(error, runtime, wasRunning, previousDir) {
+    try {
+      if (previousDir) await verifyRecoveryTarget(previousDir);
+      if (wasRunning && !error.preserveRelease) await activate(runtime, previousDir);
+    } catch (recovery) {
+      const failure = new Error(`${error.message}; recovery failed: ${recovery.message}`, { cause: error });
+      failure.preserveRelease = true;
+      throw failure;
+    }
+    throw error;
+  }
+
   let active;
   if (opts.dryRun && (opts.mode === "down" || opts.mode === "rollback")) return { dryRun: true, mode: opts.mode, targetDir, activeRelease: active ?? null, port: runtimeConfig.port, databasePath: runtimeConfig.databasePath };
   if (opts.mode === "down") {
@@ -185,37 +292,35 @@ export async function runNativeDeployment(options, dependencies = {}) {
   if (opts.mode === "rollback") {
     const releaseLock = await acquireDeploymentLock(targetDir);
     try {
-    runtimeConfig = await validateRuntimeConfig(targetDir);
-    for (const parent of [paths.appDir, paths.releasesDir]) { const details = await lstat(parent); if (details.isSymbolicLink() || !details.isDirectory()) throw new Error("native release parents must be ordinary directories"); }
-    active = await readActiveRelease(targetDir);
-    await validateCurrent(paths);
-    if (!active) throw new Error("Cannot roll back without an active release");
-    const currentMeta = await releaseMetadata(targetDir, active);
-    if (currentMeta.accepted === false) throw new Error("Cannot roll back from an unaccepted release");
-    const previous = currentMeta.previousRelease;
-    if (!previous || previous.includes("/") || previous.includes("\\")) throw new Error("Cannot roll back without a safe recorded previous release");
-    if (currentMeta.accepted !== true || !/^[0-9a-f]{40}$/i.test(String(currentMeta.fullcommit || ""))) throw new Error("Cannot roll back from incomplete release metadata");
-    const previousPath = resolve(paths.releasesDir, previous);
-    if (!previousPath.startsWith(`${resolve(paths.releasesDir)}${resolve("/")}`)) throw new Error("Refusing unsafe rollback release path");
-    const previousDetails = await lstat(previousPath);
-    if (previousDetails.isSymbolicLink() || !previousDetails.isDirectory()) throw new Error("Recorded rollback release is not a directory");
-    const previousMeta = await releaseMetadata(targetDir, previous);
-    if (previousMeta.accepted !== true || !/^[0-9a-f]{40}$/i.test(String(previousMeta.fullcommit || ""))) throw new Error("Cannot roll back to incomplete release metadata");
-    const runtime = runtimeFactory(); const currentService = await runtime.inspect();
-    const currentPath = resolve(paths.releasesDir, active);
-    if (currentService && resolve(currentService.cwd) !== currentPath) throw new Error("Refusing rollback with foreign active service");
-    if (currentService) await runtime.stop(currentService);
-    let rollbackCandidate;
-    try { rollbackCandidate = await runtime.start(previousPath); await runtime.waitHealthy(previousPath, rollbackCandidate); await pointCurrent(paths, previous); return { targetDir, activeRelease: previous, previousRelease: active }; }
-    catch (error) {
+      runtimeConfig = await validateRuntimeConfig(targetDir);
+      for (const parent of [paths.appDir, paths.releasesDir]) { const details = await lstat(parent); if (details.isSymbolicLink() || !details.isDirectory()) throw new Error("native release parents must be ordinary directories"); }
+      active = await readActiveRelease(targetDir);
+      await validateCurrent(paths);
+      if (!active) throw new Error("Cannot roll back without an active release");
+      const currentMeta = await releaseMetadata(targetDir, active);
+      if (currentMeta.accepted === false) throw new Error("Cannot roll back from an unaccepted release");
+      const previous = currentMeta.previousRelease;
+      if (!previous || previous.includes("/") || previous.includes("\\")) throw new Error("Cannot roll back without a safe recorded previous release");
+      if (currentMeta.accepted !== true || !/^[0-9a-f]{40}$/i.test(String(currentMeta.fullcommit || ""))) throw new Error("Cannot roll back from incomplete release metadata");
+      const previousPath = resolve(paths.releasesDir, previous);
+      if (!previousPath.startsWith(`${resolve(paths.releasesDir)}${resolve("/")}`)) throw new Error("Refusing unsafe rollback release path");
+      const previousDetails = await lstat(previousPath);
+      if (previousDetails.isSymbolicLink() || !previousDetails.isDirectory()) throw new Error("Recorded rollback release is not a directory");
+      const previousMeta = await releaseMetadata(targetDir, previous);
+      if (previousMeta.accepted !== true || !/^[0-9a-f]{40}$/i.test(String(previousMeta.fullcommit || ""))) throw new Error("Cannot roll back to incomplete release metadata");
+      const currentPath = resolve(paths.releasesDir, active);
+      await checkWriter(targetDir, runtimeConfig, currentPath);
+      await checkWriter(targetDir, runtimeConfig, previousPath);
+      const runtime = runtimeFactory();
+      const currentService = await runtime.inspect();
+      if (currentService && resolve(currentService.cwd) !== currentPath) throw new Error("Refusing rollback with foreign active service");
+      if (currentService) await runtime.stop(currentService);
       try {
-        if (rollbackCandidate) await runtime.stop(rollbackCandidate);
-        await pointCurrent(paths, active);
-        const service = await runtime.start(join(paths.releasesDir, active));
-        await runtime.waitHealthy(join(paths.releasesDir, active), service);
-      } catch (recovery) { throw new Error(`${error.message}; recovery failed: ${recovery.message}`, { cause: error }); }
-      throw error;
-    }
+        await activate(runtime, previousPath, { onHealthy: () => pointCurrent(paths, previous) });
+        return { targetDir, activeRelease: previous, previousRelease: active };
+      } catch (error) {
+        await recoverIfRunning(error, runtime, currentService, currentPath);
+      }
     } finally { await releaseLock(); }
   }
   const resolveSource = dependencies.resolveReleaseSource ?? resolveReleaseSource;
@@ -227,6 +332,7 @@ export async function runNativeDeployment(options, dependencies = {}) {
   let acceptedRuntime;
   let acceptedCandidateService;
   let acceptedCandidateHandle;
+  let wasRunning = false;
   let createdRuntimeConfig = false;
   try {
     const snapshot = dependencies.createSourceSnapshot ?? createSourceSnapshot;
@@ -242,24 +348,28 @@ export async function runNativeDeployment(options, dependencies = {}) {
     }, acceptRelease: async (candidate) => {
       const runtime = runtimeFactory(); const oldService = await runtime.inspect();
       if (oldService && (!candidate.previousRelease || resolve(oldService.cwd) !== resolve(paths.releasesDir, candidate.previousRelease))) throw new Error("Refusing to stop service outside active native release");
-      await metadata(candidate, selection, candidate.previousRelease, selectedSource, measuredRuntime);
+      const record = await metadata(candidate, selection, candidate.previousRelease, selectedSource, measuredRuntime);
+      // npm lifecycle hooks inherit the runtime environment, too.
+      await checkWriter(targetDir, runtimeConfig, candidate.releaseDir, selection.commit);
       await runtime.build(candidate.releaseDir);
       const serviceAfterBuild = await runtime.inspect();
       if (oldService && (!serviceAfterBuild || serviceAfterBuild.pid !== oldService.pid || serviceAfterBuild.startTime !== oldService.startTime || resolve(serviceAfterBuild.cwd) !== resolve(oldService.cwd))) throw new Error("Active service changed during build");
       if (!oldService && serviceAfterBuild) throw new Error("Unexpected native listener appeared during build");
-      let candidateService;
-      try { if (oldService) await runtime.stop(oldService); candidateService = await runtime.start(candidate.releaseDir); const healthy = await runtime.waitHealthy(candidate.releaseDir, candidateService); acceptedRuntime = runtime; acceptedCandidateService = healthy; acceptedCandidateHandle = candidateService; const text = await readFile(join(candidate.releaseDir, "release.json"), "utf8"); await writeFile(join(candidate.releaseDir, "release.json"), text.replace('"accepted": false', '"accepted": true')); return true; }
-      catch (error) {
-        let stopError;
-        try { if (candidateService) await runtime.stop(candidateService); } catch (candidateStopError) { stopError = candidateStopError; error.preserveRelease = true; }
-        try {
-          if (oldService && candidate.previousRelease) {
-            const recovery = await runtime.start(join(paths.releasesDir, candidate.previousRelease));
-            await runtime.waitHealthy(join(paths.releasesDir, candidate.previousRelease), recovery);
-          }
-        } catch (recoveryError) { error.preserveRelease = true; const combined = new Error(`${error.message}; recovery failed: ${recoveryError.message}`, { cause: error }); combined.preserveRelease = true; throw combined; }
-        if (stopError) { const combined = new Error(`${error.message}; candidate stop failed: ${stopError.message}`, { cause: error }); combined.preserveRelease = true; throw combined; }
-        throw error;
+      wasRunning = Boolean(oldService);
+      if (oldService) await runtime.stop(oldService);
+      try {
+        await activate(runtime, candidate.releaseDir, {
+          candidateCommit: selection.commit,
+          onHealthy: async (handle, healthy) => {
+            await writeFile(join(candidate.releaseDir, "release.json"), JSON.stringify({ ...record, accepted: true }, null, 2) + "\n");
+            acceptedRuntime = runtime;
+            acceptedCandidateService = healthy;
+            acceptedCandidateHandle = handle;
+          },
+        });
+        return true;
+      } catch (error) {
+        await recoverIfRunning(error, runtime, wasRunning, candidate.previousRelease && join(paths.releasesDir, candidate.previousRelease));
       }
     }, afterPublish: async () => { await toolkitTransaction?.discard(); toolkitTransaction = undefined; createdRuntimeConfig = false; }, onFailure: async () => {
       await toolkitTransaction?.restore();
@@ -269,13 +379,23 @@ export async function runNativeDeployment(options, dependencies = {}) {
       const runtime = acceptedRuntime ?? runtimeFactory();
       const service = await runtime.inspect();
       if (service && (!acceptedCandidateService || service.pid !== acceptedCandidateService.pid || service.startTime !== acceptedCandidateService.startTime || resolve(service.cwd) !== resolve(acceptedCandidateService.cwd))) throw new Error("Refusing recovery of foreign native service");
-      if (service) await runtime.stop(acceptedCandidateHandle ?? service);
-      if (candidate.previousRelease) {
-        await pointCurrent(paths, candidate.previousRelease);
-        const restored = await runtime.start(join(paths.releasesDir, candidate.previousRelease));
-        await runtime.waitHealthy(join(paths.releasesDir, candidate.previousRelease), restored);
-      } else {
-        await rm(paths.currentLink, { force: true });
+      // The wrapper may still own workers after its listener has disappeared.
+      await runtime.stop(acceptedCandidateHandle);
+      const current = await validateCurrent(paths);
+      const previous = candidate.previousRelease && join(paths.releasesDir, candidate.previousRelease);
+      if (current && current !== candidate.releaseDir && current !== previous) {
+        throw new Error("Refusing to replace an unrelated current link");
+      }
+      // Withdraw only our failed candidate. Never link an unverified old
+      // release into a shortcut, even when the original service was idle.
+      if (current === candidate.releaseDir) await rm(paths.currentLink);
+      if (previous) {
+        await verifyRecoveryTarget(previous);
+        if (wasRunning) {
+          await activate(runtime, previous, { onHealthy: () => pointCurrent(paths, candidate.previousRelease) });
+        } else {
+          await pointCurrent(paths, candidate.previousRelease);
+        }
       }
     } });
     await toolkitTransaction?.discard();

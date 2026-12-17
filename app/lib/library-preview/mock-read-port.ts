@@ -55,7 +55,7 @@ export function createMockReadPort(scenario: ScenarioId): LibraryReadPort {
       const winners = calculated.filter(row => row.net.state === 'known' && new Decimal(row.net.value.amount).greaterThan(0)).length;
       const pageCount = Math.max(1, Math.ceil(filtered.length / 6));
       const pageIndex = Math.min(pageCount, Math.max(1, Math.floor(query.pageIndex) || 1));
-      return { query: { ...query, pageIndex }, rows: filtered.slice((pageIndex - 1) * 6, pageIndex * 6), pageCount, totalCount: filtered.length, calculableCount: calculated.length, unknownCount: filtered.length - calculated.length, scopeNet: known({ amount: total.toString(), currency: 'CNY' }), scopeWinRate: calculated.length ? known(new Decimal(winners).div(calculated.length).toFixed(2)) : noSamples, snapshotVersion: version };
+      return { query: { ...query, pageIndex }, rows: filtered.slice((pageIndex - 1) * 6, pageIndex * 6), pageCount, totalCount: filtered.length, calculableCount: calculated.length, unknownCount: filtered.length - calculated.length, scopeNet: filtered.length !== calculated.length ? { state: 'unknown', reasonCode: 'incomplete-net', reason: '范围内存在未知净盈亏' } : known({ amount: total.toString(), currency: 'CNY' }), scopeWinRate: calculated.length ? known(new Decimal(winners).div(calculated.length).toFixed(2)) : noSamples, snapshotVersion: version };
     },
     async readPracticeDetail(key, context) {
       await ready(context, scenario === 'slow' ? 300 : scenario === 'stale' ? (key.practiceId === 'A' ? 800 : 40) : 0);

@@ -154,7 +154,7 @@ export function stableAccountDisplayLabels(
   }));
 }
 
-export function reviewState(item: TradeLibraryEpisode) {
+export function reviewState(item: Pick<TradeLibraryEpisode, "review" | "recallReview">) {
   if (item.recallReview) return item.recallReview.status === "completed" ? "completed" : "pending";
   if (item.review?.review.completed) return "completed";
   return item.review?.review.deferredReason?.trim() ? "deferred" : "pending";

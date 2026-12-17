@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { parseBrokerStatement } from "../../lib/import/dispatcher";
 import { fileFor } from "../../lib/import/__fixtures__/tradingview";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -23,7 +23,7 @@ import {
   normalizeTradeLibraryBrowseState,
 } from "./library-browse-state";
 import { formatSimulationRunLabel } from "./library-filter-options";
-import { selectLibraryDisplayMetricRows, TradeLibrary } from "./trade-library";
+import { libraryFocusKey, selectLibraryDisplayMetricRows, TradeLibrary } from "./trade-library";
 
 const xpev: Instrument = {
   id: "US:XPEV",
@@ -124,6 +124,7 @@ function setup(
     sharedScope?: SharedScope;
     onSharedScopeChange?: (patch: Partial<SharedScope>) => void;
     roomFxSnapshot?: RoomFxSnapshot | null;
+    sharedAccountOptions?: { id: string; label: string }[];
     initialBrowseState?: Partial<import("./library-browse-state").TradeLibraryBrowseState>;
   } = {},
 ) {
@@ -211,6 +212,7 @@ function setup(
     sharedScope: options.sharedScope,
     onSharedScopeChange: options.onSharedScopeChange,
     roomFxSnapshot: options.roomFxSnapshot,
+    sharedAccountOptions: options.sharedAccountOptions,
     initialBrowseState: options.initialBrowseState
       ? normalizeTradeLibraryBrowseState(options.initialBrowseState)
       : undefined,
@@ -236,6 +238,32 @@ function setup(
 
 describe("TradeLibrary", () => {
   afterEach(() => cleanup());
+
+  it("requests names only for the current filtered stock or round page", async () => {
+    const { entries } = setup();
+    cleanup();
+    const visible = vi.fn();
+    render(<TradeLibrary entries={entries} candlesByInstrument={{}} marketDataStatuses={{}}
+      timeframe="1D" onTimeframeChange={vi.fn()} onOpenInReview={vi.fn()} onSaveReview={vi.fn()}
+      initialBrowseState={normalizeTradeLibraryBrowseState({ mode: "stocks", query: "小鹏" })}
+      reviewsHydrated onVisibleInstruments={visible} />);
+    const expected = new Set(["US:XPEV"]);
+    await waitFor(() => expect(visible).toHaveBeenCalledWith(expected));
+    visible.mockClear();
+    await userEvent.setup().click(screen.getByRole("tab", { name: "按回合浏览" }));
+    await waitFor(() => expect(visible).toHaveBeenCalledWith(expected));
+    expect(visible.mock.calls.every(([ids]) => ids.size === 1 && ids.has("US:XPEV"))).toBe(true);
+  });
+
+  it("identifies queue selection and column controls by stable identities", async () => {
+    setup();
+    await userEvent.setup().click(screen.getByRole("tab", { name: "按回合浏览" }));
+    const checkbox = screen.getAllByRole("checkbox", { name: /选择复盘回合/ })[0]!;
+    expect(libraryFocusKey(checkbox)).toMatch(/^control:queue-select:/);
+    await userEvent.setup().click(screen.getByText("列设置"));
+    const column = screen.getByRole("group", { name: "复盘队列列设置" }).querySelector("input")!;
+    expect(libraryFocusKey(column)).toMatch(/^control:queue-column:/);
+  });
 
   it("places the browse tabs directly below the library header and preserves shared filters", async () => {
     const user = userEvent.setup();
@@ -304,6 +332,12 @@ describe("TradeLibrary", () => {
     expect(onSharedScopeChange).toHaveBeenCalledWith({ reportCurrency: "HKD" });
     await user.selectOptions(screen.getByRole("combobox", { name: "交易性质" }), "simulation");
     expect(onSharedScopeChange).toHaveBeenCalledWith({ nature: "simulation", accountIds: [], simulationRunId: null });
+    const onOpenSimulation = vi.fn();
+    onSharedScopeChange.mockClear();
+    view.rerender(<TradeLibrary {...props} onOpenSimulation={onOpenSimulation} />);
+    await user.selectOptions(screen.getByRole("combobox", { name: "交易性质" }), "simulation");
+    expect(onOpenSimulation).toHaveBeenCalledOnce();
+    expect(onSharedScopeChange).not.toHaveBeenCalled();
     view.rerender(<TradeLibrary {...props} sharedScope={{ ...props.sharedScope, nature: "simulation" }} />);
     const runSelect = screen.getByRole("combobox", { name: "共享模拟运行" });
     expect(runSelect.closest("[data-scope-field='run']")).toBeInTheDocument();
@@ -317,6 +351,105 @@ describe("TradeLibrary", () => {
     view.rerender(<TradeLibrary {...props} sharedScope={{ ...props.sharedScope, nature: "live" }} />);
     await user.selectOptions(screen.getByRole("combobox", { name: "交易性质" }), "unknown");
     expect(onSharedScopeChange).toHaveBeenCalledWith({ nature: "unknown", accountIds: [], simulationRunId: null });
+  });
+
+  it("restores each nature's search when the shared scope changes", async () => {
+    const user = userEvent.setup();
+    const initial = setup();
+    cleanup();
+    const props = {
+      entries: initial.entries, candlesByInstrument: {}, marketDataStatuses: {},
+      timeframe: "1D" as const, onTimeframeChange: vi.fn(), onOpenInReview: vi.fn(),
+      onSaveReview: vi.fn(), reviewsHydrated: true,
+      sharedScope: { nature: "live" as const, accountIds: [] as string[], reportCurrency: "original" as const, simulationRunId: null },
+      onSharedScopeChange: vi.fn(),
+    };
+    const view = render(<TradeLibrary {...props} />);
+    await user.type(screen.getByRole("searchbox", { name: "搜索股票" }), "小米");
+    view.rerender(<TradeLibrary {...props} sharedScope={{ ...props.sharedScope, nature: "simulation" }} />);
+    expect(screen.getByRole("searchbox", { name: "搜索股票" })).toHaveValue("");
+    await user.type(screen.getByRole("searchbox", { name: "搜索股票" }), "远东");
+    view.rerender(<TradeLibrary {...props} />);
+    expect(screen.getByRole("searchbox", { name: "搜索股票" })).toHaveValue("小米");
+    view.rerender(<TradeLibrary {...props} sharedScope={{ ...props.sharedScope, nature: "simulation" }} />);
+    expect(screen.getByRole("searchbox", { name: "搜索股票" })).toHaveValue("远东");
+  });
+
+  it("restores the complete browse snapshot when nature changes", () => {
+    const initial = setup();
+    cleanup();
+    const changed = vi.fn();
+    const state = normalizeTradeLibraryBrowseState({ market: "US", closeDateFrom: "2024-01-01", closeDateTo: "2024-12-31", sort: "oldest", stockPage: 3, roundPage: 2, scrollTop: 120 }, "stocks");
+    const props = {
+      entries: initial.entries, candlesByInstrument: {}, marketDataStatuses: {}, timeframe: "1D" as const,
+      onTimeframeChange: vi.fn(), onOpenInReview: vi.fn(), onSaveReview: vi.fn(), reviewsHydrated: true,
+      sharedScope: { nature: "live" as const, accountIds: [] as string[], reportCurrency: "original" as const, simulationRunId: null },
+      onSharedScopeChange: vi.fn(), initialBrowseState: state, onBrowseStateChange: changed,
+    };
+    const view = render(<TradeLibrary {...props} />);
+    view.rerender(<TradeLibrary {...props} sharedScope={{ ...props.sharedScope, nature: "simulation" }} />);
+    view.rerender(<TradeLibrary {...props} />);
+    expect(changed.mock.lastCall?.[0]).toMatchObject({ market: "US", closeDateFrom: "2024-01-01", closeDateTo: "2024-12-31", sort: "oldest", stockPage: 3, roundPage: 2, scrollTop: 120 });
+  });
+
+  it("does not restore focus into a closed column settings panel", () => {
+    const initial = setup();
+    cleanup();
+    render(<TradeLibrary entries={initial.entries} candlesByInstrument={{}} marketDataStatuses={{}}
+      timeframe="1D" onTimeframeChange={vi.fn()} onOpenInReview={vi.fn()} onSaveReview={vi.fn()}
+      reviewsHydrated initialBrowseState={normalizeTradeLibraryBrowseState({ mode: "queue" })} initialFocusKey="control:queue-column:account" />);
+    expect(document.querySelector('[data-library-focus="queue-column:account"]')).not.toBeNull();
+    expect(document.activeElement).not.toHaveAttribute("data-library-focus", "queue-column:account");
+  });
+
+  it("does not steal focus from a user-selected outside control on mount", () => {
+    const initial = setup();
+    cleanup();
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    render(<TradeLibrary entries={initial.entries} candlesByInstrument={{}} marketDataStatuses={{}}
+      timeframe="1D" onTimeframeChange={vi.fn()} onOpenInReview={vi.fn()} onSaveReview={vi.fn()}
+      reviewsHydrated initialFocusKey="label:搜索股票" />);
+    expect(outside).toHaveFocus();
+    outside.remove();
+  });
+
+  it("does not replace an already focused control inside the library", () => {
+    const initial = setup();
+    cleanup();
+    render(<TradeLibrary entries={initial.entries} candlesByInstrument={{}} marketDataStatuses={{}}
+      timeframe="1D" onTimeframeChange={vi.fn()} onOpenInReview={vi.fn()} onSaveReview={vi.fn()}
+      reviewsHydrated initialFocusKey="label:搜索股票" globalTools={<input aria-label="新焦点" autoFocus />} />);
+    expect(screen.getByLabelText("新焦点")).toHaveFocus();
+  });
+
+  it("does not steal an outside focus when returning from detail", () => {
+    const initial = setup();
+    cleanup();
+    const entry = initial.entries[0]!;
+    render(<TradeLibrary entries={initial.entries} candlesByInstrument={{}} marketDataStatuses={{}}
+      timeframe="1D" onTimeframeChange={vi.fn()} onOpenInReview={vi.fn()} onSaveReview={vi.fn()}
+      reviewsHydrated initialFocusKey="label:搜索股票"
+      target={{ requestId: 1, instrumentId: entry.instrument.id, episodeId: entry.episodes[0]!.episode.id }} />);
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    fireEvent.click(screen.getByRole("button", { name: "返回股票库" }));
+    expect(outside).toHaveFocus();
+    outside.remove();
+  });
+
+  it("restores list focus on a normal return from detail", async () => {
+    const initial = setup();
+    cleanup();
+    const entry = initial.entries[0]!;
+    render(<TradeLibrary entries={initial.entries} candlesByInstrument={{}} marketDataStatuses={{}}
+      timeframe="1D" onTimeframeChange={vi.fn()} onOpenInReview={vi.fn()} onSaveReview={vi.fn()}
+      reviewsHydrated initialFocusKey="label:搜索股票"
+      target={{ requestId: 1, instrumentId: entry.instrument.id, episodeId: entry.episodes[0]!.episode.id }} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "返回股票库" }));
+    expect(screen.getByRole("searchbox", { name: "搜索股票" })).toHaveFocus();
   });
 
   it("recomputes the same filtered browse range when the shared report target changes", () => {
@@ -404,6 +537,23 @@ describe("TradeLibrary", () => {
     expect(onSharedScopeChange).toHaveBeenCalledWith({ accountIds: [] });
   });
 
+  it("preserves the advanced draft when the real library trigger collapses and reopens it", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    const trigger = screen.getByRole("button", { name: "高级筛选" });
+    await user.click(trigger);
+    const drawer = screen.getByRole("dialog", { name: "高级筛选" });
+    await user.selectOptions(within(drawer).getByRole("combobox", { name: "年份" }), "2025");
+    await user.click(within(drawer).getByRole("button", { name: "关闭高级筛选" }));
+
+    expect(screen.queryByRole("dialog", { name: "高级筛选" })).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByRole("dialog", { name: "高级筛选" })).getByRole("combobox", { name: "年份" })).toHaveValue("2025");
+  });
+
   it("labels applied simulation run chips from the current shared scope", async () => {
     const onSharedScopeChange = vi.fn();
     setup({
@@ -449,7 +599,8 @@ describe("TradeLibrary", () => {
 
     expect(screen.getByRole("combobox", { name: "共享模拟运行" })).toHaveValue("");
     expect(screen.getByText(/请选择模拟运行后查看交易库/)).toBeInTheDocument();
-    expect(screen.getByRole("banner", { name: "交易库页面头部" })).toHaveTextContent("0 个标的 · 0 个回合");
+    expect(screen.getByRole("banner", { name: "交易库页面头部" })).toHaveTextContent("交易库");
+    expect(screen.getByText("0 个标的 · 0 个回合")).toBeInTheDocument();
   });
 
   it("keeps workspace simulation run choices available after selecting one run", () => {
@@ -564,6 +715,21 @@ describe("TradeLibrary", () => {
     expect(screen.getByRole("tab", { name: "按标的浏览" })).toHaveFocus();
   });
 
+  it("keeps keyboard focus on the activated tab when entering and leaving statistics", async () => {
+    const user = userEvent.setup();
+    setup({ sharedScope: { nature: "live", accountIds: [], reportCurrency: "original", simulationRunId: null } });
+    const stats = screen.getByRole("tab", { name: "统计" });
+    stats.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("tab", { name: "统计", selected: true })).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("tab", { name: "按回合浏览", selected: true })).toHaveFocus();
+    await user.keyboard("{End}");
+    screen.getByRole("tab", { name: "按标的浏览" }).focus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("tab", { name: "按标的浏览", selected: true })).toHaveFocus();
+  });
+
   it("does not render the browse tabs again in trade detail", async () => {
     const user = userEvent.setup();
     setup();
@@ -597,6 +763,7 @@ describe("TradeLibrary", () => {
     expect(screen.queryByLabelText("交易库常用筛选")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("交易库人民币折算")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "当前筛选绩效汇总" })).not.toBeInTheDocument();
+    expect(libraryFocusKey(screen.getByRole("button", { name: "去导入" }))).toBe("control:empty-import");
     await user.click(screen.getByRole("button", { name: "去导入" }));
     expect(onImport).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("使用下方“去导入”添加券商成交记录。")).not.toBeInTheDocument();
@@ -638,6 +805,7 @@ describe("TradeLibrary", () => {
     expect(screen.queryByLabelText("交易库常用筛选")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("交易库人民币折算")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "当前筛选绩效汇总" })).not.toBeInTheDocument();
+    expect(libraryFocusKey(screen.getByRole("button", { name: "去导入" }))).toBe("control:empty-import");
     await user.click(screen.getByRole("button", { name: "去导入" }));
     expect(onImport).toHaveBeenCalledTimes(1);
   });
@@ -811,8 +979,8 @@ describe("TradeLibrary", () => {
     await user.click(screen.getByRole("checkbox", { name: "港股账户" }));
     await user.click(screen.getByRole("button", { name: "应用筛选" }));
     await user.click(screen.getByRole("tab",{name:"按标的浏览"}));
-    expect(screen.queryByRole("button",{name:"展开小鹏汽车交易回合"})).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button",{name:"展开小米集团-W交易回合"}));
+    expect(screen.queryByRole("button",{name:/^展开小鹏汽车交易回合（[^，]+，[^）]+）$/})).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button",{name:/^展开小米集团-W交易回合（[^，]+，[^）]+）$/}));
     await user.click(screen.getByRole("button",{name:/打开小米集团-W第/}));
     expect(onOpenInReview).toHaveBeenCalledWith("HK:1810", expect.any(String), expect.any(Array));
   });
@@ -850,7 +1018,7 @@ describe("TradeLibrary", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("原股票或交易回合已变化");
     expect(screen.queryByRole("button", { name: "打开统一工作台" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "重新选择" }));
-    expect(screen.getByRole("button", { name: "展开小鹏汽车交易回合" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/ })).toBeInTheDocument();
     expect(onOpenInReview).not.toHaveBeenCalled();
   });
 
@@ -895,12 +1063,12 @@ describe("TradeLibrary", () => {
       "小米",
     );
     expect(
-      screen.queryByRole("button", { name: "展开小鹏汽车交易回合" }),
+      screen.queryByRole("button", { name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/ }),
     ).not.toBeInTheDocument();
     await user.clear(screen.getByRole("searchbox", { name: "搜索股票" }));
 
     await user.click(
-      screen.getByRole("button", { name: "展开小鹏汽车交易回合" }),
+      screen.getByRole("button", { name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/ }),
     );
     await user.click(screen.getAllByRole("button", { name: /打开小鹏汽车第/ })[0]);
     expect(onOpenInReview).toHaveBeenCalledWith("US:XPEV", expect.any(String), expect.any(Array));
@@ -912,7 +1080,7 @@ describe("TradeLibrary", () => {
     const { onOpenInReview, xpevEpisodeId } = setup();
 
     await user.click(
-      screen.getByRole("button", { name: "展开小鹏汽车交易回合" }),
+      screen.getByRole("button", { name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/ }),
     );
     await user.click(screen.getAllByRole("button", { name: /打开小鹏汽车第/ })[0]);
 
@@ -1150,9 +1318,9 @@ describe("TradeLibrary", () => {
     const user = userEvent.setup();
     setup();
     const xpevButton = () =>
-      screen.queryByRole("button", { name: "展开小鹏汽车交易回合" });
+      screen.queryByRole("button", { name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     const xiaomiButton = () =>
-      screen.queryByRole("button", { name: "展开小米集团-W交易回合" });
+      screen.queryByRole("button", { name: /^展开小米集团-W交易回合（[^，]+，[^）]+）$/ });
 
     await user.selectOptions(
       screen.getByRole("combobox", { name: "按市场筛选" }),
@@ -1260,8 +1428,8 @@ it("filters simulation groups and opens the selected run in the shared workbench
   const openReview=vi.fn();
   render(<TradeLibrary entries={entries} candlesByInstrument={{}} marketDataStatuses={{}} timeframe="1D" onTimeframeChange={()=>{}} onOpenInReview={openReview} onSaveReview={()=>{}} reviewsHydrated={true} />);
   await user.selectOptions(screen.getByLabelText('按交易性质筛选'),'simulation');
-  expect(screen.getAllByRole('button',{name:/展开.*交易回合/})).toHaveLength(1);
-  await user.click(screen.getByRole('button',{name:/展开.*交易回合/}));
+  expect(screen.getAllByRole('button',{name:/^展开.*交易回合（[^，]+，[^）]+）$/})).toHaveLength(1);
+  await user.click(screen.getByRole('button',{name:/^展开.*交易回合（[^，]+，[^）]+）$/}));
   await user.click(screen.getByRole('button',{name:/打开.*第/}));
   expect(openReview).toHaveBeenCalledWith('CN-SH:600330',entries.find(e=>e.executions[0].source.tradeNature==='simulation')!.episodes[0].episode.id, expect.any(Array));
   expect(screen.queryByText('TradingView 源报告')).not.toBeInTheDocument();
@@ -1296,13 +1464,13 @@ it("derives browse rows from shared nature and account scope across rerenders", 
     onSharedScopeChange: vi.fn(),
   };
   const view = render(<TradeLibrary {...props} />);
-  expect(screen.getAllByRole("button", { name: /展开.*交易回合/ })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /^展开.*交易回合（[^，]+，[^）]+）$/ })).toHaveLength(1);
 
   view.rerender(<TradeLibrary {...props} entries={simulationEntries} sharedScope={{ ...props.sharedScope, nature: "simulation", simulationRunId: "run-a" }} />);
-  expect(screen.getAllByRole("button", { name: /展开.*交易回合/ })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /^展开.*交易回合（[^，]+，[^）]+）$/ })).toHaveLength(1);
 
   view.rerender(<TradeLibrary {...props} entries={simulationEntries} sharedScope={{ ...props.sharedScope, nature: "simulation", accountIds: [], simulationRunId: null }} />);
-  expect(screen.queryAllByRole("button", { name: /展开.*交易回合/ })).toHaveLength(0);
+  expect(screen.queryAllByRole("button", { name: /^展开.*交易回合（[^，]+，[^）]+）$/ })).toHaveLength(0);
   expect(screen.getByText(/请选择模拟运行后查看交易库/)).toBeInTheDocument();
 });
 
@@ -1349,4 +1517,46 @@ it("treats canonical source runs as one sortable account in the library caller",
   await user.selectOptions(sort, "net-profit");
   expect(sort).toHaveValue("net-profit");
   expect(screen.queryByText(/绩效排序不可用/)).not.toBeInTheDocument();
+});
+
+it("converts trusted open episode detail PnL with the shared FX snapshot", () => {
+  setup({ openDetail: true, sharedScope: { nature: "live", accountIds: [], reportCurrency: "CNY", simulationRunId: null }, roomFxSnapshot: { id: "fx", baseCurrency: "CNY", asOf: "2026-01-01", source: "BOC", status: "complete", rates: { "USD/CNY": "7" } } });
+  expect(screen.getByText(/¥693\.00/)).toBeInTheDocument();
+});
+
+it("keeps open episode converted PnL unknown without FX", () => {
+  setup({ openDetail: true, sharedScope: { nature: "live", accountIds: [], reportCurrency: "CNY", simulationRunId: null } });
+  expect(screen.getByText("数据待补齐")).toBeInTheDocument();
+});
+
+it("shows trusted open episode PnL in original currency without FX", () => {
+  setup({ openDetail: true, sharedScope: { nature: "live", accountIds: [], reportCurrency: "original", simulationRunId: null } });
+  expect(screen.getAllByText(/\+US\$99\.00/).length).toBeGreaterThan(1);
+});
+
+it("opens and closes mobile browse filters while keeping the review action", async () => {
+  cleanup();
+  const user = userEvent.setup();
+  setup();
+  const toggle = screen.getByRole("button", { name: /^筛选/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("button", { name: /开始复盘/ })).toBeInTheDocument();
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("combobox", { name: "按市场筛选" })).toBeInTheDocument();
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+
+it("summarizes a complete explicit account scope without hiding partial selections", () => {
+  cleanup();
+  const options = [{ id: "acct-main", label: "主账户" }, { id: "acct-hk", label: "港股账户" }];
+  setup({ sharedAccountOptions: options, sharedScope: { nature: "live", accountIds: options.map(item => item.id), reportCurrency: "original", simulationRunId: null } });
+  expect(screen.getByText("全部实盘账户")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /移除账户/ })).not.toBeInTheDocument();
+  cleanup();
+  setup({ sharedAccountOptions: options, sharedScope: { nature: "live", accountIds: ["acct-main"], reportCurrency: "original", simulationRunId: null } });
+  expect(screen.queryByText("全部实盘账户")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /移除账户：主账户/ })).toBeInTheDocument();
 });

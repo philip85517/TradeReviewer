@@ -8,11 +8,11 @@
 .library-preview .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .library-preview aside { width: 72px; flex: none; background: #0c1421; border-right: 1px solid #40566d; display: flex; align-items: center; flex-direction: column; gap: 8px; padding: 20px 6px; }
 .library-preview aside strong { color: #85aefa; font-size: 20px; margin-bottom: 18px; }
-.library-preview aside button { width: 100%; height: 56px; border: 0; border-radius: 6px; background: transparent; color: #aab9ce; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; }
+.library-preview aside button, .library-preview aside a { width: 100%; height: 56px; border: 0; border-radius: 6px; background: transparent; color: #aab9ce; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; text-decoration: none; }
 .library-preview aside svg { width: 24px; height: 24px; }
 .library-preview aside button[aria-current] { background: #263c5d; color: #8db5ff; }
-.library-preview main { flex: 1; min-width: 0; min-height: 1000px; }
-.library-preview .preview-shell-header { height: 64px; padding: 16px 24px; font-size: 24px; font-weight: bold; background: #0b1019; border-bottom: 2px solid #607c96; }
+.library-preview main { flex: 1; min-width: 0; min-height: clamp(800px, 100dvh, 1000px); }
+.library-preview .preview-shell-header { height: 64px; padding: 15px 24px; font-size: 24px; line-height: 32px; font-weight: bold; background: #0b1019; border-bottom: 2px solid #607c96; }
 .library-preview .preview-shell-nav { height: 58px; margin: 0 16px 0 24px; border-bottom: 1px solid #40566d; display: flex; align-items: center; gap: 4px; overflow-x: auto; }
 .library-preview .preview-shell-nav button { height: 42px; flex: none; white-space: nowrap; border: 0; background: transparent; padding: 9px 20px; color: #aab9ce; }
 .library-preview .mode-group { width: 184px; flex: 0 0 184px; display: flex; margin-right: 14px; border: 1px solid #40566d; border-radius: 7px; overflow: hidden; }
@@ -32,15 +32,36 @@
 .library-preview .scope-summary { margin-top: 4px; }
 .library-preview .toolbar-actions { display: flex; gap: 28px; }
 .library-preview input { width: 220px; height: 36px; background: #111e2c; border: 1px solid #40566d; border-radius: 5px; padding: 0 10px; }
-.library-preview .toolbar-actions button { width: 36px; height: 36px; background: #273e5d; border: 1px solid #607c96; border-radius: 5px; }
-.library-preview .table-scroll { overflow: auto; position: relative; min-height: 324px; }
+.library-preview .practice-search input { font-size: 14px; line-height: 20px; padding-left: 36px; }
+.library-preview .toolbar-actions button { display: grid; place-items: center; flex: none; padding: 0; width: 36px; height: 36px; background: #273e5d; border: 1px solid #607c96; border-radius: 5px; }
+.library-preview .toolbar-actions button:hover { background: #314e75; border-color: #83aef9; }
+.library-preview .toolbar-actions button:active { background: #223854; }
+.library-preview .table-scroll { overflow: auto; position: relative; }
 .library-preview table { width: 100%; min-width: 950px; border-collapse: collapse; text-align: left; }
-.library-preview th { color: #aab9ce; font-size: 12px; font-weight: normal; height: 36px; }
+.library-preview :is(.practice-list-scroll, .practice-detail__table-wrap) table { border-collapse: separate; border-spacing: 0; }
+.library-preview th { color: #aab9ce; font-size: 12px; font-weight: normal; height: 40px; }
+.library-preview :is(.practice-list, .practice-detail) button[aria-expanded] { display: inline-grid; place-items: center; vertical-align: middle; border-radius: 6px; }
+.library-preview :is(.practice-list, .practice-detail) button[aria-expanded]:is(:hover, :focus-visible) { box-shadow: inset 0 0 0 1px #83aef9; }
+.library-preview :is(.practice-list, .practice-detail) button[aria-expanded]:active { box-shadow: inset 0 0 0 2px #83aef9; }
+.library-preview :is(.practice-list, .practice-detail) button[aria-expanded]:focus-visible,
+.library-preview :is(.practice-list-scroll, .practice-detail__table-wrap) thead button:focus-visible { outline-offset: -2px; }
+.library-preview :is(.practice-list, .practice-detail) tbody tr:is(:hover, :focus-within) { background: #223854; }
+.library-preview :is(.practice-list, .practice-detail) nav button:not(:disabled, [aria-disabled="true"]):hover { background-color: #314e75; }
+.library-preview :is(.practice-list, .practice-detail) nav button:not(:disabled, [aria-disabled="true"]):active { background-color: #405e85; }
 .library-preview th, .library-preview td { padding: 0 12px; border-bottom: 1px solid #253547; }
 .library-preview td { height: 48px; }
 .library-preview td:nth-child(n+5), .library-preview th:nth-child(n+5) { text-align: right; white-space: nowrap; }
 .library-preview .practice-button { min-height: 36px; background: none; border: 0; padding: 0; text-align: left; }
-.library-preview .card > footer { height: 36px; text-align: right; color: #aab9ce; padding-top: 16px; }
+.library-preview .card > footer { text-align: right; color: #aab9ce; }
 .library-preview .result { min-width: 950px; height: 288px; padding: 40px; text-align: center; }
-@media (max-height: 800px) { .library-preview main { min-height: 800px; } }
 @media (max-width: 760px) { .library-preview .toolbar { flex-wrap: wrap; } .library-preview .toolbar-actions { flex-wrap: wrap; gap: 12px; } }
+
+.library-preview .filters > .practice-list-actions { margin-left: auto; }
+.library-preview .preview-shell-nav button:not([aria-disabled]):hover { background-color: #223854; }
+.library-preview .preview-shell-nav button:not([aria-disabled]):active { background-color: #314e75; }
+.library-preview #practice-stats-heading:focus { outline: none; }
+.library-preview .practice-stats-pending { position: fixed; z-index: 5; bottom: 18px; right: 24px; padding: 8px 16px; background: #162332; border: 1px solid #40566d; border-radius: 6px; pointer-events: none; }
+@media (min-width: 1160px) and (max-width: 1260px) {
+  .library-preview .filters:has(.practice-list-actions) { column-gap: 12px; }
+  .library-preview .filters:has(.practice-list-actions) .preview-filter-market { width: 116px; }
+}

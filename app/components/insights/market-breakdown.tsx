@@ -4,13 +4,62 @@ import type {
   MarketBreakdownReport,
 } from "../../lib/insights/market-breakdown";
 import { OutcomeDiagnostics } from "./outcome-diagnostics";
-import { OddsWinRatePlot } from "./outcome-structure";
+import { Metric, OddsWinRatePlot } from "./outcome-structure";
+import styles from "./outcome-structure.module.css";
 
 type Props = {
   report: MarketBreakdownReport;
   facts: InsightEpisodeFact[];
   onOpenEpisode: (instrumentId: string, episodeId: string) => void;
 };
+
+// One episode can appear in the plot, a bucket, a diagnostic and the round list.
+function marketSection(element: Element) {
+  if (element.hasAttribute("data-insight-strip")) return "overall-strip";
+  const market = element.closest<HTMLElement>("[data-insight-market]")?.dataset.insightMarket;
+  const section = element.closest("details")?.dataset.insightSection;
+  return market && JSON.stringify([market, section]);
+}
+
+export function captureMarketReturn(page: HTMLElement | null, episodeId: string, scope: string) {
+  const trigger = page?.ownerDocument.activeElement;
+  if (!page || !trigger || !page.contains(trigger) || trigger.getAttribute("data-insight-target") !== episodeId) return null;
+  const section = marketSection(trigger);
+  if (!section) return null;
+  const open = Array.from(page.querySelectorAll("details[open][data-insight-section]"), marketSection);
+  const view = section === "overall-strip" ? "overall" as const : "market" as const;
+  return { scope, episodeId, section, view, open, top: trigger.getBoundingClientRect().top };
+}
+
+export function restoreMarketReturn(page: HTMLElement, position: NonNullable<ReturnType<typeof captureMarketReturn>>) {
+  const target = Array.from(page.querySelectorAll<HTMLButtonElement | SVGCircleElement>("[data-insight-target]"))
+    .find(item => item.dataset.insightTarget === position.episodeId && marketSection(item) === position.section);
+  if (!target || target.closest("[hidden], [inert], :disabled")) {
+    page.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    return;
+  }
+  for (const section of page.querySelectorAll<HTMLDetailsElement>("details[data-insight-section]")) {
+    const key = marketSection(section);
+    if (key && position.open.includes(key)) section.open = true;
+  }
+  target.focus({ preventScroll: true });
+  const workspace = page.parentElement;
+  if (!workspace) return;
+  const align = () => {
+    const rect = target.getBoundingClientRect();
+    const bounds = workspace.getBoundingClientRect();
+    const top = Math.max(bounds.top, Math.min(position.top, bounds.bottom - rect.height));
+    workspace.scrollTop += rect.top - top;
+  };
+  if (position.view === "overall") {
+    // Wait for the strip to commit the measured button sizes and lane positions.
+    requestAnimationFrame(() => {
+      if (target.isConnected && page.ownerDocument.activeElement === target) align();
+    });
+  } else {
+    align();
+  }
+}
 
 function displayNumber(value: string | null, suffix = "") {
   if (value === null) return "—";
@@ -22,10 +71,6 @@ function displayNumber(value: string | null, suffix = "") {
       }).format(number)
     : value;
   return displayed + suffix;
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return <span>{label}{value}</span>;
 }
 
 function BucketLinks({
@@ -48,6 +93,7 @@ function BucketLinks({
           key={`${group.market}:${bucket.id}:${fact.episodeId}`}
           type="button"
           aria-label={`查看${group.label}${bucket.label} ${fact.instrumentName}`}
+          data-insight-target={fact.episodeId}
           onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
         >
           {fact.instrumentName} · {displayNumber(fact.returnPercent, "%")}
@@ -65,7 +111,7 @@ function GroupCard({
   onOpenEpisode: Props["onOpenEpisode"];
 }) {
   return (
-    <article aria-label={`${group.label}收益结构`}>
+    <article className={styles.marketGroup} data-insight-market={group.market} aria-label={`${group.label}收益结构`}>
       <header>
         <h3>{group.label}</h3>
         <span>{group.sampleCount} 个合格回合</span>
@@ -78,7 +124,7 @@ function GroupCard({
       {group.excluded.length > 0 && (
         <p>另有 {group.excluded.length} 个回合排除；缺失收益率显示为未知。</p>
       )}
-      <dl aria-label={`${group.label}核心指标`}>
+      <dl className={styles.metricGrid} aria-label={`${group.label}核心指标`}>
         <Metric
           label="盈利 / 亏损 / 持平"
           value={`${group.report.distribution.profitCount} / ${group.report.distribution.lossCount} / ${group.report.distribution.flatCount}`}
@@ -94,13 +140,17 @@ function GroupCard({
         <Metric label="最大盈利" value={displayNumber(group.report.metrics.maxProfitPercent, "%")} />
         <Metric label="最大亏损" value={displayNumber(group.report.metrics.maxLossPercent, "%")} />
       </dl>
-      <OddsWinRatePlot
-        report={group.report}
-        factsByEpisode={new Map(group.facts.map((fact) => [fact.episodeId, fact]))}
-        onOpenEpisode={onOpenEpisode}
-      />
+      {group.sampleCount === 0 ? (
+        <p className={styles.emptyPlot}>当前市场没有合格回合，无法绘制胜率—赔率关系图。</p>
+      ) : (
+        <OddsWinRatePlot
+          report={group.report}
+          factsByEpisode={new Map(group.facts.map((fact) => [fact.episodeId, fact]))}
+          onOpenEpisode={onOpenEpisode}
+        />
+      )}
       <p>结果分布：{group.report.buckets.map((bucket) => `${bucket.label} ${bucket.count} 笔`).join("；")}</p>
-      <details>
+      <details data-insight-section="buckets">
         <summary>收益桶明细</summary>
         <table>
           <caption>{group.label}收益桶及回合入口</caption>
@@ -119,13 +169,14 @@ function GroupCard({
       </details>
       <p>金额口径：跨币种不合并金额；仅在原币或 FX 可比较时显示。</p>
       <OutcomeDiagnostics report={group.diagnostics} facts={group.facts} onOpenEpisode={onOpenEpisode} />
-      <details>
+      <details data-insight-section="rounds">
         <summary>查看{group.label}交易回合（{group.facts.length}）</summary>
         {group.facts.map((fact) => (
           <button
             key={fact.episodeId}
             type="button"
             aria-label={`查看${group.label} ${fact.instrumentName}`}
+            data-insight-target={fact.episodeId}
             onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
           >
             {fact.instrumentName} · {displayNumber(fact.returnPercent, "%")}

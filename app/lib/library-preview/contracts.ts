@@ -1,3 +1,4 @@
+import type { StatisticsReport, StatisticsSelection } from "../library-statistics";
 export type ScenarioId = "reference" | "pagination" | "pair-retry" | "empty" | "slow" | "retry" | "stale" | "not-found" | "version-expired" | "extreme" | "explicit-end-price";
 export type Fact<T> = { state: "known"; value: T } | { state: "unknown"; reasonCode: string; reason: string };
 export type Money = Fact<{ amount: string; currency: string }>;
@@ -70,11 +71,13 @@ export type PracticeDetail = {
 export type PreviewLocation = {
   scenario: ScenarioId;
   query: PracticeQuery;
-  detail?: PracticeKey | { practiceId: string };
+  statistics?: StatisticsSelection;
+  detail?: { practiceId: string } & Partial<Omit<PracticeKey, "practiceId">>;
 };
 export type LibraryReadErrorCode = "network" | "forbidden" | "contract" | "not-found" | "version-expired";
+export type LibraryAvailability = "initializing" | "updating" | "failed";
 export class LibraryReadError extends Error {
-  constructor(public readonly code: LibraryReadErrorCode, message: string, public readonly retryable: boolean) {
+  constructor(public readonly code: LibraryReadErrorCode, message: string, public readonly retryable: boolean, public readonly availability?: LibraryAvailability) {
     super(message);
     this.name = "LibraryReadError";
   }
@@ -84,4 +87,5 @@ export interface LibraryReadPort {
   readPracticePage(query: PracticeQuery, context: ReadContext): Promise<PracticePage>;
   readPracticeDetail(key: { practiceId: string } & Partial<Omit<PracticeKey, "practiceId">>, context: ReadContext): Promise<PracticeDetail>;
   readPairPage(key: PracticeKey, page: { pageIndex: number; pageSize: 6 }, context: ReadContext): Promise<PairPage>;
+  readStatistics?(query: PracticeQuery, selection: StatisticsSelection, context: ReadContext): Promise<StatisticsReport & { snapshotVersion: string }>;
 }

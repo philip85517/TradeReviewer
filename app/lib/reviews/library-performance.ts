@@ -9,6 +9,7 @@ import {
 } from "../trades/types";
 import { tradingViewEpisodeBusinessScope } from "../trades/tradingview-account-identity";
 import type { ReviewQueueItem } from "./review-queue";
+import type { HoldingQuote } from "../trades/library";
 
 /** FX snapshots accepted by the library. Room data is the preferred shared source. */
 export type LibraryFxSnapshot = FxSnapshot | RoomFxSnapshot;
@@ -128,6 +129,7 @@ export type LibraryPerformanceOpenGroup = {
   withUnrealizedPnl: number;
   unavailable: number;
   unrealizedPnl: string | null;
+  holdingQuotes?: HoldingQuote[];
 };
 
 export type LibraryPerformanceOpen = {
@@ -166,16 +168,20 @@ export type LibraryPerformanceSummary = {
   open: LibraryPerformanceOpen;
 };
 
-type Assessment = {
-  row: ReviewQueueItem;
+type Assessment<Amount = Decimal> = {
+  holdingQuote?: HoldingQuote;
+  status: "open" | "closed";
   currency: string;
   scope: LibraryPerformanceScope;
-  pnl: Decimal | null;
-  exposure: Decimal | null;
+  pnl: Amount | null;
+  exposure: Amount | null;
   closedPnlReason?: LibraryPerformanceExclusionReason;
   exposureReason?: LibraryPerformanceExclusionReason;
-  unrealizedPnl: Decimal | null;
+  unrealizedPnl: Amount | null;
 };
+
+/** Source-independent valuation inputs for one already scoped review row. */
+export type LibraryAssessmentRecord = Omit<Assessment<string>, "holdingQuote">;
 
 type Conversion = {
   rate: Decimal | null;
@@ -283,7 +289,7 @@ function closedPnlExclusionReason(row: ReviewQueueItem): LibraryPerformanceExclu
   return row.item.metrics.pnlAvailable === false ? "pnl-unavailable" : "missing-pnl";
 }
 
-function assess(row: ReviewQueueItem): Assessment {
+function assess(row: ReviewQueueItem, forDisplay = false): Assessment {
   const episode = row.item.episode;
   const metrics = row.item.metrics;
   const currency = normalizedCurrency(episode.instrument.currency || row.entry.instrument.currency);
@@ -293,7 +299,9 @@ function assess(row: ReviewQueueItem): Assessment {
     : null;
   if (episode.status === "open") {
     return {
-      row,
+      ...(forDisplay && unrealizedPnl !== null && scope.tradeNature !== "simulation" && row.item.holdingQuote
+        ? { holdingQuote: row.item.holdingQuote } : {}),
+      status: episode.status,
       currency,
       scope,
       pnl: null,
@@ -304,7 +312,7 @@ function assess(row: ReviewQueueItem): Assessment {
   }
   if (metrics.pnlAvailable === false) {
     return {
-      row,
+      status: episode.status,
       currency,
       scope,
       pnl: null,
@@ -316,7 +324,7 @@ function assess(row: ReviewQueueItem): Assessment {
   const pnl = parseDecimal(metrics.netPnl);
   const exposure = parseDecimal(metrics.grossExposure);
   return {
-    row,
+    status: episode.status,
     currency,
     scope,
     pnl,
@@ -328,6 +336,16 @@ function assess(row: ReviewQueueItem): Assessment {
       ? { exposureReason: "invalid-exposure" as const }
       : {}),
     unrealizedPnl,
+  };
+}
+
+export function prepareLibraryAssessment(row: ReviewQueueItem): LibraryAssessmentRecord {
+  const assessed = assess(row);
+  return {
+    ...assessed,
+    pnl: assessed.pnl?.toString() ?? null,
+    exposure: assessed.exposure?.toString() ?? null,
+    unrealizedPnl: assessed.unrealizedPnl?.toString() ?? null,
   };
 }
 
@@ -359,7 +377,7 @@ function snapshotRate(snapshot: LibraryFxSnapshot, currency: string): Decimal | 
   return parseRate(raw);
 }
 
-function fxConversion(currency: string, targetCurrency: RoomTargetCurrency, snapshot?: LibraryFxSnapshot): Conversion {
+export function fxConversion(currency: string, targetCurrency: RoomTargetCurrency, snapshot?: LibraryFxSnapshot): Conversion {
   if (currency === targetCurrency) return { rate: new Decimal(1) };
   if (!snapshot) return { rate: null, reason: "missing-fx" };
   if (isRoomFxSnapshot(snapshot) && snapshot.status !== "complete") {
@@ -397,7 +415,7 @@ function calculateMetricSet(
   let negativeCount = 0;
   let breakEvenCount = 0;
   for (const assessment of assessments) {
-    const isClosed = assessment.row.item.episode.status === "closed";
+    const isClosed = assessment.status === "closed";
     const conversion = options.targetCurrency
       ? fxConversion(assessment.currency, options.targetCurrency, options.snapshot)
       : { rate: new Decimal(1) };
@@ -512,8 +530,8 @@ function rawGroup(
     simulationRunId: first.scope.simulationRunId,
     ...(first.scope.canonicalAccount ? { canonicalAccount: first.scope.canonicalAccount } : {}),
     sampleCount: assessments.length,
-    closedCount: assessments.filter(({ row }) => row.item.episode.status === "closed").length,
-    openCount: assessments.filter(({ row }) => row.item.episode.status === "open").length,
+    closedCount: assessments.filter(({ status }) => status === "closed").length,
+    openCount: assessments.filter(({ status }) => status === "open").length,
     ...metrics,
   };
 }
@@ -533,8 +551,8 @@ function comparableGroup(
     ...(first.scope.canonicalAccount ? { canonicalAccount: first.scope.canonicalAccount } : {}),
     sourceCurrencies: [...new Set(assessments.map(assessment => assessment.currency))].sort(),
     sampleCount: assessments.length,
-    closedCount: assessments.filter(({ row }) => row.item.episode.status === "closed").length,
-    openCount: assessments.filter(({ row }) => row.item.episode.status === "open").length,
+    closedCount: assessments.filter(({ status }) => status === "closed").length,
+    openCount: assessments.filter(({ status }) => status === "open").length,
     ...metrics,
   };
 }
@@ -559,7 +577,7 @@ function blankCnySummary(
   scopeCount: number,
 ): LibraryPerformanceCnySummary {
   const sample = assessments.length;
-  const closed = assessments.filter(({ row }) => row.item.episode.status === "closed").length;
+  const closed = assessments.filter(({ status }) => status === "closed").length;
   const open = sample - closed;
   const first = assessments[0];
   return {
@@ -588,7 +606,7 @@ function blankTargetSummary(
   scopeCount: number,
 ): LibraryPerformanceTargetSummary {
   const sample = assessments.length;
-  const closed = assessments.filter(({ row }) => row.item.episode.status === "closed").length;
+  const closed = assessments.filter(({ status }) => status === "closed").length;
   const first = assessments[0];
   return {
     key: targetCurrency.toLowerCase(),
@@ -635,6 +653,7 @@ function openGroup(
     (sum, assessment) => sum.plus(assessment.unrealizedPnl!),
     new Decimal(0),
   );
+  const holdingQuotes = withUnrealized.flatMap(item => item.holdingQuote ? [item.holdingQuote] : []);
   return {
     key,
     currency: first.currency,
@@ -645,6 +664,7 @@ function openGroup(
     withUnrealizedPnl: withUnrealized.length,
     unavailable: assessments.length - withUnrealized.length,
     unrealizedPnl: withUnrealized.length > 0 ? total.toString() : null,
+    ...(holdingQuotes.length > 0 ? { holdingQuotes } : {}),
   };
 }
 
@@ -658,7 +678,27 @@ export function summarizeLibraryPerformance(
   fxSnapshot?: LibraryFxSnapshot,
   targetCurrency: RoomTargetCurrency = "CNY",
 ): LibraryPerformanceSummary {
-  const assessments = rows.map(assess);
+  return summarizeAssessments(rows.map(row => assess(row, true)), fxSnapshot, targetCurrency);
+}
+
+export function summarizeLibraryAssessments(
+  records: readonly Assessment<string>[],
+  fxSnapshot?: LibraryFxSnapshot,
+  targetCurrency: RoomTargetCurrency = "CNY",
+): LibraryPerformanceSummary {
+  return summarizeAssessments(records.map(record => ({
+    ...record,
+    pnl: parseDecimal(record.pnl),
+    exposure: parseDecimal(record.exposure),
+    unrealizedPnl: parseDecimal(record.unrealizedPnl),
+  })), fxSnapshot, targetCurrency);
+}
+
+function summarizeAssessments(
+  assessments: Assessment[],
+  fxSnapshot: LibraryFxSnapshot | undefined,
+  targetCurrency: RoomTargetCurrency,
+): LibraryPerformanceSummary {
   const rawCurrencyGroups = [...groupAssessments(
     assessments,
     assessment => `${assessment.scope.key}|${encodePart(assessment.currency)}`,
@@ -700,8 +740,8 @@ export function summarizeLibraryPerformance(
   const cnyReturnEligible = comparableGroups.reduce((sum, group) => sum + group.returnSampleCount, 0);
   const sample: LibraryPerformanceSampleCoverage = {
     total: assessments.length,
-    closed: assessments.filter(({ row }) => row.item.episode.status === "closed").length,
-    open: assessments.filter(({ row }) => row.item.episode.status === "open").length,
+    closed: assessments.filter(({ status }) => status === "closed").length,
+    open: assessments.filter(({ status }) => status === "open").length,
     trustedClosed: rawTrusted.length,
     returnEligible: rawReturnEligible.length,
     cnyNetPnlEligible,
@@ -710,7 +750,7 @@ export function summarizeLibraryPerformance(
     returnExcluded: assessments.length - rawReturnEligible.length,
   };
 
-  const openAssessments = assessments.filter(({ row }) => row.item.episode.status === "open");
+  const openAssessments = assessments.filter(({ status }) => status === "open");
   const openGroups = [...groupAssessments(
     openAssessments,
     assessment => `${assessment.scope.key}|${encodePart(assessment.currency)}`,

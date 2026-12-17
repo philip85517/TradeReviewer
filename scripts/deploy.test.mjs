@@ -39,7 +39,7 @@ async function createOperationalSandbox() {
   const binDir = join(sandbox, "bin");
 
   await Promise.all([
-    cp(join(root, "deploy", "ops"), join(targetDir, "ops"), { recursive: true }),
+    cp(join(root, "deploy", "ops"), join(targetDir, "ops"), { recursive: true, filter: path => !path.endsWith("/start-native.command") }),
     mkdir(join(targetDir, "config"), { recursive: true }),
     mkdir(join(targetDir, "data"), { recursive: true }),
     mkdir(binDir, { recursive: true }),
@@ -178,7 +178,7 @@ async function createSqliteOperationalSandbox(sqliteHostDir) {
   const databasePath = join(sqliteHostDir ?? join(targetDir, "data", "sqlite"), "tradereview.sqlite");
 
   await Promise.all([
-    cp(join(root, "deploy", "ops"), join(targetDir, "ops"), { recursive: true }),
+    cp(join(root, "deploy", "ops"), join(targetDir, "ops"), { recursive: true, filter: path => !path.endsWith("/start-native.command") }),
     mkdir(join(targetDir, "config"), { recursive: true }),
     mkdir(sqliteHostDir ?? join(targetDir, "data", "sqlite"), { recursive: true }),
     mkdir(join(targetDir, "data", "backups"), { recursive: true }),
@@ -996,6 +996,8 @@ describe("deployment release staging", () => {
     }
   });
 
+  // Copies the real repository (including design assets); this filesystem journey
+  // takes about 11s locally and deliberately retains complete staging coverage.
   test("stages the tracked build and application data sources from the real repository", async () => {
     const sandbox = await mkdtemp(join(tmpdir(), "tradereview-real-source-stage-"));
     const targetDir = join(sandbox, "target");
@@ -1020,7 +1022,7 @@ describe("deployment release staging", () => {
     } finally {
       await rm(sandbox, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   test("never stages ignored environment files or private credentials", async () => {
     const sandbox = await mkdtemp(join(tmpdir(), "tradereview-secret-stage-"));

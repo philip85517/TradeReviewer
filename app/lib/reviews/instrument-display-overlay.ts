@@ -7,23 +7,26 @@ function localizedNameOf(instrument: StoredInstrument) {
 }
 
 /**
- * Adds cached localized display metadata to library summaries without changing
+ * Projects canonical and localized names onto library summaries without changing
  * the execution objects or their canonical/original names.
  */
-export function overlayStoredInstrumentMetadata(
-  summaries: InstrumentTradeSummary[],
+export function overlayStoredInstrumentMetadata<T extends Pick<InstrumentTradeSummary, "instrument">>(
+  summaries: T[],
   storedInstruments: StoredInstrument[],
 ) {
   const storedById = new Map(storedInstruments.map((instrument) => [instrument.id, instrument]));
   return summaries.map((summary) => {
     const stored = storedById.get(summary.instrument.id);
-    const localizedName = stored && localizedNameOf(stored);
-    return localizedName
+    if (!stored || stored.market !== summary.instrument.market) return summary;
+    const localizedName = localizedNameOf(stored);
+    const name = stored.name?.trim() || summary.instrument.name;
+    return localizedName || name !== summary.instrument.name
       ? {
           ...summary,
           instrument: {
             ...summary.instrument,
-            localizedName,
+            name,
+            ...(localizedName && { localizedName }),
           },
         }
       : summary;

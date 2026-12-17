@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import Decimal from "decimal.js";
+import type { TradeExecution } from "../trades/types";
+import { replayPositionAtPrice } from "./position-ledger";
+import { createOrdinaryPositionWorker, ordinaryPredictionData, type WorkerReply, type WorkerRequest } from "./ordinary-position-worker";
+
+const fill = (id: string, side: "buy" | "sell", quantity: string, price: string, fee: string): TradeExecution => ({
+  id, source: { platform: "test", row: 1 }, accountId: "account", accountLabel: "Test",
+  instrument: { id: "US:TEST", symbol: "TEST", name: "Test", market: "US", currency: "USD" },
+  side, executedAt: side === "buy" ? "2025-01-01T10:00:00Z" : "2025-01-02T10:00:00Z", quantity, price, fee,
+});
+function freezeRows(rows: TradeExecution[]) {
+  rows.forEach(row => { Object.freeze(row.instrument); Object.freeze(row.source); Object.freeze(row); });
+  return Object.freeze(rows) as unknown as TradeExecution[];
+}
+class FakeWorker {
+  onmessage: ((event: MessageEvent<WorkerReply>) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+  requests: WorkerRequest[] = [];
+  terminated = false;
+  postMessage(message: WorkerRequest) { this.requests.push(message); }
+  terminate() { this.terminated = true; }
+  reply(message: WorkerReply) { this.onmessage?.({ data: message } as MessageEvent<WorkerReply>); }
+  complete(index: number, base: TradeExecution[]) {
+    const request = this.requests[index];
+    if (request.kind !== "fold") throw new Error("not a fold");
+    const snapshot = replayPositionAtPrice({ executions: request.indexes.map(i => base[i]), visibleExecutionIds: request.ids, cursor: request.cursor, markPrice: request.mark });
+    this.reply({ id: request.id, snapshot });
+  }
+}
+const input = (rows: TradeExecution[]) => ({ executions: rows, visibleExecutionIds: rows.map(row => row.id), cursor: "2025-01-03T00:00:00Z", markPrice: "13" });
+
+describe("ordinary position prediction", () => {
+  it("only returns an exact ready candidate and preserves the independently checkable ledger", () => {
+    const rows = freezeRows([fill("b", "buy", "2", "10", "1"), fill("s", "sell", "1", "12", "1")]);
+    const owner = { generation: {}, executions: rows }, fake = new FakeWorker();
+    const worker = createOrdinaryPositionWorker(owner, () => fake as unknown as Worker);
+    const current = input(rows);
+    worker.prepare(current);
+    expect(worker.read(current, owner)).toBeUndefined();
+    fake.complete(1, rows);
+    expect(worker.read(current, owner)).toEqual(replayPositionAtPrice(current));
+    expect(worker.read(current, owner)).toMatchObject({ quantity: "1", averageCost: "10", realizedPnl: "2", unrealizedPnl: "3", netPnl: "3", fees: "2", grossCapitalDeployed: "20", returnPercent: "15" });
+    const rounding = Decimal.rounding;
+    try { Decimal.set({ rounding: Decimal.ROUND_DOWN }); expect(worker.read(current, owner)).toBeUndefined(); } finally { Decimal.set({ rounding }); }
+    expect(worker.read(current, owner)).toEqual(replayPositionAtPrice(current));
+    expect(worker.read({ ...current, markPrice: "14" }, owner)).toBeUndefined();
+    expect(worker.read({ ...current, executions: [...rows].reverse() }, owner)).toBeUndefined();
+    expect(worker.read({ ...current, visibleExecutionIds: [...current.visibleExecutionIds].reverse() }, owner)).toBeUndefined();
+    expect(worker.read({ ...current, cursor: "2025-01-04" }, owner)).toBeUndefined();
+    expect(worker.read(current, { generation: {}, executions: rows })).toBeUndefined();
+    worker.prepare({ ...current, executions: [{ ...rows[0] }, rows[1]] });
+    expect(worker.read(current, owner)).toBeUndefined();
+    expect(fake.requests).toHaveLength(2);
+    worker.dispose();
+    expect(fake.terminated).toBe(true);
+    expect(worker.read(current, owner)).toBeUndefined();
+  });
+  it("drops stale responses, keeps only latest queued request, and handles errors", () => {
+    const rows = freezeRows([fill("b", "buy", "2", "10", "1"), fill("b", "sell", "3", "12", "1")]);
+    const owner = { generation: {}, executions: rows }, fake = new FakeWorker();
+    const worker = createOrdinaryPositionWorker(owner, () => fake as unknown as Worker);
+    const first = input(rows), latest = { ...first, markPrice: "9" };
+    worker.prepare(first); worker.prepare({ ...first, markPrice: "10" }); worker.prepare(latest);
+    fake.complete(1, rows);
+    expect(worker.read(first, owner)).toBeUndefined();
+    expect(fake.requests).toHaveLength(3);
+    fake.complete(2, rows);
+    expect(worker.read(latest, owner)).toEqual(replayPositionAtPrice(latest));
+    worker.invalidate();
+    expect(worker.read(latest, owner)).toBeUndefined();
+    worker.prepare(first);
+    fake.reply({ id: (fake.requests[3] as Extract<WorkerRequest, {kind: "fold"}>).id });
+    expect(worker.read(first, owner)).toBeUndefined();
+    fake.onmessageerror?.();
+    expect(fake.terminated).toBe(true);
+  });
+  it("rejects accessors and attached evidence without reading them", () => {
+    let reads = 0;
+    const row = fill("x", "buy", "1", "10", "0");
+    Object.defineProperty(row.source, "feeStatus", { get() { reads++; return "unknown"; } });
+    const rows = freezeRows([row]);
+    const worker = createOrdinaryPositionWorker({ generation: {}, executions: rows }, () => { throw new Error("must not create worker"); });
+    expect(worker.eligible).toBe(false);
+    expect(reads).toBe(0);
+    expect(ordinaryPredictionData({ get candle() { reads++; return 1; } })).toBe(false);
+    expect(reads).toBe(0);
+    const evidence = fill("y", "buy", "1", "10", "0");
+    evidence.source.openingPosition = { documentId: "d", accountId: "account", market: "US", symbol: "TEST", phase: "opening", date: "2025-01-01", quantity: "1", source: [] };
+    Object.freeze(evidence.source.openingPosition.source); Object.freeze(evidence.source.openingPosition);
+    const evidenceRows = freezeRows([evidence]);
+    expect(createOrdinaryPositionWorker({ generation: {}, executions: evidenceRows }, () => { throw new Error("must not create worker"); }).eligible).toBe(false);
+  });
+  it("preserves unknown-fee results", () => {
+    const row = fill("b", "buy", "1", "10", "0");
+    row.source.feeStatus = "unknown";
+    const rows = freezeRows([row]), owner = { generation: {}, executions: rows }, fake = new FakeWorker();
+    const worker = createOrdinaryPositionWorker(owner, () => fake as unknown as Worker);
+    const current = input(rows);
+    worker.prepare(current); fake.complete(1, rows);
+    expect(worker.read(current, owner)).toEqual(replayPositionAtPrice(current));
+  });
+});

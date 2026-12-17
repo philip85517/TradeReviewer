@@ -31,6 +31,7 @@ export type HomeMarketReadScheduler = {
     signal?: AbortSignal,
     priority?: HomeMarketReadPriority,
   ): Promise<T>;
+  pauseBackground(): () => void;
   dispose(): void;
 };
 
@@ -65,6 +66,7 @@ export function createHomeMarketReadScheduler(
   let active = 0;
   let activeBackground = 0;
   let disposed = false;
+  const pauses = new Set<object>();
 
   const timeoutReason = () =>
     new DOMException("本地行情读取超时", "TimeoutError");
@@ -88,7 +90,7 @@ export function createHomeMarketReadScheduler(
     while (!disposed && active < concurrency && queue.length > 0) {
       const runnableIndex = queue.findIndex((entry) =>
         entry.state === "queued" &&
-        (entry.priority === "interactive" || activeBackground < backgroundConcurrency),
+        (entry.priority === "interactive" || (pauses.size === 0 && activeBackground < backgroundConcurrency)),
       );
       if (runnableIndex < 0) return;
       const [entry] = queue.splice(runnableIndex, 1);
@@ -240,6 +242,13 @@ export function createHomeMarketReadScheduler(
     return subscribe(entry, signal);
   };
 
+  const pauseBackground = () => {
+    if (disposed) return () => {};
+    const lease = {};
+    pauses.add(lease);
+    return () => { if (pauses.delete(lease) && pauses.size === 0 && !disposed) pump(); };
+  };
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
@@ -258,5 +267,5 @@ export function createHomeMarketReadScheduler(
     entries.clear();
   };
 
-  return { read, dispose };
+  return { read, pauseBackground, dispose };
 }

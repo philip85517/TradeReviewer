@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { buildCachedInstrumentOverlay } from "./instrument-derived-cache";
 import { buildInstrumentTradeSummaries } from "../trades/instruments";
 import type { TradeExecution } from "../trades/types";
 import {
@@ -46,6 +47,20 @@ describe("instrument display overlay", () => {
     expect(projected[0].instrument.localizedName).toEqual(localizedName);
     expect(projected[0].instrument.name).toBe("SanDisk Corporation");
     expect(records[0].instrument).not.toHaveProperty("localizedName");
+  });
+
+  it("refreshes the stored name in the display cache without rewriting the original evidence", () => {
+    const records = [execution()];
+    const raw = buildInstrumentTradeSummaries(records);
+    const original = raw[0].instrument;
+    const before = buildCachedInstrumentOverlay(undefined, raw, [original]);
+    const updated = { ...original, name: "SanDisk Inc." };
+    const after = buildCachedInstrumentOverlay(before.cache, raw, [updated]);
+    expect(after.summaries[0].instrument.name).toBe(updated.name);
+    expect(after.summaries[0].executions[0]).toBe(records[0]);
+    expect(records[0].instrument.name).toBe("SanDisk Corporation");
+    expect(buildCachedInstrumentOverlay(after.cache, raw, [{ ...updated }]).summaries[0]).toBe(after.summaries[0]);
+    expect(buildCachedInstrumentOverlay(after.cache, raw, []).summaries[0]).toBe(raw[0]);
   });
 
   it("updates the local cached projection after a successful refresh", () => {

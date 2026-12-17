@@ -139,6 +139,15 @@ it('restores scroll and row focus on history navigation, falling back for missin
   expect(document.activeElement?.id).toBe('practice-list-heading');
 });
 
+async function expectDetailIdentity(id: string) {
+  const identity = await screen.findByRole('button', { name: '查看练习身份与版本' });
+  fireEvent.click(identity);
+  expect(screen.getByText(`练习ID：${id}`)).toBeVisible();
+  expect(screen.getByText(`修订ID：revision-${id}`)).toBeVisible();
+  expect(screen.getByText('练习版本：1')).toBeVisible();
+  fireEvent.keyDown(identity, { key: 'Escape' });
+}
+
 it('opens a list row into its detail and returns to the list', async () => {
   const port = createMockReadPort('reference');
   render(<LibraryPreview port={port} initialLocation="" />);
@@ -146,7 +155,7 @@ it('opens a list row into its detail and returns to the list', async () => {
   const row = document.getElementById('practice-row-A')!;
   fireEvent.click(row);
   expect(await screen.findByRole('button', { name: '返回模拟练习列表' })).toBeTruthy();
-  await waitFor(() => expect(screen.getByText(/A ·/)).toBeTruthy());
+  await expectDetailIdentity('A');
   fireEvent.click(screen.getByRole('button', { name: '返回模拟练习列表' }));
   await waitFor(() => expect(document.getElementById('practice-row-A')).toBeTruthy());
 });
@@ -170,7 +179,7 @@ it('restores the most recently opened row across consecutive returns', async () 
     await waitFor(() => expect(document.getElementById(`practice-row-${id}`)).toBeTruthy());
     fireEvent.click(document.getElementById(`practice-row-${id}`)!);
     await screen.findByRole('button', { name: '返回模拟练习列表' });
-    await waitFor(() => expect(screen.getByText(new RegExp(`${id} · revision-`))).toBeTruthy());
+    await expectDetailIdentity(id);
     fireEvent.click(screen.getByRole('button', { name: '返回模拟练习列表' }));
     await waitFor(() => expect(document.activeElement?.id).toBe(`practice-row-${id}`));
   };
@@ -190,7 +199,7 @@ it('restores distinct page contexts after detail round trips', async () => {
     await waitFor(() => expect(document.getElementById(`practice-row-${id}`)).toBeTruthy());
     scroller.scrollTop = scroll; fireEvent.scroll(scroller);
     fireEvent.click(document.getElementById(`practice-row-${id}`)!);
-    await waitFor(() => expect(screen.getByText(new RegExp(`${id} · revision-`))).toBeTruthy());
+    await expectDetailIdentity(id);
     fireEvent.click(screen.getByRole('button', { name: '返回模拟练习列表' }));
     await waitFor(() => expect(document.activeElement?.id).toBe(`practice-row-${id}`));
     expect(scroller.scrollTop).toBe(scroll);
@@ -205,4 +214,17 @@ it('restores distinct page contexts after detail round trips', async () => {
   act(() => window.dispatchEvent(new PopStateEvent('popstate')));
   await waitFor(() => expect(document.activeElement?.id).toBe('practice-row-A'));
   expect(scroller.scrollTop).toBe(73);
+});
+
+it('includes the opened detail identity in the home return link', async () => {
+ window.history.replaceState({}, '', '/library-preview');
+ render(<LibraryPreview port={createMockReadPort('reference')} initialLocation="" />);
+ await waitFor(() => expect(document.getElementById('practice-row-A')).toBeTruthy());
+ fireEvent.click(document.getElementById('practice-row-A')!);
+ await expectDetailIdentity('A');
+ const href = screen.getByRole('link', {name:'首页'}).getAttribute('href')!;
+ const destination = new URLSearchParams(href.split('?')[1]).get('returnTo')!;
+ expect(destination).toContain('practice=A');
+ expect(destination).toContain('revision=');
+ expect(destination).toContain('version=');
 });

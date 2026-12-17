@@ -254,7 +254,7 @@ describe("buildTradeEpisodes", () => {
   });
 
   it("opens a long episode from a dated IPO allotment before its first sale", () => {
-    const sale = execution("sell", "2025-06-24T05:20:12.000Z", "500", "24");
+    const sale = execution("sell", "2025-06-24T05:20:15.000Z", "500", "24");
     sale.source.statementMonth = "2025-06";
     sale.source.positionEvents = [{
       id: "ipo-allotment",
@@ -412,6 +412,70 @@ describe("buildTradeEpisodes", () => {
     ]);
   });
 
+  describe("same-day execution-backed IPO", () => {
+    function pair() {
+      const buy = execution("buy", "2025-06-10T00:00:00.000Z", "100", "10");
+      const sale = execution("sell", "2025-06-10T14:25:01Z", "100", "12");
+      const allocation: StatementEvent = {
+        id: "allocation", accountId: buy.accountId, market: "US", symbol: "XPEV",
+        date: "2025-06-10", kind: "ipo", quantity: "100", displayTimePolicy: "session-open",
+        description: "IPO allotment #6789", source: [],
+      };
+      buy.source = {
+        ...buy.source, timePrecision: "date-only", positionEffect: "open-long",
+        displayTimePolicy: "session-open", sourceTradeId: "6789", positionEvents: [allocation],
+      };
+      sale.source.timePrecision = "second";
+      buy.fee = sale.fee = "1";
+      return { buy, sale, allocation };
+    }
+
+    it("opens the verified quantity once before the timed sale without changing either source", () => {
+      const { buy, sale } = pair();
+      const original = structuredClone([buy, sale]);
+      const episodes = buildTradeEpisodes([sale, buy]);
+      expect(episodes).toMatchObject([{
+        status: "closed", direction: "long", openingQuantity: "100", remainingQuantity: "0",
+        executions: original,
+      }]);
+      expect(summarizeTradeEpisode(episodes[0])).toMatchObject({ netPnl: "198" });
+      expect(episodes[0].directionKnown).not.toBe(false);
+    });
+
+    it("keeps missing, inconsistent or mixed inventory evidence ambiguous", () => {
+      const { buy, sale, allocation } = pair();
+      const withEvents = (...positionEvents: StatementEvent[]) => ({ ...buy, source: { ...buy.source, positionEvents } });
+      const balance: StatementPosition = {
+        accountId: buy.accountId, market: "US", symbol: "XPEV", phase: "closing",
+        date: allocation.date, quantity: "0", source: [{ page: 1, row: 99, role: "transaction-position" }],
+      };
+      const cases: Record<string, TradeExecution[]> = {
+        missing: [withEvents(), sale],
+        amountOnly: [withEvents({ ...allocation, description: "IPO", amount: "1000" }), sale],
+        wrongAccount: [withEvents({ ...allocation, accountId: "another" }), sale],
+        wrongSymbol: [withEvents({ ...allocation, symbol: "OTHER" }), sale],
+        wrongDay: [withEvents({ ...allocation, date: "2025-06-09" }), sale],
+        roundedQuantity: [withEvents({ ...allocation, quantity: "100.001" }), sale],
+        duplicate: [withEvents(allocation, { ...allocation, id: "other" }), sale],
+        transfer: [withEvents(allocation, { ...allocation, id: "transfer", kind: "transfer-in" }), sale],
+        sourceConflict: [
+          { ...buy, source: { ...buy.source, fileFingerprint: "one", sourceOrder: 2 } },
+          { ...sale, source: { ...sale.source, fileFingerprint: "one", sourceOrder: 1 } },
+        ],
+        partial: [buy, { ...sale, quantity: "50" }],
+        short: [buy, { ...sale, source: { ...sale.source, positionEffect: "open-short" } }],
+        ordinary: [buy, execution("buy", "2025-06-10T14:10:00Z", "1", "11"), sale],
+        carried: [execution("buy", "2025-06-09T14:00:00Z", "1", "11"), buy, sale],
+        unresolvedBalance: [buy, { ...sale, source: { ...sale.source, statementPositions: [balance] } }],
+      };
+      for (const [name, fills] of Object.entries(cases)) {
+        const episode = buildTradeEpisodes(fills).find(round => round.executions.some(row => row.id === buy.id))!;
+        expect(episode.accuracy?.reasons, name).toContain("ambiguous-event-order");
+        expect(summarizeTradeEpisode(episode).netPnl, name).toBeNull();
+      }
+    });
+  });
+
   it("reconciles repeated monthly snapshots without adding inventory twice", () => {
     const first = execution("sell", "2025-01-09T14:30:00Z", "40", "12");
     const second = execution("sell", "2025-02-09T14:30:00Z", "60", "12");
@@ -425,7 +489,7 @@ describe("buildTradeEpisodes", () => {
   });
 
   it("reconciles same-day transaction positions by source order and keeps later-day PnL available", () => {
-    const instrument = { id: "CN-SH:512560", market: "CN-SH", symbol: "512560", name: "512560", currency: "CNY" };
+    const instrument = { id: "CN-SH:900001", market: "CN-SH", symbol: "900001", name: "Synthetic Fund", currency: "CNY" };
     const source = (fileFingerprint: string, page: number, row: number, sourceOrder: number) => ({
       platform: "china-merchants",
       fileFingerprint,
@@ -439,28 +503,28 @@ describe("buildTradeEpisodes", () => {
       documentId,
       accountId: "acct-1",
       market: "CN-SH",
-      symbol: "512560",
+      symbol: "900001",
       phase: "closing",
       date,
       quantity,
       source: [{ page, row, role: "transaction-position" }],
     });
     const fills: TradeExecution[] = [
-      { ...execution("buy", "2026-02-10T07:00:00Z", "40000", "0.906"), id: "buy-1", instrument, fee: "8.53", source: { ...source("doc-a", 10, 396, 241), settlement: { currency: "CNY", quantity: "40000", grossAmount: "36240", netAmount: "-36248.53", fees: { commission: "8.53" } }, feeStatus: "reported" } },
-      { ...execution("buy", "2026-02-13T07:00:00Z", "29500", "0.922"), id: "buy-2", instrument, fee: "6.4", source: { ...source("doc-a", 11, 144, 256), settlement: { currency: "CNY", quantity: "29500", grossAmount: "27199", netAmount: "-27205.4", fees: { commission: "6.4" } }, feeStatus: "reported" } },
-      { ...execution("buy", "2026-02-26T07:00:00Z", "20000", "0.961"), id: "buy-3", instrument, fee: "5", source: { ...source("doc-a", 11, 342, 267), settlement: { currency: "CNY", quantity: "20000", grossAmount: "19220", netAmount: "-19225", fees: { commission: "5" } }, feeStatus: "reported" } },
-      { ...execution("sell", "2026-03-04T07:00:00Z", "44700", "0.904"), id: "sell-1", instrument, fee: "9.51", source: { ...source("doc-a", 11, 522, 277), settlement: { currency: "CNY", quantity: "44700", grossAmount: "40408.8", netAmount: "40399.29", fees: { commission: "9.51" } }, feeStatus: "reported" } },
-      { ...execution("sell", "2026-03-04T07:00:00Z", "22400", "0.91"), id: "sell-2", instrument, fee: "5", source: { ...source("doc-a", 11, 558, 279), settlement: { currency: "CNY", quantity: "22400", grossAmount: "20384", netAmount: "20379", fees: { commission: "5" } }, feeStatus: "reported" } },
-      { ...execution("buy", "2026-04-08T07:00:00Z", "20000", "0.823"), id: "buy-4", instrument, fee: "5", source: { ...source("doc-b", 2, 218, 43), settlement: { currency: "CNY", quantity: "20000", grossAmount: "16460", netAmount: "-16465", fees: { commission: "5" } }, feeStatus: "reported" } },
-      { ...execution("sell", "2026-05-12T07:00:00Z", "42400", "0.912"), id: "sell-3", instrument, fee: "9.1", source: { ...source("doc-b", 2, 468, 80), settlement: { currency: "CNY", quantity: "42400", grossAmount: "38668.8", netAmount: "38659.7", fees: { commission: "9.1" } }, feeStatus: "reported" } },
+      { ...execution("buy", "2027-01-12T03:00:00Z", "400", "9.06"), id: "buy-1", instrument, fee: "0.85", source: { ...source("fixture-alpha", 10, 396, 241), settlement: { currency: "CNY", quantity: "400", grossAmount: "3624", netAmount: "-3624.85", fees: { commission: "0.85" } }, feeStatus: "reported" } },
+      { ...execution("buy", "2027-01-15T03:00:00Z", "295", "9.22"), id: "buy-2", instrument, fee: "0.64", source: { ...source("fixture-alpha", 11, 144, 256), settlement: { currency: "CNY", quantity: "295", grossAmount: "2719.9", netAmount: "-2720.54", fees: { commission: "0.64" } }, feeStatus: "reported" } },
+      { ...execution("buy", "2027-01-28T03:00:00Z", "200", "9.61"), id: "buy-3", instrument, fee: "0.5", source: { ...source("fixture-alpha", 11, 342, 267), settlement: { currency: "CNY", quantity: "200", grossAmount: "1922", netAmount: "-1922.5", fees: { commission: "0.5" } }, feeStatus: "reported" } },
+      { ...execution("sell", "2027-02-04T03:00:00Z", "447", "9.04"), id: "sell-1", instrument, fee: "0.95", source: { ...source("fixture-alpha", 11, 522, 277), settlement: { currency: "CNY", quantity: "447", grossAmount: "4040.88", netAmount: "4039.93", fees: { commission: "0.95" } }, feeStatus: "reported" } },
+      { ...execution("sell", "2027-02-04T03:00:00Z", "224", "9.1"), id: "sell-2", instrument, fee: "0.5", source: { ...source("fixture-alpha", 11, 558, 279), settlement: { currency: "CNY", quantity: "224", grossAmount: "2038.4", netAmount: "2037.9", fees: { commission: "0.5" } }, feeStatus: "reported" } },
+      { ...execution("buy", "2027-03-08T03:00:00Z", "200", "8.23"), id: "buy-4", instrument, fee: "0.5", source: { ...source("fixture-beta", 2, 218, 43), settlement: { currency: "CNY", quantity: "200", grossAmount: "1646", netAmount: "-1646.5", fees: { commission: "0.5" } }, feeStatus: "reported" } },
+      { ...execution("sell", "2027-04-12T03:00:00Z", "424", "9.12"), id: "sell-3", instrument, fee: "0.91", source: { ...source("fixture-beta", 2, 468, 80), settlement: { currency: "CNY", quantity: "424", grossAmount: "3866.88", netAmount: "3865.97", fees: { commission: "0.91" } }, feeStatus: "reported" } },
     ];
     const evidence = [
-      position("china-merchants:doc-a", "2026-02-10", "40000", 10, 396),
-      position("china-merchants:doc-a", "2026-02-13", "69500", 11, 144),
-      position("china-merchants:doc-a", "2026-02-26", "89500", 11, 342),
-      position("china-merchants:doc-a", "2026-03-04", "44800", 11, 522),
-      position("china-merchants:doc-a", "2026-03-04", "22400", 11, 558),
-      position("china-merchants:doc-b", "2026-04-08", "42400", 13, 432),
+      position("china-merchants:fixture-alpha", "2027-01-12", "400", 10, 396),
+      position("china-merchants:fixture-alpha", "2027-01-15", "695", 11, 144),
+      position("china-merchants:fixture-alpha", "2027-01-28", "895", 11, 342),
+      position("china-merchants:fixture-alpha", "2027-02-04", "448", 11, 522),
+      position("china-merchants:fixture-alpha", "2027-02-04", "224", 11, 558),
+      position("china-merchants:fixture-beta", "2027-03-08", "424", 13, 432),
     ];
     const withEvidence = fills.map(fill => ({
       ...fill,
@@ -474,13 +538,13 @@ describe("buildTradeEpisodes", () => {
     const [episode] = buildTradeEpisodes(withEvidence);
     expect(episode.executions.map(fill => fill.id)).toEqual(fills.map(fill => fill.id));
     expect(episode.accuracy).toBeUndefined();
-    expect(summarizeTradeEpisode(episode)).toMatchObject({ netPnl: "294.06" });
+    expect(summarizeTradeEpisode(episode)).toMatchObject({ netPnl: "29.41" });
     expect(summarizeTradeEpisode(episode)).not.toHaveProperty("pnlAvailable");
 
     const [reversed] = buildTradeEpisodes([...withEvidence].reverse());
     expect(reversed.accuracy).toBeUndefined();
     expect(reversed.executions.map(fill => fill.id)).toEqual(fills.map(fill => fill.id));
-    expect(summarizeTradeEpisode(reversed).netPnl).toBe("294.06");
+    expect(summarizeTradeEpisode(reversed).netPnl).toBe("29.41");
   });
 
   it("does not claim a same-day boundary when source order is absent", () => {
@@ -590,6 +654,74 @@ describe("buildTradeEpisodes", () => {
     const [episode] = buildTradeEpisodes([buy, sell].map(fill => ({ ...fill, source: { ...fill.source, statementPositions: positions } })));
     expect(episode.accuracy?.reasons).toContain("position-gap");
     expect(summarizeTradeEpisode(episode)).toMatchObject({ pnlAvailable: false, netPnl: null });
+  });
+
+  it("does not let a later same-day source-order conflict hide an earlier closed round", () => {
+    const instrument = { id: "CN-SH:600001", symbol: "600001", name: "样本股", market: "CN-SH", currency: "CNY" };
+    const liveSource = (fileFingerprint: string, row: number, extra: Partial<TradeExecution["source"]> = {}) => ({
+      platform: "tiger",
+      fileFingerprint,
+      formatRuleId: "tiger/pdf/monthly-v1",
+      row,
+      timePrecision: "second" as const,
+      ...extra,
+    });
+    const fills: TradeExecution[] = [
+      { ...execution("buy", "2026-01-07T02:00:00Z", "100", "10"), id: "600001-buy", instrument, fee: "1", source: liveSource("f2adbe9", 5) },
+      { ...execution("sell", "2026-01-08T02:00:00Z", "100", "12"), id: "600001-sell", instrument, fee: "1", source: liveSource("f2adbe9", 6, { tradeNature: "live" }) },
+      { ...execution("buy", "2026-02-03T02:00:00Z", "50", "11"), id: "buy-new-0", instrument, fee: "0.5", source: liveSource("83eba01", 1, { sourceOrder: 2 }) },
+      { ...execution("buy", "2026-02-03T02:01:00Z", "50", "11"), id: "buy-new-1", instrument, fee: "0.5", source: liveSource("83eba01", 2, { sourceOrder: 1 }) },
+      { ...execution("sell", "2026-02-04T02:00:00Z", "100", "14"), id: "sell-new", instrument, fee: "1", source: liveSource("83eba01", 3, { sourceOrder: 3, tradeNature: "live" }) },
+    ];
+
+    const episodes = buildTradeEpisodes(fills);
+
+    expect(episodes).toHaveLength(2);
+    expect(summarizeTradeEpisode(episodes[0])).toMatchObject({ netPnl: "198" });
+    expect(episodes[0].accuracy).toBeUndefined();
+    expect(episodes[1].accuracy?.reasons).toContain("ambiguous-event-order");
+    expect(summarizeTradeEpisode(episodes[1])).toMatchObject({ pnlAvailable: false, netPnl: null });
+  });
+
+  it("activates a non-unique transaction boundary on its market day, across UTC midnight", () => {
+    const instrument = { id: "CN-SH:600001", symbol: "600001", name: "样本股", market: "CN-SH", currency: "CNY" };
+    const source = (fileFingerprint: string, row: number, sourceOrder: number) => ({
+      platform: "tiger",
+      fileFingerprint,
+      page: 1,
+      row,
+      sourceOrder,
+      timePrecision: "second" as const,
+      tradeNature: "live" as const,
+      tradingDate: "2026-02-03",
+    });
+    const boundary: StatementPosition = {
+      documentId: "tiger:83eba01",
+      accountId: "acct-1",
+      market: "CN-SH",
+      symbol: "600001",
+      phase: "closing",
+      date: "2026-02-03",
+      quantity: "100",
+      source: [
+        { page: 1, row: 1, role: "transaction-position" },
+        { page: 1, row: 2, role: "transaction-position" },
+      ],
+    };
+    const fills: TradeExecution[] = [
+      { ...execution("buy", "2026-01-07T02:00:00Z", "100", "10"), id: "old-buy", instrument, fee: "1", source: { platform: "tiger", fileFingerprint: "old", formatRuleId: "tiger/pdf/monthly-v1", row: 1, tradeNature: "live" } },
+      { ...execution("sell", "2026-01-08T02:00:00Z", "100", "12"), id: "old-sell", instrument, fee: "1", source: { platform: "tiger", fileFingerprint: "old", formatRuleId: "tiger/pdf/monthly-v1", row: 2, tradeNature: "live" } },
+      { ...execution("buy", "2026-02-02T23:00:00Z", "50", "10"), id: "carry-buy", instrument, source: { ...source("83eba01", 4, 0), tradingDate: "2026-02-02" } },
+      { ...execution("buy", "2026-02-03T23:30:00Z", "50", "11"), id: "boundary-buy-0", instrument, source: { ...source("83eba01", 1, 1), statementPositions: [boundary] } },
+      { ...execution("buy", "2026-02-04T00:01:00Z", "50", "11"), id: "boundary-buy-1", instrument, source: { ...source("83eba01", 2, 2), statementPositions: [boundary] } },
+      { ...execution("sell", "2026-02-05T02:00:00Z", "150", "14"), id: "boundary-sell", instrument, source: { ...source("83eba01", 3, 3), tradingDate: "2026-02-05", statementPositions: [boundary] } },
+    ];
+
+    const episodes = buildTradeEpisodes(fills);
+
+    expect(episodes).toHaveLength(2);
+    expect(episodes[0].accuracy).toBeUndefined();
+    expect(episodes[1].accuracy?.reasons).toContain("ambiguous-event-order");
   });
 
   it("keeps genuinely short initial inventory short", () => {
@@ -707,6 +839,58 @@ describe("buildTradeEpisodes", () => {
       remainingQuantity: "50",
     });
     expect(episodes[1].executions[0].quantity).toBe("50");
+  });
+
+  it("keeps a live A-share oversell pending instead of confirming a short reversal", () => {
+    const instrument = { id: "CN-SH:600001", symbol: "600001", name: "样本股", market: "CN-SH", currency: "CNY" };
+    const buy = execution("buy", "2025-01-02T14:30:00Z", "100", "10");
+    const sell = execution("sell", "2025-01-03T14:30:00Z", "150", "12");
+    buy.instrument = instrument;
+    sell.instrument = instrument;
+    buy.source = { ...buy.source, tradeNature: "live" };
+    sell.source = { ...sell.source, tradeNature: "live" };
+
+    const episodes = buildTradeEpisodes([buy, sell]);
+
+    expect(episodes).toHaveLength(2);
+    expect(episodes.every(episode => episode.accuracy?.reasons.includes("ambiguous-opening"))).toBe(true);
+    expect(episodes.every(episode => episode.directionKnown === false)).toBe(true);
+    expect(episodes.every(episode => summarizeTradeEpisode(episode).netPnl === null)).toBe(true);
+  });
+
+  it("keeps a live A-share first sell direction-unknown without opening evidence", () => {
+    const sale = execution("sell", "2025-01-03T14:30:00Z", "50", "12");
+    sale.instrument = { id: "CN-SZ:000001", symbol: "000001", name: "样本股", market: "CN-SZ", currency: "CNY" };
+    sale.source = { ...sale.source, tradeNature: "live" };
+
+    const [episode] = buildTradeEpisodes([sale]);
+
+    expect(episode.accuracy?.reasons).toContain("ambiguous-opening");
+    expect(episode.directionKnown).toBe(false);
+    expect(summarizeTradeEpisode(episode)).toMatchObject({ pnlAvailable: false, netPnl: null });
+  });
+
+  it("does not add A-share ambiguity when a documented opening balance covers the sale", () => {
+    const sale = execution("sell", "2025-01-03T14:30:00Z", "50", "12");
+    sale.instrument = { id: "CN-SH:600001", symbol: "600001", name: "样本股", market: "CN-SH", currency: "CNY" };
+    sale.source = {
+      ...sale.source,
+      tradeNature: "live",
+      openingPosition: {
+        accountId: sale.accountId,
+        market: "CN-SH",
+        symbol: "600001",
+        phase: "opening",
+        date: "2025-01-01",
+        quantity: "50",
+        source: [],
+      },
+    };
+
+    const [episode] = buildTradeEpisodes([sale]);
+
+    expect(episode.accuracy?.reasons ?? []).not.toContain("ambiguous-opening");
+    expect(episode.directionKnown).not.toBe(false);
   });
 
   it("uses source fingerprint, row, and id to stabilize equal-time executions", () => {
@@ -1006,7 +1190,7 @@ describe("statement evidence lookup work", () => {
     const episodes = buildTradeEpisodes(fills, [{ accountId: "acct-1", positions, events: [] }]);
     expect(episodes).toHaveLength(40);
     // Repeated evidence comparisons must not rescan the entire fill collection.
-    expect(instrumentReads).toBeLessThan(3000);
+    expect(instrumentReads).toBeLessThan(800);
   });
 
   it("preserves cross-instrument carried evidence and observes changes on later builds", () => {

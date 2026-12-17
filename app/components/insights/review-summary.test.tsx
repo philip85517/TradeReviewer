@@ -13,11 +13,32 @@ afterEach(cleanup);
 it("formats fees as a cost without a gain-style plus sign, while retaining rebate minus signs", async () => {
   const client = { get: vi.fn().mockResolvedValue(undefined), put: vi.fn() };
   const view = render(<ReviewSummary entries={[entry()]} scopeId="review-scope:v1:account-a:US:live::USD" onScopeChange={vi.fn()} client={client} onOpenEpisode={vi.fn()} />);
-  expect(await view.findByText("US$1.00")).toBeInTheDocument();
+  expect(await view.findByText("US$1.00")).toHaveAttribute("data-tone", "neutral");
   const rebate = entry();
   rebate.episodes[0].metrics.fees = "-1";
   view.rerender(<ReviewSummary entries={[rebate]} scopeId="review-scope:v1:account-a:US:live::USD" onScopeChange={vi.fn()} client={client} onOpenEpisode={vi.fn()} />);
-  expect(await view.findByText("-US$1.00")).toBeInTheDocument();
+  expect(await view.findByText("-US$1.00")).toHaveAttribute("data-tone", "neutral");
+});
+
+it("keeps net P&L signs and tones in sync with displayed cents and distinguishes missing samples", async () => {
+  const client = { get: vi.fn().mockResolvedValue(undefined), put: vi.fn() };
+  const summary = (netPnl: string | null) => {
+    const item = entry();
+    item.episodes[0].metrics.netPnl = netPnl;
+    return <ReviewSummary entries={[item]} scopeId="review-scope:v1:account-a:US:live::USD" onScopeChange={vi.fn()} client={client} onOpenEpisode={vi.fn()} />;
+  };
+  const view = render(summary("1234567890123456.78"));
+  expect(view.getByText("净盈亏（原币）")).toBeInTheDocument();
+  expect(view.getByText("费用（原币）")).toBeInTheDocument();
+  expect(await view.findByText("+US$1,234,567,890,123,456.78")).toHaveAttribute("data-tone", "positive");
+  view.rerender(summary("-1.23"));
+  expect(view.getByText("-US$1.23")).toHaveAttribute("data-tone", "negative");
+  view.rerender(summary("-0.001"));
+  expect(view.getByText("US$0.00")).toHaveAttribute("data-tone", "neutral");
+  view.rerender(summary(null));
+  const unavailable = view.getAllByText("—", { selector: "strong" });
+  expect(unavailable).toHaveLength(2);
+  for (const value of unavailable) expect(value).toHaveAttribute("data-tone", "unknown");
 });
 
 function entry(): TradeLibraryEntry {

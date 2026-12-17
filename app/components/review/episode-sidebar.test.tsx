@@ -3,6 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 
 import type { InstrumentTradeSummary } from "../../lib/trades/instruments";
+const dateCalls = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../../lib/replay/format-time", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/replay/format-time")>();
+  return {...actual, formatBeijingDate: (...args: Parameters<typeof actual.formatBeijingDate>) => { dateCalls.count++; return actual.formatBeijingDate(...args); }};
+});
 import { EpisodeSidebar } from "./episode-sidebar";
 
 afterEach(cleanup);
@@ -126,4 +131,39 @@ describe("EpisodeSidebar", () => {
         .at(-1),
     ).toBeEnabled();
   });
+});
+
+it("preserves filters while hidden and updates on reopen", async () => {
+  const user = userEvent.setup();
+  const select = vi.fn(); const refresh = vi.fn();
+  const item = summaryFor("HK:1", "1", "第一股票");
+  const props = {...baseProps, showDemo:false, importedInstruments:[item], pendingReviewInstrumentIds:["HK:1"], onSelectInstrument:select, onUpdateMarketData:refresh};
+  const {rerender} = render(<EpisodeSidebar {...props} visible />);
+  await user.type(screen.getByRole("searchbox"), "第一");
+  await user.click(screen.getByRole("checkbox", {name:"仅看待复盘"}));
+  rerender(<EpisodeSidebar {...props} visible={false} />);
+  expect(screen.queryByText("第一股票")).not.toBeInTheDocument();
+  const changed = {...item, tradeCount: 7};
+  rerender(<EpisodeSidebar {...props} importedInstruments={[changed]} visible={false} />);
+  rerender(<EpisodeSidebar {...props} importedInstruments={[changed]} visible />);
+  expect(screen.getByRole("searchbox")).toHaveValue("第一");
+  expect(screen.getByRole("checkbox", {name:"仅看待复盘"})).toBeChecked();
+  expect(screen.getByText("7 笔成交")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", {pressed:false}));
+  await user.click(screen.getByRole("button", {name:"更新第一股票行情"}));
+  expect(select).toHaveBeenCalledWith("HK:1"); expect(refresh).toHaveBeenCalledWith("HK:1");
+});
+
+it("skips hidden date formatting and renders latest data on reopen", () => {
+  const item = summaryFor("HK:1", "1", "第一股票");
+  dateCalls.count = 0;
+  const props = {...baseProps, showDemo:false, importedInstruments:[item]};
+  const {rerender} = render(<EpisodeSidebar {...props} visible={false} />);
+  expect(dateCalls.count).toBe(0);
+  const changed = {...item, tradeCount: 7, lastTradeAt:"2022-03-04T00:00:00Z"};
+  rerender(<EpisodeSidebar {...props} importedInstruments={[changed]} visible={false} />);
+  expect(dateCalls.count).toBe(0);
+  rerender(<EpisodeSidebar {...props} importedInstruments={[changed]} visible />);
+  expect(dateCalls.count).toBeGreaterThan(0);
+  expect(screen.getByText("7 笔成交")).toBeInTheDocument();
 });

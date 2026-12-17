@@ -263,3 +263,65 @@
 @media (max-width: 320px) {
   .contentRail { padding-inline: 12px; }
 }
+
+/* Only the room modules put the page tabs between the scope and global search. */
+.room .filtersRow {
+  padding-top: var(--header-gap);
+}
+
+.room .filtersRow > fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+@media (min-width: 1160px) {
+  .room .header {
+    padding-top: 0;
+  }
+
+  .room .identityRow {
+    box-sizing: border-box;
+    height: 64px;
+    align-items: center;
+    margin-inline: -24px;
+    padding-inline: 24px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .room .identity h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 400;
+    color: var(--text);
+    letter-spacing: normal;
+  }
+
+  .room .identity p {
+    display: none;
+  }
+
+  .room .contentRail :global(.room-control-bar) {
+    min-height: 57px;
+  }
+
+  .room .contentRail .scopeControls {
+    align-items: center;
+    gap: 8px;
+    width: auto;
+  }
+
+  .room .contentRail .scopeControls [data-scope-field] {
+    flex: none;
+  }
+
+  .room .scopeControls [data-scope-field="run"] { display: flex; align-items: center; }
+  .room .scopeControls [data-scope-field="run"] select { width: 128px; }
+}
+
+@media (max-width: 1159px) {
+  .room :global(.room-control-bar) { margin-top: var(--header-gap); }
+  .room .contentRail .scopeControls { width: 100%; }
+  .room .contentRail[data-content-layout="compact"] :global(.room-search) { flex: 1 1 100%; }
+}

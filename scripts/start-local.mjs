@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { inspectDatabaseIdentity } from "./runtime-database-identity.mjs";
 import { resolveRuntimeConfig } from "./runtime-config.mjs";
 
 const SYSTEM_CA_CANDIDATES = [
@@ -23,21 +25,42 @@ export function buildStartEnvironment(options = {}) {
   const env = { ...(options.env ?? process.env) };
   const caPath = resolveExtraCaCertificates(options);
   if (caPath) env.NODE_EXTRA_CA_CERTS = caPath;
-  if (!env.TRADEREVIEW_DB_PATH?.trim()) {
-    const runtime = resolveRuntimeConfig(options);
-    if (runtime.databasePathSource === "config" && !(options.exists ?? existsSync)(runtime.databasePath)) {
-      throw new Error(`Configured SQLite database does not exist: ${runtime.databasePath}`);
-    }
-    env.TRADEREVIEW_DB_PATH = runtime.databasePath;
+  const runtime = options.runtime ?? resolveRuntimeConfig(options);
+  if ((runtime.databasePathSource === "config" || runtime.databasePathSource === "worktree") && !(options.exists ?? existsSync)(runtime.databasePath)) {
+    throw new Error(`Configured SQLite database does not exist: ${runtime.databasePath}; ${runtime.databasePathSource === "worktree" ? "initialize the test database with standard dev (npm run dev)" : "check the explicit configuration target and initialize or restore it separately"}`);
+  }
+  env.TRADEREVIEW_DB_PATH = runtime.databasePath;
+  env.TRADEREVIEW_DB_ROLE = runtime.databaseRole;
+  for (const [name, fallback] of [["TRADEREVIEW_HOME_WORKER", "1"], ["TRADEREVIEW_LIBRARY_WORKER", "1"], ["HOME_SOURCE_SYNC", "0"]]) {
+    env[name] ??= fallback;
+    if (env[name] !== "0" && env[name] !== "1") throw new Error(`${name} must be 0 or 1`);
   }
   return env;
 }
 
 export function buildVinextArguments(args = [], options = {}) {
-  const runtime = resolveRuntimeConfig(options);
-  const forwarded = args[0] === "--dev" ? args.slice(1) : args;
-  const hasPort = forwarded.some((arg) => arg === "--port" || arg.startsWith("--port="));
-  const hasHostname = forwarded.some((arg) => ["--host", "--hostname"].includes(arg) || arg.startsWith("--host=") || arg.startsWith("--hostname="));
+  const runtime = options.runtime ?? resolveRuntimeConfig(options);
+  const input = args[0] === "--dev" ? args.slice(1) : args;
+  const {values,tokens} = parseArgs({args:input,tokens:true,options:{
+    port:{type:'string',short:'p'}, hostname:{type:'string',short:'H'}, host:{type:'string'}, help:{type:'boolean',short:'h'},
+    ...(args[0] === '--dev' ? {verbose:{type:'boolean'},turbopack:{type:'boolean'},'experimental-https':{type:'boolean'},'prerender-all':{type:'boolean'},precompress:{type:'boolean'},'prerender-concurrency':{type:'string'}} : {}),
+  }});
+  // Both Web entries receive only canonical, unique options. In particular,
+  // vinext ignores compact shorts/--host and validates repeated values in order.
+  const forwarded = [], seen = new Set();
+  for(const token of tokens){
+    if(token.kind !== 'option')throw new Error('Argument terminators are not supported');
+    const name=token.name === 'host' ? 'hostname' : token.name;
+    if(seen.has(name))throw new Error(`Duplicate option: --${name}`);
+    seen.add(name);forwarded.push(`--${name}`);
+    if(token.value !== undefined)forwarded.push(token.value);
+  }
+  if(values.port !== undefined && (!values.port.trim() || !Number.isInteger(Number(values.port)) || Number(values.port)<1 || Number(values.port)>65535)) throw new Error('Invalid port');
+  for(const name of ['host','hostname'])if(values[name] !== undefined && (!values[name].trim() || values[name].includes('\0') || values[name].startsWith('-'))) throw new Error('Invalid hostname');
+  const concurrency=values['prerender-concurrency'];
+  if(concurrency !== undefined && (!Number.isInteger(Number(concurrency)) || Number(concurrency)<1)) throw new Error('Invalid prerender concurrency');
+  const hasPort = values.port !== undefined;
+  const hasHostname = values.host !== undefined || values.hostname !== undefined;
   return [
     args[0] === "--dev" ? "dev" : "start",
     ...forwarded,
@@ -48,27 +71,102 @@ export function buildVinextArguments(args = [], options = {}) {
 
 export function startLocalServer(args = process.argv.slice(2)) {
   const command = process.platform === "win32" ? "vinext.cmd" : "vinext";
-  const child = spawn(command, buildVinextArguments(args), {
-    env: buildStartEnvironment(),
-    stdio: "inherit",
-  });
-
-  const signalHandlers = new Map(
-    ["SIGINT", "SIGTERM"].map((signal) => {
-      const handler = () => child.kill(signal);
-      process.on(signal, handler);
-      return [signal, handler];
-    }),
-  );
-  child.on("error", (error) => {
-    console.error(`无法启动本地服务：${error.message}`);
-    process.exitCode = 1;
-  });
-  child.on("close", (code, signal) => {
-    for (const [name, handler] of signalHandlers) process.off(name, handler);
-    if (signal) process.exitCode = 1;
-    process.exitCode = code ?? 1;
-  });
+  const runtime = resolveRuntimeConfig();
+  const environment = buildStartEnvironment({ runtime });
+  // Complete all configuration and argument validation before either spawn.
+  const launchArguments = buildVinextArguments(args, { runtime });
+  if (!launchArguments.includes('--help')) {
+    const identity = inspectDatabaseIdentity(runtime.databasePath, runtime.databasePathSource === 'environment');
+    console.log('[TradeReview database] ' + JSON.stringify({ role: runtime.databaseRole, pathSource: runtime.databasePathSource, ...identity }));
+    environment.TRADEREVIEW_MANAGED_DATABASE = JSON.stringify({ path: runtime.databasePath, role: runtime.databaseRole });
+  }
+  const development = launchArguments[0] === 'dev';
+  const grouped = process.platform !== 'win32', owned = [];
+  let stopping = false, failure = null;
+  const groupHasMembers = child => {
+    const output=execFileSync('/bin/ps',['-axo','pgid='],{encoding:'utf8',timeout:1000});
+    const groups=output.trim().split(/\s+/);
+    if(!groups.every(group=>/^\d+$/.test(group)&&Number.isSafeInteger(Number(group))))throw new Error('Cannot read process-group membership');
+    return groups.some(group=>Number(group)===child.pid);
+  };
+  const signalGroup = (child, signal) => {
+    if (!child.pid) return;
+    try { if(grouped) process.kill(-child.pid,signal); else child.kill(signal); }
+    catch(error) {
+      if(error.code === 'ESRCH')return;
+      // EPERM alone cannot prove exit. Accept only an independently empty
+      // owned POSIX group; live or unknown membership remains a failure.
+      if(grouped&&error.code === 'EPERM'&&!groupHasMembers(child))return;
+      throw error;
+    }
+  };
+  const alive = child => {
+    if(!child.pid)return false;
+    if(!grouped)return child.exitCode === null && child.signalCode === null;
+    try {process.kill(-child.pid,0);return true;} catch(error) {
+      if(error.code === 'ESRCH')return false;
+      if(error.code !== 'EPERM')throw error;
+      // A denied signal probe does not establish whether the owned group is
+      // empty. Only a successful independent membership read can do that.
+      return groupHasMembers(child);
+    }
+  };
+  const handlers = new Map();
+  const signalFailuresReported = new Set();
+  const signalOwnedGroups = signal => {
+    for(const child of owned)try {signalGroup(child,signal);} catch(error) {
+      failure ??= 1;
+      const key=`${child.pid}:${signal}`;
+      if(!signalFailuresReported.has(key)){
+        console.error(`无法停止本地服务进程组 ${child.pid} (${signal})：${error.message}`);
+        signalFailuresReported.add(key);
+      }
+    }
+  };
+  const stop = (code, signal='SIGTERM') => {
+    if(code && failure === null) failure=code;
+    if(stopping)return;
+    stopping=true;
+    signalOwnedGroups(signal);
+    const started=Date.now();
+    let probeFailureReported=false, killEscalated=false;
+    const timer=setInterval(()=>{
+      // Group ownership survives a worker SIGKILL: its build/source/GC children
+      // still belong to this group even when its own stop handler cannot run.
+      // POSIX KILL is one escalation round; keep polling until groups vanish.
+      // Windows retains its original repeated child.kill behavior.
+      if(Date.now()-started>=2000&&(!grouped||!killEscalated)){
+        killEscalated=true;
+        signalOwnedGroups('SIGKILL');
+      }
+      let groupsGone=true;
+      for(const child of owned)try {if(alive(child))groupsGone=false;} catch(error) {
+        // Unknown membership must not skip the remaining cleanup/escalation.
+        groupsGone=false;
+        failure ??= 1;
+        if(!probeFailureReported){console.error(`无法检查本地服务进程组：${error.message}`);probeFailureReported=true;}
+      }
+      if(groupsGone || Date.now()-started>=3000){
+        if(!groupsGone){failure ??= 1;console.error('本地服务进程组未全部退出，保留失败状态');}
+        clearInterval(timer);
+        for(const [name,handler]of handlers)process.off(name,handler);
+        process.exitCode=failure ?? 0;
+      }
+    },25);
+  };
+  for(const signal of ['SIGINT','SIGTERM']){
+    const handler=()=>stop(0,signal);handlers.set(signal,handler);process.on(signal,handler);
+  }
+  const launch = (program, parameters, worker=null) => {
+    const child=spawn(program,parameters,{env:environment,stdio:'inherit',detached:grouped});
+    owned.push(child);
+    child.on('error',error=>{console.error(`无法启动${worker ?? '本地服务'}：${error.message}`);stop(1);});
+    child.on('close',(code,signal)=>{if(!stopping)stop(worker ? (code || 1) : (signal ? 1 : code ?? 1));});
+    return child;
+  };
+  if(environment.TRADEREVIEW_HOME_WORKER === '1' && !launchArguments.includes('--help'))launch(process.execPath,[fileURLToPath(new URL('./home-worker.mjs',import.meta.url))],'首页后台进程');
+  if(environment.TRADEREVIEW_LIBRARY_WORKER === '1' && !launchArguments.includes('--help'))launch(process.execPath,[fileURLToPath(new URL('./library-worker.mjs',import.meta.url))],'交易库后台进程');
+  launch(development ? command : process.execPath,development ? launchArguments : [fileURLToPath(new URL('./start-production.mjs',import.meta.url)),...launchArguments.slice(1)]);
 }
 
 export function isMainModule(moduleUrl = import.meta.url, argvPath = process.argv[1]) {

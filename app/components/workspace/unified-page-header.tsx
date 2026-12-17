@@ -5,6 +5,8 @@ import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState,
 import styles from "./unified-page-header.module.css";
 
 export type UnifiedPageHeaderProps = {
+  /** Room modules follow the library order: scope, module tabs, search and utilities. */
+  layout?: "room" | "default";
   title: string;
   description?: string;
   status?: ReactNode;
@@ -76,6 +78,7 @@ function ContentRail({ children }: { children: ReactNode }) {
 }
 
 export function UnifiedPageHeader({
+  layout,
   title,
   description,
   status,
@@ -87,8 +90,10 @@ export function UnifiedPageHeader({
   filters,
   className,
 }: UnifiedPageHeaderProps) {
+  const room = layout === "room";
+  const identityTools = room ? null : globalTools;
   return (
-    <div className={[styles.shell, className].filter(Boolean).join(" ")}>
+    <div className={[styles.shell, room && styles.room, className].filter(Boolean).join(" ")}>
       <header
         className={styles.header}
         aria-label={`${title}页面头部`}
@@ -99,24 +104,26 @@ export function UnifiedPageHeader({
               <h1>{title}</h1>
               {description && <p>{description}</p>}
             </div>
-            {(status || globalTools) && (
+            {(status || identityTools) && (
               <div className={styles.identityTools}>
                 {status && <div className={styles.status}>{status}</div>}
-                {globalTools}
+                {identityTools}
               </div>
             )}
           </div>
-          <div className={styles.scopeRow} data-header-row="scope" data-has-scope-actions={scopeActions ? "true" : "false"}>
+          <div className={room ? "room-control-bar" : styles.scopeRow} data-header-row="scope" data-has-scope-actions={scopeActions ? "true" : "false"}>
             <div className={styles.scopeControls} data-header-scope-controls role="group" aria-label="共享范围">
               {scopeControls}
             </div>
-            {scopeTools && <div className={styles.scopeTools}>{scopeTools}</div>}
+            {room && tabs}
+            {scopeTools && <div className={room ? "room-search" : styles.scopeTools}>{scopeTools}</div>}
+            {room && globalTools}
             {scopeActions && <div className={styles.scopeActions}>{scopeActions}</div>}
           </div>
         </ContentRail>
       </header>
-      {(tabs || filters) && <ContentRail>
-        {tabs && <div className={styles.tabsRow} data-page-tabs-row="true">{tabs}</div>}
+      {((!room && tabs) || filters) && <ContentRail>
+        {!room && tabs && <div className={styles.tabsRow} data-page-tabs-row="true">{tabs}</div>}
         {filters && <div className={styles.filtersRow}>{filters}</div>}
       </ContentRail>}
     </div>

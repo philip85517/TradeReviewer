@@ -3,6 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const chevrons = vi.hoisted(() => ({ renders: 0 }));
+vi.mock("lucide-react", async (original) => {
+  const actual = await original<typeof import("lucide-react")>();
+  return { ...actual, ChevronRight: (props: React.ComponentProps<typeof actual.ChevronRight>) => {
+    chevrons.renders++;
+    return <actual.ChevronRight {...props} />;
+  } };
+});
+
 import type { FxSnapshot } from "../../lib/fx/contracts";
 import { summarizeLibraryPerformance } from "../../lib/reviews/library-performance";
 import type { TradeLibraryEntry, TradeLibraryEpisode } from "../../lib/trades/library";
@@ -201,13 +210,221 @@ function renderGroups(rows: ReviewQueueItem[], allRows = rows, stocks = [rows[0]
 }
 
 describe("LibraryStockRounds", () => {
+  it("reuses unchanged stock presentation while updating one market label", () => {
+    const first = item("a", "2026-01-01T10:00:00Z");
+    const second = item("b", "2026-02-01T10:00:00Z");
+    const a = entry([first]);
+    const b = { ...entry([second]), instrument: { ...instrument, id: "US:DEF", symbol: "DEF", name: "Delta" } };
+    const groups = [{ entry: a, rows: [row(a, first)], allRows: [row(a, first)] }, { entry: b, rows: [row(b, second)], allRows: [row(b, second)] }];
+    const props = { groups, expandedStockIds: [], includeReviewedStockIds: [], reviewStatus: "all" as const, marketDataStatuses: {}, onToggleExpanded: vi.fn(), onToggleIncludeReviewed: vi.fn(), onOpenRound: vi.fn(), money: (v: string | null) => v ?? "—", natureLabel: () => "实盘", marketDataStatusLabel: () => "等待", reviewTagLabel: (v: string) => v };
+    const labels = { "US:ABC": "旧行情", "US:DEF": "不变" };
+    const view = render(<LibraryStockRounds {...props} marketDataLabels={labels} />);
+    chevrons.renders = 0;
+    view.rerender(<LibraryStockRounds {...props} marketDataLabels={labels} />);
+    expect(chevrons.renders).toBe(0);
+    view.rerender(<LibraryStockRounds {...props} groups={groups.map(g => ({ ...g, entry: { ...g.entry }, rows: [...g.rows], allRows: [...g.allRows] }))} marketDataLabels={labels} />);
+    expect(chevrons.renders).toBe(0);
+    view.rerender(<LibraryStockRounds {...props} marketDataLabels={{ ...labels, "US:ABC": "新行情" }} />);
+    expect(chevrons.renders).toBe(1);
+    expect(screen.getByRole("button", { name: /^展开Alpha Beta交易回合（[^，]+，[^）]+）$/ })).toHaveTextContent("新行情");
+    expect(screen.getByRole("button", { name: /^展开Delta交易回合（[^，]+，[^）]+）$/ })).toHaveTextContent("不变");
+  });
+
+  it("updates presentation and uses current callbacks and queue after equivalent rerenders", async () => {
+    const pending = item("pending-new", "2026-01-01T10:00:00Z");
+    const completed = item("completed-new", "2026-02-01T10:00:00Z", { completed: true });
+    const stock = entry([pending, completed]);
+    const oldRows = [row(stock, pending), row(stock, completed)];
+    const oldOpen = vi.fn(), oldToggle = vi.fn(), oldInclude = vi.fn();
+    const newOpen = vi.fn(), newToggle = vi.fn(), newInclude = vi.fn();
+    const base = { expandedStockIds: [] as string[], includeReviewedStockIds: [] as string[], reviewStatus: "pending" as const, marketDataStatuses: {}, money: (v: string | null) => v ?? "—", natureLabel: () => "实盘", marketDataStatusLabel: () => "等待", reviewTagLabel: (v: string) => v };
+    const oldGroup = { entry: stock, rows: [oldRows[0]!], allRows: oldRows };
+    const view = render(<LibraryStockRounds {...base} groups={[oldGroup]} onToggleExpanded={oldToggle} onToggleIncludeReviewed={oldInclude} onOpenRound={oldOpen} />);
+    const freshRows = [row(stock, { ...completed, episode: { ...completed.episode, accountLabel: "新账户" } }), row(stock, pending)];
+    const freshGroup = { entry: stock, rows: [freshRows[1]!], allRows: freshRows };
+    view.rerender(<LibraryStockRounds {...base} groups={[freshGroup]} onToggleExpanded={newToggle} onToggleIncludeReviewed={newInclude} onOpenRound={newOpen} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^展开Alpha Beta交易回合（[^，]+，[^）]+）$/ }));
+    expect(newToggle).toHaveBeenCalledWith(instrument.id);
+    expect(oldToggle).not.toHaveBeenCalled();
+    view.rerender(<LibraryStockRounds {...base} expandedStockIds={[instrument.id]} includeReviewedStockIds={[instrument.id]} groups={[freshGroup]} onToggleExpanded={newToggle} onToggleIncludeReviewed={newInclude} onOpenRound={newOpen} />);
+    await user.click(screen.getByRole("button", { name: "收起已复盘回合" }));
+    expect(newInclude).toHaveBeenCalledWith(instrument.id);
+    expect(oldInclude).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /打开Alpha Beta第1次交易 新账户/ }));
+    expect(newOpen).toHaveBeenCalledWith(freshRows[0], ["completed-new", "pending-new"]);
+    expect(oldOpen).not.toHaveBeenCalled();
+
+    const changed = { ...stock, instrument: { ...stock.instrument, name: "Updated" }, accountCount: 0, tradeCount: 0, cumulativeR: "0", confirmedTagIds: ["新标签"], episodes: [{ ...pending, valuationNote: "估值提示" }, completed] };
+    view.rerender(<LibraryStockRounds {...base} groups={[{ ...freshGroup, entry: changed }]} marketDataLabels={{ [instrument.id]: "行情更新" }} performanceByInstrument={new Map([[instrument.id, performanceFor(freshRows, fxSnapshot())]])} onToggleExpanded={newToggle} onToggleIncludeReviewed={newInclude} onOpenRound={newOpen} />);
+    const button = screen.getByRole("button", { name: /^展开Updated交易回合（[^，]+，[^）]+）$/ });
+    expect(button).toHaveTextContent("0 个账户 · 0 笔成交");
+    expect(button).toHaveTextContent("累计 0R · 新标签");
+    expect(button).toHaveTextContent("行情更新");
+    expect(button).toHaveTextContent("估值提示");
+    view.rerender(<LibraryStockRounds {...base} groups={[{ ...freshGroup, entry: { ...changed, cumulativeR: null, episodes: [pending, completed] } }]} onToggleExpanded={newToggle} onToggleIncludeReviewed={newInclude} onOpenRound={newOpen} />);
+    expect(button).toHaveTextContent("累计 R —");
+    expect(button).not.toHaveTextContent("估值提示");
+  });
+
+  it("updates source-date windows, review progress and multiple-run cues on the same stock", () => {
+    const dated = (completed: boolean, start: string, end: string) => {
+      const original = item("dated", "2026-01-01T10:00:00Z", { completed });
+      const first = { ...original.episode.executions[0]!, source: { ...original.episode.executions[0]!.source, tradingDate: start } };
+      const last = { ...first, id: "dated-last", executedAt: "2026-01-03T10:00:00Z", source: { ...first.source, tradingDate: end } };
+      return { ...original, episode: { ...original.episode, executions: [first, last] } };
+    };
+    const pending = dated(false, "2026-01-01", "2026-01-03");
+    const props = { expandedStockIds: [], includeReviewedStockIds: [], reviewStatus: "all" as const, marketDataStatuses: {}, onToggleExpanded: vi.fn(), onToggleIncludeReviewed: vi.fn(), onOpenRound: vi.fn(), money: (v: string | null) => v ?? "—", natureLabel: (v: string | undefined) => v === "simulation" ? "模拟盘" : "实盘", marketDataStatusLabel: () => "等待", reviewTagLabel: (v: string) => v };
+    const group = (items: TradeLibraryEpisode[]) => { const stock = entry(items); const rows = items.map(value => row(stock, value)); return { entry: stock, rows, allRows: rows }; };
+    const view = render(<LibraryStockRounds {...props} groups={[group([pending])]} />);
+    const button = screen.getByRole("button", { name: /^展开Alpha Beta交易回合（[^，]+，[^）]+）$/ });
+    expect(button).toHaveTextContent("2026/1/1—2026/1/3");
+    expect(button).toHaveTextContent("复盘进度 0/1");
+    const completed = dated(true, "2026-02-04", "2026-02-08");
+    view.rerender(<LibraryStockRounds {...props} groups={[group([completed])]} />);
+    expect(button).toHaveTextContent("2026/2/4—2026/2/8");
+    expect(button).toHaveTextContent("复盘进度 1/1");
+    const runA = item("run-update-a", "2026-03-01T10:00:00Z", { nature: "simulation", runId: "run-a" });
+    const runB = item("run-update-b", "2026-03-02T10:00:00Z", { nature: "simulation", runId: "run-b" });
+    view.rerender(<LibraryStockRounds {...props} groups={[group([runA, runB])]} />);
+    expect(button).toHaveTextContent("模拟盘");
+    expect(button).toHaveTextContent("2 个模拟运行 · 展开查看");
+    view.rerender(<LibraryStockRounds {...props} groups={[group([completed])]} />);
+    expect(button).toHaveTextContent("实盘");
+    expect(button).not.toHaveTextContent("2 个模拟运行");
+  });
+
+  it("refreshes closed performance, currency and open amounts on the same stock", () => {
+    const snapshot = fxSnapshot({ HKD: 1 });
+    const props = { expandedStockIds: [], includeReviewedStockIds: [], reviewStatus: "all" as const, marketDataStatuses: {}, onToggleExpanded: vi.fn(), onToggleIncludeReviewed: vi.fn(), onOpenRound: vi.fn(), money: (v: string | null, currency: string) => v === null ? "不可用" : `${currency} ${v}`, natureLabel: () => "实盘", marketDataStatusLabel: () => "等待", reviewTagLabel: (v: string) => v };
+    const make = (netPnl: string | null, includeOpen: boolean, currency: "CNY" | "original" | "HKD") => {
+      const closed = item("closed-update", "2026-04-01T10:00:00Z", { netPnl, grossExposure: "1000" });
+      const items = includeOpen ? [closed, item("open-update", "2026-04-02T10:00:00Z", { status: "open", unrealizedPnl: "12" })] : [closed];
+      const stock = entry(items); const rows = items.map(value => row(stock, value));
+      const summary = summarizeLibraryPerformance(rows, snapshot, currency === "HKD" ? "HKD" : "CNY");
+      return <LibraryStockRounds {...props} groups={[{ entry: stock, rows, allRows: rows }]} reportCurrency={currency} fxSnapshot={snapshot} performanceByInstrument={new Map([[instrument.id, summary]])} />;
+    };
+    const view = render(make("-100", true, "CNY"));
+    const button = screen.getByRole("button", { name: /^展开Alpha Beta交易回合（[^，]+，[^）]+）$/ });
+    const pnl = () => button.querySelector(".library-stock-pnl strong")!;
+    expect(pnl()).toHaveTextContent("CNY -700");
+    expect(pnl()).toHaveClass("negative");
+    expect(button).toHaveTextContent("净盈亏样本 1 · 收益率样本 1");
+    expect(button).toHaveTextContent("持仓中 1 个回合 · USD浮盈亏 USD 12");
+    view.rerender(make("-100", true, "original"));
+    expect(pnl()).toHaveTextContent("USD -100");
+    expect(button).toHaveTextContent("USD原币已平仓净盈亏");
+    expect(button).toHaveTextContent("加权收益率（按开仓金额）：-10.00% · USD");
+    view.rerender(make("-100", true, "HKD"));
+    expect(pnl()).toHaveTextContent("HKD -700");
+    expect(button).toHaveTextContent("HKD已平仓净盈亏");
+    expect(button).toHaveTextContent("原币金额：USD USD -100");
+    view.rerender(make("0.0047", false, "original"));
+    expect(pnl()).toHaveClass("library-money-zero");
+    view.rerender(make("0.0047", false, "HKD"));
+    expect(pnl()).toHaveClass("positive");
+    view.rerender(make("-0.005", false, "original"));
+    expect(pnl()).toHaveClass("negative");
+    view.rerender(make("0", false, "HKD"));
+    expect(pnl()).toHaveTextContent("HKD 0");
+    expect(pnl()).toHaveClass("library-money-zero");
+    expect(button).not.toHaveTextContent("持仓中 1 个回合");
+    expect(button).toHaveTextContent("净盈亏样本 1 · 收益率样本 1");
+    view.rerender(make(null, false, "HKD"));
+    expect(pnl()).toHaveTextContent("已平仓净盈亏暂不可用");
+    expect(pnl()).not.toHaveAttribute("class");
+    expect(button).toHaveTextContent("净盈亏样本 0 · 收益率样本 0");
+  });
+
+  it("keeps long negative holding values and market identity intact", () => {
+    // 750 × (3.217 − 27.778) = −18,420.75 before fees.
+    const base = item("cn-holding", "2026-06-01T06:00:00Z", {
+      status: "open",
+      netPnl: null,
+      unrealizedPnl: "-18420.75",
+      grossExposure: "20833.50",
+      currency: "CNY",
+    });
+    const cnInstrument: Instrument = {
+      ...base.episode.instrument,
+      id: "CN-SH:990141",
+      market: "CN-SH",
+      symbol: "990141",
+      name: "星河ETF",
+      currency: "CNY",
+    };
+    const episode = {
+      ...base,
+      metrics: { ...base.metrics, boughtQuantity: "750", soldQuantity: "0", fees: "0" },
+      episode: {
+        ...base.episode,
+        instrument: cnInstrument,
+        openingQuantity: "750",
+        remainingQuantity: "750",
+        executions: base.episode.executions.map(execution => ({ ...execution, instrument: cnInstrument, quantity: "750", price: "27.778", fee: "0" })),
+      },
+    };
+    const stock = { ...entry([episode]), instrument: cnInstrument, status: "open" as const };
+    const rows = [row(stock, episode)];
+    render(
+      <LibraryStockRounds
+        groups={[{ entry: stock, rows, allRows: rows }]}
+        performanceByInstrument={new Map([[stock.instrument.id, summarizeLibraryPerformance(rows)]])}
+        expandedStockIds={[]}
+        includeReviewedStockIds={[]}
+        reviewStatus="all"
+        marketDataStatuses={{}}
+        onToggleExpanded={vi.fn()}
+        onToggleIncludeReviewed={vi.fn()}
+        onOpenRound={vi.fn()}
+        money={value => value === "-18420.75" ? "-¥18,420.75" : value ?? "待核对"}
+        natureLabel={() => "实盘"}
+        marketDataStatusLabel={() => "行情待补齐"}
+        reviewTagLabel={tag => tag}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: /^展开星河ETF交易回合（[^，]+，[^）]+）$/ });
+    expect(button).toHaveAccessibleName("展开星河ETF交易回合（沪市，990141）");
+    expect(within(button).getByText("CN-SH", { exact: true })).toBeInTheDocument();
+    expect(within(button).getByText("-¥18,420.75", { exact: true })).toBeInTheDocument();
+    expect(button).toHaveTextContent("持仓中 1 个回合 · CNY浮盈亏 -¥18,420.75");
+  });
+
+  it("keeps market and code in the expanded and collapsed stock control name", async () => {
+    const base = item("star-toggle", "2026-06-01T06:00:00Z");
+    const goldInstrument: Instrument = {
+      ...base.episode.instrument,
+      id: "CN-SH:990141",
+      market: "CN-SH",
+      symbol: "990141",
+      name: "星河ETF",
+      currency: "CNY",
+    };
+    const episode = {
+      ...base,
+      episode: {
+        ...base.episode,
+        instrument: goldInstrument,
+        executions: base.episode.executions.map(execution => ({ ...execution, instrument: goldInstrument })),
+      },
+    };
+    const stock = { ...entry([episode]), instrument: goldInstrument };
+    const { container } = renderGroups([row(stock, episode)]);
+    const user = userEvent.setup();
+    const collapsed = within(container).getByRole("button", { name: "展开星河ETF交易回合（沪市，990141）" });
+    await user.click(collapsed);
+    expect(within(container).getByRole("button", { name: "收起星河ETF交易回合（沪市，990141）" })).toBeInTheDocument();
+  });
+
   it("uses source trading dates for stock and round date windows", async () => {
     const sourceEpisode = sourceDateEpisode();
     const stock = entry([sourceEpisode]);
     const rows = [row(stock, sourceEpisode)];
     const { container } = renderGroups(rows);
 
-    const stockRow = within(container).getByRole("button", { name: "展开英伟达交易回合" });
+    const stockRow = within(container).getByRole("button", { name: /^展开英伟达交易回合（[^，]+，[^）]+）$/ });
     expect(stockRow).toHaveTextContent("2026/9/10—2026/9/18");
     await userEvent.setup().click(stockRow);
     expect(within(container).getByRole("button", { name: /打开英伟达第1次交易/ })).toHaveTextContent("2026/9/10—2026/9/18");
@@ -224,8 +441,9 @@ describe("LibraryStockRounds", () => {
     const { onOpenRound } = renderGroups(rows);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: "展开Alpha Beta交易回合" }));
+    await user.click(screen.getByRole("button", { name: /^展开Alpha Beta交易回合（[^，]+，[^）]+）$/ }));
     expect(screen.getAllByText(/模拟运行 · Alpha Beta（ABC） ·/)).toHaveLength(2);
+    expect(screen.getAllByText("进入复盘 →")).toHaveLength(3);
     await user.click(screen.getAllByRole("button", { name: "打开Alpha Beta第1次交易 共享账户" })[1]);
     expect(onOpenRound).toHaveBeenCalledWith(rows[1], ["live-episode", "run-a-episode", "run-b-episode"]);
   });
@@ -275,7 +493,7 @@ describe("LibraryStockRounds", () => {
     const user = userEvent.setup();
 
     const view = within(container);
-    await user.click(view.getByRole("button", { name: "展开Alpha Beta交易回合" }));
+    await user.click(view.getByRole("button", { name: /^展开Alpha Beta交易回合（[^，]+，[^）]+）$/ }));
     expect(view.getByRole("button", { name: /打开Alpha Beta第3次交易/ })).toBeInTheDocument();
     expect(view.getByRole("button", { name: /打开Alpha Beta第1次交易/ })).toBeInTheDocument();
   });
@@ -348,8 +566,31 @@ describe("LibraryStockRounds", () => {
     );
 
     expect(screen.getByText("CNY 700")).toBeInTheDocument();
-    expect(screen.getByText(/原币金额：.*USD/)).toBeInTheDocument();
+    expect(screen.getByText(/原币金额：/)).toHaveTextContent(/原币金额：.*USD/);
     expect(screen.getByText(/加权收益率（按开仓金额）：10\.00% · CNY/)).toBeInTheDocument();
+  });
+
+  it("labels the canonical TradingView account without inventing a source run", () => {
+    const canonical = item("canonical", "2026-02-01T10:00:00Z", {
+      nature: "simulation", accountId: "tradingview:simulation:default",
+      accountLabel: "TradingView · 模拟盘", netPnl: "-7900.6",
+    });
+    canonical.episode.executions[0].source = {
+      ...canonical.episode.executions[0].source,
+      tradeNature: "simulation", tradingNature: "simulated", simulationRunId: "source-a",
+    };
+    const stock = { ...entry([canonical]), tradeNature: "simulation" as const };
+    const rows = [row(stock, canonical)];
+    render(<LibraryStockRounds
+      groups={buildTradeLibraryStockGroups(rows, rows, [stock])}
+      expandedStockIds={[instrument.id]} includeReviewedStockIds={[]} reviewStatus="all"
+      marketDataStatuses={{}} onToggleExpanded={vi.fn()} onToggleIncludeReviewed={vi.fn()}
+      onOpenRound={vi.fn()} money={(value, currency) => `${currency} ${value}`}
+      natureLabel={() => "模拟盘"} marketDataStatusLabel={() => "行情待补齐"} reviewTagLabel={tag => tag}
+    />);
+    expect(screen.getByRole("heading", { name: "TradingView · 模拟盘" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /模拟运行/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/UABD/)).not.toBeInTheDocument();
   });
 
   it("shows separate per-run amounts and the multi-run expansion cue", async () => {
@@ -392,6 +633,7 @@ describe("LibraryStockRounds", () => {
     );
 
     expect(screen.getByText("2 个模拟运行 · 展开查看")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: /^模拟运行 ·/ })).toHaveLength(2);
     expect(screen.getByText(/CNY 10/)).toBeInTheDocument();
     expect(screen.getByText(/CNY 20/)).toBeInTheDocument();
     expect(screen.queryByText(/CNY 30/)).not.toBeInTheDocument();
@@ -431,6 +673,21 @@ describe("LibraryStockRounds", () => {
     expect(screen.getByText(/持仓中 1 个回合/)).toBeInTheDocument();
     expect(screen.getAllByText(/浮盈亏/).length).toBeGreaterThan(0);
     expect(screen.queryByText("99.00%")).not.toBeInTheDocument();
+  });
+
+  it("labels an open round with unknown direction as pending across stock, round and ledger views", async () => {
+    const pending = item("pending-position", "2026-04-01T10:00:00Z", { status: "open" });
+    pending.episode.directionKnown = false;
+    const stock = { ...entry([pending]), status: "open" as const };
+    const user = userEvent.setup();
+    renderGroups([row(stock, pending)]);
+    const toggle = screen.getByRole("button", { name: /展开Alpha Beta交易回合/ });
+    expect(toggle).toHaveTextContent("持仓待核对");
+    await user.click(toggle);
+    expect(screen.getByRole("button", { name: /打开Alpha Beta第1次交易/ })).toHaveTextContent("—持仓待核对");
+
+    await user.click(screen.getByRole("button", { name: /逐笔成交.*展开核对/ }));
+    expect(within(screen.getByRole("table")).getByText("持仓待核对")).toBeInTheDocument();
   });
 
   it("exposes stock sort toggles and disables performance sorts with the gating reason", async () => {
@@ -510,5 +767,89 @@ describe("LibraryStockRounds", () => {
     expect(onPageChange).toHaveBeenCalledWith(2);
     expect(screen.getByRole("button", { name: "上一页" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
+  });
+});
+
+
+describe("localized metadata failure notice", () => {
+
+  it("presents localized overlay without rewriting the original code name and falls back safely", () => {
+    const episode = item("metadata-overlay-episode", "2026-01-01T10:00:00Z");
+    const original: Instrument = { ...instrument, id: "HK:2148", market: "HK", symbol: "2148", name: "02148", currency: "HKD" };
+    const stock = { ...entry([episode]), instrument: original };
+    const factsBefore = JSON.stringify(stock.executions);
+    const notice = "证券名称暂未解析，当前显示代码。";
+    const makeView = (localizedName?: Instrument["localizedName"], expanded = false) => <LibraryStockRounds
+      groups={[{ entry: { ...stock, instrument: { ...original, ...(localizedName ? { localizedName } : {}) } }, rows: [], allRows: [] }]}
+      expandedStockIds={expanded ? [original.id] : []} includeReviewedStockIds={[]} reviewStatus="all" marketDataStatuses={{}}
+      localizedMetadataFailures={new Set(["HK:2148"])}
+      onToggleExpanded={vi.fn()} onToggleIncludeReviewed={vi.fn()} onOpenRound={vi.fn()}
+      money={value => value ?? "—"} natureLabel={() => "实盘"}
+      marketDataStatusLabel={() => "行情部分可用"} reviewTagLabel={tag => tag}
+    />;
+    const view = render(makeView());
+    expect(screen.getByRole("button", { name: /^展开02148交易回合（[^，]+，[^）]+）$/ })).toHaveAttribute("data-library-focus", "stock:HK:2148");
+    expect(screen.getByText(notice)).toBeVisible();
+    const localizedName: NonNullable<Instrument["localizedName"]> = {
+      name: "测试证券（受控响应）", locale: "zh-CN", source: "hkex", resolvedAt: "2026-12-03T13:00:00.000Z",
+    };
+    view.rerender(makeView(localizedName, true));
+    let row = screen.getByRole("button", { name: /^收起测试证券（受控响应）交易回合（[^，]+，[^）]+）$/ });
+    expect(within(row).getByText("测试证券（受控响应）", { exact: true })).toBeVisible();
+    expect(within(row).getByText("2148", { exact: true })).toBeVisible();
+    expect(row).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    const assertExpandedName = (name: string) => {
+      const panel = screen.getByRole("region", { name: `${name}交易回合` });
+      expect(panel).toHaveAttribute("id", "stock-rounds-HK-2148");
+      expect(within(panel).getByText(`${name} · 交易回合`, { exact: true }).tagName).toBe("STRONG");
+      expect(panel.querySelector("header strong")?.textContent).toBe(`${name} · 交易回合`);
+    };
+    assertExpandedName(localizedName.name);
+    const longName = "测试证券中文名称较长时仍保留市场代码与原始身份（受控响应）";
+    view.rerender(makeView({ ...localizedName, name: longName }, true));
+    row = screen.getByRole("button", { name: new RegExp(`^收起${longName}交易回合（[^，]+，[^）]+）$`) });
+    expect(within(row).getByText(longName, { exact: true })).toBeVisible();
+    expect(row).toHaveAttribute("data-library-focus", "stock:HK:2148");
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    assertExpandedName(longName);
+    view.rerender(makeView({ ...localizedName, name: "Untranslated Fixture" }, true));
+    row = screen.getByRole("button", { name: /^收起02148交易回合（[^，]+，[^）]+）$/ });
+    expect(within(row).getByText("02148", { exact: true })).toBeVisible();
+    expect(screen.queryByText("Untranslated Fixture")).not.toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeVisible();
+    expect(row).toHaveAttribute("aria-describedby", screen.getByText(notice).id);
+    assertExpandedName("02148");
+    expect(stock.instrument).toEqual(original);
+    expect(original).toEqual({ id: "HK:2148", market: "HK", symbol: "2148", name: "02148", currency: "HKD" });
+    expect(JSON.stringify(stock.executions)).toBe(factsBefore);
+  });
+  it.each([
+    ["02148", "证券名称暂未解析，当前显示代码。"],
+    ["Example Company", "中文名称暂未解析，当前显示原始名称。"],
+  ])("shows a scoped, noninteractive fallback for %s and hides stale feedback after resolution", (name, notice) => {
+    const episode = item("metadata-episode", "2026-01-01T10:00:00Z");
+    const stock = { ...entry([episode]), instrument: { ...instrument, id: "HK:2148", market: "HK" as const, symbol: "2148", name } };
+    const makeView = (nameValue: string, failures: ReadonlySet<string>) => <LibraryStockRounds
+      groups={[{ entry: { ...stock, instrument: { ...stock.instrument, name: nameValue } }, rows: [], allRows: [] }]}
+      expandedStockIds={[]} includeReviewedStockIds={[]} reviewStatus="all" marketDataStatuses={{}}
+      localizedMetadataFailures={failures}
+      onToggleExpanded={vi.fn()} onToggleIncludeReviewed={vi.fn()} onOpenRound={vi.fn()}
+      money={value => value ?? "—"} natureLabel={() => "实盘"}
+      marketDataStatusLabel={() => "行情部分可用"} reviewTagLabel={tag => tag}
+    />;
+    const view = render(makeView(name, new Set(["HK:2148"])));
+    const rowButton = screen.getByRole("button", { name: new RegExp(`^展开${name}交易回合（[^，]+，[^）]+）$`) });
+    const status = screen.getByText(notice);
+    expect(status).toHaveAttribute("role", "status");
+    expect(rowButton).toHaveAttribute("aria-describedby", status.id);
+    expect(rowButton.contains(status)).toBe(false);
+    expect(screen.queryByText(/API|provider|hkex|502/)).not.toBeInTheDocument();
+    expect(screen.getByText("行情部分可用")).toBeVisible();
+    view.rerender(makeView("已解析证券", new Set(["HK:2148"])));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    view.rerender(makeView(name, new Set()));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: new RegExp(`^展开${name}交易回合（[^，]+，[^）]+）$`) })).not.toHaveAttribute("aria-describedby");
   });
 });

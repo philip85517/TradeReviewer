@@ -10,3 +10,14 @@ it('decodes and round trips the pair retry scenario', () => {
 
 it.each([['-1', 1], ['0', 1], ['NaN', 1], ['9007199254740992', 1], ['', 1], ['2', 2]])('normalizes page %s', (page, expected) => { expect(decodePreviewLocation(page ? `?page=${page}` : '').query.pageIndex).toBe(expected); });
 it('defaults an unknown scenario', () => { expect(decodePreviewLocation('?scenario=unknown').scenario).toBe('reference'); });
+
+it.each([
+  ['revision=old', { practiceId: 'A', revisionId: 'old' }],
+  ['version=old', { practiceId: 'A', practiceVersion: 'old' }],
+  ['revision=', { practiceId: 'A', revisionId: '' }],
+  ['version=', { practiceId: 'A', practiceVersion: '' }],
+])('preserves explicitly supplied constraint %s', (constraint, expected) => {
+  const location = decodePreviewLocation(`?practice=A&${constraint}`);
+  expect(location.detail).toEqual(expected);
+  expect(decodePreviewLocation(encodePreviewLocation(location)).detail).toEqual(expected);
+});

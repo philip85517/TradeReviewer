@@ -120,6 +120,13 @@ describe("ChartToolbar", () => {
     );
 
     const period = screen.getByRole("button", { name: "切换到 15m" });
+    const group = screen.getByRole("group", { name: "K 线周期" });
+    screen.getByRole("button", { name: "搜索标的" }).focus();
+    await user.tab();
+    expect(group).toHaveFocus();
+    expect(group).toHaveAttribute("aria-description", "15m、1H、4H · 尚未获取 15 分钟行情");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "切换到 1D" })).toHaveFocus();
     expect(period).toHaveAttribute("title", "尚未获取 15 分钟行情");
     expect(period).toHaveAttribute("aria-description", "尚未获取 15 分钟行情");
     expect(screen.getByRole("button", { name: "图层" })).toHaveAttribute("aria-pressed", "true");

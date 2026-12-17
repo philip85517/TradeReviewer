@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TradeLibraryEntry } from "../../lib/trades/library";
 import type { TradeEpisode } from "../../lib/trades/types";
 import { buildReviewQueue } from "../../lib/reviews/review-queue";
+import { summarizeLibraryPerformance } from "../../lib/reviews/library-performance";
 import { ReviewQueue } from "./review-queue";
 
 afterEach(cleanup);
@@ -175,6 +176,25 @@ function expectRowNetPnl() {
 }
 
 describe("ReviewQueue coverage warnings", () => {
+  it("uses the displayed currency for a half-cent loss that converts to zero", () => {
+    const stock = entry([]);
+    stock.episodes[0]!.metrics.netPnl = "-0.005";
+    const rows = buildReviewQueue([stock], { status: "all" });
+    const summary = summarizeLibraryPerformance(rows, {
+      id: "fx", baseCurrency: "CNY", asOf: "2026-01-01", source: "BOC", status: "complete", rates: { "HKD/CNY": "0.9" },
+    });
+    const queue = (reportCurrency: "original" | "CNY") => <ReviewQueue compact entries={[stock]}
+      rows={rows} reportCurrency={reportCurrency} performanceByEpisode={new Map([[stock.episodes[0]!.episode.id, summary]])}
+      filter={{status: "all"}} onFilter={vi.fn()} onOpen={vi.fn()} onBrowseStocks={vi.fn()} />;
+    const view = render(queue("original"));
+    const result = view.container.querySelector(".review-queue-result")!;
+    expect(result).toHaveTextContent("-HK$0.01");
+    expect(result).toHaveClass("negative");
+    view.rerender(queue("CNY"));
+    expect(result.querySelector("strong")?.textContent).toBe("¥0.00");
+    expect(result).toHaveClass("library-money-zero");
+  });
+
   it("uses source trading dates for the queue window and accessible row labels", () => {
     render(
       <ReviewQueue
@@ -237,6 +257,24 @@ describe("ReviewQueue coverage warnings", () => {
     expect(screen.getByText("已选 1 个回合")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "加入本次复盘队列" }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ episode: expect.objectContaining({ id: "episode-coverage-gap" }) }) }), ["episode-coverage-gap"]);
+  });
+
+  it("routes child keyboard events separately from row activation", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    render(<ReviewQueue entries={[entry([])]} filter={{ status: "all" }} onFilter={() => {}} onOpen={onOpen} onBrowseStocks={() => {}} />);
+    const checkbox = screen.getByRole("checkbox", { name: /选择复盘回合 腾讯控股/ });
+    checkbox.focus();
+    await user.keyboard(" ");
+    expect(checkbox).toBeChecked();
+    await user.keyboard("{Enter}");
+    expect(onOpen).not.toHaveBeenCalled();
+    const row = checkbox.closest<HTMLElement>(".review-queue-row")!;
+    row.focus();
+    await user.keyboard("{Enter}");
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    await user.keyboard(" ");
+    expect(onOpen).toHaveBeenCalledTimes(2);
   });
 
   it("persists optional column preferences without changing the business row", async () => {

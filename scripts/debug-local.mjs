@@ -1,6 +1,6 @@
 import { DatabaseSync, backup as sqliteBackup } from "node:sqlite";
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,7 +14,7 @@ function projectRoot() { return resolve(dirname(fileURLToPath(import.meta.url)),
 
 function rejectRedirects(argv, env) {
   const forbidden = /^(?:--?(?:port|host|hostname|db|database|database-path|source|runtime-config)(?:=|$)|--dev=.*)/;
-  const badArg = argv.find((arg) => forbidden.test(arg));
+  const badArg = argv.find((arg) => forbidden.test(arg) || !["--dev", "--refresh-test-database"].includes(arg));
   if (badArg) fail(`standard debug launcher does not accept redirecting flag ${badArg}`);
   for (const name of ["TRADEREVIEW_DB_PATH", "TRADEREVIEW_RUNTIME_CONFIG"]) {
     if (env[name]?.trim()) fail(`standard debug launcher does not accept ${name}; use the lower-level launcher for isolated tests`);
@@ -78,20 +78,26 @@ function rejectHardlink(path, fs = {}) {
 export function resolveDebugPaths(options = {}) {
   const root = resolve(options.root ?? projectRoot());
   const source = readProductionConfig(root, options.readFile ?? readFileSync).databasePath;
+  const template = join(root, "conf", "debug-runtime.json");
+  const expected = { role: "test", databasePath: DEBUG_DATABASE_NAME, hostname: DEBUG_HOSTNAME, port: DEBUG_PORT, initializationSource: "runtime.json" };
+  if (existsSync(template)) { let config; try { config = JSON.parse((options.readFile ?? readFileSync)(template, "utf8")); } catch (error) { fail(`invalid debug runtime config: ${error.message}`); }
+    if (!config || Object.keys(expected).some(key => config[key] !== expected[key]) || Object.keys(config).length !== Object.keys(expected).length) fail("invalid debug runtime config"); }
   const target = targetPath(root);
   return { root, source, target, lockPath: `${target}.debug.lock`, hostname: DEBUG_HOSTNAME, port: DEBUG_PORT };
 }
 
 export function assertDebugPreflight(paths, options = {}) {
   const fs = options.fs ?? {};
-  rejectSymlinkComponents(paths.source, fs);
+  if (options.requireSource !== false) rejectSymlinkComponents(paths.source, fs);
   rejectSymlinkComponents(paths.target, fs);
-  for (const sidecar of [...sidecarPaths(paths.source), ...sidecarPaths(paths.target)]) { rejectSymlinkComponents(sidecar, fs); rejectHardlink(sidecar, fs); }
+  for (const sidecar of [...(options.requireSource === false ? [] : sidecarPaths(paths.source)), ...sidecarPaths(paths.target)]) { rejectSymlinkComponents(sidecar, fs); rejectHardlink(sidecar, fs); }
   const sourceExists = (options.exists ?? existsSync)(paths.source);
-  if (!sourceExists) fail(`configured production database does not exist: ${paths.source}`);
+  if (options.requireSource !== false && !sourceExists) fail(`configured production database does not exist: ${paths.source}`);
+  if (options.requireSource !== false) {
   const sourceStat = (fs.lstat ?? lstatSync)(paths.source);
   if (sourceStat.isSymbolicLink() || !sourceStat.isFile()) fail("configured production database must be a regular file");
   if (sourceStat.nlink > 1) fail("configured production database must not be hard-linked");
+  }
   if (sameFile(paths.source, paths.target, fs)) fail("source and fixed debug database alias each other");
   try {
     const targetStat = (fs.lstat ?? lstatSync)(paths.target);
@@ -116,14 +122,61 @@ export function acquireDebugLock(lockPath, options = {}) {
 }
 
 export async function prepareDebugDatabase(paths, options = {}) {
-  assertDebugPreflight(paths, options);
+  let targetExists = existsSync(paths.target);
+  let requireSource = !targetExists || options.refresh === true;
+  assertDebugPreflight(paths, { ...options, requireSource });
   const lock = options.lock ?? acquireDebugLock(paths.lockPath, options);
   const temporary = `${paths.target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const openDatabase = options.openDatabase ?? ((path, opts) => new DatabaseSync(path, opts));
   try {
     if (options.signal?.aborted) fail("startup cancelled");
-    assertDebugPreflight(paths, options);
+    targetExists = existsSync(paths.target);
+    requireSource = !targetExists || options.refresh === true;
+    assertDebugPreflight(paths, { ...options, requireSource });
     mkdirSync(dirname(paths.target), { recursive: true });
+    if (!targetExists && sidecarPaths(paths.target).some(existsSync)) fail("orphan target sidecar");
+    const check = (path) => {
+      const db = openDatabase(path, { readOnly: true });
+      try {
+        const result = Object.values(db.prepare("PRAGMA quick_check").get() ?? {})[0];
+        if (result !== "ok") fail(`SQLite quick_check failed: ${result ?? "unknown result"}`);
+        const hasMigrations = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
+        const version = hasMigrations ? db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get().version : null;
+        return version == null ? "unknown" : String(version);
+      } finally { db.close(); }
+    };
+    const metadataPath = `${paths.target}.metadata.json`;
+    rejectSymlinkComponents(metadataPath); rejectHardlink(metadataPath);
+    let priorMetadata;
+    if (existsSync(metadataPath)) {
+      try { priorMetadata = JSON.parse(readFileSync(metadataPath, "utf8")); }
+      catch (error) { fail(`invalid metadata: ${error.message}`); }
+      if (!priorMetadata || priorMetadata.role !== "test" || priorMetadata.path !== paths.target || !["initialized", "refreshed", "adopted", "reused"].includes(priorMetadata.mode) || typeof priorMetadata.migrationVersion !== "string" || (priorMetadata.source !== undefined && typeof priorMetadata.source !== "string") || (priorMetadata.backupPath !== undefined && typeof priorMetadata.backupPath !== "string") || (priorMetadata.copiedAt !== undefined && (typeof priorMetadata.copiedAt !== "string" || (priorMetadata.copiedAt !== "unknown" && Number.isNaN(Date.parse(priorMetadata.copiedAt)))))) fail("invalid metadata for test database");
+    }
+    const writeMetadata = (mode, version, backupPath, copiedAt) => {
+      const temp = `${metadataPath}.tmp-${process.pid}`;
+      const facts = mode === "reused" ? { ...priorMetadata, copiedAt: priorMetadata.copiedAt ?? "unknown", lastAction: mode } : { role: "test", path: paths.target, mode, source: mode === "adopted" ? "unknown" : paths.source, backupPath, copiedAt: copiedAt ?? "unknown", lastAction: mode };
+      try { writeFileSync(temp, JSON.stringify({ ...facts, migrationVersion: version, updatedAt: new Date().toISOString() }, null, 2), { flag: "wx", mode: 0o600 }); (options.rename ?? renameSync)(temp, metadataPath); }
+      finally { rmSync(temp, { force: true }); }
+    };
+    if (targetExists && !options.refresh) {
+      const version = check(paths.target);
+      const mode = priorMetadata ? "reused" : "adopted";
+      writeMetadata(mode, version);
+      Object.assign(lock, { mode, metadataPath, migrationVersion: version });
+      return lock;
+    }
+    let recoveryBackup;
+    if (targetExists) {
+      check(paths.target);
+      const backupDir = join(dirname(paths.target), "debug-backups");
+      rejectSymlinkComponents(backupDir); mkdirSync(backupDir, { recursive: true });
+      recoveryBackup = join(backupDir, `test-${Date.now()}-${Math.random().toString(16).slice(2)}.sqlite`);
+      const old = openDatabase(paths.target, { readOnly: true });
+      try { await (options.backup ?? sqliteBackup)(old, recoveryBackup); } finally { old.close(); }
+      check(recoveryBackup);
+      if (options.signal?.aborted) fail("startup cancelled");
+    }
     const sourceDb = openDatabase(paths.source, { readOnly: true });
     let backupPromise;
     try {
@@ -133,14 +186,10 @@ export async function prepareDebugDatabase(paths, options = {}) {
         await Promise.race([backupPromise, new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(new Error("startup cancelled")), { once: true }))]);
       } else await backupPromise;
     } finally { sourceDb.close(); }
-    const checked = openDatabase(temporary, { readOnly: true });
-    try {
-      const row = checked.prepare("PRAGMA quick_check").get();
-      const result = row && Object.values(row)[0];
-      if (result !== "ok") fail(`SQLite quick_check failed: ${result ?? "unknown result"}`);
-    } finally { checked.close(); }
+    const copiedAt = new Date().toISOString();
+    const version = check(temporary);
     if (options.signal?.aborted) fail("startup cancelled");
-    assertDebugPreflight(paths, options);
+    assertDebugPreflight(paths, { ...options, requireSource });
     const quarantined = [];
     let published = false;
     const rename = options.rename ?? renameSync;
@@ -156,9 +205,20 @@ export async function prepareDebugDatabase(paths, options = {}) {
       published = true;
       for (const [, quarantine] of quarantined) remove(quarantine, { force: true });
     } catch (error) {
-      if (!published) for (const [sidecar, quarantine] of quarantined.reverse()) { try { if (existsSync(quarantine)) rename(quarantine, sidecar); } catch {} }
+      if (!published) {
+        const failures = [];
+        for (const [sidecar, quarantine] of quarantined.reverse()) {
+          try { if (!existsSync(quarantine)) throw new Error("quarantine missing"); rename(quarantine, sidecar); }
+          catch (restoreError) { failures.push(`${sidecar} missing; quarantine ${quarantine}: ${restoreError.message}`); }
+        }
+        if (failures.length) throw new Error(`publication failed: ${error.message}; restoration failed: ${failures.join("; ")}; recovery backup: ${recoveryBackup ?? "none"}`);
+      }
+      if (published) throw new Error(`database published; cleanup failed; recovery backup: ${recoveryBackup ?? "none"}: ${error.message}`);
       throw error;
     }
+    try { writeMetadata(targetExists ? "refreshed" : "initialized", version, recoveryBackup, copiedAt); }
+    catch (error) { throw new Error(`database published but metadata failed; recovery backup: ${recoveryBackup ?? "none"}: ${error.message}`); }
+    Object.assign(lock, { mode: targetExists ? "refreshed" : "initialized", backupPath: recoveryBackup, metadataPath, migrationVersion: version });
     return lock;
   } catch (error) {
     try { rmSync(temporary, { force: true }); } catch {}
@@ -187,10 +247,10 @@ export async function startDebugServer(options = {}) {
   });
   let paths;
   let lock;
-  try { paths = resolveDebugPaths(options); lock = await prepareDebugDatabase(paths, { ...options, signal: controller.signal }); }
+  try { paths = resolveDebugPaths(options); const refresh = argv.includes("--refresh-test-database"); if (refresh) console.log("Refreshing test database: local data will be replaced after a recovery backup."); lock = await prepareDebugDatabase(paths, { ...options, refresh, signal: controller.signal }); console.log(`Test database ${paths.target}: ${lock.mode}; migration version ${lock.migrationVersion}; recovery backup ${lock.backupPath ?? "none"}`); }
   catch (error) { for (const [name, handler] of earlySignals) process.off(name, handler); throw error; }
   const nodeDir = dirname(process.execPath);
-  const childEnv = { ...env, PATH: `${nodeDir}:${join(paths.root, "node_modules", ".bin")}:${env.PATH ?? ""}`, TRADEREVIEW_DB_PATH: paths.target };
+  const childEnv = { ...env, PATH: `${nodeDir}:${join(paths.root, "node_modules", ".bin")}:${env.PATH ?? ""}`, TRADEREVIEW_DB_PATH: paths.target, TRADEREVIEW_DB_ROLE: "test" };
   try {
     child = (options.spawn ?? spawn)(process.execPath, [join(paths.root, "scripts", "start-local.mjs"), "--dev", "--hostname", DEBUG_HOSTNAME, "--port", String(DEBUG_PORT)], { cwd: paths.root, env: childEnv, stdio: "inherit", detached: process.platform !== "win32" });
   } catch (error) { for (const [name, handler] of earlySignals) process.off(name, handler); lock.release(); throw error; }

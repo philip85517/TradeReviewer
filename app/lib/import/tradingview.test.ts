@@ -32,6 +32,34 @@ describe('TradingView CSV import through the dispatcher', () => {
     expect(result.records[0].executedAt).toBe('2021-02-18T16:00:00.000Z');
     expect(replayPositionAtPrice({ executions:result.records, markPrice:'11' }).netPnl).toBe('99.4');
   });
+  it.each([
+    'SSE_123456.csv',
+    'SSE_123456_20990229.csv',
+    'SSE_123456_2099-02-29.csv',
+    'SSE_123456_2099-01-15_20990115.csv',
+    'SSE_123456_20990115_20990116.csv',
+    'SSE_123456_209901150.csv',
+    '20990115/SSE_123456.csv',
+  ])('requires one valid practice date in %s before preview', async name => {
+    const parsed = await parseBrokerStatement(fileFor(csv, name));
+    expect(parsed).toMatchObject({
+      blocked: true, records: [], candidates: [],
+      diagnostics: [{
+        severity: 'error', code: 'tradingview-invalid-practice-date',
+        message: expect.stringMatching(/文件名.*重试/),
+      }],
+    });
+  });
+  it('checks the filename before instrument selection and again when a context is supplied', async () => {
+    const context = { market: 'CN-SZ' as const, symbol: '123456' };
+    for (const tradingViewContext of [undefined, context]) {
+      const parsed = await parseBrokerStatement(fileFor(csv, 'renamed.csv'), { tradingViewContext });
+      expect(parsed.blocked).toBe(true);
+      expect(parsed.diagnostics[0].code).toBe('tradingview-invalid-practice-date');
+    }
+    const retry = await parseBrokerStatement(fileFor(csv, 'renamed_20960229.csv'));
+    expect(retry.diagnostics[0].code).toBe('tradingview-missing-instrument-context');
+  });
   it('retains identical entry portions for separate partial exits and supports shorts', async () => {
     const text = [header,row(1,'空头出场','2021-03-01','9'),row(1,'空头进场','2021-02-19','10'),row(2,'空头出场','2021-03-02','8'),row(2,'空头进场','2021-02-19','10')].join('\n');
     const {records} = await parseBrokerStatement(fileFor(text));
@@ -43,7 +71,8 @@ describe('TradingView CSV import through the dispatcher', () => {
   it('deduplicates renamed reimports, groups canonical runs, and preserves legacy run isolation', async () => {
     const a=await parseBrokerStatement(fileFor());
     expect(a.records).toHaveLength(2);
-    const renamed=await parseBrokerStatement(fileFor(csv,'renamed_SSE_600330.csv'));
+    const renamed=await parseBrokerStatement(fileFor(csv, 'renamed_' + fileFor().name));
+    expect(renamed.records).toHaveLength(2);
     const other=await parseBrokerStatement(fileFor(csv.replaceAll('signal, quoted','other run')));
     const real=a.records.map(r=>({...r,id:'real:'+r.id,source:{platform:'futu',row:r.source.row},accountId:a.records[0].accountId}));
     const legacyRuns = [
@@ -135,7 +164,7 @@ it('rejects ambiguous same-day transitions while accepting one same-day pair', a
 
 it('preserves Shenzhen identity from filename and manual confirmation on renamed files', async () => {
  const inferred = await parseBrokerStatement(fileFor(csv, '回放交易_SZSE_300857_2026-09-13.csv'));
- const manual = await parseBrokerStatement(fileFor(csv, 'renamed.csv'), { tradingViewContext: { market: 'CN-SZ', symbol: '300857' } });
+ const manual = await parseBrokerStatement(fileFor(csv, 'renamed_20990115.csv'), { tradingViewContext: { market: 'CN-SZ', symbol: '300857' } });
  for (const parsed of [inferred, manual]) {
   expect(parsed.blocked).toBe(false);
   expect(parsed.records).toHaveLength(2);

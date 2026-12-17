@@ -23,8 +23,12 @@ type ResolveOptions = {
   fetcher?: typeof fetch;
   concurrency?: number;
   forceRefresh?: boolean;
+  /** Set only by the dedicated automatic Chinese-name hydration journey. */
+  localizedNameLookup?: boolean;
   signal?: AbortSignal;
   clock?: () => number;
+  /** Runs after a job finishes its maps/storage; awaited before this worker advances. */
+  onItemSettled?: (instrumentId: string) => void | Promise<void>;
 };
 
 type ProviderSource = Exclude<InstrumentMetadataSource, "statement">;
@@ -272,6 +276,13 @@ export async function resolveInstrumentMetadataBatch(
       return;
     }
 
+    if (options.localizedNameLookup) {
+      record = { ...record, localizedNameLookup: {
+        checkedAt: new Date((options.clock ?? Date.now)()).toISOString(),
+        source: record.source,
+      } };
+    }
+
     const cachedRecord = resolved.get(instrumentId);
     if (cachedRecord?.localizedName && !record.localizedName) {
       record = {
@@ -317,6 +328,7 @@ export async function resolveInstrumentMetadataBatch(
           finishBlockingJobs = resolve;
         });
 
+  const notificationErrors: unknown[] = [];
   const worker = async () => {
     while (nextJob < pending.length) {
       const job = pending[nextJob];
@@ -335,6 +347,13 @@ export async function resolveInstrumentMetadataBatch(
           ),
         );
       } finally {
+        // Observer/reload errors are not provider failures. Finish later jobs
+        // before reporting notification failure to the caller.
+        try {
+          if (options.onItemSettled && !options.signal?.aborted) await options.onItemSettled(instrumentId);
+        } catch (error) {
+          notificationErrors.push(error);
+        }
         if (blockingInstrumentIds.has(instrumentId)) {
           blockingJobs -= 1;
           if (blockingJobs === 0) finishBlockingJobs?.();
@@ -349,10 +368,16 @@ export async function resolveInstrumentMetadataBatch(
       worker,
     ),
   ).then(
-    () => undefined,
+    () => {
+      if (notificationErrors.length > 0) {
+        throw new AggregateError(notificationErrors, "Instrument metadata settlement notification failed");
+      }
+    },
     () => undefined,
   );
   await blockingDone;
+  // Preserve the blocking/stale-background contract. Opt-in callers receive
+  // observer failures separately by awaiting backgroundRefresh, not provider maps.
 
   return { resolved, unresolved, cacheHits, backgroundRefresh };
 }

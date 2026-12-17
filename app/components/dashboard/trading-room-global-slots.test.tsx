@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildInstrumentTradeSummaries } from "../../lib/trades/instruments";
@@ -21,6 +22,26 @@ function entries() {
 }
 
 describe("split global header slots", () => {
+  it("lets Tab reach results and dismisses them when focus leaves without stealing focus", async () => {
+    const user = userEvent.setup();
+    render(<><button>统计</button><TradingRoomGlobalSearch entries={entries()} scope={scope} onOpenSearchResult={vi.fn()} /></>);
+    const tab = screen.getByRole("button", { name: "统计" });
+    const input = screen.getByRole("searchbox");
+    await user.type(input, "汇丰");
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("option", { name: /汇丰控股/ })).toHaveFocus();
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    expect(input).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(tab).toHaveFocus();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.tab();
+    expect(input).toHaveValue("汇丰");
+    expect(screen.getByRole("option", { name: /汇丰控股/ })).toBeVisible();
+  });
+
   it("keeps the result list closed after Escape focuses the search input", () => {
     const view = render(<TradingRoomGlobalSearch entries={entries()} scope={scope} onOpenSearchResult={vi.fn()} />);
     const input = screen.getByRole("searchbox", { name: "搜索已导入标的" });

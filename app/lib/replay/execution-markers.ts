@@ -52,8 +52,20 @@ export function mapExecutionsToCandles(
     )
     .sort((left, right) => left.time - right.time);
 
+  let dates: Map<string, number> | undefined;
+  const getDates = () => {
+    if (!dates) {
+      dates = new Map();
+      sortedCandles.forEach(({ candle }, index) => {
+        for (const date of candle.tradingDates ?? []) {
+          if (!dates!.has(date)) dates!.set(date, index);
+        }
+      });
+    }
+    return dates;
+  };
   return executions.flatMap((execution) => {
-    const candleTime = mapExecutionToCandleFromSorted(sortedCandles, execution);
+    const candleTime = mapExecutionToCandleFromSorted(sortedCandles, execution, getDates);
     return candleTime === undefined
       ? []
       : [{ executionId: execution.id, candleTime }];
@@ -63,6 +75,7 @@ export function mapExecutionsToCandles(
 function mapExecutionToCandleFromSorted(
   sortedCandles: Array<{ candle: Candle; time: number }>,
   execution: TradeExecution,
+  getDates?: () => Map<string, number>,
 ): string | undefined {
     // Loaded candles describe the exchange session, not broker grey-market trading.
     if (execution.source.tradingSession === "grey-market") return undefined;
@@ -83,6 +96,26 @@ function mapExecutionToCandleFromSorted(
         ? execution.executedAt
         : undefined) ??
       marketTradingDate(execution.executedAt, execution.instrument.market);
+
+    if (getDates) {
+      const daily = getDates().get(sourceDate);
+      if (dateOnly) return daily === undefined ? undefined : sortedCandles[daily].candle.time;
+      // Only the last row at or before the fill can satisfy the next-row
+      // boundary; daily matches still compete by their first sorted ordinal.
+      let low = 0, high = sortedCandles.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (sortedCandles[mid].time <= executionTime) low = mid + 1;
+        else high = mid;
+      }
+      const candidate = low - 1;
+      if (daily !== undefined && (candidate < 0 || daily <= candidate)) return sortedCandles[daily].candle.time;
+      if (candidate >= 0) {
+        const candle = sortedCandles[candidate].candle;
+        if (!candle.tradingDates && (candle.knowledgeAt === undefined || executionTime < Date.parse(candle.knowledgeAt))) return candle.time;
+      }
+      return daily === undefined ? undefined : sortedCandles[daily].candle.time;
+    }
 
     const candleIndex = sortedCandles.findIndex((entry, index) => {
       // Daily bars represent an exchange date, not just the regular-hours

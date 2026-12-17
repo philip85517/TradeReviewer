@@ -47,16 +47,23 @@ const MARKET_SESSIONS: Record<string, Session[]> = {
   ],
 };
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
 function localDateTimeParts(timestamp: string, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(timestamp));
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    formatters.set(timeZone, formatter);
+  }
+  const parts = formatter.formatToParts(new Date(timestamp));
   return Object.fromEntries(
     parts
       .filter((part) => part.type !== "literal")

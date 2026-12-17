@@ -70,7 +70,7 @@ function DateFilter({ value, onChange, now = () => new Date("2026-10-15T04:00:00
   }}>
     <span className="preview-date-filter-label">练习日期</span>
     <div className="preview-date-filter-controls" aria-label="练习日期筛选">
-      <button type="button" aria-label={`练习日期：${label}`} aria-expanded={panel !== null} onClick={event => panel ? close() : open("range", event.currentTarget)}>{label}<CalendarDays size={16} aria-hidden="true" /></button>
+      <button id="practice-control-date" type="button" aria-label={`练习日期：${label}`} aria-expanded={panel !== null} onClick={event => panel ? close() : open("range", event.currentTarget)}>{label}<CalendarDays size={16} aria-hidden="true" /></button>
     </div>
     {panel && createPortal(<div ref={panelRef} className="preview-date-filter-panel" style={position} onBlur={event => {
       if (event.relatedTarget instanceof Node && !panelRef.current?.contains(event.relatedTarget) && !root.current?.contains(event.relatedTarget)) setPanel(null);

@@ -13,6 +13,11 @@ fail() {
   exit 1
 }
 
+# Recovery starts the app too. A mixed target requires the native writer checks.
+for marker in config/runtime.json ops/deploy-native.mjs ops/native-node.sh ops/start-native.command; do
+  [[ ! -e "$deploy_root/$marker" && ! -L "$deploy_root/$marker" ]] || fail "refusing Docker restore on a native deployment target"
+done
+
 assert_safe_directory() {
   local path="$1"
   [[ "$path" != "/" && -d "$path" && ! -L "$path" ]] || fail "unsafe directory: $path"

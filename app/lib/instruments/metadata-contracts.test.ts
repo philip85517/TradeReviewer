@@ -12,6 +12,22 @@ import { classifyExchangeTradedAsset } from "./asset-classification";
 describe("instrument metadata contracts", () => {
   const lookup: InstrumentLookup = { market: "HK", symbol: "700" };
 
+  it("rejects impossible exchange timestamps and accepts real offsets", () => {
+    const base = { market: "US", symbol: "AAPL", name: "Apple Inc.", assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-01-01T00:00:00Z" };
+    const exchange = { code: "NASDAQ", source: "provider", resolvedAt: "2027-02-30T00:00:00Z" };
+    expect(() => validateResolvedInstrument({ ...base, exchange }, { market: "US", symbol: "AAPL" })).toThrow();
+    expect(validateResolvedInstrument({ ...base, exchange: { ...exchange, resolvedAt: "2027-03-01T10:00:00+08:00" } }, { market: "US", symbol: "AAPL" }).exchange?.resolvedAt).toBe("2027-03-01T02:00:00.000Z");
+  });
+
+  it("validates and preserves exchange observations", () => {
+    const base = { market: "US", symbol: "AAPL", name: "Apple Inc.", assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-01-01T00:00:00.000Z" };
+    const exchange = { code: "NASDAQ", source: "custom-provider", resolvedAt: "2026-02-01T00:00:00.000Z" };
+    expect(validateResolvedInstrument({ ...base, exchange }, { market: "US", symbol: "AAPL" })).toMatchObject({ exchange });
+    for (const invalid of [null, {}, { ...exchange, resolvedAt: "bad" }, { ...exchange, code: "" }]) {
+      expect(() => validateResolvedInstrument({ ...base, exchange: invalid }, { market: "US", symbol: "AAPL" })).toThrow();
+    }
+  });
+
   it("accepts a matching stock or ETF result", () => {
     expect(
       validateResolvedInstrument(

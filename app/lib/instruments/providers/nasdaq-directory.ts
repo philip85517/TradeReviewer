@@ -5,6 +5,7 @@ import type {
   ResolvedInstrument,
 } from "../metadata-contracts";
 import {
+  InstrumentMetadataProviderError,
   invalidMetadataResponse,
   noMetadata,
   requestMetadataResponse,
@@ -70,14 +71,14 @@ export async function loadCatalogFile({
   key: string;
   now: number;
   providerLabel: string;
-  validate: (bytes: ArrayBuffer) => void;
+  validate: (bytes: ArrayBuffer) => void | Promise<void>;
 }): Promise<LoadedCatalogFile> {
   try {
     const cached = await cache.match(key);
     const loadedAt = Number(cached?.headers.get(LOADED_AT_HEADER));
     if (cached && Number.isFinite(loadedAt) && isFresh(loadedAt, now)) {
       const bytes = await cached.arrayBuffer();
-      validate(bytes);
+      await validate(bytes);
       return { bytes, loadedAt };
     }
   } catch {
@@ -93,11 +94,26 @@ export async function loadCatalogFile({
   let bytes: ArrayBuffer;
   try {
     bytes = await response.arrayBuffer();
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof InstrumentMetadataProviderError &&
+      error.code === "source-timeout"
+    ) {
+      throw error;
+    }
+    if (
+      (error instanceof Error || error instanceof DOMException) &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    ) {
+      throw new InstrumentMetadataProviderError(
+        "source-timeout",
+        `${providerLabel}请求超时`,
+      );
+    }
     return invalidMetadataResponse(`${providerLabel}无法解析`);
   }
 
-  validate(bytes);
+  await validate(bytes);
   const headers = new Headers(response.headers);
   headers.set(LOADED_AT_HEADER, String(now));
   headers.set("Cache-Control", "public, max-age=86400");

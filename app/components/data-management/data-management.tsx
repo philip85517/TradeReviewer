@@ -12,12 +12,14 @@ import {
   type ImportActionsProps,
 } from "../import/import-actions";
 import { UnifiedPageHeader } from "../workspace/unified-page-header";
+import { LiveIndexCard, type LiveIndexCardProps } from "./live-index-card";
 
 export type DataManagementProps = {
   activeTab?: "import" | "quality" | "settings";
   onTabChange?: (tab: "import" | "quality" | "settings") => void;
   importActions: Omit<ImportActionsProps, "compact">;
   marketRefresh: GlobalMarketRefreshProps;
+  liveIndex?: LiveIndexCardProps;
   /** Instruments retained in storage without a matching imported execution. */
   retainedInstruments?: StoredInstrument[];
   activeInstrumentIds?: readonly string[] | ReadonlySet<string>;
@@ -27,7 +29,7 @@ export type DataManagementProps = {
   importError?: string | null;
   navigationNotice?: string | null;
   onDismissNotice?: () => void;
-  /** Current-scope quality details supplied by the trading-room dashboard. */
+  /** Quality details for the active workspace scope. */
   qualitySlot?: ReactNode;
   /** Principal configuration supplied by the trading-room workspace. */
   principalSlot?: ReactNode;
@@ -55,6 +57,7 @@ export function DataManagement({
   onTabChange,
   importActions,
   marketRefresh,
+  liveIndex,
   retainedInstruments = [],
   activeInstrumentIds,
   onOpenDataCheck,
@@ -77,6 +80,7 @@ export function DataManagement({
     "import" | "quality" | "settings"
   >("import");
   const activeTab = controlledActiveTab ?? uncontrolledActiveTab;
+  const pageTitle = activeTab === "settings" ? "设置" : "数据";
 
   function changeTab(tab: "import" | "quality" | "settings") {
     if (controlledActiveTab === undefined) setUncontrolledActiveTab(tab);
@@ -117,8 +121,8 @@ export function DataManagement({
 
   return (
     <section className={`data-management${unifiedHeader ? " unified-data-management" : ""}`} aria-label="数据管理">
-      {unifiedHeader ? <UnifiedPageHeader className="data-management-unified-header" title="数据" description="导入、健康与账户设置" status={<strong>{marketRefresh.instrumentCount} 个已导入标的</strong>} scopeControls={scopeControls ?? null} globalTools={globalTools} scopeTools={scopeTools} tabs={tabs} /> : <>
-        <header className="data-management-header"><div><h1>数据</h1></div><span className="data-management-scope">{marketRefresh.instrumentCount} 个已导入标的</span></header>
+      {unifiedHeader ? <UnifiedPageHeader layout="room" className="data-management-unified-header" title={pageTitle} description="导入、健康与账户设置" status={<strong>{marketRefresh.instrumentCount} 个已导入标的</strong>} scopeControls={scopeControls ?? null} globalTools={globalTools} scopeTools={scopeTools} tabs={tabs} /> : <>
+        <header className="data-management-header" aria-label={`${pageTitle}页面头部`}><div><h1>{pageTitle}</h1></div><span className="data-management-scope">{marketRefresh.instrumentCount} 个已导入标的</span></header>
         {tabs}
       </>}
 
@@ -168,11 +172,14 @@ export function DataManagement({
             <div>
               <h2>行情数据更新</h2>
             </div>
-            <span>全量行情更新，不受共享范围筛选</span>
+            <span>行情更新不受共享范围筛选</span>
           </div>
           <p>更新会保留本地缓存；取消、失败和未完成任务可在这里继续处理。</p>
           <GlobalMarketRefresh {...marketRefresh} />
         </section>
+        {liveIndex && (
+          <LiveIndexCard {...liveIndex} active={liveIndex.active && activeTab === "import"} />
+        )}
       </div>
 
       <div
@@ -185,12 +192,7 @@ export function DataManagement({
         style={{ display: activeTab === "quality" ? "grid" : "none" }}
       >
         <section className="data-management-card" aria-label="数据健康明细">
-          <div className="data-management-card-heading">
-            <div>
-              {!qualitySlot && <h2>数据质量明细</h2>}
-            </div>
-            <span>质量定位按当前范围；保留记录审计不受共享范围筛选</span>
-          </div>
+          {!qualitySlot && <h2>数据质量明细</h2>}
           {qualitySlot ?? <p className="data-management-empty">暂无数据健康明细。</p>}
         </section>
 
@@ -199,7 +201,7 @@ export function DataManagement({
             <div>
               <h2>待检查问题</h2>
             </div>
-            <span>{retained.length} 个保留记录</span>
+            <span>全部账本 · {retained.length} 个保留记录</span>
           </div>
           {retained.length === 0 ? (
             <p className="data-management-empty">暂无需要单独检查的保留记录。</p>

@@ -277,6 +277,10 @@
 }
 
 .openNote {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
   padding: 6px 7px;
   border-left: 2px solid #d8b477;
   color: #d8c59f;
@@ -430,5 +434,76 @@
 
   .metricValue {
     font-size: 0.85rem;
+  }
+}
+
+/* Keep the scope and its two disclosure triggers on the same line. Opening
+   either disclosure adds a full-width row without moving its trigger. */
+@media (min-width: 1160px) {
+  :global([data-live-toolbar]) ~ .summary {
+    --green: #53d7a0;
+    --red: #ff8592;
+    margin-bottom: 8px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px 10px;
+  }
+
+  :global([data-live-toolbar]) ~ .summary .header { grid-area: 1 / 1; min-height: 36px; }
+  :global([data-live-toolbar]) ~ .summary .header > div:first-child {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  :global([data-live-toolbar]) ~ .summary .header p { margin: 0; }
+  :global([data-live-toolbar]) ~ .summary .scopeControl:has(.scopeBadge) { display: none; }
+  :global([data-live-toolbar]) ~ .summary .scopeControl select { min-height: 36px; }
+  :global([data-live-toolbar]) ~ .summary .header h2 { font-size: 18px; line-height: 24px; }
+  :global([data-live-toolbar]) ~ .summary .primaryGrid {
+    grid-template-columns: repeat(4, minmax(min-content, 1fr));
+  }
+  :global([data-live-toolbar]) ~ .summary .metricCard { gap: 2px; }
+  :global([data-live-toolbar]) ~ .summary .metricLabel,
+  :global([data-live-toolbar]) ~ .summary .metricCard small { font-size: 12px; min-height: 16px; line-height: 16px; }
+  :global([data-live-toolbar]) ~ .summary .metricValue {
+    font-size: 28px;
+    line-height: 34px;
+    overflow-wrap: normal;
+    white-space: nowrap;
+  }
+  :global([data-live-toolbar]) ~ .summary .disclosure {
+    grid-column: 1 / -1;
+  }
+
+  @supports selector(details::details-content) {
+    :global([data-live-toolbar]) ~ .summary .disclosure {
+      display: contents;
+    }
+    :global([data-live-toolbar]) ~ .summary .disclosure > summary {
+      grid-row: 1;
+      align-items: center;
+      min-height: 36px;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface-soft);
+    }
+    :global([data-live-toolbar]) ~ .summary .disclosure > summary span { display: none; }
+    :global([data-live-toolbar]) ~ .summary .disclosure > summary::after {
+      content: "";
+      /* Match the former glyph's advance without a cold symbol-font lookup. */
+      width: 0.64em;
+      flex-shrink: 0;
+      border-top: 4px solid var(--muted);
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+    }
+    :global([data-live-toolbar]) ~ .summary .disclosure[open] > summary::after { transform: rotate(180deg); }
+    :global([data-live-toolbar]) ~ .summary .disclosure > summary:hover { border-color: #456185; }
+    :global([data-live-toolbar]) ~ .summary .disclosure::details-content {
+      grid-column: 1 / -1;
+      border-radius: 8px;
+      background: var(--surface);
+    }
+    :global([data-live-toolbar]) ~ .summary .disclosure:not([open])::details-content { display: none; }
   }
 }

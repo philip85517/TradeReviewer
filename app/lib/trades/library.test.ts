@@ -1,13 +1,13 @@
 import { createEmptyEpisodeReviewRecord } from "../reviews/review-metrics";
 import { parseBrokerStatement } from "../import/dispatcher";
 import { fileFor } from "../import/__fixtures__/tradingview";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { DailyCandleRecord } from "../market/contracts";
 import type { EpisodeReviewRecord } from "../reviews/types";
 import { buildInstrumentTradeSummaries } from "./instruments";
 import { buildTradeEpisodes } from "./episodes";
-import { buildTradeLibraryEntries } from "./library";
+import { buildTradeLibraryEntries, selectTradeLibraryMarket } from "./library";
 import type { Instrument, TradeExecution } from "./types";
 
 const xpev: Instrument = {
@@ -69,14 +69,72 @@ function candle(
   };
 }
 
+describe("selectTradeLibraryMarket", () => {
+  it("keeps the latest quote and last valid holding while avoiding obsolete date validation", () => {
+    const early = candle(xpev.id, "2025-01-01", "10");
+    const middle = candle(xpev.id, "2025-01-02", "11");
+    const late = candle(xpev.id, "2025-01-03", "12");
+    const parse = vi.spyOn(Date, "parse");
+    try {
+      const result = selectTradeLibraryMarket(xpev, [early, middle, late]);
+      expect(result.latestCandle).toBe(late);
+      expect(result.holdingCandle).toBe(late);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("handles ties, invalid rows, disorder and subsequent mutation", () => {
+    const first = candle(xpev.id, "2025-01-03", "15");
+    const lastValid = candle(xpev.id, "2025-01-03", "16");
+    const invalid = candle(xpev.id, "2025-01-03", "0");
+    const later = { ...candle(xpev.id, "2025-01-04", "20"), currency: "HKD" };
+    const rows = [first, later, lastValid, invalid, candle(xpev.id, "2025-01-02", "9")];
+    expect(selectTradeLibraryMarket(xpev, rows)).toEqual({ latestCandle: later, holdingCandle: lastValid });
+    lastValid.close = "0";
+    expect(selectTradeLibraryMarket(xpev, rows)).toEqual({ latestCandle: later, holdingCandle: first });
+    later.currency = "USD";
+    expect(selectTradeLibraryMarket(xpev, rows)).toEqual({ latestCandle: later, holdingCandle: later });
+    expect(selectTradeLibraryMarket(xpev, [])).toEqual({ latestCandle: undefined, holdingCandle: undefined });
+  });
+
+  it("preserves legacy behavior for accessor, non-string and custom array methods", () => {
+    const early = candle(xpev.id, "2025-01-01", "10");
+    const later = candle(xpev.id, "2025-01-03", "11");
+    const accessor = { ...early };
+    Object.defineProperty(accessor, "close", { get: () => "10", enumerable: true });
+    const rows = [accessor, later];
+    expect(selectTradeLibraryMarket(xpev, rows)).toEqual({ latestCandle: later, holdingCandle: later });
+    const numeric = { ...early, tradingDate: 123 } as unknown as DailyCandleRecord;
+    expect(() => selectTradeLibraryMarket(xpev, [later, numeric])).toThrow();
+    for (const name of ["filter", "sort"] as const) {
+      const custom = [early, later];
+      Object.defineProperty(custom, name, { value: () => { throw new Error("unused array method"); } });
+      expect(selectTradeLibraryMarket(xpev, custom)).toEqual({ latestCandle: later, holdingCandle: later });
+    }
+    const customIterator = [early, later];
+    customIterator[Symbol.iterator] = function* () { yield early; return undefined; };
+    expect(selectTradeLibraryMarket(xpev, customIterator)).toEqual({ latestCandle: early, holdingCandle: early });
+  });
+});
+
 describe("buildTradeLibraryEntries", () => {
-  it("uses the canonical broker nature for display without changing historical episode scope", () => {
+  it("uses verified broker evidence for display without changing historical episode scope", () => {
     const executions = [
       fill(xpev, "a", "buy", "2025-01-02T14:30:00Z", "100", "10"),
       fill(xpev, "a", "sell", "2025-01-03T14:30:00Z", "100", "11"),
     ];
-    executions.forEach((execution) => {
-      execution.source.platform = "futu";
+    executions.forEach((execution, row) => {
+      execution.source = {
+        ...execution.source,
+        platform: "futu",
+        // A broker name alone is not provenance. Keep this historical fixture
+        // live by using the same supported statement contract as the importer.
+        fileFingerprint: "a".repeat(64),
+        formatRuleId: "futu/pdf/f1-execution@1",
+        row: row + 1,
+      };
     });
     const historicalEpisode = buildTradeEpisodes(executions)[0];
 
@@ -95,6 +153,82 @@ describe("buildTradeLibraryEntries", () => {
       id: historicalEpisode.id,
       tradeNature: "unknown",
     });
+  });
+
+  it("merges a credentialed buy with an explicitly live sell and keeps the historical result", () => {
+    const buy = fill(xpev, "a", "buy", "2025-01-02T14:30:00Z", "100", "10");
+    buy.source = {
+      ...buy.source,
+      platform: "futu",
+      fileFingerprint: "b".repeat(64),
+      formatRuleId: "futu/pdf/f1-execution@1",
+    };
+    const sell = fill(xpev, "a", "sell", "2025-01-03T14:30:00Z", "100", "12");
+    sell.source = { ...sell.source, platform: "futu", tradeNature: "live" };
+    buy.fee = sell.fee = "1";
+
+    const [entry] = buildTradeLibraryEntries(
+      buildInstrumentTradeSummaries([buy, sell]),
+      {},
+      { "US:XPEV": "complete" },
+    );
+
+    expect(entry).toMatchObject({
+      tradeNature: "live",
+      status: "closed",
+      netPnl: "198",
+      tradeCount: 2,
+    });
+    expect(entry.episodes).toHaveLength(1);
+    expect(entry.episodes[0].episode).toMatchObject({
+      accountId: "a",
+      status: "closed",
+      remainingQuantity: "0",
+    });
+    expect(entry.episodes[0].episode.executions.map(({ id }) => id)).toEqual([buy.id, sell.id]);
+  });
+
+  it.each([
+    ["missing credential", { platform: "futu", row: 2 }],
+    ["conflicting nature", { platform: "futu", row: 2, tradeNature: "live" as const, tradingNature: "simulated" as const }],
+  ] as const)("does not let a %s sell mutate a live buy", (_label, source) => {
+    const buy = fill(xpev, "a", "buy", "2025-01-02T14:30:00Z", "100", "10");
+    buy.source = {
+      ...buy.source,
+      platform: "futu",
+      fileFingerprint: "c".repeat(64),
+      formatRuleId: "futu/pdf/f1-execution@1",
+    };
+    const sell = fill(xpev, "a", "sell", "2025-01-03T14:30:00Z", "100", "12");
+    sell.source = source;
+
+    const entries = buildTradeLibraryEntries(
+      buildInstrumentTradeSummaries([buy, sell]),
+      {},
+      { "US:XPEV": "complete" },
+    );
+    const live = entries.find(entry => entry.tradeNature === "live");
+    expect(live).toMatchObject({ status: "open", tradeCount: 1 });
+    expect(live?.episodes).toHaveLength(1);
+    expect(live?.episodes[0].episode).toMatchObject({
+      status: "open",
+      remainingQuantity: "100",
+    });
+    expect(live?.episodes[0].episode.executions.map(({ id }) => id)).toEqual([buy.id]);
+    expect(entries.some(entry => entry.tradeNature === "unknown" &&
+      entry.episodes.some(({ episode }) => episode.executions.some(({ id }) => id === sell.id)))).toBe(true);
+  });
+
+  it("keeps a source with no live evidence visible as unknown", () => {
+    const unknown = fill(xpev, "a", "buy", "2025-01-02T14:30:00Z", "100", "10");
+    unknown.source = { platform: "futu", row: 1 };
+    const [entry] = buildTradeLibraryEntries(
+      buildInstrumentTradeSummaries([unknown]),
+      {},
+      { "US:XPEV": "complete" },
+    );
+    expect(entry).toMatchObject({ tradeNature: "unknown", tradingLabel: "交易性质未知" });
+    expect(entry.executions.map(({ id }) => id)).toEqual([unknown.id]);
   });
 
   it("keeps live and simulated summaries separate for the same instrument", () => {
@@ -182,7 +316,7 @@ describe("buildTradeLibraryEntries", () => {
     expect(entry.returnPercent).toBeNull();
   });
 
-  it("does not mark an open episode with pre-trade or partial candles", () => {
+  it("rejects pre-trade marks but values valid closes independently of coverage", () => {
     const summaries = buildInstrumentTradeSummaries([
       fill(xpev, "a", "buy", "2025-01-10T14:30:00Z", "100", "10"),
     ]);
@@ -199,10 +333,10 @@ describe("buildTradeLibraryEntries", () => {
     );
 
     expect(stale.netPnl).toBeNull();
-    expect(partial.netPnl).toBeNull();
+    expect(partial.netPnl).toBe("1200");
   });
 
-  it("projects the latest quote without changing financial metrics", () => {
+  it("projects a valid local quote and values holdings with partial coverage", () => {
     const summaries = buildInstrumentTradeSummaries([
       fill(xpev, "a", "buy", "2025-01-02T14:30:00Z", "100", "10"),
     ]);
@@ -220,10 +354,10 @@ describe("buildTradeLibraryEntries", () => {
       provider: "tencent",
       status: "partial",
     });
-    expect(entry.netPnl).toBeNull();
+    expect(entry.netPnl).toBe("1200");
   });
 
-  it("requires a complete mark on or after the latest add-on trading day", () => {
+  it("requires a valid mark on or after the latest add-on trading day", () => {
     const summaries = buildInstrumentTradeSummaries([
       fill(xpev, "a", "buy", "2025-01-10T14:30:00Z", "100", "10"),
       fill(xpev, "a", "buy", "2025-01-13T14:30:00Z", "100", "12"),
@@ -250,6 +384,42 @@ describe("buildTradeLibraryEntries", () => {
     );
 
     expect(entry.netPnl).toBe("200");
+  });
+
+  it("values the approved current holdings examples without relaxing cost trust", () => {
+    const syntheticCn: Instrument = { id: "CN-SH:900007", symbol: "900007", name: "Synthetic Beta", market: "CN-SH", currency: "CNY" };
+    const sndk: Instrument = { ...xpev, id: "US:SNDK", symbol: "SNDK", name: "Synthetic Alpha" };
+    const executions = [
+      fill(syntheticCn, "a", "buy", "2027-04-07T07:00:00Z", "30", "18.5"),
+      fill(sndk, "a", "buy", "2026-05-05T14:15:00Z", "2", "24"),
+      fill(sndk, "a", "sell", "2026-05-12T14:00:00Z", "1", "32"),
+    ];
+    const entries = buildTradeLibraryEntries(buildInstrumentTradeSummaries(executions), {
+      [syntheticCn.id]: [{ ...candle(syntheticCn.id, "2027-04-20", "17.1"), currency: "CNY" }],
+      [sndk.id]: [candle(sndk.id, "2026-11-20", "4.25")],
+    }, { [syntheticCn.id]: "latest-available", [sndk.id]: "partial" });
+    expect(entries.find(entry => entry.instrument.id === syntheticCn.id)?.episodes[0].metrics.unrealizedPnl).toBe("-42");
+    const projected = entries.find(entry => entry.instrument.id === sndk.id)!;
+    expect(projected.episodes[0].metrics.unrealizedPnl).toBe("10");
+    expect(projected.episodes[0].valuationNote).toContain("拆股推算");
+    expect(projected.executions).toEqual(executions.filter(fill => fill.instrument.id === sndk.id));
+    executions[0].source.feeStatus = "unknown";
+    expect(buildTradeLibraryEntries(buildInstrumentTradeSummaries(executions), {
+      [syntheticCn.id]: [{ ...candle(syntheticCn.id, "2027-04-20", "17.1"), currency: "CNY" }],
+    }, {}) .find(entry => entry.instrument.id === syntheticCn.id)?.episodes[0].metrics.unrealizedPnl).toBeNull();
+  });
+
+  it("rejects invalid local closes and mixed split-unit executions", () => {
+    const sndk: Instrument = { ...xpev, id: "US:SNDK", symbol: "SNDK" };
+    const mixed = buildInstrumentTradeSummaries([
+      fill(sndk, "a", "buy", "2026-05-05T14:15:00Z", "4", "24"),
+      fill(sndk, "a", "buy", "2026-11-20T16:00:00Z", "2", "4.25"),
+    ]);
+    expect(buildTradeLibraryEntries(mixed, { [sndk.id]: [candle(sndk.id, "2026-11-20", "4.25")] }, {})[0].netPnl).toBeNull();
+    const summaries = buildInstrumentTradeSummaries([fill(xpev, "a", "buy", "2025-01-10T14:30:00Z", "100", "10")]);
+    for (const price of ["0", "-1", "NaN", "Infinity", "invalid"]) {
+      expect(buildTradeLibraryEntries(summaries, { [xpev.id]: [candle(xpev.id, "2025-01-11", price)] }, {})[0].netPnl).toBeNull();
+    }
   });
 
   it("projects confirmed review status, tags, and exact R by episode id", () => {
@@ -305,7 +475,8 @@ describe("buildTradeLibraryEntries", () => {
 
  it("separates simulation statistics from live trades for the same security", async () => {
    const {records}=await parseBrokerStatement(fileFor());
-   const live=records.map(r=>({...r,id:'live:'+r.id,source:{platform:'futu',row:r.source.row},accountId:'live'}));
+   const live=records.map(r=>({...r,id:'live:'+r.id,source:{...r.source,platform:'futu',row:r.source.row,
+     tradeNature:'live' as const, fileFingerprint:'d'.repeat(64), formatRuleId:'futu/pdf/f1-execution@1'},accountId:'live'}));
    const entries=buildTradeLibraryEntries(buildInstrumentTradeSummaries([...records,...live]),{},{});
    expect(entries).toHaveLength(2);
    expect(entries.map(e=>e.tradeCount)).toEqual([2,2]);

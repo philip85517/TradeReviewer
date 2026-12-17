@@ -24,8 +24,12 @@ type PanelState = CashBaselineState | CashBaselineStorageState;
 type SaveResult = boolean | void | CashBaselineMutationResult | CashBaselineStorageState | CashBaselineState | CashBaselineRecord;
 
 export type CashBaselinePanelProps = {
+  /** The settings card supplies the section heading when embedded. */
+  embedded?: boolean;
   state: PanelState;
   accounts: readonly { id: string; label: string }[];
+  /** The shared account filter can change while the editor options stay the same. */
+  scopeAccountIds?: readonly string[];
   nature: CashNature;
   simulationRunId: string | null;
   loading?: boolean;
@@ -42,7 +46,7 @@ type Draft = Partial<CashBaselineDraft> & {
 
 type ConflictState = {
   record: CashBaselineRecord;
-  scopeKey: string;
+  scopeKey: symbol;
   generation: number;
 };
 
@@ -107,8 +111,10 @@ function isSaveSuccess(result: SaveResult): boolean {
 }
 
 export function CashBaselinePanel({
+  embedded = false,
   state,
   accounts,
+  scopeAccountIds = [],
   nature,
   simulationRunId,
   loading,
@@ -116,7 +122,9 @@ export function CashBaselinePanel({
   error,
   onSave,
 }: CashBaselinePanelProps) {
-  const scopeKey = `${nature}:${simulationRunId ?? ""}:${accounts.map((account) => account.id).join("|")}`;
+  const scopeIdentity = JSON.stringify([nature, simulationRunId, accounts.map((account) => account.id), [...scopeAccountIds].sort()]);
+  // Returning to the same accounts starts a new edit session, even on A → B → A.
+  const scopeKey = useMemo(() => Symbol(scopeIdentity), [scopeIdentity]);
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(accounts[0]?.id));
   const [draftScopeKey, setDraftScopeKey] = useState(scopeKey);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -169,12 +177,7 @@ export function CashBaselinePanel({
   const activeMessage = scopeChanged ? null : message;
   const activeError = scopeChanged ? null : submitError ?? error;
   const busy = Boolean(loading || saving || submitting);
-  const activeConflict = conflict
-    && conflict.scopeKey === scopeKey
-    && knownScopeKey.current === scopeKey
-    && conflict.generation === scopeGeneration.current
-    ? conflict.record
-    : null;
+  const activeConflict = conflict?.scopeKey === scopeKey ? conflict.record : null;
 
   const update = (patch: Partial<Draft>) => {
     setDraft((current) => scopeChanged ? { ...activeDraft, ...patch } : { ...current, ...patch });
@@ -278,11 +281,11 @@ export function CashBaselinePanel({
   };
 
   return (
-    <section className={styles.panel} aria-label="现金基准">
+    <section className={styles.panel} aria-label={embedded ? undefined : "现金基准"}>
       <header>
         <div>
           <span>{nature === "simulation" ? `模拟运行：${simulationRunId ?? "全部来源（run-null）"}` : "实盘"}</span>
-          <h2>现金基准</h2>
+          {!embedded && <h2>现金基准</h2>}
           <p>按账户、原币和截至时间修正真实现金余额；后续只叠加成交变化，不等于参考分配资本。</p>
         </div>
         {loading && <span>正在读取</span>}
@@ -329,6 +332,7 @@ export function CashBaselinePanel({
       {activeMessage && !activeConflict && <p role="status">{activeMessage}</p>}
       {activeError && !activeConflict && <p role="alert">{activeError}</p>}
 
+      <div className={styles.tableWrap} role="region" aria-label="现金基准记录表格，可横向滚动" tabIndex={0}>
       <table>
         <caption>当前范围现金基准</caption>
         <thead><tr><th>账户</th><th>原币</th><th>截至时间</th><th>余额</th><th>来源</th><th>版本</th><th /></tr></thead>
@@ -346,7 +350,10 @@ export function CashBaselinePanel({
           ))}
         </tbody>
       </table>
-      {visible.length === 0 && <p className={styles.empty}>当前范围还没有现金基准记录。</p>}
+      </div>
+      {!busy && !scopeChanged && !activeError && !activeConflict && visible.length === 0 && (
+        <p className={styles.empty}>当前范围还没有现金基准记录。</p>
+      )}
       {history.length > 0 && (
         <details className={styles.history} role="group" aria-label="现金基准修订历史">
           <summary>查看历史（{history.length} 条旧版本）</summary>

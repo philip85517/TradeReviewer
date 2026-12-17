@@ -80,6 +80,7 @@ vi.mock("../chart/replay-chart", () => ({
           data-cursor={cursor}
           data-candle-count={candles.length}
           data-execution-cursor={executions?.at(-1)?.id}
+          data-execution-ids={JSON.stringify(executions?.map(({ id }) => id))}
           data-drawings={JSON.stringify(drawings)}
         />
         <button
@@ -345,6 +346,23 @@ describe("independent Recall integration review", () => {
     fireEvent.click(screen.getByRole("button", { name: /保存并完成回合复盘/ }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("formal save rejected"));
     expect(onFormalCompletion).not.toHaveBeenCalled();
+  });
+
+  it("does not synthesize a draft when reopening a completed legacy holding context", async () => {
+    const initial = completedDocument();
+    const holding = {
+      mode: "global" as const, decisionId: "global", drawings: [], timeframe: "15m" as const,
+      cursor: candle.knowledgeAt!, executionCursor: "fill-1",
+    };
+    for (const working of [initial.working, initial.lastCompleted!.working]) {
+      delete working.phase;
+      working.phaseContexts = { holding };
+    }
+    const repository = repositoryFor(initial);
+    renderRecall(episode, initial, repository);
+    await settleLoad();
+    expect(screen.getByText(/已完成/)).not.toHaveTextContent("有草稿修改");
+    expect(repository.save).not.toHaveBeenCalled();
   });
 
   it("autosaves an ordinary completed Text edit while preserving the frozen formal version", async () => {
@@ -824,7 +842,10 @@ describe("independent Recall integration review", () => {
     expect(saved?.reconciliation).toEqual({ addedExecutionIds: [], removedExecutionIds: [], stale: false });
   });
 
-  it("saves and reloads a replay boundary before the first fill", async () => {
+  it.each([
+    { startBars: 1, endBars: 0, cutoff: "2026-01-20T09:59:59.999Z" },
+    { startBars: 2, endBars: 1, cutoff: candle.knowledgeAt },
+  ])("saves and reloads a replay boundary before the first fill from $startBars completed bars", async ({ startBars, endBars, cutoff }) => {
     vi.useFakeTimers();
     const source = episodeWithExecutions("episode-prefill", 1);
     const prefillEpisode: TradeEpisode = {
@@ -846,22 +867,27 @@ describe("independent Recall integration review", () => {
     renderRecall(prefillEpisode, persisted, repository);
     await settleLoad();
 
+    // The first fill is at the start of bar two. Only a rewind from two
+    // completed bars may retain the first close without that fill.
+    if (startBars === 2) fireEvent.click(screen.getByRole("button", { name: "下一根 K 线" }));
+    expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", String(startBars));
     fireEvent.click(screen.getByRole("button", { name: "上一根 K 线" }));
-    expect(screen.getByTestId("review-chart")).toHaveAttribute("data-cursor", candle.knowledgeAt);
+    expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", String(endBars));
+    expect(screen.getByTestId("review-chart")).toHaveAttribute("data-cursor", cutoff);
     expect(screen.getByTestId("review-chart")).not.toHaveAttribute("data-execution-cursor");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
       await Promise.resolve();
     });
     expect(persisted.working.executionCursor).toBe(NO_REVEALED_EXECUTIONS);
-    // Keep the serialized candle cursor alongside the empty execution boundary.
-    expect(persisted.working.cursor).toBe(candle.knowledgeAt);
+    expect(persisted.working.cursor).toBe(cutoff);
 
     vi.useRealTimers();
     cleanup();
     renderRecall(prefillEpisode, persisted, repository);
     await settleLoad();
-    expect(screen.getByTestId("review-chart")).toHaveAttribute("data-cursor", candle.knowledgeAt);
+    expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", String(endBars));
+    expect(screen.getByTestId("review-chart")).toHaveAttribute("data-cursor", cutoff);
     expect(screen.getByTestId("review-chart")).not.toHaveAttribute("data-execution-cursor");
   });
 });
@@ -1055,7 +1081,11 @@ it("plays exactly one replay bar per second", async () => {
   await settleLoad();
 
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", "0");
-  fireEvent.click(screen.getByRole("button", { name: "播放" }));
+  const play = screen.getByRole("button", { name: "播放" });
+  // Space on a focused button must reach the native click, not the workspace shortcut.
+  expect(fireEvent.keyDown(play, { key: " ", code: "Space" })).toBe(true);
+  expect(play).toHaveAttribute("aria-pressed", "false");
+  fireEvent.keyDown(screen.getByRole("region", { name: "导入交易回忆复盘工作区" }), { key: " " });
   await act(async () => { await vi.advanceTimersByTimeAsync(999); });
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", "0");
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
@@ -1068,20 +1098,113 @@ it("plays exactly one replay bar per second", async () => {
   expect(screen.getByRole("button", { name: "播放" })).toHaveAttribute("aria-pressed", "false");
 });
 
-it("hides a selected future fill after rewinding to an earlier cutoff", async () => {
-  const initial = createRecallDocument(episode);
-  renderRecall(episode, initial, repositoryFor(initial));
-  await settleLoad();
+describe("rewinding while editing the second decision", () => {
+  const chart = () => screen.getByTestId("review-chart");
+  const visibleDrawings = (): NormalizedDrawing[] => JSON.parse(chart().getAttribute("data-drawings")!);
+  const previousBar = () => screen.getByRole("button", { name: "上一根 K 线" });
+  const nextBar = () => screen.getByRole("button", { name: "下一根 K 线" });
 
-  fireEvent.click(decisionButton(2));
-  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-cursor", "fill-2");
-  fireEvent.click(screen.getByRole("button", { name: "上一根 K 线" }));
+  function addText(id: string, text: string) {
+    chartHarness.nextDrawing = { ...drawing(id, text), createdAtCursor: chart().getAttribute("data-cursor")! };
+    fireEvent.click(screen.getByRole("button", { name: "add text" }));
+  }
 
-  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-cursor", "fill-1");
-  expect(document.querySelector(".recall-selected-fill")).toBeNull();
-  chartHarness.nextDrawing = { ...drawing("rewind-text", "保留末笔归属"), createdAtCursor: candle.knowledgeAt! };
-  fireEvent.click(screen.getByRole("button", { name: "add text" }));
-  expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)[0]).toMatchObject({ recallOwnerId: "fill-2" });
+  function checkChart(bars: number, fills: string[]) {
+    expect(chart()).toHaveAttribute("data-candle-count", String(bars));
+    expect(chart()).toHaveAttribute("data-execution-ids", JSON.stringify(fills));
+    expect(decisionButton(2)).toHaveAttribute("aria-current", "true");
+    if (fills.includes("fill-2")) expect(document.querySelector(".recall-selected-fill")).not.toBeNull();
+    else expect(document.querySelector(".recall-selected-fill")).toBeNull();
+  }
+
+  async function openSecondDecision(initial: RecallDocument) {
+    let persisted = initial;
+    const repository = repositoryFor(initial, async next => {
+      persisted = { ...next, revision: next.revision + 1 };
+      return persisted;
+    });
+    repository.load.mockImplementation(async () => persisted);
+    vi.useFakeTimers();
+    const view = renderRecall(episode, initial, repository);
+    await settleLoad();
+    fireEvent.click(decisionButton(2));
+    checkChart(1, ["fill-1", "fill-2"]);
+    return {
+      async autosave() {
+        const revision = persisted.revision;
+        await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+        expect(persisted.revision).toBe(revision + 1);
+        expect(persisted.working.selectedDecisionId).toBe("fill-2");
+        return persisted.working.editingContext;
+      },
+      async reopen() {
+        const revision = persisted.revision;
+        view.unmount();
+        renderRecall(episode, persisted, repository);
+        await settleLoad();
+        await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+        expect(persisted.revision).toBe(revision);
+      },
+    };
+  }
+
+  it("hides all fills and later Text before the only completed bar", async () => {
+    const initial = createRecallDocument(episode);
+    initial.working.phase = "holding";
+    const session = await openSecondDecision(initial);
+    addText("late-text", "卖出后判断");
+    expect(visibleDrawings()).toMatchObject([{ id: "late-text", createdAtCursor: secondCandle.knowledgeAt }]);
+    fireEvent.click(previousBar());
+
+    function checkEmpty() {
+      expect(screen.getByText(/推进回放后可查看成交/)).toBeInTheDocument();
+      checkChart(0, []);
+      expect(previousBar()).toBeDisabled();
+      expect(visibleDrawings()).toEqual([]);
+      expect(Date.parse(chart().getAttribute("data-cursor")!)).toBeLessThan(Date.parse(candle.time));
+    }
+    checkEmpty();
+    expect(await session.autosave()).toMatchObject({
+      revealedCandleCursor: null, executionCursor: NO_REVEALED_EXECUTIONS, decisionId: "fill-2",
+      drawings: [{ id: "late-text", recallOwnerId: "fill-2" }],
+    });
+    await session.reopen();
+    checkEmpty();
+  });
+
+  it("hides a selected future fill after rewinding to an earlier cutoff and restores its new Text without an explicit phase", async () => {
+    const initial = createRecallDocument(episode);
+    expect(initial.working.phase).toBeUndefined();
+    const session = await openSecondDecision(initial);
+    fireEvent.click(nextBar());
+    checkChart(2, ["fill-1", "fill-2"]);
+    addText("late-text", "卖出后判断");
+    const later = { id: "late-text", text: "卖出后判断", recallOwnerId: "fill-2", createdAtCursor: secondCandle.knowledgeAt };
+    expect(visibleDrawings()).toMatchObject([later]);
+    fireEvent.click(previousBar());
+
+    function checkFirstBar() {
+      expect(screen.getByText(/点击图中已揭示的成交可切换决策/)).toBeInTheDocument();
+      checkChart(1, ["fill-1"]);
+      expect(chart()).toHaveAttribute("data-execution-cursor", "fill-1");
+      expect(chart()).toHaveAttribute("data-cursor", candle.knowledgeAt);
+    }
+    checkFirstBar();
+    expect(visibleDrawings()).toEqual([]);
+    const cutoff = { revealedCandleCursor: candle.knowledgeAt, executionCursor: "fill-1", decisionId: "fill-2" };
+    expect(await session.autosave()).toMatchObject({ ...cutoff, drawings: [later] });
+
+    addText("rewind-text", "保留末笔归属");
+    const earlier = { id: "rewind-text", text: "保留末笔归属", recallOwnerId: "fill-2", createdAtCursor: candle.knowledgeAt };
+    expect(visibleDrawings()).toMatchObject([earlier]);
+    expect(await session.autosave()).toMatchObject({ ...cutoff, drawings: [later, earlier] });
+    await session.reopen();
+    checkFirstBar();
+    expect(visibleDrawings()).toMatchObject([earlier]);
+    fireEvent.click(nextBar());
+    checkChart(2, ["fill-1", "fill-2"]);
+    expect(visibleDrawings()).toMatchObject([later, earlier]);
+  });
 });
 
 it("selects a chart execution only after it is visible at the current cutoff", async () => {
@@ -1096,7 +1219,10 @@ it("selects a chart execution only after it is visible at the current cutoff", a
   expect(decisionButton(2)).not.toHaveAttribute("aria-current", "true");
 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "下一笔决策" })));
+  expect(screen.getByText("已有成交，尚无完整 K 线")).toBeInTheDocument();
+  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-candle-count", "0");
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "下一笔决策" })));
+  expect(screen.queryByText("已有成交，尚无完整 K 线")).not.toBeInTheDocument();
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-cursor", "fill-2");
   await act(async () => chartHarness.onExecutionSelect?.("fill-2"));
   expect(decisionButton(2)).toHaveAttribute("aria-current", "true");
@@ -1123,6 +1249,14 @@ it("uses the clicked execution boundary while retaining that decision's Text dra
       selectedDecisionId: "fill-1",
       decisionDrafts: [{
         mode: "decision",
+        decisionId: "fill-1",
+        timeframe: "1D",
+        cursor: candle.knowledgeAt!,
+        executionCursor: "fill-1",
+        revealedCandleCursor: candle.time,
+        drawings: [{ ...drawing("marker-first-text", "买入判断"), episodeId: markerEpisode.id }],
+      }, {
+        mode: "decision",
         decisionId: "fill-2",
         timeframe: "1D",
         cursor: secondCandle.knowledgeAt!,
@@ -1142,6 +1276,13 @@ it("uses the clicked execution boundary while retaining that decision's Text dra
   expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: "marker-late-text", text: "晚期阶段判断" }),
   ]));
+
+  await act(async () => chartHarness.onExecutionSelect?.("fill-1"));
+  const chart = screen.getByTestId("review-chart");
+  expect(chart).toHaveAttribute("data-candle-count", "0");
+  expect(JSON.parse(chart.getAttribute("data-drawings")!)).toMatchObject([{ id: "marker-first-text" }]);
+  expect(screen.queryByText("已有成交，尚无完整 K 线")).not.toBeInTheDocument();
+  expect(screen.getByText(/查看首根收盘价/)).toBeInTheDocument();
 });
 
 it("ignores chart execution selection while editing a retained snapshot", async () => {

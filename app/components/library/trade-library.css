@@ -16,6 +16,7 @@
 .trade-library .library-shared-browse-controls,
 .trade-library .library-active-filter-chips,
 .trade-library .library-fx-strip,
+.trade-library .library-statistics-view,
 .trade-library .library-performance-summary,
 .trade-library .review-queue,
 .trade-library .library-stock-list,
@@ -183,12 +184,53 @@
   font-size: 14px;
 }
 
+.library-shared-search {
+  position: relative;
+  --clear-size: 36px;
+}
+
+.library-shared-search label {
+  display: grid;
+  gap: 4px;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.trade-library .library-shared-search input:not(:placeholder-shown) {
+  padding-right: var(--clear-size);
+}
+
+.library-shared-search input::-webkit-search-cancel-button { display: none; }
+
+.library-shared-search button {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: var(--clear-size);
+  height: var(--clear-size);
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.library-shared-search button:hover { color: var(--text); background: var(--surface-soft); }
+.library-shared-search button:focus-visible { outline-offset: -3px; }
+.library-shared-search button:active { background: var(--line); }
+
 @media (pointer: coarse) {
   .trade-library .library-scope-run select,
   .trade-library .library-scope-run input { min-height: 44px; height: 44px; }
 }
 
 .trade-library .module-tabs { margin-top: 0; }
+/* The scrollable tab strip clips outlines drawn outside the first and last tabs. */
+.library-route-tabs .module-tabs button:focus-visible { outline-offset: -3px; }
 
 .trade-library .library-performance-summary,
 .trade-library .review-queue,
@@ -220,6 +262,139 @@
 
 .trade-library .review-queue-list {
   min-width: 0;
+}
+
+.trade-library .library-money-zero,
+.trade-library .review-queue-result.library-money-zero strong {
+  color: var(--text);
+}
+
+@media (min-width: 1060px) {
+  .trade-library .review-queue {
+    --review-queue-details-width: 112px;
+    --review-queue-columns: minmax(0, 1.3fr) minmax(0, 1.15fr) minmax(204px, .85fr) minmax(var(--review-queue-return-width, 128px), .5fr) minmax(0, .55fr);
+  }
+
+  /* Above 14 characters, reserve space across the page for 21 integer
+     digits, a sign, .00% and the 22px sort gutter. */
+  .trade-library .review-queue:has(.review-queue-long-return) {
+    --review-queue-return-width: 206px;
+  }
+
+  .trade-library .review-queue :is(.review-queue-head-columns, .review-queue-row) {
+    grid-template-columns: var(--review-queue-columns);
+  }
+
+  .trade-library .review-queue-window small {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 6px;
+  }
+
+  .trade-library .review-queue-broker-tags {
+    margin-left: 0;
+  }
+
+  .trade-library .review-queue-head-columns > .review-queue-head-result,
+  .trade-library .review-queue-row > .review-queue-result {
+    display: grid;
+    grid-column: 3 / 5;
+    grid-template-columns: subgrid;
+    column-gap: normal;
+    align-items: baseline;
+    text-align: right;
+  }
+
+  .trade-library .review-queue-head-result button {
+    width: auto;
+    justify-self: end;
+  }
+
+  .trade-library .review-queue-head-result button small {
+    width: 12px;
+    text-align: center;
+  }
+
+  /* Match the header's 12px arrow, 5px gap, 4px padding and 1px border. */
+  .trade-library .review-queue-result > :is(strong, small) {
+    justify-self: end;
+    margin-right: 22px;
+    overflow: visible;
+    white-space: nowrap;
+  }
+
+  .trade-library .review-queue-head-result button:only-child,
+  .trade-library .review-queue-result:not(:has([data-column="return"])) strong,
+  .trade-library .review-queue-result-context {
+    grid-column: 1 / -1;
+  }
+
+  .trade-library .review-queue-full-name summary {
+    min-height: 36px;
+    padding-block: 8px;
+    border-radius: 6px;
+    font-size: 14px;
+    line-height: 20px;
+    text-align: center;
+    list-style-position: inside;
+  }
+
+  .trade-library .review-queue-full-name summary:is(:hover, :focus-visible) {
+    background: var(--surface-elevated);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .trade-library .review-queue-full-name summary:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .trade-library .review-queue-full-name summary:active {
+    background: var(--line);
+  }
+}
+
+@media (min-width: 760px) {
+  /* Keep the header's disclosure gutter. The summary shares the data row
+     and its open content takes a second, full-width row in normal flow. */
+  .trade-library .review-queue-row-shell:has(> .review-queue-full-name[open]) {
+    grid-template-columns: minmax(0, 1fr) calc(var(--review-queue-details-width) + 10px);
+  }
+
+  .trade-library .review-queue-row {
+    grid-area: 1 / 1;
+  }
+
+  .trade-library .review-queue-full-name[open] {
+    display: grid;
+    grid-area: 1 / 1 / 3 / -1;
+    grid-template-rows: subgrid;
+    align-self: stretch;
+    width: auto;
+  }
+
+  .trade-library .review-queue-full-name[open] summary {
+    place-self: center end;
+    width: var(--review-queue-details-width);
+  }
+
+  .trade-library .review-queue-details {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 24px;
+    margin: 0 0 12px 46px;
+    overflow-wrap: anywhere;
+  }
+
+  .trade-library .review-queue-details :is(p, small) {
+    margin: 0;
+  }
+
+  .trade-library .review-queue-amount {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 .trade-library .review-queue-batch-toolbar {
@@ -459,6 +634,30 @@
 .trade-library .review-queue-row { position: relative; padding-left: 46px; }
 .trade-library .review-queue-row > input[type="checkbox"] { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; margin: 0; accent-color: #5c9ef5; }
 .trade-library .review-queue-head-columns { padding-left: 46px; }
+.trade-library .review-queue-head { min-height: 40px; }
+.trade-library .review-queue-head-columns button {
+  min-height: 36px;
+  padding: 0 4px;
+  justify-content: center;
+}
+.trade-library .review-queue-head-columns button:focus-visible { outline-offset: -2px; }
+.trade-library .review-queue-pagination {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+.trade-library .review-queue-pagination button {
+  min-height: 36px;
+  padding: 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.trade-library .review-queue-pagination button:hover:enabled { border-color: #456185; }
+.trade-library .review-queue-pagination button:disabled { opacity: .5; cursor: not-allowed; }
+.trade-library :is(.review-queue-head-columns, .review-queue-pagination) button:active:enabled {
+  background: var(--line);
+}
 @media (max-width: 600px) {
   .trade-library > .library-header { flex-direction: row; align-items: center; margin-bottom: 6px; }
   .trade-library > .library-header .eyebrow { display: none; }
@@ -503,3 +702,134 @@
 .trade-library .library-scope-run > span {
   line-height: 16px;
 }
+
+.library-route-header { width: 100%; min-width: 0; }
+.library-route-title { height: 64px; box-sizing: border-box; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid var(--line); }
+.library-route-title h1 { margin: 0; font-size: 24px; line-height: 32px; }
+.library-route-tabs:not(.room-control-bar) { height: 58px; }
+.library-route-tabs { box-sizing: border-box; display: flex; align-items: center; padding: 0 24px; border-bottom: 1px solid var(--line); }
+.library-route-tools { padding: 16px 24px; display: grid; gap: 12px; }
+.library-route-status { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px; }
+.library-route-status > strong { margin-right: auto; }
+.library-route-scope { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; min-width: 0; }
+.library-route-scope > [role="group"] { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.trade-library .library-route-tools .library-shared-browse-controls { width: 100%; margin: 0; }
+@media (max-width: 759px) {
+  .library-route-title, .library-route-tabs { padding-inline: 16px; }
+  .library-route-tools { padding-inline: 16px; }
+}
+
+/* Keep source context and status together while allowing long content to wrap. */
+.library-route-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.trade-library .library-route-context .library-source-bar { padding: 0; }
+.library-route-context .library-route-status { flex: 1 1 auto; min-width: 0; }
+.library-route-scope > :not([role="group"]) { flex: 0 1 220px; width: 220px; min-width: 0; }
+@media (min-width: 1060px) {
+  .trade-library .library-shared-browse-controls > .library-shared-search { width: 220px; flex: 0 1 220px; }
+}
+
+@media (max-width: 600px) {
+  .library-route-tools { gap: 8px; padding-block: 10px; }
+  .library-route-status { gap: 6px; }
+  .library-route-status > strong { margin-right: 0; }
+  .library-route-scope > [role="group"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    width: 100%;
+    gap: 8px 12px;
+  }
+  .library-route-scope .library-scope-choice:not(.library-scope-currency) { grid-column: 1; grid-row: 1; }
+  .library-route-scope .library-scope-currency { grid-column: 2; grid-row: 1; }
+  .library-route-scope .library-scope-account { grid-column: 1 / -1; }
+  .library-route-scope .library-scope-choice select,
+  .library-route-scope .library-scope-account select { width: 100%; min-width: 0; }
+  .library-route-scope > :not([role="group"]) { flex: 1 1 100%; width: 100%; }
+}
+
+.library-mobile-filter-toggle, .library-mobile-filter-summary { display: none; }
+@media (max-width: 600px) {
+  .library-shared-search { --clear-size: 44px; }
+  .trade-library .library-shared-browse-controls:not(.mobile-filters-open) > label,
+  .trade-library .library-shared-browse-controls:not(.mobile-filters-open) > .library-shared-search,
+  .trade-library .library-shared-browse-controls:not(.mobile-filters-open) > button.secondary-action { display: none; }
+  .trade-library .library-shared-browse-controls > .library-mobile-filter-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
+  .trade-library .library-shared-browse-controls > .library-mobile-filter-summary { display: block; grid-column: 1 / -1; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; }
+}
+
+.library-all-accounts-summary { margin: 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 600px) {
+  .library-route-context .library-route-status { flex: 1 1 100%; flex-wrap: wrap; }
+  .library-route-status > span { display: none; }
+  .library-route-status > strong { flex: 1 0 auto; }
+  .library-route-status > div { width: auto; flex: 0 0 auto; }
+}
+
+.library-close-range { display: none; }
+
+@media (min-width: 1160px) {
+  [data-live-toolbar] .library-route-tools { padding-block: 6px 0; gap: 6px; }
+  [data-live-toolbar] .library-route-tools > .library-source-bar { padding: 0; }
+  [data-live-toolbar] .library-close-range {
+    display: inline;
+    margin-left: 6px;
+    padding-left: 6px;
+    border-left: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .trade-library [data-live-toolbar] .library-shared-browse-controls {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .trade-library [data-live-toolbar] .library-shared-browse-controls > .primary-action { margin-left: auto; }
+  .trade-library [data-live-toolbar] .library-shared-browse-controls > button { min-height: 36px; height: 36px; }
+  .trade-library [data-live-toolbar] .library-active-filter-chips { width: 100%; margin: 0; }
+  .trade-library [data-live-toolbar] .library-filter-chip {
+    min-height: 24px;
+    margin-block: 6px;
+    padding: 2px 0 2px 8px;
+    gap: 0;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  /* Keep the visible chip at 24px with a separate 36px removal target. */
+  .trade-library [data-live-toolbar] .library-filter-chip button {
+    flex-basis: 36px;
+    width: 36px;
+    height: 36px;
+    margin-block: -9px;
+    font-size: 16px;
+  }
+
+  .trade-library [data-live-toolbar] ~ .library-fx-strip {
+    padding-block: 3px;
+    margin-top: 8px;
+    align-items: start;
+  }
+  .trade-library [data-live-toolbar] ~ .library-fx-strip > div {
+    min-height: 36px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .trade-library [data-live-toolbar] ~ .library-fx-strip > div > :is(strong, span) {
+    font-size: 12px;
+    white-space: normal;
+    overflow: visible;
+  }
+  .trade-library [data-live-toolbar] ~ .library-fx-strip > details > summary {
+    /* Keep the toggle under the pointer when its explanation expands. */
+    width: max-content;
+    margin-inline-start: auto;
+    min-height: 36px;
+    padding: 7px 10px;
+    font-size: 12px;
+    line-height: 20px;
+  }
+  .trade-library [data-live-toolbar] ~ .library-fx-strip:has(details[open]) { flex-wrap: wrap; }
+  .trade-library [data-live-toolbar] ~ .library-fx-strip > details[open] { flex: 1 1 360px; }
+  .trade-library [data-live-toolbar] ~ .library-fx-strip > details[open] p { margin: 6px 0; font-size: 12px; }
+}
+
+.trade-library .library-statistics-view { margin-top: 12px; }

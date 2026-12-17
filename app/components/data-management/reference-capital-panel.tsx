@@ -37,6 +37,7 @@ export function ReferenceCapitalPanel({ state, legacyConfig = {}, accounts, natu
     </div>
     {(message || error) && <p role={error ? "alert" : "status"}>{error ?? message}</p>}
     <table><caption>当前账本期间配置</caption><thead><tr><th>账户</th><th>币种</th><th>期间</th><th>金额</th><th /></tr></thead><tbody>{visible.map(record => <ReferenceCapitalRow key={record.id} record={record} accountLabel={accounts.find(account => account.id === record.accountId)?.label ?? "当前账户"} busy={busy} onEdit={edit} onRemove={onRemove}/>)}</tbody></table>
+    {!busy && !error && visible.length === 0 && <p className={styles.empty}>当前范围暂无参考本金配置。</p>}
     <details open={Object.keys(legacyConfig).length > 0}><summary>旧版类别配置（未映射，仅只读）</summary>{Object.keys(legacyConfig).length === 0 ? <p>未发现旧版类别配置。</p> : <ul>{Object.entries(legacyConfig).map(([category, value]) => <li key={category}>{category}：{value.amount} {value.currency}（未映射）</li>)}</ul>}</details>
   </section>;
 }

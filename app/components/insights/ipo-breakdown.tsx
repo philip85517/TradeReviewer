@@ -1,7 +1,9 @@
+import { formatMarketTradingDate } from "../../lib/market/trading-date";
 import type { InsightEpisodeFact } from "../../lib/insights/episode-facts";
 import type { IpoBreakdownGroup, IpoBreakdownReport } from "../../lib/insights/ipo-breakdown";
 import { OutcomeDiagnostics } from "./outcome-diagnostics";
-import { OddsWinRatePlot } from "./outcome-structure";
+import { Metric, OddsWinRatePlot } from "./outcome-structure";
+import styles from "./outcome-structure.module.css";
 
 type Props = {
   report: IpoBreakdownReport;
@@ -13,10 +15,6 @@ function display(value: string | null, suffix = "") {
   if (value === null) return "—";
   const number = Number(value);
   return `${Number.isFinite(number) ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2, useGrouping: false }).format(number) : value}${suffix}`;
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return <div><dt>{label}</dt><dd>{value}</dd></div>;
 }
 
 function EpisodeButton({
@@ -31,10 +29,10 @@ function EpisodeButton({
   return (
     <button
       type="button"
-      aria-label={`查看${label} ${fact.episodeId}`}
+      aria-label={`查看${label} ${fact.instrumentName} ${fact.instrumentSymbol} ${formatMarketTradingDate(fact.startedAt, fact.market)}—${formatMarketTradingDate(fact.endedAt, fact.market)}`}
       onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
     >
-      {fact.instrumentName}（{fact.instrumentSymbol}） · {fact.episodeId}
+      {fact.instrumentName}（{fact.instrumentSymbol}） · {formatMarketTradingDate(fact.startedAt, fact.market)}—{formatMarketTradingDate(fact.endedAt, fact.market)}
     </button>
   );
 }
@@ -85,7 +83,7 @@ function GroupCard({
         <h3>{group.classificationLabel}</h3>
         <p>{group.sampleCount} 个回合 · 覆盖 {display(group.coveragePercent, "%")} · {group.comparableSampleCount} 个可比较回合</p>
       </header>
-      <dl aria-label={`${group.classificationLabel}收益指标`}>
+      <dl className={styles.metricGrid} aria-label={`${group.classificationLabel}收益指标`}>
         <Metric label="盈利 / 亏损 / 持平" value={`${outcome.distribution.profitCount} / ${outcome.distribution.lossCount} / ${outcome.distribution.flatCount}`} />
         <Metric label="总胜率（含持平）" value={display(outcome.metrics.totalWinRate, "%")} />
         <Metric label="非持平胜率" value={display(outcome.metrics.nonFlatWinRate, "%")} />
@@ -141,7 +139,7 @@ function GroupCard({
           <summary>未进入正式收益比较（{group.excluded.length}）</summary>
           {group.excluded.map((item) => (
             <div key={`${item.episodeId}:${item.reason}`}>
-              <span>{item.episodeId} · {item.reasonLabel}</span>
+              <span>{item.reasonLabel}</span>
               {factsByEpisode.has(item.episodeId) && <EpisodeButton fact={factsByEpisode.get(item.episodeId)!} label="排除回合" onOpenEpisode={onOpenEpisode} />}
             </div>
           ))}
@@ -155,7 +153,7 @@ function GroupCard({
             const fact = factsByEpisode.get(item.episodeId);
             return (
               <div key={item.episodeId}>
-                <span>{item.episodeId} · {item.reason}</span>
+                <span>{item.reason}</span>
                 {fact && <EpisodeButton fact={fact} label="无法判定" onOpenEpisode={onOpenEpisode} />}
               </div>
             );

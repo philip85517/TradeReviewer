@@ -38,6 +38,7 @@ export type ImportPhase =
 
 type Props = {
   hideImportActions?: boolean;
+  visible?: boolean;
   pendingReviewInstrumentIds?: string[];
   importedInstruments: InstrumentTradeSummary[];
   showDemo?: boolean;
@@ -66,6 +67,7 @@ function shortDate(value: string) {
 
 export function EpisodeSidebar({
   hideImportActions = false,
+  visible = true,
   pendingReviewInstrumentIds,
   importedInstruments,
   showDemo = true,
@@ -95,14 +97,16 @@ export function EpisodeSidebar({
 }: Props) {
   const [query, setQuery] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
-  const pendingIds = useMemo(() => new Set(pendingReviewInstrumentIds ?? importedInstruments.map((item) => item.instrument.id)), [pendingReviewInstrumentIds, importedInstruments]);
+  const pendingIds = useMemo(() => new Set(visible ? (pendingReviewInstrumentIds ?? importedInstruments.map((item) => item.instrument.id)) : []), [pendingReviewInstrumentIds, importedInstruments, visible]);
   const filteredInstruments = useMemo(() => {
+    if (!visible) return [];
     const needle = query.trim().toLocaleLowerCase();
     return importedInstruments.filter((item) =>
       (!pendingOnly || pendingIds.has(item.instrument.id)) &&
       (!needle || `${item.instrument.name} ${item.instrument.symbol}`.toLocaleLowerCase().includes(needle))
     ).sort((a, b) => b.lastTradeAt.localeCompare(a.lastTradeAt) || a.instrument.id.localeCompare(b.instrument.id));
-  }, [importedInstruments, pendingIds, pendingOnly, query]);
+  }, [importedInstruments, pendingIds, pendingOnly, query, visible]);
+  if (!visible) return null;
   const clearFilters = () => { setQuery(""); setPendingOnly(false); };
   const revealedBuys = revealedDemoExecutions.filter(
     (execution) => execution.side === "buy",

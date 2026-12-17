@@ -10,10 +10,11 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    // Bound jsdom UI and child-process test contention on shared resources.
-    maxWorkers: 2,
+    // Run jsdom and child-process test files serially to bound resource
+    // contention; preserve existing assertions and timeout budgets.
+    maxWorkers: 1,
     setupFiles: ["./tests/setup.ts"],
-    include: ["app/**/*.test.{ts,tsx}", "db/**/*.test.ts", "scripts/**/*.test.mjs"],
+    include: ["app/**/*.test.{ts,tsx}", "db/**/*.test.ts", "scripts/**/*.test.mjs", "scripts/on-demand-rsc-vite-plugin.test.ts"],
     // These operational integration tests use Node's native test runner.
     // Run them with `make deploy-test` alongside the Vitest regression suite.
     exclude: [
@@ -21,6 +22,7 @@ export default defineConfig({
       "scripts/deploy-source.test.mjs",
       "scripts/deploy-native-runtime.test.mjs",
       "scripts/deploy-native-toolkit.test.mjs",
+      "scripts/deploy-writer.test.mjs",
       "scripts/deploy-native.test.mjs",
       "scripts/deploy-native-safety.test.mjs",
       "scripts/native-environment.test.mjs",

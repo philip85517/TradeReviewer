@@ -1,0 +1,244 @@
+.ledger {
+  padding: 0 8px 4px;
+  border-top: 1px solid var(--line-soft);
+  background: rgba(18, 29, 43, 0.65);
+  color: var(--muted);
+  container-type: inline-size;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 2px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toggle > span:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.toggle:hover, .more:hover, .scope button:enabled:hover { background: var(--surface-soft); }
+.toggle:focus-visible { outline-offset: -2px; }
+
+.toggle strong {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.toggle small {
+  margin: 2px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.toggleAction {
+  color: #b8d5ff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.count {
+  color: var(--text);
+  font: 600 12px var(--font-geist-mono);
+  white-space: nowrap;
+}
+
+.scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 48px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.scope > span:first-child {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.scope label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.scope label > span {
+  color: var(--faint);
+}
+
+.scope input,
+.scope button {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--surface-soft);
+  font: inherit;
+}
+
+.scope input {
+  width: 132px;
+  padding: 0 7px;
+}
+
+.scope button {
+  padding: 0 9px;
+  cursor: pointer;
+}
+
+.scope button:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.scope small {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.table th,
+.table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.table th {
+  height: 40px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.table td {
+  height: 48px;
+  color: var(--text);
+}
+
+.table td > span,
+.table td > small,
+.table td > b {
+  display: block;
+}
+
+.table td small {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+}
+
+.table td b {
+  width: fit-content;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.open {
+  color: #efc86f;
+  background: rgba(243, 186, 47, .1);
+}
+
+.closed {
+  color: #76c5b8;
+  background: rgba(38, 166, 154, .11);
+}
+
+.numeric {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty,
+.limitNotice {
+  margin: 0;
+  padding: 12px 2px 4px;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.more {
+  min-height: 36px;
+  margin-top: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: #b8d5ff;
+  background: var(--surface-soft);
+  cursor: pointer;
+}
+
+.limitNotice {
+  color: #d8b477;
+}
+
+@container (max-width: 760px) {
+  .scope {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .scope small {
+    margin-left: 0;
+  }
+}
+
+@media (pointer: coarse), (max-width: 759px) {
+  .ledger {
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  .scope input,
+  .scope button {
+    min-height: 44px;
+  }
+}

@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import type { TradeLibraryEntry } from "../trades/library";
 import type { Instrument, TradeExecution } from "../trades/types";
-import { buildGlobalNotifications, searchGlobalInstruments } from "./trading-room-global-entries";
+import {
+  buildGlobalNotifications,
+  globalDataIssue,
+  globalFactNotifications,
+  searchGlobalFacts,
+  searchGlobalInstruments,
+  type GlobalEpisodeFact,
+} from "./trading-room-global-entries";
 
 const baseInstrument: Instrument = {
   id: "HK:0005",
@@ -21,6 +28,7 @@ function entry(options: {
   pending?: boolean;
   accuracy?: boolean;
   market?: string;
+  platform?: string;
 } = {}): TradeLibraryEntry {
   const instrument = options.market ? { ...baseInstrument, id: options.market, symbol: options.market } : baseInstrument;
   const execution: TradeExecution = {
@@ -34,7 +42,7 @@ function entry(options: {
     price: "10",
     fee: "0",
     source: {
-      platform: "fixture",
+      platform: options.platform ?? "fixture",
       row: 1,
       tradeNature: options.nature ?? "live",
       ...(options.runId ? { simulationRunId: options.runId } : {}),
@@ -80,6 +88,64 @@ function entry(options: {
 }
 
 describe("trading-room-global-entries", () => {
+  it("keeps account-spanning episodes, localized search and notification order without executions", () => {
+    const glass: Instrument = {
+      id: "CN-SH:600660", symbol: "600660", market: "CN-SH", currency: "CNY", name: "Fuyao Glass",
+      localizedName: { name: "福耀玻璃", locale: "zh-CN", source: "fixture", resolvedAt: "2026-01-01" },
+    };
+    const closed: GlobalEpisodeFact = {
+      instrument: glass, episodeId: "z:episode", status: "closed", startedAt: "2026-01-04T00:00:00.000Z",
+      endedAt: "2026-01-05T00:00:00.000Z", dataIssue: null, pending: true,
+    };
+    const facts: GlobalEpisodeFact[] = [
+      { ...closed, instrument: baseInstrument, episodeId: "hk:episode", pending: false },
+      closed,
+      { ...closed, episodeId: "a:episode", dataIssue: "交易盈亏证据待核对" },
+      { ...closed, episodeId: "old:episode", status: "open", endedAt: undefined, dataIssue: "费用证据待核对" },
+      { ...closed, episodeId: "done:episode", pending: false },
+    ];
+    const entries = facts.map((fact, index) => {
+      const row = entry({ id: fact.episodeId.split(":")[0], status: fact.status, pending: fact.pending,
+        accountId: index % 2 ? "first" : "second", accuracy: fact.episodeId === "a:episode" });
+      row.instrument = fact.instrument;
+      row.episodes[0].episode.endedAt = fact.endedAt;
+      if (fact.status === "open") row.executions[0].source.feeStatus = "unknown";
+      return row;
+    });
+    const scope = { nature: "live" as const, accountIds: ["first", "second"], simulationRunId: null };
+    entries.push(entry({ accountId: "other" }));
+    const results = searchGlobalFacts(facts, " 福耀 ");
+    expect(results).toEqual([{
+      instrumentId: glass.id, symbol: "600660", name: glass.name, market: "CN-SH", currency: "CNY",
+      episodeId: "a:episode", episodeCount: 4, openEpisodeCount: 1, pendingEpisodeCount: 2,
+    }]);
+    expect(searchGlobalFacts(facts, "600660")).toEqual(results);
+    expect(searchGlobalInstruments(entries, scope, "FUYAO")).toEqual(results);
+    const options = { marketDataLabels: { [glass.id]: "行情可更新" } };
+    const notifications = globalFactNotifications(facts, options);
+    expect(notifications).toEqual(buildGlobalNotifications(entries, scope, options));
+    expect(notifications.items.map(item => item.id)).toEqual([
+      "data:a:episode", "data:old:episode", "market:HK:0005", "market:CN-SH:600660",
+      "pending-review:a:episode", "pending-review:z:episode",
+    ]);
+    expect(notifications.items[3].description).toBe("行情可更新");
+    expect(globalFactNotifications(facts, { marketDataStatuses: { [glass.id]: "ready", "HK:0005": "complete" } }).items)
+      .toEqual(notifications.items.filter(item => item.kind !== "market"));
+  });
+
+  it("prefers unavailable P&L, then history, then unknown fees in a single issue", () => {
+    const item = entry({ accuracy: true }).episodes[0];
+    const source = item.episode.executions[0].source;
+    source.feeStatus = "unknown";
+    expect(globalDataIssue(item)).toBe("交易盈亏证据待核对");
+    delete item.episode.accuracy;
+    expect(globalDataIssue(item)).toBe("历史证据覆盖待核对");
+    delete source.historyIncomplete;
+    expect(globalDataIssue(item)).toBe("费用证据待核对");
+    source.feeStatus = "reported";
+    expect(globalDataIssue(item)).toBeNull();
+  });
+
   it("searches all dates in the current identity and keeps the exact instrument", () => {
     const rows = [entry(), entry({ market: "US:AAPL" }), entry({ nature: "simulation", runId: "run-a", market: "SIM:0005" })];
     const result = searchGlobalInstruments(rows, { nature: "live", accountIds: [], simulationRunId: null }, "0005");
@@ -117,5 +183,17 @@ describe("trading-room-global-entries", () => {
   it("does not report zero items when a simulation run is not selected", () => {
     const result = buildGlobalNotifications([entry({ nature: "simulation", runId: "run-a" })], { nature: "simulation", accountIds: [], simulationRunId: null });
     expect(result).toEqual({ state: "needs-scope", items: [] });
+  });
+
+  it("reports canonical simulation notifications without including legacy runs", () => {
+    const canonical = entry({ id: "canonical", accountId: "tradingview:simulation:default", nature: "simulation", runId: "run-a", platform: "tradingview", accuracy: true });
+    const legacy = entry({ id: "legacy", nature: "simulation", runId: "run-b", market: "US:LEGACY" });
+    const result = buildGlobalNotifications([canonical, legacy], { nature: "simulation", accountIds: [], simulationRunId: null }, { marketDataLabels: { "HK:0005": "最新行情说明" } });
+    expect(result.state).toBe("ready");
+    expect(result.items.map(item => [item.id, item.description])).toEqual([
+      ["data:canonical:episode", "交易盈亏证据待核对"],
+      ["market:HK:0005", "最新行情说明"],
+      ["pending-review:canonical:episode", "已平仓 · 2026-01-05"],
+    ]);
   });
 });

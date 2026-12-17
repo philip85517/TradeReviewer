@@ -6,6 +6,22 @@ const forbiddenImport = (target: string) => /(?:workspace|storage|parser|xlsx|re
 const importsOf = (source: string) => [...source.matchAll(/(?:from\s*|import\s*(?:\(\s*)?)['"]([^'"]+)['"]/g)].map(match => match[1]);
 
 describe('preview dependency boundary', () => {
+  it('keeps mock implementations and fixtures out of the formal host dependency graph', () => {
+    const visited = new Set<string>();
+    function visit(file: string) {
+      if (visited.has(file)) return;
+      visited.add(file);
+      for (const target of importsOf(readFileSync(file, 'utf8'))) {
+        expect(target, `${file}: ${target}`).not.toMatch(/(?:^|\/)(?:mock-read-port|fixtures)(?:\.[jt]sx?)?$/);
+        if (!target.startsWith('.') || target.endsWith('.css')) continue;
+        const base = resolve(dirname(file), target);
+        const resolved = [base, ...['.ts', '.tsx', '.js', '.jsx'].map(ext => base + ext), ...['.ts', '.tsx', '.js', '.jsx'].map(ext => resolve(base, 'index' + ext))].find(path => existsSync(path) && /\.[jt]sx?$/.test(path));
+        expect(resolved, `${file}: ${target}`).toBeTruthy();
+        if (resolved) visit(resolved);
+      }
+    }
+    visit(resolve('app/components/trading-library/host.tsx'));
+  });
   it('recognizes side-effect imports in transitive modules', () => {
     const modules: Record<string, string> = { entry: "import './side'", './side': "import './storage'" };
     const visited = new Set<string>();
@@ -30,6 +46,6 @@ describe('preview dependency boundary', () => {
         expect(resolved, `${file}: ${target}`).toBeTruthy(); if (resolved) visit(resolved);
       }
     }
-    visit(resolve('app/library-preview/page.tsx'));
+    visit(resolve('app/components/library-preview/library-preview.tsx'));
   });
 });

@@ -1,16 +1,28 @@
 .practice-list h2 { font-size: 18px; line-height: 24px; margin: 0; }
 .practice-list-toolbar { min-height: 44px; }
 .practice-list-actions { gap: 28px; }
-.practice-search { display: flex; width: 220px; height: 36px; }
+.practice-search { position: relative; display: flex; flex: none; width: 220px; height: 36px; }
+.practice-search > svg { position: absolute; top: 9px; left: 10px; color: #aab9ce; pointer-events: none; }
 .practice-search input { min-width: 0; flex: 1; }
+.practice-search :is(input, button):focus-visible { position: relative; outline-offset: -2px; }
+.practice-search:focus-within > svg { z-index: 1; }
+.practice-list-toolbar > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .practice-search button, .practice-list-actions > button, .practice-sort, .practice-list-footer button { min-width: 36px; height: 36px; }
+/* Keep the focus ring inside the scrollport and clear of the header text. */
+.practice-list-scroll .practice-sort { padding-inline: 5px; margin-inline: -5px; }
+.practice-sort:hover { color: #a8c5ff; }
+.practice-sort:active { background: #273e5d; }
 .practice-list-status { height: 36px; display: flex; align-items: center; gap: 8px; }
-.practice-list-scroll { overflow-x: auto; min-height: 324px; }
+.practice-list-status button { min-width: 36px; height: 36px; flex: 0 0 auto; white-space: nowrap; }
+.practice-list-scroll { overflow-x: auto; min-height: 328px; }
 .practice-list-scroll table { min-width: 950px; }
-.practice-list-scroll thead tr { height: 36px; }
 .practice-list-scroll tbody tr { height: 48px; }
-.practice-list-footer { min-height: 36px; display: flex; align-items: center; justify-content: space-between; }
-.practice-list-footer nav { display: flex; align-items: center; }
+.practice-list-footer { min-height: 48px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.practice-list-footer > span { flex: 0 0 auto; white-space: nowrap; }
+.practice-list-footer nav { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-left: auto; }
+.practice-list-footer nav button { flex: 0 0 auto; white-space: nowrap; }
+.practice-list-footer nav button[aria-current="page"] { background: #263c5d; color: #8db5ff; }
+.practice-list-footer nav button:disabled, .practice-list-footer nav button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 .practice-list-reason { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 600px) { .practice-list-toolbar { flex-wrap: wrap; gap: 12px; } }
 .practice-list-scroll table { width: 100%; table-layout: fixed; }
@@ -25,4 +37,7 @@
 .practice-identity { display: flex; align-items: center; min-width: 0; }
 .practice-identity .practice-button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .practice-identity > button:last-child { flex: 0 0 36px; }
-.practice-instrument { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.practice-instrument { display: block; overflow-wrap: anywhere; }
+
+.practice-list-total { min-height: 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; line-height: 20px; }
+.practice-list-total .metric-value { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; vertical-align: middle; font-size: 18px; line-height: 24px; }

@@ -1,14 +1,11 @@
-import { tradeNatureOf, type TradeExecution, type TradeNature } from './types';
+import { resolvedTradeNatureOf } from './nature-resolution';
+import type { TradeExecution, TradeNature } from './types';
 
 export type TradingNature = 'simulated' | 'live' | 'unknown';
 
 export function tradingNature(execution: TradeExecution): TradingNature {
-  if (execution.source.tradeNature || execution.source.tradingNature) {
-    const nature = tradeNatureOf(execution);
-    return nature === 'simulation' ? 'simulated' : nature;
-  }
-  if (execution.source.platform === 'tradingview') return 'simulated';
-  return ['futu', 'tiger', 'china-merchants'].includes(execution.source.platform) ? 'live' : 'unknown';
+  const nature = resolvedTradeNatureOf(execution);
+  return nature === 'simulation' ? 'simulated' : nature;
 }
 
 export function tradingNatureLabel(execution: TradeExecution): string {
@@ -16,15 +13,22 @@ export function tradingNatureLabel(execution: TradeExecution): string {
   return nature === 'simulation' ? 'TradingView · 模拟盘' : nature === 'live' ? '实盘' : '交易性质未知';
 }
 
-/** Canonical nature for filters and labels; scope identity remains tradeNatureOf. */
+/** Canonical read-side nature for filters and labels; source identity remains untouched. */
 export function displayTradeNature(execution: TradeExecution): TradeNature {
-  const nature = tradingNature(execution);
-  return nature === 'simulated' ? 'simulation' : nature;
+  return resolvedTradeNatureOf(execution);
 }
 
 /** Empty for existing records so historical reconciliation/episode IDs stay stable. */
 export function simulationScope(execution: TradeExecution): string {
-  return tradingNature(execution) === 'simulated'
+  return resolvedTradeNatureOf(execution) === 'simulation'
     ? `simulation:${execution.source.simulationRunId ?? execution.id}`
     : '';
+}
+
+/** Read-side scope key; the persisted tradeScopeKey remains unchanged. */
+export function resolvedTradeScopeKey(execution: TradeExecution): string {
+  const nature = resolvedTradeNatureOf(execution);
+  return nature === 'simulation'
+    ? `simulation:${execution.source.simulationRunId ?? 'unknown'}`
+    : nature;
 }

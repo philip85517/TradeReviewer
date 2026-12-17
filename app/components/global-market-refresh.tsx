@@ -170,19 +170,18 @@ function UnfinishedDetails({
   );
 }
 
-function FailureDetails({
+function RetryDetails({
   details,
   retryable,
 }: {
   details: GlobalMarketRefreshFailureDetail[];
   retryable: number;
 }) {
-  if (retryable <= 0) return null;
   return (
-    <details className={styles.failureDetails}>
-      <summary>查看失败明细（{retryable} 个标的）</summary>
+    <details className={styles.retryDetails}>
+      <summary>查看待重试明细（{retryable} 个标的）</summary>
       {details.length === 0 ? (
-        <p className={styles.muted}>失败标的详情将在同步状态写入后显示。</p>
+        <p className={styles.retryHint}>同步状态写入后可查看待重试明细。</p>
       ) : (
         <ul className={styles.failureList}>
           {details.map((detail) => (
@@ -213,7 +212,7 @@ function FailureDetails({
         </ul>
       )}
       <p className={styles.retryHint}>
-        待重试包含部分可用和失败标的，数量可能与“部分可用”重叠；历史周期或行情源不支持时，重试不保证补齐，限流或网络失败可稍后再试。
+        限流或网络异常时可稍后重试。行情源不支持的历史周期可能仍无法补齐。
       </p>
     </details>
   );
@@ -235,6 +234,8 @@ export function GlobalMarketRefresh({
 }: GlobalMarketRefreshProps) {
   const canRefresh = instrumentCount > 0 && !disabled && !state.running;
   const summary = summarizeGlobalMarketRefresh(state);
+  const scopedRun = state.running && summary.total !== instrumentCount;
+  const runningLabel = scopedRun ? "正在更新行情" : "正在更新全部行情";
   const canRetry = !state.running && summary.retryable > 0 && onRetryFailed;
   const canRecover =
     !state.running && summary.unfinished > 0 && onRecoverUnfinished;
@@ -256,20 +257,20 @@ export function GlobalMarketRefresh({
           className={styles.refreshButton}
           onClick={onRefresh}
           disabled={!canRefresh}
-          aria-label={state.running ? "正在更新全部行情" : "更新全部数据"}
+          aria-label={state.running ? runningLabel : "更新全部数据"}
         >
           <RefreshCw size={14} aria-hidden="true" className={state.running ? styles.spin : undefined} />
           <span className={styles.buttonText}>{state.running ? "更新中…" : "更新全部数据"}</span>
         </button>
-        <span className={styles.scope} title="更新范围按点击时已导入的股票快照确定">
-          全部已导入 · {instrumentCount} 只
+        <span className={styles.scope} title="更新全部数据按已导入标的计算，重试和恢复只处理各自的队列">
+          {state.running ? `本次更新 · ${summary.total} 只` : `全部已导入 · ${instrumentCount} 只`}
         </span>
         {state.running && onCancel && (
           <button
             type="button"
             className={styles.cancelButton}
             onClick={onCancel}
-            aria-label="取消全部行情更新"
+            aria-label={scopedRun ? "取消本次行情更新" : "取消全部行情更新"}
           >
             <X size={13} aria-hidden="true" />
             取消
@@ -287,7 +288,7 @@ export function GlobalMarketRefresh({
               <span>{progressLabel(state, summary)}</span>
               {state.running && state.active ? <span>{state.active} 个进行中</span> : null}
               {!state.running && summary.retryable > 0 ? (
-                <span className={styles.failure}>
+                <span className={styles.retryCount}>
                   <AlertTriangle size={12} aria-hidden="true" />
                   待重试 {summary.retryable} 个标的
                 </span>
@@ -307,7 +308,7 @@ export function GlobalMarketRefresh({
             <div
               className={styles.progressTrack}
               role="progressbar"
-              aria-label="全部行情更新进度"
+              aria-label={scopedRun ? "本次行情更新进度" : "全部行情更新进度"}
               aria-valuemin={0}
               aria-valuemax={state.total || 1}
               aria-valuenow={Math.min(summary.processed, state.total || 0)}
@@ -317,7 +318,7 @@ export function GlobalMarketRefresh({
           </>
         )}
         {!state.running && (state.cancelled ?? 0) > 0 && (
-          <span className={styles.muted}>剩余 {state.cancelled} 项未完成，可再次更新。</span>
+          <span className={styles.muted}>本次取消了 {state.cancelled} 个标的的更新任务。</span>
         )}
         {!state.running && (state.newlyImported ?? 0) > 0 && (
           <span className={styles.muted}>
@@ -326,8 +327,11 @@ export function GlobalMarketRefresh({
           </span>
         )}
         {!state.running && <UnfinishedDetails details={state.unfinishedDetails ?? []} />}
-        {!state.running && (
-          <FailureDetails details={failureDetails} retryable={summary.retryable} />
+        {!state.running && summary.retryable > 0 && (
+          <>
+            <RetryDetails details={failureDetails} retryable={summary.retryable} />
+            <p className={styles.retryHint}>每个标的只计一次，部分可用的标的也可能需要重试。</p>
+          </>
         )}
       </div>
 
@@ -336,10 +340,9 @@ export function GlobalMarketRefresh({
           type="button"
           className={styles.retryButton}
           onClick={onRetryFailed}
-          aria-label="重试失败的行情更新"
         >
           <RotateCcw size={13} aria-hidden="true" />
-          仅重试失败项 ({summary.retryable})
+          重试队列中的 {summary.retryable} 个标的
         </button>
       )}
       {canRecover && (

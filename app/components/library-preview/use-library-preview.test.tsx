@@ -2,6 +2,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReadPort } from '../../lib/library-preview/mock-read-port';
 import { decodePreviewLocation, encodePreviewLocation } from '../../lib/library-preview/preview-url';
+import { libraryModeHref } from '../../lib/navigation/library-mode';
 import type { LibraryOptions, PracticePage } from '../../lib/library-preview/contracts';
 import { useLibraryPreview } from './use-library-preview';
 
@@ -170,7 +171,7 @@ describe('library request state', () => {
 });
 
 describe('detail request state', () => {
-  it('loads a direct detail without list or pair requests', async () => {
+  it('loads a direct detail without options, list or pair requests', async () => {
     const port = createMockReadPort('reference');
     port.readPracticeDetail = vi.fn(port.readPracticeDetail);
     port.readOptions = vi.fn(port.readOptions);
@@ -184,6 +185,21 @@ describe('detail request state', () => {
     expect(port.readOptions).not.toHaveBeenCalled();
     expect(port.readPracticePage).not.toHaveBeenCalled();
     expect(port.readPairPage).not.toHaveBeenCalled();
+  });
+
+  it('keeps a matching account only while returning from direct detail to a pending list', async () => {
+    const port = createMockReadPort('reference');
+    const { practice } = await port.readPracticeDetail({ practiceId: 'A' }, { signal: new AbortController().signal });
+    const initial = decodePreviewLocation('?practice=A');
+    initial.query.accountId = practice.account.id;
+    initial.query.market = practice.instrument.market;
+    const { result } = renderHook(() => useLibraryPreview(port, initial));
+    await waitFor(() => expect(result.current.detailStatus).toBe('ready'));
+    act(() => result.current.backToList());
+    expect(result.current.detail).toBeNull();
+    expect(result.current.returningIdentity?.account).toEqual(practice.account);
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.returningIdentity).toBeUndefined();
   });
 
   it('ignores an old noncooperative detail response after opening B', async () => {
@@ -357,4 +373,130 @@ it('leaves detail on an invalid list pop and restores the accepted list URL', as
   expect(result.current.page).toBe(page);
   expect(result.current.error).toBeTruthy();
   expect(window.location.href).toBe(listUrl);
+});
+
+it.each(['revision=old', 'version=old', 'revision=', 'version='])('rejects direct detail with stale or empty %s and returns to the filtered list', async constraint => {
+  const url = `?practice=A&search=abc&${constraint}`;
+  window.history.replaceState({}, '', url);
+  const port = createMockReadPort('reference');
+  const { result } = renderHook(() => useLibraryPreview(port, decodePreviewLocation(url)));
+  await waitFor(() => expect(result.current.detailStatus).toBe('error'));
+  expect(result.current.detailError?.code).toBe('version-expired');
+  expect(result.current.detail).toBeNull(); expect(result.current.pairs).toBeNull();
+  expect(window.location.search).toBe(url);
+  act(() => result.current.backToList());
+  await waitFor(() => expect(result.current.page).not.toBeNull());
+  expect(result.current.appliedLocation.query.search).toBe('abc');
+  expect(decodePreviewLocation(window.location.search).detail).toBeUndefined();
+});
+
+it.each(['revision', 'version'])('normalizes a matching %s-only direct detail', async field => {
+  const port = createMockReadPort('reference');
+  const key = (await port.readPracticeDetail({ practiceId: 'A' }, { signal: new AbortController().signal })).practice.key;
+  const value = field === 'revision' ? key.revisionId : key.practiceVersion;
+  const url = `?practice=A&${field}=${encodeURIComponent(value)}`;
+  window.history.replaceState({}, '', url);
+  const { result } = renderHook(() => useLibraryPreview(port, decodePreviewLocation(url)));
+  await waitFor(() => expect(result.current.detailStatus).toBe('ready'));
+  expect(result.current.detail?.practice.key).toEqual(key);
+  expect(decodePreviewLocation(window.location.search).detail).toEqual(key);
+});
+
+it.each(['revision', 'version'])('independently rejects a provider ignoring the requested %s', async field => {
+  const port = createMockReadPort('reference'); const original = port.readPracticeDetail;
+  port.readPracticeDetail = vi.fn((_key, context) => original({ practiceId: 'A' }, context));
+  const url = `?practice=A&${field}=old`;
+  window.history.replaceState({}, '', url);
+  const { result } = renderHook(() => useLibraryPreview(port, decodePreviewLocation(url)));
+  await waitFor(() => expect(result.current.detailStatus).toBe('error'));
+  expect(result.current.detailError?.code).toBe('version-expired');
+  expect(result.current.detail).toBeNull(); expect(result.current.pairs).toBeNull();
+  expect(window.location.search).toBe(url);
+});
+
+it('uses formal defaults and retains simulation view through navigation', async () => {
+ window.history.replaceState({}, '', '/trades?view=simulation');
+ const port = createMockReadPort('reference');
+ const original = port.readOptions;
+ port.readOptions = async (...args) => ({ ...await original(...args), defaultScope: { from:'2026-10-16', to:'2026-10-18', market:'all', accountId:'all', search:'' } });
+ const initial = decodePreviewLocation('?view=simulation&from=&to=');
+ const { result } = renderHook(() => useLibraryPreview(port, initial));
+ await waitFor(() => expect(result.current.page).not.toBeNull());
+ expect(result.current.appliedLocation.query.from).toBe('2026-10-16');
+ expect(new URLSearchParams(window.location.search).get('view')).toBe('simulation');
+ expect(new URL(libraryModeHref('simulation'), window.location.origin).searchParams.get('view')).toBe('simulation');
+ act(() => result.current.changeQuery({ ...result.current.appliedLocation.query, search:'test' }));
+ await waitFor(() => expect(result.current.appliedLocation.query.search).toBe('test'));
+ expect(new URLSearchParams(window.location.search).get('view')).toBe('simulation');
+ expect(libraryModeHref('simulation')).toContain('search=test');
+});
+
+it('aborts hidden reads and restores the unapplied desired filter once with popstate', async () => {
+  const port = createMockReadPort('reference'); const original = port.readOptions;
+  let oldSignal!: AbortSignal; let release!: (value: LibraryOptions) => void;
+  port.readOptions = vi.fn((query, context) => {
+    if (vi.mocked(port.readOptions).mock.calls.length === 2) { oldSignal = context.signal; return new Promise<LibraryOptions>(resolve => { release = resolve; }); }
+    return original(query, context);
+  });
+  const { result, unmount } = renderHook(() => useLibraryPreview(port));
+  await waitFor(() => expect(result.current.page).not.toBeNull());
+  act(() => result.current.changeQuery({ ...result.current.appliedLocation.query, search: 'pending' }));
+  await waitFor(() => expect(release).toBeDefined());
+  act(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  expect(oldSignal.aborted).toBe(true);
+  act(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); window.dispatchEvent(new PopStateEvent('popstate')); });
+  await waitFor(() => expect(result.current.appliedLocation.query.search).toBe('pending'));
+  expect(port.readOptions).toHaveBeenCalledTimes(3);
+  const old = await original({ mode: 'simulation', from: '', to: '' }, { signal: new AbortController().signal });
+  await act(async () => release(old)); expect(result.current.appliedLocation.query.search).toBe('pending');
+  unmount(); act(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  expect(port.readOptions).toHaveBeenCalledTimes(3);
+});
+
+it('restores the full desired detail identity and ignores ordinary pageshow', async () => {
+  const port = createMockReadPort('reference'); const original = port.readPracticeDetail;
+  const key = (await original({ practiceId: 'A' }, { signal: new AbortController().signal })).practice.key;
+  port.readPracticeDetail = vi.fn(original);
+  const initial = { ...decodePreviewLocation(''), detail: key };
+  const { result } = renderHook(() => useLibraryPreview(port, initial));
+  await waitFor(() => expect(result.current.detailStatus).toBe('ready'));
+  act(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
+  expect(port.readPracticeDetail).toHaveBeenCalledTimes(1);
+  act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
+  await waitFor(() => expect(port.readPracticeDetail).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(port.readPracticeDetail).mock.calls[1][0]).toEqual(key);
+});
+
+it('cancels scheduled restoration on unmount', async () => {
+  const port = createMockReadPort('reference'); port.readOptions = vi.fn(port.readOptions);
+  const { result, unmount } = renderHook(() => useLibraryPreview(port));
+  await waitFor(() => expect(result.current.page).not.toBeNull());
+  act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); unmount(); });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(port.readOptions).toHaveBeenCalledTimes(1);
+});
+
+it('keeps default dates when the initial trades read is interrupted', async () => {
+  window.history.replaceState({}, '', '/trades?view=simulation');
+  const port = createMockReadPort('reference'); const original = port.readOptions;
+  let firstSignal!: AbortSignal;
+  port.readOptions = vi.fn(async (query, context) => {
+    if (vi.mocked(port.readOptions).mock.calls.length === 1) { firstSignal = context.signal; return new Promise<LibraryOptions>(() => {}); }
+    return { ...await original(query, context), defaultScope: { from: '2026-10-16', to: '2026-10-18', market: 'all', accountId: 'all', search: '' } };
+  });
+  const { result } = renderHook(() => useLibraryPreview(port, decodePreviewLocation('?view=simulation')));
+  await waitFor(() => expect(firstSignal).toBeDefined());
+  act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
+  await waitFor(() => expect(result.current.page).not.toBeNull());
+  expect(firstSignal.aborted).toBe(true); expect(result.current.appliedLocation.query.from).toBe('2026-10-16'); expect(result.current.appliedLocation.query.to).toBe('2026-10-18');
+});
+
+it('uses the changed URL when popstate accompanies restoration', async () => {
+  const port = createMockReadPort('reference'); port.readOptions = vi.fn(port.readOptions);
+  const { result } = renderHook(() => useLibraryPreview(port));
+  await waitFor(() => expect(result.current.page).not.toBeNull());
+  const target = { ...result.current.appliedLocation, query: { ...result.current.appliedLocation.query, search: 'new-url' } };
+  act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); window.history.replaceState({}, '', encodePreviewLocation(target)); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); window.dispatchEvent(new PopStateEvent('popstate')); });
+  await waitFor(() => expect(result.current.appliedLocation.query.search).toBe('new-url'));
+  expect(port.readOptions).toHaveBeenCalledTimes(2);
 });

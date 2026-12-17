@@ -1,0 +1,18 @@
+import { openSqliteDatabase } from "../../../../db/sqlite";
+import { parseLibraryMarketRequest, readLibraryMarket } from "../../../lib/storage/library-market";
+
+export const runtime = "nodejs";
+
+function json(body: unknown, status = 200) {
+  return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+export async function POST(request: Request) {
+  const items = parseLibraryMarketRequest(await request.json().catch(() => null));
+  if (!items) return json({ error: { code: "invalid-request", message: "Invalid market batch" } }, 400);
+  try {
+    return json({ items: readLibraryMarket(openSqliteDatabase(), items) });
+  } catch {
+    return json({ error: { code: "storage-unavailable", message: "Storage unavailable" } }, 503);
+  }
+}

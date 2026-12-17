@@ -15,6 +15,7 @@ import {
   History,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightOpen,
   Save,
   Split,
   Trash2,
@@ -59,6 +60,8 @@ import {
   type Timeframe,
 } from "../../lib/market/types";
 import { marketTimeZone } from "../../lib/market/trading-date";
+import { formatPrice } from "../../lib/market/format-price";
+import { executionHasExactTime } from "../../lib/import/statement-evidence";
 import {
   completeRecallDocument,
   createRecallDocument,
@@ -90,22 +93,20 @@ import {
   executionBoundaryForCursor,
   executionsThroughCursor,
   mapRecallExecutionToCandle,
-  nextRecallDecisionState,
+  createRecallReplaySourceSlot,
   orderedRecallExecutions,
-  previousRecallDecisionState,
+  recallCursorBeforeFirstBar,
   recallExecutionKnowledgeAt,
   recallMarketCursorForExecution,
-  recallExecutionCandleIndex,
-  revealRecallBar,
   revealRecallDecision,
   revealRecallHistory,
   revealableCandlesThroughCursor,
   NO_REVEALED_EXECUTIONS,
-  rewindRecallBar,
   visibleRecallExecutions,
   type RecallReplayCursor,
 } from "../../lib/replay/recall-replay";
-import { replayPositionAtPrice } from "../../lib/replay/position-ledger";
+import { createOrdinaryPositionLedgerSlot } from "../../lib/replay/position-ledger";
+import { createOrdinaryPositionWorker, ordinaryPredictionData } from "../../lib/replay/ordinary-position-worker";
 import type { ChartSettings } from "../../lib/storage/chart-settings";
 import {
   executionFeeCurrency,
@@ -118,7 +119,7 @@ import { ChartToolbar } from "../chart/chart-toolbar";
 import type { SearchableInstrument } from "../chart/instrument-search-popover";
 import { DrawingLayersPanel } from "../chart/drawing-layers-panel";
 import { DrawingToolbar } from "../chart/drawing-toolbar";
-import { ReplayChart } from "../chart/replay-chart";
+import { ReplayChart, type ReplayChartRevealRequest } from "../chart/replay-chart";
 import { RecallExportDialog } from "../recall-export";
 import type { RecallExportOrder, RecallExportSource } from "../../lib/recall-export";
 
@@ -128,10 +129,18 @@ import { RecallPlanRevisionSection } from "./recall-plan-revisions";
 import { RecallExitEvaluations } from "./recall-exit-evaluations";
 import { RecallActualMetricsPanel } from "./recall-actual-metrics";
 import { RecallManualEvaluations } from "./recall-manual-evaluations";
-import { calculateRecallActualMetrics } from "../../lib/recall/actual-metrics";
+import { projectRecallSplitUnits } from "../../lib/recall/split-valuation";
+import { calculateRecallActualMetrics, createRecallActualMetricsSlot } from "../../lib/recall/actual-metrics";
 import { calculateRecallPlan, upsertRecallPlanDraft } from "../../lib/recall/plans";
-import { captureRecallExecutionEvidence, freezeRecallSnapshotBundle, getRecallBundlePlans } from "../../lib/recall/retained-bundles";
+import { freezeRecallSnapshotBundle, getRecallBundlePlans } from "../../lib/recall/retained-bundles";
+import { useEvidenceSummary } from "./use-evidence-summary";
+import type { RecallEvidencePublication } from "../../lib/recall/evidence-publication";
+import { createSqliteHttpClient, type SqliteHttpClient } from "../../lib/storage/sqlite-http-client";
 import "./recall.css";
+import "./recall-save-feedback.css";
+
+const defaultEvidenceClient = createSqliteHttpClient();
+const defaultEvidenceReload = () => {};
 
 type ChartViewport = {
   version: 1;
@@ -148,6 +157,7 @@ export type RecallChartHandle = {
   getViewport: () => ChartViewport;
   restoreViewport: (viewport: ChartViewport) => void;
   fitAll: () => void;
+  fitPlanPrices?: () => void;
 };
 
 export type RecallRepository = ReturnType<typeof createRecallRepository>;
@@ -218,7 +228,11 @@ export function reconcileRecallSaveResponse(
 
 export type RecallWorkspaceProps = {
   episode: TradeEpisode;
+  evidencePublication?: RecallEvidencePublication;
+  evidenceClient?: Pick<SqliteHttpClient, "getRecallEvidence" | "retryRecallEvidence">;
+  reloadEvidence?: () => void | Promise<void>;
   episodes: TradeEpisode[];
+  episodeNumbers?: ReadonlyMap<string, number>;
   instrument: Instrument;
   instruments: SearchableInstrument[];
   timeframeAvailability: TimeframeAvailability;
@@ -226,6 +240,8 @@ export type RecallWorkspaceProps = {
   importedTimelineCandles: Candle[];
   /** Full per-timeframe candles keep Recall independent of the old review view. */
   candlesByTimeframe?: Partial<Record<Timeframe, Candle[]>>;
+  marketReadIssues?: Partial<Record<"daily" | "intraday", "denied" | "failed">>;
+  onRetryMarketRead?: (timeframe: Timeframe) => Promise<void>;
   settings: ChartSettings;
   initialDrawings?: NormalizedDrawing[];
   dataDetails?: ComponentProps<typeof ChartToolbar>["dataDetails"];
@@ -235,8 +251,15 @@ export type RecallWorkspaceProps = {
   onTimeframeChange?: (timeframe: Timeframe) => void;
   onSettingsChange: (settings: ChartSettings) => void;
   onRefreshMarketData?: () => void;
+  reviewStateSave?: {
+    pending: boolean;
+    error?: string;
+    wait: (episodeId: string) => Promise<boolean>;
+    retry: () => void;
+  };
   /** Parent navigation may await this guard before unmounting Recall. */
   onLeaveGuardChange?: (guard: (() => Promise<boolean>) | null) => void;
+  onFullDataRevealHandlerChange?: (handler: (episodeId: string) => boolean) => () => void;
   /** Notify the parent after any server-accepted draft or formal save. */
   onSaved?: (document: RecallDocument) => void;
   /** Notify the parent only after the server accepts a formal completion. */
@@ -259,6 +282,7 @@ type SnapshotEditBackup = {
 };
 
 type WorkingGraph = {
+  otherTimeframeViews?: RecallWorkingContext["otherTimeframeViews"];
   drawings: NormalizedDrawing[];
   replay: RecallReplayCursor;
   timeframe: Timeframe;
@@ -380,6 +404,20 @@ export function transitionRecallPanelState(
   return state;
 }
 
+function matchingTimeframeViews(
+  context: RecallWorkingContext | undefined,
+  decisionId: string | null,
+  timeframe: Timeframe,
+  replay: RecallReplayCursor,
+) {
+  return context?.decisionId === (decisionId ?? "global")
+    && context.timeframe === timeframe
+    && context.cursor === replay.cursor
+    && context.executionCursor === replay.executionCursor
+    && context.revealedCandleCursor === (replayMarketCursor(replay) ?? null)
+    ? context.otherTimeframeViews : undefined;
+}
+
 function persistedEditingContext(
   mode: RecallWorkingContext["mode"],
   decisionId: RecallWorkingContext["decisionId"],
@@ -394,6 +432,7 @@ function persistedEditingContext(
     executionCursor: graph.replay.executionCursor,
     revealedCandleCursor: replayMarketCursor(graph.replay) ?? null,
     ...(graph.viewport ? { viewport: graph.viewport } : {}),
+    ...(graph.otherTimeframeViews ? { otherTimeframeViews: graph.otherTimeframeViews } : {}),
   };
 }
 
@@ -500,12 +539,18 @@ function formalContentKey(document: RecallDocument): string {
   });
 }
 
-function snapshotTitle(snapshot: RecallSnapshot, index: number) {
-  return `${snapshot.phase === "pre-entry" ? "买入前判断 · " : snapshot.phase === "holding" ? "持仓过程 · " : snapshot.phase === "post-review" ? "事后复盘 · " : ""}${snapshot.timeframe} · 第 ${index + 1} 次留存${snapshot.hasSeenFuture ? " · 已看后续补记" : ""}`;
+function snapshotTitle(snapshot: RecallSnapshot, index: number, preEntryLabel: string) {
+  return `${snapshot.phase === "pre-entry" ? `${preEntryLabel} · ` : snapshot.phase === "holding" ? "持仓过程 · " : snapshot.phase === "post-review" ? "事后复盘 · " : ""}${snapshot.timeframe} · 第 ${index + 1} 次留存${snapshot.hasSeenFuture ? " · 已看后续补记" : ""}`;
 }
 
 function executionLabel(execution: TradeExecution) {
   return `${execution.side === "buy" ? "买" : "卖"} ${execution.quantity} @ ${execution.price}`;
+}
+
+function MarkedClose({ price }: { price?: number }) {
+  if (price === undefined || !Number.isFinite(price)) return <>—</>;
+  const formatted = formatPrice(price);
+  return <>{formatted}{Number(formatted) !== price && <small>（原始 {price}）</small>}</>;
 }
 
 function money(value: string, currency: string) {
@@ -514,6 +559,7 @@ function money(value: string, currency: string) {
   return new Intl.NumberFormat("zh-CN", {
     style: "currency",
     currency,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
     signDisplay: "always",
   }).format(amount);
@@ -525,6 +571,7 @@ function fee(value: string, currency: string) {
   return new Intl.NumberFormat("zh-CN", {
     style: "currency",
     currency,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(amount);
 }
@@ -601,6 +648,48 @@ function RecallPlanSecondaryDetails({ summary, children, initialOpen = false }: 
   </details>;
 }
 
+const unmatchedSnapshotReason = "有成交找不到对应 K 线，相关决策可编辑草稿，暂不能留存快照。";
+
+function MarketReadNotice({
+  timeframe, provider, issue, empty, unmatched, retry,
+}: {
+  timeframe: Timeframe;
+  provider?: string | null;
+  issue?: "denied" | "failed";
+  empty: boolean;
+  unmatched: boolean;
+  retry: RecallWorkspaceProps["onRetryMarketRead"];
+}) {
+  const [attempt, setAttempt] = useState<"idle" | "reading" | "done" | "failed">("idle");
+  const reading = attempt === "reading";
+  const reason = issue === "denied" ? "无权限读取行情"
+    : issue === "failed" || attempt === "failed" ? "行情读取失败"
+    : empty ? "本地暂无行情数据" : "部分成交缺少对应行情";
+  async function readAgain() {
+    if (!retry || reading) return;
+    setAttempt("reading");
+    try {
+      await retry(timeframe);
+      setAttempt("done");
+    } catch {
+      setAttempt("failed");
+    }
+  }
+  return (
+    <div className={`recall-market-notice ${empty ? "is-empty" : "is-partial"}`}>
+      <div role="status" aria-atomic="true">
+        <strong><CircleAlert size={15} aria-hidden="true" />{timeframe} · {reading ? "正在重新读取行情…" : <>{attempt === "done" && "重试结果 · "}{reason}</>}</strong>
+        <span>来源：本地行情库{provider && ` · ${provider}`} · 数据集版本未知</span>
+        {unmatched && <span>{unmatchedSnapshotReason}</span>}
+        <span>{issue === "denied" ? "请确认访问权限后重试。" : "可在顶部「检查/修复数据」核对行情。"}</span>
+      </div>
+      {retry && <button type="button" aria-label="重新读取行情" disabled={reading} onClick={readAgain}>
+        {reading ? "读取中…" : "重新读取行情"}
+      </button>}
+    </div>
+  );
+}
+
 function firstEnabledTimeframe(
   availability: TimeframeAvailability,
   candlesByTimeframe: Partial<Record<Timeframe, Candle[]>>,
@@ -651,11 +740,16 @@ function replayStateIsLater(
   return Number.isFinite(nextTime) && (!Number.isFinite(currentTime) || nextTime > currentTime);
 }
 
+function executionRankMap(executions: TradeExecution[]) {
+  return new Map(orderedRecallExecutions(executions).map((execution, index) => [execution.id, index]));
+}
+
 function firstDecisionInExecutionOrder(
   document: RecallDocument,
   executions: TradeExecution[],
+  cachedOrder?: Map<string, number>,
 ) {
-  const order = new Map(orderedRecallExecutions(executions).map((execution, index) => [execution.id, index]));
+  const order = cachedOrder ?? executionRankMap(executions);
   return document.decisions
     .map((decision, decisionIndex) => ({
       decision,
@@ -791,9 +885,18 @@ function restorePersistedWorkingGraph(
   };
   const boundary = executionBoundaryForCursor(executions, context.executionCursor);
   const beforeFirst = context.executionCursor === NO_REVEALED_EXECUTIONS;
+  // Older rewinds cleared the market and fills but left the drawing clock
+  // at a completed bar. Preserve legitimate pre-entry and intrabar clocks.
+  const clock = Date.parse(context.cursor);
+  const first = beforeFirst && context.revealedCandleCursor === null && candles.length &&
+    executions.some(execution => Date.parse(recallExecutionKnowledgeAt(execution)) <= clock)
+    ? candles.reduce((a, b) => Date.parse(a.time) <= Date.parse(b.time) ? a : b)
+    : undefined;
   const replay: RecallReplayCursor = {
     ...base,
-    cursor: context.cursor || base.cursor,
+    cursor: first && clock >= Date.parse(candleKnowledgeAt(first))
+      ? recallCursorBeforeFirstBar(first, context.cursor)
+      : context.cursor || base.cursor,
     executionCursor: boundary >= 0 || beforeFirst ? context.executionCursor : base.executionCursor,
     revealedCandleCursor: marketCursor ?? null,
     revealedExecutions: boundary >= 0
@@ -808,6 +911,7 @@ function restorePersistedWorkingGraph(
     replay: mapCursorToTimeframe(replay, executions, candles),
     timeframe: context.timeframe,
     viewport: context.viewport,
+    otherTimeframeViews: matchingTimeframeViews(context, context.decisionId, context.timeframe, replay),
   };
 }
 
@@ -893,12 +997,18 @@ function isConflict(error: unknown) {
  */
 export function RecallWorkspace({
   episode,
+  evidencePublication,
+  evidenceClient = defaultEvidenceClient,
+  reloadEvidence = defaultEvidenceReload,
   episodes,
+  episodeNumbers,
   instrument,
   instruments,
   timeframeAvailability,
   importedTimelineCandles,
   candlesByTimeframe = EMPTY_CANDLES_BY_TIMEFRAME,
+  marketReadIssues,
+  onRetryMarketRead,
   settings,
   initialDrawings = EMPTY_DRAWINGS,
   dataDetails = EMPTY_DATA_DETAILS,
@@ -909,6 +1019,8 @@ export function RecallWorkspace({
   onSettingsChange,
   onRefreshMarketData,
   onLeaveGuardChange,
+  reviewStateSave,
+  onFullDataRevealHandlerChange,
   onSaved,
   onFormalCompletion,
   focused,
@@ -916,6 +1028,7 @@ export function RecallWorkspace({
   onExport,
   headerActions,
 }: RecallWorkspaceProps) {
+  const evidenceSummary = useEvidenceSummary(evidencePublication, episode, evidenceClient, reloadEvidence);
   const fallbackTimeframe = firstEnabledTimeframe(timeframeAvailability, candlesByTimeframe);
   // The parent keeps a legacy timeline projection in sync with its own
   // timeframe state. That projection changes identity when Recall switches
@@ -925,6 +1038,7 @@ export function RecallWorkspace({
   const importedTimelineCandlesRef = useRef(importedTimelineCandles);
   importedTimelineCandlesRef.current = importedTimelineCandles;
   const chartHandleRef = useRef<RecallChartHandle | null>(null);
+  const [chartActionReady, setChartActionReady] = useState(false);
   const previousEpisodeIdRef = useRef<string | null>(null);
   const saveDocumentRef = useRef<((document?: RecallDocument, force?: boolean, generation?: number) => Promise<void>) | null>(null);
   const saveQueueRef = useRef(Promise.resolve());
@@ -934,6 +1048,9 @@ export function RecallWorkspace({
   const draftGenerationRef = useRef(0);
   const episodeRef = useRef(episode);
   const draftRef = useRef<RecallDocument | null>(null);
+  const revealLoadRef = useRef<object | null>(null);
+  const revealEpisodeRef = useRef(episode.id);
+  revealEpisodeRef.current = episode.id;
   const latestSavedDocumentRef = useRef<RecallDocument | null>(null);
   const latestSavedGenerationRef = useRef(-1);
   const dirtyRef = useRef(false);
@@ -941,7 +1058,10 @@ export function RecallWorkspace({
   const [initialPlanFreezeEpisode, setInitialPlanFreezeEpisode] = useState<string | null>(null);
   const snapshotEditBackupRef = useRef<SnapshotEditBackup | null>(null);
   const historyReplayBackupRef = useRef<RecallReplayCursor | null>(null);
+  const historyBackupTimeframeRef = useRef<Timeframe>(fallbackTimeframe);
+  const pendingViewportGraphRef = useRef<WorkingGraph | null>(null);
   const revealRequestIdRef = useRef(0);
+  const timeframeViewsRef = useRef<{ scope: string; windows: Partial<Record<Timeframe, ChartViewport>> } | null>(null);
   const pendingViewportRestoreRef = useRef<ChartViewport | null>(null);
   const queuedViewportRestoreRef = useRef<ChartViewport | null>(null);
   const phaseViewportRestoreRef = useRef<PhaseViewportRestoreRequest | null>(null);
@@ -954,7 +1074,7 @@ export function RecallWorkspace({
   const [document, setDocument] = useState<RecallDocument | null>(null);
   const [formalBaseline, setFormalBaseline] = useState<RecallDocument | null>(null);
   const [replay, setReplay] = useState<RecallReplayCursor | null>(null);
-  const [revealRequest, setRevealRequest] = useState<{ id: number; time: string } | undefined>();
+  const [revealRequest, setRevealRequest] = useState<ReplayChartRevealRequest>();
   const [phaseViewportRestoreToken, setPhaseViewportRestoreToken] = useState(0);
   const [drawingHistory, setDrawingHistory] = useState<DrawingHistory>(() => createDrawingHistory());
   const drawingHistoryRef = useRef<DrawingHistory>(drawingHistory);
@@ -963,12 +1083,18 @@ export function RecallWorkspace({
   const [selectedDecisionIds, setSelectedDecisionIds] = useState<string[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
-  const [leftNavOpen, setLeftNavOpen] = useState(focused === undefined);
+  const [leftNavOpen, setLeftNavOpen] = useState<boolean | null>(null);
+  const [workspaceWidth, setWorkspaceWidth] = useState(() => typeof window === "undefined" ? 0 : window.innerWidth);
+  const navToggleRef = useRef<HTMLButtonElement>(null);
   const [mobileRecordsOpen, setMobileRecordsOpen] = useState(false);
   const [activeTool, setActiveTool] = useState<DrawingTool>("cursor");
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The queue may resume before React renders the error. Stop queued, debounced
+  // and leave-triggered writes until an explicit retry or repository reload.
+  const saveBlockedRef = useRef(false);
+  const [draftFailure, setDraftFailure] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -983,13 +1109,20 @@ export function RecallWorkspace({
   const [phase, setPhase] = useState<RecallPhase>("holding");
   const [playing, setPlaying] = useState(false);
   const [editingSnapshotId, setEditingSnapshotId] = useState<string | null>(null);
+  const restoredExecutionsRef = useRef<{ episodeId: string; executions: TradeExecution[] } | null>(null);
+  const liveMarketViewRef = useRef({ replay, timeframe, editingSnapshotId });
+  liveMarketViewRef.current = { replay, timeframe, editingSnapshotId };
   const [snapshotEditDirty, setSnapshotEditDirty] = useState(false);
   const [snapshotCandles, setSnapshotCandles] = useState<Candle[] | null>(null);
   const [splitDrafts, setSplitDrafts] = useState<SplitDraft[] | null>(null);
   const [deletedNotice, setDeletedNotice] = useState(false);
   const [phaseResolutionNotice, setPhaseResolutionNotice] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
-  const navOpen = !focused && leftNavOpen;
+  // The existing horizontal chart/plan layout needs 1134 px plus the rail.
+  const desktopPanels = workspaceWidth >= 1174;
+  const singlePanel = desktopPanels && workspaceWidth < 1380;
+  const navOpen = !focused && !(singlePanel && planOpen) &&
+    (leftNavOpen ?? (desktopPanels ? !singlePanel : focused === undefined));
   const focusMode = !navOpen;
 
   const markDirty = useCallback(() => {
@@ -1006,7 +1139,9 @@ export function RecallWorkspace({
     if (hadPendingRestore) setPhaseViewportRestoreToken(generation);
   }, []);
 
-  const requestReveal = useCallback((time: string | undefined) => {
+  const requestReveal = useCallback((time: string | undefined, timeframeViewport?: ChartViewport | null) => {
+    pendingViewportGraphRef.current = null;
+    if (timeframeViewport === undefined) timeframeViewsRef.current = null;
     if (!time) return;
     // A queued restore belongs to the document that requested the reveal. A
     // later user reveal supersedes it before the chart is ready.
@@ -1014,7 +1149,7 @@ export function RecallWorkspace({
     cancelPhaseViewportRestore();
     const id = revealRequestIdRef.current + 1;
     revealRequestIdRef.current = id;
-    setRevealRequest({ id, time });
+    setRevealRequest(timeframeViewport === undefined ? { id, time } : { id, time, timeframeViewport });
   }, [cancelPhaseViewportRestore]);
 
   const restoreQueuedViewport = useCallback(() => {
@@ -1058,6 +1193,11 @@ export function RecallWorkspace({
   const updateRecallPanelState = useCallback((action: RecallPanelAction) => {
     setPanelState(current => transitionRecallPanelState(current, action));
   }, []);
+  const toggleNavigation = () => {
+    if (!navOpen && singlePanel) updateRecallPanelState({ type: "close-plan" });
+    setLeftNavOpen(!navOpen);
+    if (focused) onFocusedChange?.(false);
+  };
   const openPlanAndCloseMore = useCallback(() => {
     updateRecallPanelState({ type: "open-plan", closeMore: true });
   }, [updateRecallPanelState]);
@@ -1117,6 +1257,7 @@ export function RecallWorkspace({
     const chartAndPlan = workspace?.querySelector<HTMLElement>(".recall-chart-and-plan");
     if (!chartAndPlan) return;
     const syncMoreWidth = () => {
+      if (workspace?.clientWidth) setWorkspaceWidth(workspace.clientWidth);
       setPanelState(current => transitionRecallPanelState(current, {
         type: "sync-more-width",
         contentWidth: chartAndPlan.getBoundingClientRect().width,
@@ -1125,21 +1266,39 @@ export function RecallWorkspace({
     syncMoreWidth();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncMoreWidth);
     observer?.observe(chartAndPlan);
+    if (workspace) observer?.observe(workspace);
     window.addEventListener("resize", syncMoreWidth);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", syncMoreWidth);
     };
   }, [document?.episodeId, episode.id, loading]);
-  const openingSide = episode.direction === "short" ? "sell" : "buy";
-  const openingDecisions = document?.decisions.filter(decision =>
-    decision.executionIds.some(id =>
-      episode.executions.some(fill => fill.id === id && fill.side === openingSide),
-    ),
-  ) ?? [];
-  const planDecisionId = openingDecisions.find(decision => decision.id === selectedDecisionId)?.id ?? openingDecisions[0]?.id;
   const viewedSnapshot = document?.snapshots.find(snapshot => snapshot.id === editingSnapshotId);
   const viewedBundle = document?.retainedBundles?.find(bundle => bundle.id === viewedSnapshot?.retainedBundleId);
+  const missingCapture = Boolean(editingSnapshotId && !viewedBundle);
+  const displayEpisode = useMemo<TradeEpisode>(() => {
+    if (!editingSnapshotId) return episode;
+    // Labels are omitted from retained evidence. Never merge in live financial facts.
+    if (!viewedBundle) return { ...episode, executions: [] };
+    const { payload } = viewedBundle.executionEvidence;
+    return {
+      ...payload.episode,
+      accountLabel: episode.accountLabel,
+      instrument: { ...payload.episode.instrument, name: episode.instrument.name },
+      executions: payload.executions.map(fill => ({
+        ...fill, accountLabel: episode.accountLabel, instrument: { ...fill.instrument, name: episode.instrument.name },
+      })),
+    };
+  }, [editingSnapshotId, episode, viewedBundle]);
+  const directionUncertain = displayEpisode.directionKnown === false || displayEpisode.accuracy?.reasons.includes("ambiguous-opening");
+  const entryVerb = directionUncertain ? "入场" : displayEpisode.direction === "short" ? "卖出" : "买入";
+  const preEntryLabel = `${entryVerb}前判断`;
+  const openingSide = episode.direction === "short" ? "sell" : "buy";
+  const openingExecutionIds = useMemo(() => new Set(episode.executions.filter(fill => fill.side === openingSide).map(fill => fill.id)), [episode.executions, openingSide]);
+  const openingDecisions = document?.decisions.filter(decision =>
+    decision.executionIds.some(id => openingExecutionIds.has(id)),
+  ) ?? [];
+  const planDecisionId = openingDecisions.find(decision => decision.id === selectedDecisionId)?.id ?? openingDecisions[0]?.id;
   const associatedPlanIds = document?.planAssociations?.filter(link => link.status === "linked" && link.decisionId === planDecisionId).map(link => link.planId);
   const ownsPlan = (plan: RecallPlanDraft) => associatedPlanIds?.includes(plan.planId)
     || (!document?.planAssociations?.some(link => link.planId === plan.planId)
@@ -1237,46 +1396,142 @@ export function RecallWorkspace({
 
   const allCandles = timeframeCandles(timeframe, { importedTimelineCandles, candlesByTimeframe });
   const currentExecutions = episode.executions;
+  const replaySourceSlot = useRef<ReturnType<typeof createRecallReplaySourceSlot> | null>(null);
+  const replaySourceOwner = useRef<{ episodeId: string; timeframe: Timeframe } | null>(null);
+  if (!replaySourceSlot.current) replaySourceSlot.current = createRecallReplaySourceSlot();
+  if (replaySourceOwner.current?.episodeId !== episode.id || replaySourceOwner.current?.timeframe !== timeframe) {
+    replaySourceSlot.current.clear();
+    replaySourceOwner.current = { episodeId: episode.id, timeframe };
+  }
+  const replaySource = replaySourceSlot.current.observe(allCandles, currentExecutions);
+  const eventReplaySource = () => replaySourceSlot.current!.observe(allCandles, currentExecutions);
+
+  const executionsAreFrozen = useMemo(() => Object.isFrozen(currentExecutions) && currentExecutions.every(execution =>
+    Object.isFrozen(execution) && Object.isFrozen(execution.source)), [currentExecutions]);
+  const hasDocument = Boolean(document);
+  const frozenExecutionOrder = useMemo(() => phase === "pre-entry" && hasDocument && executionsAreFrozen
+    ? executionRankMap(currentExecutions) : undefined, [currentExecutions, hasDocument, executionsAreFrozen, phase]);
   const currentDecision = document?.decisions.find((decision) => decision.id === selectedDecisionId);
-  const snapshotEdit = document?.snapshots.find((snapshot) => snapshot.id === editingSnapshotId);
+  const snapshotEdit = viewedSnapshot;
   const chartCandles = snapshotCandles ?? replay?.revealedCandles ?? allCandles;
-  const chartExecutions = useMemo(
-    () => snapshotEdit
-      ? visibleRecallExecutions(currentExecutions, snapshotEdit.executionCursor, snapshotEdit.cursor)
-      : replay?.mode === "history"
-        ? orderedRecallExecutions(currentExecutions)
-        : replay?.revealedExecutions ?? [],
-    [currentExecutions, replay?.mode, replay?.revealedExecutions, snapshotEdit],
-  );
+  const chartExecutions = useMemo(() => {
+    if (!snapshotEdit) return replay?.mode === "history"
+      ? orderedRecallExecutions(currentExecutions)
+      : replay?.revealedExecutions ?? [];
+    if (snapshotEdit.phase === "pre-entry") return [];
+    const retained = visibleRecallExecutions(displayEpisode.executions, snapshotEdit.executionCursor, snapshotEdit.cursor);
+    if (snapshotEdit.phase) return retained;
+    // Phase-less captures also obey the live replay's narrower knowledge boundary.
+    const known = new Set(replay?.revealedExecutions.map(fill => fill.id));
+    return retained.filter(fill => known.has(fill.id));
+  }, [currentExecutions, displayEpisode, replay?.mode, replay?.revealedExecutions, snapshotEdit]);
+  // The chart uses positionEffect to label opens and closes. Keep the original
+  // executions for evidence and accounting even when the episode disputes it.
+  const markerExecutions = useMemo(() => directionUncertain
+    ? chartExecutions.map(fill => fill.source.positionEffect
+      ? { ...fill, source: { ...fill.source, positionEffect: undefined } }
+      : fill)
+    : chartExecutions, [chartExecutions, directionUncertain]);
   const latestCandle = chartCandles.at(-1);
+  const evidenceDigest = evidenceSummary.status === "ready" && evidenceSummary.executionCount === episode.executions.length ? evidenceSummary.digest : undefined;
+  const actualSlot = useRef<ReturnType<typeof createRecallActualMetricsSlot> | null>(null);
+  const actualOwnerRef = useRef<{ generation: object; episode: TradeEpisode } | null>(null);
+  if (!actualSlot.current) actualSlot.current = createRecallActualMetricsSlot();
+  const positionGeneration = evidencePublication?.tokenFor(episode) ? evidencePublication.generation : undefined;
+  if (actualOwnerRef.current?.generation !== positionGeneration || actualOwnerRef.current?.episode !== episode) {
+    actualSlot.current.clear();
+    actualOwnerRef.current = positionGeneration ? { generation: positionGeneration, episode } : null;
+  }
   const actualMetrics = useMemo(() => {
     if (editingSnapshotId) return viewedBundle?.actualMetrics ?? null;
-    if (!document || !replay) return null;
+    // Older ambiguous episodes lack the direction flag required by the metrics panel.
+    if (directionUncertain && episode.directionKnown !== false) return null;
+    if (!document || !replay || evidenceDigest === undefined) return null;
     const linked = new Set(document.planAssociations?.filter(link => link.status === "linked").map(link => link.planId));
     const versions = (document.plans?.versions ?? []).filter(version => linked.has(version.planId)
       && Date.parse(version.knowledgeCutoff.cursor) <= Date.parse(replay.cursor)
       && executionBoundaryForCursor(episode.executions, version.knowledgeCutoff.executionCursor)
         <= executionBoundaryForCursor(episode.executions, replay.executionCursor));
-    return calculateRecallActualMetrics({
+    const input = {
       episode, decisions: document.decisions, planVersions: versions,
       riskBaselines: (document.plans?.riskBaselines ?? []).filter(baseline => versions.some(version => version.id === baseline.planVersionId)),
       context: { phase, cursor: replay.cursor, executionCursor: replay.executionCursor },
       ...(latestCandle ? { mark: { price: String(latestCandle.close), time: candleKnowledgeAt(latestCandle), priceBasis: "raw" as const } } : {}),
-      source: { documentRevision: document.revision, evidenceDigest: captureRecallExecutionEvidence(episode).digest, computedAt: nowIso() },
-    });
-  }, [document, editingSnapshotId, episode, latestCandle, phase, replay, viewedBundle]);
+      source: { documentRevision: document.revision, evidenceDigest, computedAt: nowIso() },
+    };
+    return positionGeneration ? actualSlot.current!.read(input, { generation: positionGeneration, episode }) : calculateRecallActualMetrics(input);
+  }, [document, editingSnapshotId, episode, latestCandle, phase, replay, viewedBundle, evidenceDigest, positionGeneration, directionUncertain]);
+  const positionProjection = useMemo(() => projectRecallSplitUnits(
+    chartExecutions, snapshotEdit?.cursor ?? replay?.cursor,
+    latestCandle ? { price: String(latestCandle.close), time: candleKnowledgeAt(latestCandle) }
+      : chartExecutions.at(-1) ? { price: chartExecutions.at(-1)!.price, time: chartExecutions.at(-1)!.executedAt } : undefined,
+  ), [chartExecutions, latestCandle, replay?.cursor, snapshotEdit?.cursor]);
+  const positionSlot = useRef<ReturnType<typeof createOrdinaryPositionLedgerSlot> | null>(null);
+  const positionOwnerRef = useRef<{ generation: object; episode: TradeEpisode } | null>(null);
+  if (!positionSlot.current) positionSlot.current = createOrdinaryPositionLedgerSlot();
+  const positionWorker = useRef<ReturnType<typeof createOrdinaryPositionWorker> | null>(null);
+  useEffect(() => () => { positionWorker.current?.dispose(); positionWorker.current = null; }, [positionGeneration, episode]);
+  useEffect(() => {
+    positionWorker.current?.invalidate();
+    if (!positionGeneration || !evidencePublication || !replay || !document || editingSnapshotId || snapshotCandles || historyMode || replay.mode !== "replay" || phase === "post-review" || replay.revealedCandles.length >= allCandles.length) return;
+    let cancelled = false;
+    const predict = () => {
+      if (cancelled || !evidencePublication.tokenFor(episode)) return;
+      try {
+        if (!ordinaryPredictionData(allCandles) || !ordinaryPredictionData(replay)) return;
+        const owner = { generation: positionGeneration, executions: episode.executions };
+        const controller = positionWorker.current ??= createOrdinaryPositionWorker(owner);
+        if (!controller.eligible) return;
+        const next = replaySourceSlot.current!.observe(allCandles, currentExecutions).revealBar(replay);
+        if (next === replay) return;
+        const candle = next.revealedCandles.at(-1);
+        const lastExecution = next.revealedExecutions.at(-1);
+        const projected = projectRecallSplitUnits(next.revealedExecutions, next.cursor,
+          candle ? { price: String(candle.close), time: candleKnowledgeAt(candle) }
+            : lastExecution ? { price: lastExecution.price, time: lastExecution.executedAt } : undefined);
+        controller.prepare({ executions: projected.executions, visibleExecutionIds: next.revealedExecutions.map(execution => execution.id), cursor: next.cursor, markPrice: projected.markPrice ?? "0" });
+      } catch { /* Prediction cannot alter the real action's synchronous error. */ }
+    };
+    const idle = typeof window.requestIdleCallback === "function";
+    const schedule = idle ? window.requestIdleCallback(predict) : window.setTimeout(predict, 0);
+    return () => { cancelled = true; if (idle) window.cancelIdleCallback(schedule); else window.clearTimeout(schedule); positionWorker.current?.invalidate(); };
+  }, [positionGeneration, evidencePublication, episode, replay, document, editingSnapshotId, snapshotCandles, historyMode, phase, allCandles, currentExecutions]);
+  if (positionOwnerRef.current?.generation !== positionGeneration || positionOwnerRef.current?.episode !== episode) {
+    positionSlot.current.clear();
+    positionOwnerRef.current = positionGeneration ? { generation: positionGeneration, episode } : null;
+  }
   const position = useMemo(
-    () => replayPositionAtPrice({
-      executions: chartExecutions,
-      markPrice: String(latestCandle?.close ?? chartExecutions.at(-1)?.price ?? 0),
-    }),
-    [chartExecutions, latestCandle?.close],
+    () => {
+      const input = {
+        executions: positionProjection.executions,
+        episode: displayEpisode,
+        markPrice: positionProjection.markPrice ?? "0",
+        cursor: snapshotEdit?.cursor ?? replay?.cursor,
+        visibleExecutionIds: chartExecutions.map(execution => execution.id),
+      };
+      const owner = positionGeneration && !editingSnapshotId ? { generation: positionGeneration, executions: episode.executions } : undefined;
+      const predicted = owner && input.cursor && !snapshotEdit && !snapshotCandles && !historyMode && phase !== "post-review" && replay?.mode === "replay"
+        ? positionWorker.current?.read({ ...input, cursor: input.cursor }, owner) : undefined;
+      const value = predicted ?? positionSlot.current!.read(input, owner);
+      return positionProjection.markPrice === null && positionProjection.executions.length
+        ? { ...value, ...(positionProjection.reason ? { quantityKnown: false as const, costKnown: false as const } : {}), accuracy: { pnl: "unavailable" as const, reasons: [...(value.accuracy?.reasons ?? []), positionProjection.reason ?? "price-basis-mismatch"] } }
+        : value;
+    },
+    [chartExecutions, positionProjection, replay?.cursor, replay?.mode, snapshotEdit, snapshotCandles, historyMode, phase, positionGeneration, episode, displayEpisode, editingSnapshotId],
   );
   const tradeNature = episode.tradeNature ?? (currentExecutions[0] ? tradeNatureOf(currentExecutions[0]) : "unknown");
   const simulationRunId = episode.simulationRunId ?? currentExecutions.find((execution) => tradeNatureOf(execution) === "simulation")?.source.simulationRunId;
   const pnlPositive = Number(position.netPnl) >= 0;
-  const pnlAvailable = !position.accuracy;
-  const quantityAvailable = position.quantityKnown !== false && !position.accuracy?.reasons.some((reason) => ["ambiguous-opening", "ambiguous-event-order", "history-incomplete"].includes(reason));
+  const pnlAvailable = !missingCapture && !directionUncertain && !position.accuracy;
+  // A disputed transaction balance on a date without times may belong to
+  // another round. An independent closing statement remains evidence.
+  const disputedBalance = position.accuracy?.reasons.includes("position-gap") && chartExecutions.some(execution => {
+    if (execution.executedAt.length !== 10) return false;
+    const balances = execution.source.statementPositions?.filter(p => p.phase === "closing" && p.date === execution.executedAt);
+    return balances?.length && balances.every(p => p.source.some(fragment => fragment.role === "transaction-position"));
+  });
+  const quantityAvailable = !missingCapture && !directionUncertain && !disputedBalance && position.quantityKnown !== false &&
+    !position.accuracy?.reasons.some((reason) => ["ambiguous-opening", "ambiguous-event-order", "history-incomplete"].includes(reason));
   const feeCurrencies = new Set(chartExecutions.map(executionFeeCurrency));
   const feeCurrency = feeCurrencies.size === 1
     ? [...feeCurrencies][0]
@@ -1297,10 +1552,7 @@ export function RecallWorkspace({
     () => document?.decisions.filter((decision) => decision.executionIds.length === 0) ?? [],
     [document],
   );
-  const executionCandleIndex = useMemo(
-    () => recallExecutionCandleIndex(allCandles, currentExecutions),
-    [allCandles, currentExecutions],
-  );
+  const executionCandleIndex = replaySource.executionCandleIndex();
   const unmatchedDecisionIds = useMemo(() => {
     if (!document) return new Set<string>();
     return new Set(
@@ -1313,6 +1565,15 @@ export function RecallWorkspace({
     () => visibleDrawingsAtCursor(drawingHistory.present, replay?.cursor ?? episode.startedAt, timeframe),
     [drawingHistory.present, episode.startedAt, replay?.cursor, timeframe],
   );
+  // The layer manager must retain hidden drawings, but never disclose drawings
+  // beyond the same cursor/timeframe boundary used by the chart.
+  const manageableDrawings = useMemo(() => {
+    const cursor = replay?.cursor ?? episode.startedAt;
+    return drawingHistory.present.filter((drawing) =>
+      drawing.createdAtCursor <= cursor &&
+      (drawing.visibleOn === "all" || drawing.visibleOn.includes(timeframe)),
+    );
+  }, [drawingHistory.present, episode.startedAt, replay?.cursor, timeframe]);
   const canUndo = replay ? canUndoDrawingAtCursor(drawingHistory, replay.cursor, timeframe) : false;
   const canRedo = replay ? canRedoDrawingAtCursor(drawingHistory, replay.cursor, timeframe) : false;
   const allLocked = visibleDrawings.length > 0 && visibleDrawings.every((drawing) => drawing.locked);
@@ -1379,12 +1640,16 @@ export function RecallWorkspace({
     const stageDecisionId = activeContextModeRef.current === "decision" && nextSelectedDecisionId && nextSelectedDecisionId !== "global"
       ? nextSelectedDecisionId
       : null;
+    // A step within the current holding view can move a panned chart.
+    // Phase and decision transitions keep their own restore semantics.
+    const isHoldingStep = phase === "holding" && nextSelectedDecisionId === selectedDecisionId;
     const graph: WorkingGraph = {
       drawings: cloneDrawings(nextDrawings),
       replay: nextReplay,
       timeframe,
-      viewport: globalWorkingContextRef.current?.viewport ?? chartHandleRef.current?.getViewport(),
+      viewport: isHoldingStep ? undefined : globalWorkingContextRef.current?.viewport ?? chartHandleRef.current?.getViewport(),
     };
+    if (isHoldingStep) pendingViewportGraphRef.current = graph;
     if (stageDecisionId) {
       stageWorkingContextsRef.current.set(stageDecisionId, graph);
       const context = persistedEditingContext("decision", stageDecisionId, graph);
@@ -1395,6 +1660,7 @@ export function RecallWorkspace({
           ...current.working,
           selectedDecisionId: stageDecisionId,
           editingContext: context,
+          ...(isHoldingStep ? { phaseContexts: { ...current.working.phaseContexts, [phase]: context } } : {}),
           decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, context),
         },
       }) : current);
@@ -1411,13 +1677,16 @@ export function RecallWorkspace({
           timeframe,
           drawings: cloneDrawings(nextDrawings),
           editingContext: undefined,
+          ...(isHoldingStep ? { phaseContexts: { ...current.working.phaseContexts, [phase]: persistedEditingContext("global", "global", graph) } } : {}),
         },
       }) : current);
     }
     markDirty();
-  }, [drawingHistory.present, editingSnapshotId, historyMode, markDirty, requestReveal, selectedDecisionId, timeframe]);
+  }, [drawingHistory.present, editingSnapshotId, historyMode, markDirty, phase, requestReveal, selectedDecisionId, timeframe]);
 
   const restoreWorkingFromDocument = useCallback((nextDocument: RecallDocument, preferredTimeframe?: Timeframe, emitRevealRequest = true) => {
+    pendingViewportGraphRef.current = null;
+    timeframeViewsRef.current = null;
     queuedViewportRestoreRef.current = null;
     const currentImportedTimelineCandles = importedTimelineCandlesRef.current;
     const nextTimeframe = preferredTimeframe && timeframeAvailability[preferredTimeframe].enabled
@@ -1523,9 +1792,26 @@ export function RecallWorkspace({
   }, [candlesByTimeframe, currentExecutions, fallbackTimeframe, requestReveal, restoreQueuedViewport, timeframeAvailability]);
 
   const loadEpisode = useCallback(async (episodeToLoad: TradeEpisode, cancelled: () => boolean, refreshCurrentEpisode = false) => {
+    revealLoadRef.current = null;
     const currentDraft = refreshCurrentEpisode && draftRef.current?.episodeId === episodeToLoad.id
       ? draftRef.current
       : null;
+    const liveView = liveMarketViewRef.current;
+    if (currentDraft && restoredExecutionsRef.current?.episodeId === episodeToLoad.id &&
+        restoredExecutionsRef.current.executions === episodeToLoad.executions &&
+        timeframeAvailability[liveView.timeframe].enabled && liveView.replay) {
+      const mapReplay = (value: RecallReplayCursor, targetTimeframe: Timeframe) =>
+        mapCursorToTimeframe(value, episodeToLoad.executions, timeframeCandles(targetTimeframe, {
+          importedTimelineCandles: importedTimelineCandlesRef.current, candlesByTimeframe,
+        }));
+      const mapGraph = (graph: WorkingGraph): WorkingGraph => ({ ...graph, replay: mapReplay(graph.replay, graph.timeframe) });
+      if (!liveView.editingSnapshotId) setReplay(mapReplay(liveView.replay, liveView.timeframe));
+      if (historyReplayBackupRef.current) historyReplayBackupRef.current = mapReplay(historyReplayBackupRef.current, historyBackupTimeframeRef.current);
+      if (snapshotEditBackupRef.current) snapshotEditBackupRef.current = { ...snapshotEditBackupRef.current, replay: mapReplay(snapshotEditBackupRef.current.replay, snapshotEditBackupRef.current.timeframe) };
+      if (globalWorkingContextRef.current) globalWorkingContextRef.current = mapGraph(globalWorkingContextRef.current);
+      for (const [id, graph] of stageWorkingContextsRef.current) stageWorkingContextsRef.current.set(id, mapGraph(graph));
+      return;
+    }
     if (currentDraft) {
       // Market hydration changes the restoration inputs without changing the
       // selected episode. Keep its mounted controls and newest local edits;
@@ -1541,8 +1827,12 @@ export function RecallWorkspace({
       setSnapshotCandles(null);
       setSelectedDecisionIds([]);
       restoreWorkingFromDocument(reconciliation.document, undefined, false);
+      restoredExecutionsRef.current = { episodeId: episodeToLoad.id, executions: episodeToLoad.executions };
       return;
     }
+    restoredExecutionsRef.current = null;
+    const revealLoad = {};
+    revealLoadRef.current = revealLoad;
     setLoading(true);
     setSaving(false);
     setPhaseResolutionNotice(null);
@@ -1577,6 +1867,7 @@ export function RecallWorkspace({
       // and intentionally keeps those overlays/local inputs intact.
       setPlanEdits({});
       acceptedQueuedSavesRef.current.delete(nextDocument.episodeId);
+      draftRef.current = nextDocument;
       setDocument(nextDocument);
       setFormalBaseline(nextDocument.status === "completed"
         ? (nextDocument.lastCompleted ?? nextDocument)
@@ -1587,6 +1878,8 @@ export function RecallWorkspace({
       dirtyRef.current = migratedDraft;
       setDirty(migratedDraft);
       if (migratedDraft) draftGenerationRef.current += 1;
+      saveBlockedRef.current = false;
+      setDraftFailure(null);
       setConflict(false);
       setHistoryMode(false);
       historyReplayBackupRef.current = null;
@@ -1594,13 +1887,15 @@ export function RecallWorkspace({
       setSnapshotCandles(null);
       setSelectedDecisionIds([]);
       restoreWorkingFromDocument(nextDocument);
+      restoredExecutionsRef.current = { episodeId: episodeToLoad.id, executions: episodeToLoad.executions };
+      if (revealLoadRef.current === revealLoad) revealLoadRef.current = null;
     } catch (loadError) {
       if (cancelled()) return;
       setError(loadError instanceof Error ? loadError.message : "无法读取复盘草稿");
     } finally {
       if (!cancelled()) setLoading(false);
     }
-  }, [initialDrawings, markDirty, repository, restoreWorkingFromDocument]);
+  }, [candlesByTimeframe, initialDrawings, markDirty, repository, restoreWorkingFromDocument, timeframeAvailability]);
 
   const saveNow = useCallback(async (
     documentToSave?: RecallDocument,
@@ -1615,6 +1910,7 @@ export function RecallWorkspace({
       // newer draft is already available, let its own callback carry the
       // matching document/revision pair instead of sending this stale CAS.
       const isCurrentEpisode = () => episodeRef.current.id === candidate.episodeId;
+      if (saveBlockedRef.current) return;
       if (!force && isCurrentEpisode() && requestGeneration !== draftGenerationRef.current) return;
       const accepted = acceptedQueuedSavesRef.current.get(candidate.episodeId);
       if (!force && accepted?.generation === requestGeneration && accepted.document.revision >= candidate.revision) return;
@@ -1649,11 +1945,14 @@ export function RecallWorkspace({
         setError(null);
       } catch (saveError) {
         if (!isCurrentEpisode()) return;
+        saveBlockedRef.current = true;
         if (isConflict(saveError)) {
           setConflict(true);
-          setError("云端草稿已有新版本；当前编辑仍保留，请重新载入或手动合并。");
         } else {
-          setError(saveError instanceof Error ? saveError.message : "复盘草稿保存失败");
+          setDraftFailure(saveError instanceof RecallRepositoryError && saveError.status === 503
+            ? "服务暂不可用（503）"
+            : saveError instanceof Error && /[一-鿿]/.test(saveError.message)
+              ? saveError.message : "未收到服务端确认");
         }
       } finally {
         if (isCurrentEpisode()) setSaving(false);
@@ -1667,11 +1966,32 @@ export function RecallWorkspace({
     saveDocumentRef.current = saveNow;
   }, [saveNow]);
 
+  const waitForReviewState = reviewStateSave?.wait;
   const leaveGuard = useCallback(async () => {
-    if (!dirtyRef.current) return true;
-    await saveNow();
-    return !dirtyRef.current;
-  }, [saveNow]);
+    if (saveBlockedRef.current) return false;
+    const episodeId = episodeRef.current.id;
+    if (dirtyRef.current) await saveNow();
+    else await saveQueueRef.current;
+    if (waitForReviewState && !await waitForReviewState(episodeId)) return false;
+    return episodeRef.current.id === episodeId && !dirtyRef.current && !saveBlockedRef.current;
+  }, [saveNow, waitForReviewState]);
+
+  useEffect(() => {
+    if (!onFullDataRevealHandlerChange) return;
+    let alive = true;
+    const handler = (episodeId: string) => {
+      const draft = draftRef.current;
+      if (!alive || revealLoadRef.current || revealEpisodeRef.current !== episodeId || episodeRef.current.id !== episodeId || draft?.episodeId !== episodeId) return false;
+      if (draft.working.hasSeenFuture) return true;
+      const next = touchRecallDraft({ ...draft, working: { ...draft.working, hasSeenFuture: true } });
+      draftRef.current = next;
+      setDocument(next);
+      markDirty();
+      return true;
+    };
+    const unregister = onFullDataRevealHandlerChange(handler);
+    return () => { alive = false; unregister(); };
+  }, [markDirty, onFullDataRevealHandlerChange]);
 
   useEffect(() => {
     onLeaveGuardChange?.(leaveGuard);
@@ -1699,7 +2019,7 @@ export function RecallWorkspace({
     const generationAtSchedule = draftGenerationRef.current;
     const timer = window.setTimeout(() => {
       void saveNow(documentAtSchedule, false, generationAtSchedule);
-    }, 1000);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [document, dirty, saveNow]);
 
@@ -1711,14 +2031,14 @@ export function RecallWorkspace({
 
   useEffect(() => {
     const guardExternalLeave = (event: BeforeUnloadEvent) => {
-      if (!dirtyRef.current) return;
+      if (!dirtyRef.current && !reviewStateSave?.pending && !reviewStateSave?.error && !saveBlockedRef.current) return;
       event.preventDefault();
       event.returnValue = "";
       void saveDocumentRef.current?.();
     };
     window.addEventListener("beforeunload", guardExternalLeave);
     return () => window.removeEventListener("beforeunload", guardExternalLeave);
-  }, []);
+  }, [reviewStateSave?.pending, reviewStateSave?.error]);
 
   const applyCommand = useCallback((command: DrawingCommand) => {
     const stamped = stampRecallDrawingCommand(
@@ -1866,6 +2186,7 @@ export function RecallWorkspace({
     await chartHandleRef.current?.flush();
     const context = persistedEditingContext(selectedDecisionId && selectedDecisionId !== "global" ? "decision" : "global", selectedDecisionId ?? "global", {
       drawings: drawingHistoryRef.current.present, replay, timeframe, viewport: chartHandleRef.current?.getViewport(),
+      otherTimeframeViews: matchingTimeframeViews(document.working.phaseContexts?.[phase], selectedDecisionId, timeframe, replay),
     });
     const saved = document.working.phaseContexts?.[nextPhase];
     const nextTimeframe = saved?.timeframe ?? timeframe;
@@ -1930,6 +2251,41 @@ export function RecallWorkspace({
   // decision drafts. Snapshots remain independent immutable captures.
   useEffect(() => {
     if (!replay || loading || editingSnapshotId || historyMode) return;
+    // A period switch or replay step has already selected the graph to
+    // resume. Read its range, spacing and prices together after the scale
+    // settles. Opening a saved graph or changing phase has its own restore.
+    if (pendingViewportGraphRef.current) {
+      const owner = activeContextModeRef.current === "decision" ? selectedDecisionId : null;
+      const graph = owner ? stageWorkingContextsRef.current.get(owner) : globalWorkingContextRef.current;
+      if (graph === pendingViewportGraphRef.current && graph.replay === replay && graph.timeframe === timeframe) {
+        if (!replay.revealedCandles.length) return;
+        const frame = window.requestAnimationFrame(() => {
+          const active = owner ? stageWorkingContextsRef.current.get(owner) : globalWorkingContextRef.current;
+          if (active !== graph || pendingViewportGraphRef.current !== graph) return;
+          pendingViewportGraphRef.current = null;
+          const viewport = chartHandleRef.current?.getViewport();
+          if (!viewport?.logicalRange) return;
+          const updated = { ...graph, viewport };
+          if (owner) stageWorkingContextsRef.current.set(owner, updated);
+          else globalWorkingContextRef.current = updated;
+          setDocument(current => {
+            const working = current?.working;
+            const saved = working?.phaseContexts?.[phase];
+            if (!current || !working || !saved || saved.timeframe !== timeframe ||
+              saved.decisionId !== (owner ?? "global") || saved.cursor !== replay.cursor) return current;
+            const context = persistedEditingContext(owner ? "decision" : "global", owner ?? "global", updated);
+            return { ...current, working: { ...working,
+              phaseContexts: { ...working.phaseContexts, [phase]: context },
+              ...(owner && working.editingContext?.decisionId === owner ? {
+                editingContext: context,
+                decisionDrafts: upsertDecisionDraft(working.decisionDrafts, context),
+              } : {}),
+            } };
+          });
+        });
+        return () => window.cancelAnimationFrame(frame);
+      }
+    }
     const transition = phaseViewportContextTransitionRef.current;
     const isPhaseTransition = transition?.phase === phase
       && transition.timeframe === timeframe
@@ -1950,12 +2306,44 @@ export function RecallWorkspace({
       replay,
       timeframe,
       ...(viewport ? { viewport } : {}),
+      otherTimeframeViews: matchingTimeframeViews(document?.working.phaseContexts?.[phase], selectedDecisionId, timeframe, replay),
     });
     if (isPhaseTransition) phaseViewportContextTransitionRef.current = null;
-    setDocument(current => !current || !current.working.phase ? current : { ...current, working: { ...current.working,
-      phaseContexts: { ...current.working.phaseContexts, [phase]: context },
-    } });
-  }, [drawingHistory.present, editingSnapshotId, historyMode, loading, phase, replay, selectedDecisionId, timeframe]);
+    // The same legacy holding graph takes precedence on reopen. Keep its
+    // drawings in sync without creating a phase for unrelated old drafts.
+    const editingDraft = dirtyRef.current;
+    const editingHolding = phase === "holding" && editingDraft;
+    setDocument(current => {
+      if (!current) return current;
+      const { working } = current;
+      // On completion the phase switches after the server accepts the capture.
+      // A fresh viewport read can differ from that capture as the chart settles.
+      // Keep the accepted context until an edit starts a new draft.
+      if (current.status === "completed" && !editingDraft) return current;
+      const legacyEdit = editingHolding && !working.phase && working.phaseContexts?.holding;
+      if (working.phase !== phase && !legacyEdit) return current;
+      return { ...current, working: { ...working,
+        phaseContexts: { ...working.phaseContexts, [phase]: context },
+      } };
+    });
+    if (isPhaseTransition && phase === "post-review" && !phaseViewport && replay.revealedCandles.length) {
+      // The previous phase's window is invalid until the chart has applied
+      // the full history and positioned the last bar. Save that first view.
+      const generation = phaseViewportRestoreGenerationRef.current;
+      const frame = window.requestAnimationFrame(() => {
+        if (phaseViewportRestoreGenerationRef.current !== generation) return;
+        const settled = chartHandleRef.current?.getViewport();
+        if (!settled?.logicalRange) return;
+        setDocument(current => {
+          if (current?.working.phase !== phase || current.working.phaseContexts?.[phase] !== context) return current;
+          return { ...current, working: { ...current.working,
+            phaseContexts: { ...current.working.phaseContexts, [phase]: { ...context, viewport: settled } },
+          } };
+        });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [drawingHistory.present, editingSnapshotId, historyMode, loading, phase, replay, revealRequest, selectedDecisionId, timeframe]);
 
   useEffect(() => {
     const request = phaseViewportRestoreRef.current;
@@ -1982,7 +2370,7 @@ export function RecallWorkspace({
   const nextDecision = useCallback(() => {
     if (!document || !replay || editingSnapshotId || historyMode || phase === "post-review") return;
     if (phase === "pre-entry") {
-      const firstDecision = firstDecisionInExecutionOrder(document, currentExecutions);
+      const firstDecision = firstDecisionInExecutionOrder(document, currentExecutions, frozenExecutionOrder);
       if (!firstDecision) {
         setPhaseResolutionNotice("当前回合没有可定位的成交决策；请先补齐行情或从已有阶段入口回看。");
         return;
@@ -1992,12 +2380,7 @@ export function RecallWorkspace({
         selectedDecisionId ?? "global",
         { drawings: drawingHistoryRef.current.present, replay, timeframe, viewport: chartHandleRef.current?.getViewport() },
       );
-      const next = revealRecallDecision({
-        candles: allCandles,
-        executions: currentExecutions,
-        decisions: document.decisions,
-        decisionId: firstDecision.id,
-      });
+      const next = eventReplaySource().revealDecision(document.decisions, firstDecision.id);
       activeContextModeRef.current = "decision";
       setPhase("holding");
       setSelectedDecisionId(firstDecision.id);
@@ -2010,27 +2393,24 @@ export function RecallWorkspace({
           phaseContexts: { ...current.working.phaseContexts, "pre-entry": preEntryContext },
         },
       }) : current);
+      if (desktopPanels) openPlanAndCloseMore();
       setWorking(next, firstDecision.id);
       return;
     }
-    const next = nextRecallDecisionState({
-      candles: allCandles,
-      executions: currentExecutions,
-      decisions: document.decisions,
-      current: replay,
-    });
+    const next = eventReplaySource().nextDecision(document.decisions, replay);
     const nextDecisionId = decisionForExecution(document, next.executionCursor) ?? selectedDecisionId;
     // “下一笔” changes the record object as well as the replay boundary. Keep
     // the global graph in its own ref, while the inherited graph is persisted
     // as the newly selected decision's working context for reload/navigation.
     if (!editingSnapshotId && nextDecisionId && nextDecisionId !== "global") activeContextModeRef.current = "decision";
     setSelectedDecisionId(nextDecisionId ?? null);
+    if (desktopPanels) openPlanAndCloseMore();
     setWorking(next, nextDecisionId ?? null);
-  }, [allCandles, currentExecutions, document, editingSnapshotId, historyMode, phase, replay, selectedDecisionId, setWorking, timeframe]);
+  }, [desktopPanels, openPlanAndCloseMore, allCandles, currentExecutions, document, editingSnapshotId, frozenExecutionOrder, historyMode, phase, replay, selectedDecisionId, setWorking, timeframe]);
 
   const nextBar = useCallback(() => {
     if (!replay || editingSnapshotId || historyMode || phase === "post-review" || replay.revealedCandles.length >= allCandles.length) return;
-    const next = revealRecallBar({ candles: allCandles, executions: currentExecutions, current: replay });
+    const next = eventReplaySource().revealBar(replay);
     if (phase === "pre-entry" && next.revealedExecutions.length > 0) {
       const context = persistedEditingContext(selectedDecisionId && selectedDecisionId !== "global" ? "decision" : "global", selectedDecisionId ?? "global", {
         drawings: drawingHistoryRef.current.present, replay, timeframe, viewport: chartHandleRef.current?.getViewport(),
@@ -2038,9 +2418,16 @@ export function RecallWorkspace({
       setPhase("holding");
       setDocument(current => current ? { ...current, working: { ...current.working, phase: "holding", hasSeenFuture: true, phaseContexts: { ...current.working.phaseContexts, "pre-entry": context } } } : current);
     }
+    // Keep a newly visible execution beside the chart. A plain bar
+    // needs the chart space, but must not change the selected record.
+    const newFill = next.revealedExecutions.length > replay.revealedExecutions.length;
+    if (desktopPanels) {
+      if (newFill) openPlanAndCloseMore();
+      else updateRecallPanelState({ type: "close-plan" });
+    }
     setWorking(next);
-    if (next.revealedCandles.length >= allCandles.length) setPlaying(false);
-  }, [allCandles, currentExecutions, editingSnapshotId, historyMode, phase, replay, selectedDecisionId, setWorking, timeframe]);
+    if (newFill || next.revealedCandles.length >= allCandles.length) setPlaying(false);
+  }, [desktopPanels, openPlanAndCloseMore, updateRecallPanelState, allCandles, currentExecutions, editingSnapshotId, historyMode, phase, replay, selectedDecisionId, setWorking, timeframe]);
 
   useEffect(() => {
     if (!playing || historyMode || editingSnapshotId || phase === "post-review" || !replay) return;
@@ -2056,10 +2443,11 @@ export function RecallWorkspace({
 
   const handleWorkspaceKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement | null;
-    if (event.nativeEvent.isComposing || event.keyCode === 229 || target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "")) return;
+    if (target?.matches(".timeframe-group") || event.nativeEvent.isComposing || event.keyCode === 229 || target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "")) return;
     if (historyMode || editingSnapshotId || !replay) return;
     if (phase === "post-review" && event.key.toLowerCase() !== "t") return;
-    if (event.key === " " && replay.revealedCandles.length >= allCandles.length) return;
+    // Keep native Space activation on the focused control, including its SVG children.
+    if (event.key === " " && (target?.closest("button, summary, [role=button]") || replay.revealedCandles.length >= allCandles.length)) return;
     if (event.key.toLowerCase() === "t") {
       event.preventDefault();
       setPlaying(false);
@@ -2069,7 +2457,7 @@ export function RecallWorkspace({
       nextBar();
     } else if (event.key.toLowerCase() === "j") {
       event.preventDefault();
-      const previous = previousRecallDecisionState({ candles: allCandles, executions: currentExecutions, decisions: document?.decisions ?? [], current: replay });
+      const previous = eventReplaySource().previousDecision(document?.decisions ?? [], replay);
       setSelectedDecisionId(decisionForExecution(document!, previous.executionCursor) ?? selectedDecisionId);
       setWorking(previous, decisionForExecution(document!, previous.executionCursor) ?? selectedDecisionId);
     } else if (event.key.toLowerCase() === "k") {
@@ -2095,32 +2483,56 @@ export function RecallWorkspace({
     setDocument(current => current ? { ...current, working: { ...current.working, hasSeenFuture: true } } : current);
     markDirty();
     historyReplayBackupRef.current = replay;
+    historyBackupTimeframeRef.current = timeframe;
     setHistoryMode(true);
     const history = revealRecallHistory(allCandles, currentExecutions);
     setReplay(history);
     requestReveal(marketRevealCursor(history));
-  }, [allCandles, currentExecutions, editingSnapshotId, historyMode, markDirty, replay, requestReveal]);
+  }, [allCandles, currentExecutions, editingSnapshotId, historyMode, markDirty, replay, requestReveal, timeframe]);
 
   const changeTimeframe = useCallback((nextTimeframe: Timeframe) => {
-    if (!timeframeAvailability[nextTimeframe].enabled || !document || !replay) return;
+    // The toolbar also lets users click the active period. Treat that as a
+    // no-op: remapping the same cursor would otherwise look like an edit and
+    // can enqueue a stale draft or notify the parent unnecessarily.
+    if (!timeframeAvailability[nextTimeframe].enabled || !document || !replay || nextTimeframe === timeframe) return;
     const nextCandles = timeframeCandles(nextTimeframe, { importedTimelineCandles, candlesByTimeframe });
     const mapped = mapCursorToTimeframe(replay, currentExecutions, nextCandles);
+    // Logical coordinates are local to a period. Keep only this observation's
+    // windows and sample the departing view at the click, including user zoom.
+    const scope = JSON.stringify([episode.id, phase, activeContextModeRef.current, selectedDecisionId,
+      editingSnapshotId, historyMode, replay.cursor, replay.executionCursor, marketRevealCursor(replay)]);
+    if (timeframeViewsRef.current?.scope !== scope) {
+      const saved = !historyMode && !editingSnapshotId ? document.working.phaseContexts?.[phase] : undefined;
+      timeframeViewsRef.current = { scope, windows: { ...matchingTimeframeViews(saved, selectedDecisionId, timeframe, replay) } };
+    }
+    const windows = timeframeViewsRef.current.windows;
+    if (replay.revealedCandles.length) {
+      const source = queuedViewportRestoreRef.current ?? phaseViewportRestoreRef.current?.viewport ?? chartHandleRef.current?.getViewport();
+      if (source?.logicalRange) windows[timeframe] = source;
+    }
+    const target = mapped.revealedCandles.length ? windows[nextTimeframe] : undefined;
+    if (historyMode && !editingSnapshotId && historyReplayBackupRef.current) {
+      historyReplayBackupRef.current = mapCursorToTimeframe(historyReplayBackupRef.current, currentExecutions, nextCandles);
+      historyBackupTimeframeRef.current = nextTimeframe;
+    }
     setTimeframe(nextTimeframe);
     setReplay(mapped);
-    requestReveal(marketRevealCursor(mapped));
+    requestReveal(marketRevealCursor(mapped), target ?? null);
     onTimeframeChange?.(nextTimeframe);
     if (!historyMode && !editingSnapshotId) {
       const stageDecisionId = activeContextModeRef.current === "decision" && selectedDecisionId && selectedDecisionId !== "global"
         ? selectedDecisionId
         : null;
+      const otherTimeframeViews = { ...windows };
+      delete otherTimeframeViews[nextTimeframe];
       const graph: WorkingGraph = {
+        otherTimeframeViews: Object.keys(otherTimeframeViews).length ? otherTimeframeViews : undefined,
         drawings: cloneDrawings(drawingHistoryRef.current.present),
         replay: mapped,
         timeframe: nextTimeframe,
-        viewport: activeContextModeRef.current === "global"
-          ? chartHandleRef.current?.getViewport() ?? globalWorkingContextRef.current?.viewport
-          : undefined,
+        viewport: target,
       };
+      pendingViewportGraphRef.current = graph;
       if (stageDecisionId) {
         stageWorkingContextsRef.current.set(stageDecisionId, graph);
         const context = persistedEditingContext("decision", stageDecisionId, graph);
@@ -2155,7 +2567,7 @@ export function RecallWorkspace({
     } else if (editingSnapshotId) {
       setSnapshotEditDirty(true);
     }
-  }, [candlesByTimeframe, currentExecutions, document, editingSnapshotId, historyMode, importedTimelineCandles, markDirty, onTimeframeChange, phase, replay, requestReveal, selectedDecisionId, timeframeAvailability]);
+  }, [candlesByTimeframe, currentExecutions, document, editingSnapshotId, episode.id, historyMode, importedTimelineCandles, markDirty, onTimeframeChange, phase, replay, requestReveal, selectedDecisionId, timeframe, timeframeAvailability]);
 
   const capture = useCallback(async () => {
     if (Object.values(planEdits).some(edit => edit.error)) throw new Error("请先修正计划输入；当前输入已保留，尚未留存。");
@@ -2231,7 +2643,8 @@ export function RecallWorkspace({
     const currentKnowledge = replay.revealedCandles.at(-1);
     const exposesLaterCandles = snapshotCandles.some((candle) => !currentKnowledge || Date.parse(candleKnowledgeAt(candle)) > Date.parse(candleKnowledgeAt(currentKnowledge)));
     const exposesLaterExecutions = executionBoundaryForCursor(currentExecutions, snapshotExecutionCursor) > executionBoundaryForCursor(currentExecutions, replay.executionCursor);
-    if (snapshot.hasSeenFuture || snapshot.phase === "post-review" || exposesLaterCandles || exposesLaterExecutions) {
+    if (!document.working.hasSeenFuture &&
+        (snapshot.hasSeenFuture || snapshot.phase === "post-review" || exposesLaterCandles || exposesLaterExecutions)) {
       setDocument(current => current ? { ...current, working: { ...current.working, hasSeenFuture: true } } : current);
       markDirty();
     }
@@ -2482,7 +2895,11 @@ export function RecallWorkspace({
       return;
     }
     if (missing.length > 0) {
-      setError(`仍缺少决策快照：${missing.join("、")}`);
+      const labels = missing.map(id => {
+        const index = document.decisions.findIndex(decision => decision.id === id);
+        return index >= 0 ? `第${index + 1}笔决策` : "待核对决策";
+      });
+      setError(`仍缺少决策快照：${labels.join("、")}。请在本回合记录中选择对应决策并留存快照。`);
       return;
     }
     if (document.snapshots.some((snapshot) => snapshot.decisionId === "unassigned")) {
@@ -2755,8 +3172,10 @@ export function RecallWorkspace({
       await completionTask;
     } catch (completeError) {
       if (!isCurrentEpisode()) return;
-      if (isConflict(completeError)) setConflict(true);
-      setError(completeError instanceof Error ? completeError.message : "完成回合保存失败");
+      if (isConflict(completeError)) {
+        saveBlockedRef.current = true;
+        setConflict(true);
+      } else setError(completeError instanceof Error ? completeError.message : "完成回合保存失败");
     } finally {
       if (isCurrentEpisode()) setSaving(false);
     }
@@ -2764,6 +3183,7 @@ export function RecallWorkspace({
 
   const handleChartReady = useCallback((handle: RecallChartHandle | null) => {
     chartHandleRef.current = handle;
+    setChartActionReady(Boolean(handle?.fitPlanPrices));
     if (!handle) return;
     if (activeContextModeRef.current === "global" && globalWorkingContextRef.current && !globalWorkingContextRef.current.viewport) {
       globalWorkingContextRef.current = { ...globalWorkingContextRef.current, viewport: handle.getViewport() };
@@ -2778,10 +3198,13 @@ export function RecallWorkspace({
     return <section className="recall-workspace recall-loading" role="alert"><CircleAlert size={20} /><strong>{error ?? "复盘草稿不可用"}</strong></section>;
   }
 
+  const reviewFailure = !reviewStateSave?.pending && reviewStateSave?.error;
+  const saveStatus = conflict ? "版本冲突" : draftFailure || reviewFailure ? "保存失败"
+    : saving || dirty || reviewStateSave?.pending ? "保存中…" : document.revision > 0 ? "已保存" : "尚未保存";
   const decisionSnapshots = document.snapshots.filter((snapshot) => snapshot.decisionId !== "global");
   const globalSnapshot = document.snapshots.find((snapshot) => snapshot.decisionId === "global");
   const revealedExecutionIds = new Set(chartExecutions.map((execution) => execution.id));
-  const selectedExecutionCandidate = currentDecisionExecution(document, currentExecutions, selectedDecisionId);
+  const selectedExecutionCandidate = currentDecisionExecution(document, displayEpisode.executions, selectedDecisionId);
   const selectedExecution = selectedExecutionCandidate && revealedExecutionIds.has(selectedExecutionCandidate.id)
     ? selectedExecutionCandidate
     : undefined;
@@ -2797,7 +3220,7 @@ export function RecallWorkspace({
     ? "全局总结"
     : currentDecision && selectedDetailsVisible
       ? currentDecision.executionIds
-          .map((id) => currentExecutions.find((execution) => execution.id === id))
+          .map((id) => displayEpisode.executions.find((execution) => execution.id === id))
           .filter((execution): execution is TradeExecution => execution !== undefined && revealedExecutionIds.has(execution.id))
           .map(executionLabel)
           .join(" · ") || `决策 ${decisionNumber}`
@@ -2806,38 +3229,44 @@ export function RecallWorkspace({
         : "选择一笔成交";
   // Outcome labels are only knowable in explicit full-history/post-review
   // views. Holding may expose a first fill while later exits remain hidden.
-  const blindEpisodeSelection = !historyMode && phase !== "post-review";
-  const firstDecision = phase === "pre-entry" ? firstDecisionInExecutionOrder(document, currentExecutions) : undefined;
-  const nextDecisionReplay = phase === "pre-entry" ? undefined : nextRecallDecisionState({
-    candles: allCandles,
-    executions: currentExecutions,
-    decisions: document.decisions,
-    current: replay,
-  });
+  const sidebarPhase: RecallPhase = editingSnapshotId
+    ? viewedBundle?.captureContext.phase ?? viewedSnapshot?.phase ?? "holding"
+    : phase;
+  const exitAtCursor = desktopPanels && !editingSnapshotId && !historyMode && !directionUncertain && sidebarPhase === "holding"
+    ? chartExecutions.find(fill => fill.id === replay.executionCursor && fill.side !== openingSide)
+    : undefined;
+  const blindEpisodeSelection = (editingSnapshotId || !historyMode) && sidebarPhase !== "post-review";
+  // Only the selected entry identity is public before the first reveal.
+  // A future addition or exit must not appear even as an anonymous list row.
+  const entryFills = desktopPanels && navOpen && !directionUncertain
+    ? orderedRecallExecutions(displayEpisode.executions).filter(fill => fill.side === openingSide)
+      .filter((fill, index) => revealedExecutionIds.has(fill.id) || (index === 0 && !editingSnapshotId))
+    : [];
+  const roundNumber = (item: TradeEpisode, index: number) => episodeNumbers?.get(item.id) ?? episodes.length - index;
+  const canSplitVisibleDecision = !desktopPanels || currentDecision?.executionIds.every(id => revealedExecutionIds.has(id));
+  const canMergeVisibleDecisions = !desktopPanels || selectedDecisionIds.every(id =>
+    document.decisions.find(decision => decision.id === id)?.executionIds.every(fillId => revealedExecutionIds.has(fillId)));
+  const firstDecision = phase === "pre-entry" ? firstDecisionInExecutionOrder(document, currentExecutions, frozenExecutionOrder) : undefined;
   const hasNextDecision = phase === "pre-entry"
     ? Boolean(firstDecision)
-    : Boolean(nextDecisionReplay && (
-        nextDecisionReplay.cursor !== replay.cursor ||
-        nextDecisionReplay.executionCursor !== replay.executionCursor
-      ));
+    : replaySource.hasNextDecision(document.decisions, replay);
   const atReplayEnd = replay.revealedCandles.length >= allCandles.length;
   const replayControlReason = historyMode
     ? "完整历史查看中；返回回放后才能继续揭示。"
     : editingSnapshotId
       ? "正在编辑快照；返回工作图后才能继续揭示。"
       : phase === "post-review"
-        ? "事后复盘已揭示完整历史；可回到买入前判断保留计划、快照和后续补记。"
+        ? `事后复盘已揭示完整历史；可回到${preEntryLabel}保留计划、快照和后续补记。`
         : !hasNextDecision && atReplayEnd
-          ? "已到当前行情与决策末尾；可回到买入前判断重新检查计划。"
+          ? `已到当前行情与决策末尾；可回到${preEntryLabel}重新检查计划。`
           : !hasNextDecision
-            ? "已到最后一笔决策；可回到买入前判断重新检查计划。"
-            : "已到可用行情末尾；可回到买入前判断重新检查计划。";
+            ? `已到最后一笔决策；可回到${preEntryLabel}重新检查计划。`
+            : `已到可用行情末尾；可回到${preEntryLabel}重新检查计划。`;
   const showReplayControlReason = historyMode || Boolean(editingSnapshotId) || phase === "post-review" || atReplayEnd || !hasNextDecision;
+  const reviewingEarlier = phase === "holding" && !showReplayControlReason &&
+    !selectedDetailsVisible && Boolean(currentDecision?.executionIds.length);
   const canReturnToPreEntry = phase !== "pre-entry" && !editingSnapshotId && !historyMode && (phase === "post-review" || atReplayEnd || !hasNextDecision);
-  const sidebarPhase: RecallPhase = editingSnapshotId
-    ? viewedBundle?.captureContext.phase ?? viewedSnapshot?.phase ?? "holding"
-    : phase;
-  const compactReplayPlan = phase === "pre-entry" && planInput && (planInput.entry || planInput.initialStop || planInput.resolvedQuantity)
+  const compactReplayPlan = sidebarPhase === "pre-entry" && planInput && (planInput.entry || planInput.initialStop || planInput.resolvedQuantity)
     ? (() => {
       const calculation = calculateRecallPlan(planInput);
       const risk = calculation.initialRisk.value
@@ -2846,9 +3275,9 @@ export function RecallWorkspace({
       return { risk, expectedR: calculation.expectedR.value };
     })()
     : null;
-  const compactReplaySummary = phase === "holding"
+  const compactReplaySummary = sidebarPhase === "holding"
     ? `持仓 ${quantityAvailable ? position.quantity : "待核对"}`
-    : phase === "post-review"
+    : sidebarPhase === "post-review"
       ? `历史已揭示 · 持仓 ${quantityAvailable ? position.quantity : "待核对"}`
       : (() => {
         if (!compactReplayPlan) return "计划待记录";
@@ -2858,15 +3287,31 @@ export function RecallWorkspace({
   const compactReplaySummaryTitle = compactReplayPlan?.expectedR
     ? `计划 · ${compactReplayPlan.expectedR}R / ${compactReplayPlan.risk}`
     : compactReplaySummary;
-  const marketCutoff = marketRevealCursor(replay);
-  const alignedMarketCutoff = marketCutoff ? formatMarketCursor(marketCutoff, instrument.market) : "尚无行情游标";
-  const alignedMarketCutoffShort = marketCutoff ? formatMarketCursorShort(marketCutoff, instrument.market) : "尚无时间";
-  const visibleExecution = replay.mode === "history"
-    ? orderedRecallExecutions(currentExecutions).at(-1)
-    : replay.revealedExecutions.at(-1);
+  const marketCutoff = replay.mode === "history" ? replay.cursor : replayMarketCursor(replay);
+  const alignedMarketCutoff = marketCutoff ? formatMarketCursor(marketCutoff, instrument.market) : "尚未揭示";
+  const alignedMarketCutoffShort = marketCutoff ? formatMarketCursorShort(marketCutoff, instrument.market) : "尚未揭示";
+  const visibleExecution = chartExecutions.at(-1);
+  const daily = timeframe === "1D" || timeframe === "1W";
+  const marketIssue = marketReadIssues?.[daily ? "daily" : "intraday"];
+  const marketDetail = dataDetails.find(detail => (detail.nativeInterval === "1D") === daily);
+  const showMarketNotice = !editingSnapshotId && (marketIssue || !allCandles.length || unmatchedDecisionIds.size > 0);
+  const snapshotUnmatched = Boolean(selectedDecisionId && selectedDecisionId !== "global" && unmatchedDecisionIds.has(selectedDecisionId));
+  // A known fill can precede the close of the very first bar.
+  const waitingForFirstBar = phase === "holding" && !historyMode && !editingSnapshotId &&
+    !chartCandles.length && allCandles.length > 0;
+  const fillBeforeFirstClose = waitingForFirstBar && visibleExecution &&
+    executionCandleIndex.get(visibleExecution.id) === 0;
+  const showFirstCloseHint = fillBeforeFirstClose && !reviewingEarlier && !showReplayControlReason;
   const visibleExecutionCutoff = visibleExecution ? recallExecutionKnowledgeAt(visibleExecution) : undefined;
-  const executionCutoff = visibleExecutionCutoff ? formatMarketCursor(visibleExecutionCutoff, instrument.market) : "成交尚未揭示";
-  const executionCutoffShort = visibleExecutionCutoff ? formatMarketCursorShort(visibleExecutionCutoff, instrument.market) : executionCutoff;
+  const dateOnlyExecution = visibleExecution && !executionHasExactTime(visibleExecution);
+  const executionCutoff = visibleExecutionCutoff ? dateOnlyExecution ? `${visibleExecutionCutoff.slice(0, 10)}（仅日期）` : formatMarketCursor(visibleExecutionCutoff, instrument.market) : "成交尚未揭示";
+  const executionCutoffShort = visibleExecutionCutoff && !dateOnlyExecution ? formatMarketCursorShort(visibleExecutionCutoff, instrument.market) : executionCutoff;
+  const recordLabel = selectedDecisionId === "global" ? "全局" : currentDecision ? `决策 ${decisionNumber}` : "未选择";
+  const replayCutoff = (
+    <small className="recall-replay-cutoff" aria-label={historyMode ? "完整历史" : `行情时间 ${alignedMarketCutoff}；${executionCutoff}`}>
+      {historyMode ? <span>完整历史</span> : <><span title={alignedMarketCutoff}>行情时间 {alignedMarketCutoffShort}</span><span title={executionCutoff}>{visibleExecutionCutoff ? `成交截止 ${executionCutoffShort}` : executionCutoff}</span></>}
+    </small>
+  );
 
   return (
     <section ref={workspaceElementRef} className="recall-workspace trade-review-workspace--recall-frame" data-layout={focusMode ? "focus" : "standard"} aria-label="导入交易回忆复盘工作区" tabIndex={-1} onKeyDown={handleWorkspaceKeyDown} onFocusCapture={(event) => { if ((event.target as HTMLElement).matches("input, textarea, select, [contenteditable=true]")) setPlaying(false); }}>
@@ -2875,21 +3320,55 @@ export function RecallWorkspace({
           <span className="eyebrow">{tradeNature === "simulation" ? "TradingView · 模拟盘" : "导入交易 · 回忆复盘"}</span>
           <h1 title={`${instrument.name} · ${instrument.symbol}`}>{instrument.name} <small>{instrument.symbol}</small></h1>
           <span className="recall-status" data-status={document.status}>
-            {document.status === "completed" ? "已完成" : document.status === "needs-confirmation" ? "待重新确认" : "草稿"}
-            {(dirty || hasFormalDraft) && " · 有草稿修改"}
+            {conflict && <span className="recall-save-error" role="alert">
+              <span>版本冲突 · 当前编辑已保留</span>
+              <button type="button" onClick={() => {
+                if (window.confirm("重新载入将用服务端版本替换本地未保存的计划、图形、快照和回放位置。取消可继续保留当前编辑。确定重新载入？")) {
+                  void loadEpisode(episode, () => false);
+                }
+              }}>重新载入</button>
+            </span>}
+            {draftFailure && <span className="recall-save-error" role="alert">
+              <span title={draftFailure}>复盘草稿保存失败 · {draftFailure}</span>
+              <button type="button" aria-label="重试保存复盘草稿" onClick={() => {
+                saveBlockedRef.current = false;
+                setDraftFailure(null);
+                void saveNow();
+              }}>重试</button>
+            </span>}
+            {reviewFailure && <span className="recall-save-error" role="alert">
+              <span>复盘状态保存失败 · {reviewFailure}</span>
+              <button type="button" aria-label="重试保存复盘状态" onClick={reviewStateSave?.retry}>重试</button>
+            </span>}
+            <span className="recall-save-context">
+              {document.status === "completed" ? "已完成" : document.status === "needs-confirmation" ? "待重新确认" : "草稿"}
+              {(dirty || hasFormalDraft) && " · 有草稿修改"}
+            </span>
+            {!conflict && !draftFailure && !reviewFailure && <span role="status"> · {saveStatus}</span>}
+            {!editingSnapshotId && <span className="recall-save-summary" role="status"> · <span>
+            {evidenceSummary.status === "ready"
+              ? evidenceSummary.executionCount === episode.executions.length ? "交易摘要已就绪" : "交易摘要与当前成交不一致，请重新读取"
+              : evidenceSummary.status === "loading" ? "交易摘要准备中"
+              : evidenceSummary.status === "unavailable" ? "交易摘要不可用"
+              : evidenceSummary.reason === "background-not-ready" ? "交易摘要后台未就绪"
+              : evidenceSummary.reason === "stale-facts" ? "交易事实已变化，请重新读取"
+              : `交易摘要读取失败：${evidenceSummary.reason}`}
+            </span>
+            </span>}
           </span>
         </div>
           <ChartToolbar
             timeframe={timeframe}
             timeframeAvailability={timeframeAvailability}
             onTimeframeChange={changeTimeframe}
+            onFitAll={() => chartHandleRef.current?.fitAll()}
             instruments={instruments}
             onSelectInstrument={onInstrumentChange}
             dataDetails={dataDetails}
             onRefreshMarketData={onRefreshMarketData}
             refreshDisabledReason={undefined}
             layersOpen={layersOpen}
-            layersDisabledReason={visibleDrawings.length === 0 ? "当前没有可见绘图" : undefined}
+            layersDisabledReason={manageableDrawings.length === 0 ? "当前没有可管理绘图" : undefined}
             onToggleLayers={() => setLayersOpen((open) => !open)}
             fullscreen={{ supported: false, isFullscreen: false, error: null, toggleFullscreen: async () => undefined } as ComponentProps<typeof ChartToolbar>["fullscreen"]}
             settings={settings}
@@ -2899,9 +3378,11 @@ export function RecallWorkspace({
             market={instrument.market}
           />
         <nav className="recall-phases recall-frame-actions" aria-label="复盘阶段">
-          {([["pre-entry", "买入前判断"], ["holding", "持仓过程"], ["post-review", "事后复盘"]] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={(snapshotEdit?.phase ?? phase) === value} disabled={Boolean(editingSnapshotId)} onClick={() => void switchPhase(value)}>{label}</button>)}
+          {([["pre-entry", preEntryLabel], ["holding", "持仓过程"], ["post-review", "事后复盘"]] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={(snapshotEdit?.phase ?? phase) === value} disabled={Boolean(editingSnapshotId)} onClick={() => void switchPhase(value)}>{label}</button>)}
         </nav>
         <div className="recall-header-controls recall-frame-more">
+          {!editingSnapshotId && evidenceSummary.status === "failed" && evidenceSummary.reason !== "stale-facts" && <button type="button" className="recall-header-action" onClick={evidenceSummary.retry}>重试交易摘要</button>}
+          {!editingSnapshotId && evidencePublication && (evidenceSummary.status === "failed" || (evidenceSummary.status === "ready" && evidenceSummary.executionCount !== episode.executions.length)) && <button type="button" className="recall-header-action" onClick={evidenceSummary.reload}>重新读取交易事实</button>}
           <label>
             <span>标的</span>
             <select aria-label="复盘标的" value={instrument.id} onChange={(event) => onInstrumentChange(event.target.value)}>
@@ -2911,10 +3392,13 @@ export function RecallWorkspace({
           <label>
             <span>交易回合</span>
             <select aria-label="交易回合" value={episode.id} onChange={(event) => onEpisodeChange(event.target.value)}>
-              {episodes.map((item, index) => <option key={item.id} value={item.id}>{blindEpisodeSelection ? `第 ${episodes.length - index} 次` : `第 ${episodes.length - index} 次 · ${item.status === "closed" ? "已平仓" : "持仓中"}`}</option>)}
+              {episodes.map((item, index) => {
+                const label = `第 ${roundNumber(item, index)} 次`;
+                return <option key={item.id} value={item.id}>{blindEpisodeSelection ? label : `${label} · ${item.status === "closed" ? "已平仓" : "持仓中"}`}</option>;
+              })}
             </select>
           </label>
-          {<button type="button" className="recall-icon-button" title={focusMode ? "切换到标准布局" : "切换到专注布局"} aria-label={focusMode ? "展开复盘导航，切换到标准布局" : "收起复盘导航，切换到专注布局"} onClick={() => { setLeftNavOpen(!navOpen); if (focused) onFocusedChange?.(false); }}>
+          {<button type="button" className="recall-icon-button" title={focusMode ? "切换到标准布局" : "切换到专注布局"} aria-label={focusMode ? "展开复盘导航，切换到标准布局" : "收起复盘导航，切换到专注布局"} ref={navToggleRef} aria-expanded={navOpen} onClick={toggleNavigation}>
             {navOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
           </button>}
           <button type="button" className="recall-icon-button" aria-label="统计" aria-pressed={statsOpen} onClick={() => setStatsOpen((open) => !open)}><BarChart3 size={17} /></button>
@@ -2957,7 +3441,6 @@ export function RecallWorkspace({
       )}
 
       {error && <div className="recall-alert" role="alert"><CircleAlert size={16} /><span>{error}</span><button type="button" aria-label="关闭提示" onClick={() => setError(null)}><X size={14} /></button></div>}
-      {conflict && <div className="recall-conflict" role="status"><CircleAlert size={15} /><span>检测到其他窗口更新；当前草稿已保留。</span><button type="button" onClick={() => { setConflict(false); void loadEpisode(episode, () => false); }}>重新载入</button></div>}
       {phaseResolutionNotice && <div className="recall-phase-provenance" role="status">{phaseResolutionNotice}</div>}
       {document.reconciliation?.stale && (
         <section className="recall-reconciliation" aria-label="行情变更处理" role="status">
@@ -2980,7 +3463,7 @@ export function RecallWorkspace({
           </div>}
           <div className="recall-reconciliation-orphans">
             {Object.entries(document.working.phaseContexts ?? {}).filter(([, context]) => reconciliationOrphans.some(decision => decision.id === context?.decisionId)).map(([contextPhase, context]) => {
-              const label = contextPhase === "pre-entry" ? "买入前判断" : contextPhase === "holding" ? "持仓过程" : "事后复盘";
+              const label = contextPhase === "pre-entry" ? preEntryLabel : contextPhase === "holding" ? "持仓过程" : "事后复盘";
               return <label key={contextPhase}><span>{label}草稿原决策已无成交 · 保留 {context?.drawings.length ?? 0} 个图文</span><select aria-label={`重新关联${label}草稿`} value="" onChange={event => reassignPhaseContext(contextPhase as RecallPhase, event.target.value)}><option value="">选择草稿新归属</option><option value="global">全局总结</option>{document.decisions.filter(decision => decision.executionIds.length > 0).map((decision) => <option key={decision.id} value={decision.id}>决策 {document.decisions.indexOf(decision) + 1}</option>)}</select></label>;
             })}
           </div>
@@ -2989,19 +3472,58 @@ export function RecallWorkspace({
       )}
 
       <div className={`recall-layout${navOpen ? "" : " nav-collapsed"}`}>
+        {desktopPanels && !navOpen && (
+          <button type="button" className="recall-panel-rail" aria-label="展开交易列表" aria-expanded={false}
+            onClick={() => { toggleNavigation(); navToggleRef.current?.focus(); }}>
+            <PanelLeftOpen size={17} /><span>交易列表</span>
+          </button>
+        )}
         {navOpen && (
           <aside className={`recall-nav${mobileRecordsOpen ? " mobile-records-open" : ""}`} aria-label="回合与决策导航">
-            <div className="recall-nav-title"><span>本回合记录</span><small>{document.decisions.length} 笔决策</small><button type="button" className="recall-nav-toggle" aria-expanded={mobileRecordsOpen} onClick={() => setMobileRecordsOpen((open) => !open)}>{mobileRecordsOpen ? "收起" : "展开"}</button></div>
+            {desktopPanels && <>
+              <div className="recall-nav-title recall-trade-heading">
+                <span>交易列表</span>
+                <button type="button" className="recall-icon-button" aria-label="收起交易列表" aria-expanded
+                  onClick={() => { toggleNavigation(); navToggleRef.current?.focus(); }}><PanelLeftClose size={17} /></button>
+              </div>
+              <label className="recall-round-picker">所属回合
+                <select aria-label="切换所属回合" value={episode.id} onChange={event => onEpisodeChange(event.target.value)}>
+                  {episodes.map((item, index) => <option key={item.id} value={item.id}>第 {roundNumber(item, index)} 次</option>)}
+                </select>
+              </label>
+              <nav aria-label="独立交易">
+                {entryFills.map((fill, index) => {
+                  const decision = openingDecisions.find(item => item.executionIds.includes(fill.id));
+                  const progress = decision && (decisionSnapshots.some(item => item.decisionId === decision.id) ||
+                    decisionDraftFor(document.working.decisionDrafts, decision.id) ||
+                    (decision.id === planDecisionId && (planDraft || frozenPlan || planEdit)));
+                  const time = executionHasExactTime(fill) ? formatMarketCursor(fill.executedAt, instrument.market).slice(0, 19) : fill.executedAt.slice(0, 10);
+                  const selected = decision && decision.id === selectedDecisionId &&
+                    (decision.executionIds.length === 1 || replay.executionCursor === fill.id);
+                  return <button key={fill.id} type="button" className={`recall-nav-item recall-entry-item${selected ? " selected" : ""}`}
+                    aria-current={selected ? "true" : undefined} disabled={!decision || Boolean(editingSnapshotId)}
+                    onClick={() => decision && selectDecision(decision.id, { boundaryExecutionId: fill.id })}>
+                    <span className="recall-nav-index">{index + 1}</span>
+                    <span><strong>{instrument.symbol} · {openingSide === "buy" ? "做多" : "做空"}</strong><small>{time}</small>
+                      <small>{progress ? "进行中" : "待复盘"}</small></span>
+                  </button>;
+                }).reverse()}
+                {!entryFills.length && <p className="recall-nav-help">{directionUncertain ? "入场方向待核对" : "暂无可见入场"}</p>}
+              </nav>
+              <div className="recall-nav-divider" />
+            </>}
+            <div className="recall-nav-title"><span>本回合记录</span>{!desktopPanels && <small>{document.decisions.length} 笔决策</small>}<button type="button" className="recall-nav-toggle" aria-expanded={mobileRecordsOpen} onClick={() => setMobileRecordsOpen((open) => !open)}>{mobileRecordsOpen ? "收起" : "展开"}</button></div>
             <button type="button" className={`recall-nav-item global${selectedDecisionId === "global" ? " selected" : ""}`} aria-current={selectedDecisionId === "global" ? "true" : undefined} onClick={() => selectDecision("global")}>
               <span className="recall-nav-icon"><ClipboardPenLine size={15} /></span><span><strong>全局总结</strong><small>{globalSnapshot ? "已有留存" : "尚未留存"}</small></span>
             </button>
             <div className="recall-nav-divider" />
             {document.decisions.map((decision, index) => {
-              const decisionExecutions = decision.executionIds.map((id) => currentExecutions.find((execution) => execution.id === id)).filter(Boolean) as TradeExecution[];
+              const decisionExecutions = decision.executionIds.map((id) => displayEpisode.executions.find((execution) => execution.id === id)).filter(Boolean) as TradeExecution[];
               const snapshots = decisionSnapshots.filter((snapshot) => snapshot.decisionId === decision.id);
               const missingSnapshot = snapshots.length === 0;
               const unmatched = unmatchedDecisionIds.has(decision.id);
               const detailsVisible = historyMode || decisionExecutions.some((execution) => revealedExecutionIds.has(execution.id));
+              if (desktopPanels && !decision.executionIds.some(id => revealedExecutionIds.has(id))) return null;
               const decisionTitle = detailsVisible
                 ? decisionExecutions.filter((execution) => revealedExecutionIds.has(execution.id)).map(executionLabel).join(" · ") || `决策 ${index + 1}`
                 : `决策 ${index + 1}`;
@@ -3016,9 +3538,9 @@ export function RecallWorkspace({
                 </div>
               );
             })}
-            {selectedDecisionIds.length >= 2 && <button type="button" className="recall-secondary-action" onClick={merge}>合并所选决策</button>}
-            {currentDecision && currentDecision.executionIds.length > 1 && <button type="button" className="recall-secondary-action" onClick={openSplit}><Split size={14} />拆分当前决策</button>}
-            {splitDrafts && currentDecision && (
+            {canMergeVisibleDecisions && selectedDecisionIds.length >= 2 && <button type="button" className="recall-secondary-action" onClick={merge}>合并所选决策</button>}
+            {canSplitVisibleDecision && currentDecision && currentDecision.executionIds.length > 1 && <button type="button" className="recall-secondary-action" onClick={openSplit}><Split size={14} />拆分当前决策</button>}
+            {canSplitVisibleDecision && splitDrafts && currentDecision && (
               <div className="recall-split-editor" aria-label="拆分决策">
                 <strong>明确分配成交</strong>
                 {splitDrafts.map((draft, index) => (
@@ -3039,19 +3561,23 @@ export function RecallWorkspace({
 
         <div className="recall-main">
 
-          <div className="recall-phase-provenance" role="status">{editingSnapshotId ? "正在编辑已留存快照" : phase === "pre-entry" ? "复盘补记 · 买入事实尚未揭示" : phase === "holding" ? "持仓过程 · 仅展示当前已知事实" : "事后复盘 · 完整历史已主动揭示"}{document.working.hasSeenFuture && " · 已看后续补记"}</div>
+          <div className="recall-phase-provenance recall-observation" role="status">
+            {desktopPanels && <>{replayCutoff}<span>记录 · {recordLabel}</span></>}
+            <span>{editingSnapshotId ? "正在编辑已留存快照" : phase === "pre-entry" ? `复盘补记 · ${entryVerb}事实尚未揭示` : phase === "holding" ? "持仓过程 · 仅展示当前已知事实" : "事后复盘 · 完整历史已主动揭示"}{document.working.hasSeenFuture && " · 已看后续补记"}</span>
+          </div>
           {historyMode && <div className="recall-history-banner"><History size={15} />完整历史：当前回合成交全部显示；返回后恢复原回放边界。<button type="button" onClick={toggleHistory}>返回回放</button></div>}
-          {unmatchedDecisionIds.size > 0 && <div className="recall-unmatched" role="status"><CircleAlert size={15} />有成交找不到对应 K 线；相关决策可编辑草稿，但不能留存冒充该时点的快照。</div>}
 
           <div className={`recall-chart-and-plan${planOpen ? " plan-open" : ""}`}><div className="recall-chart-shell">
-            <DrawingToolbar compact activeTool={activeTool} canUndo={canUndo} canRedo={canRedo} allLocked={allLocked} onToolChange={(tool) => { setPlaying(false); setActiveTool(tool); }} onUndo={() => replay && commitDrawingHistory(undoDrawingAtCursor(drawingHistory, replay.cursor, timeframe))} onRedo={() => replay && commitDrawingHistory(redoDrawingAtCursor(drawingHistory, replay.cursor, timeframe))} onClear={() => commitDrawingHistory(applyDrawingCommand(drawingHistory, { type: "clear-unlocked" }))} onToggleLock={() => replay && commitDrawingHistory(setAllDrawingsLockedAtCursor(drawingHistory, replay.cursor, timeframe))} />
+            <DrawingToolbar compact onFitPlanPrices={chartActionReady && planPriceLines.some(line => Number.isFinite(line.price) && line.price > 0) ? () => chartHandleRef.current?.fitPlanPrices?.() : undefined} activeTool={activeTool} canUndo={canUndo} canRedo={canRedo} allLocked={allLocked} onToolChange={(tool) => { setPlaying(false); setActiveTool(tool); }} onUndo={() => replay && commitDrawingHistory(undoDrawingAtCursor(drawingHistory, replay.cursor, timeframe))} onRedo={() => replay && commitDrawingHistory(redoDrawingAtCursor(drawingHistory, replay.cursor, timeframe))} onClear={() => commitDrawingHistory(applyDrawingCommand(drawingHistory, { type: "clear-unlocked" }))} onToggleLock={() => replay && commitDrawingHistory(setAllDrawingsLockedAtCursor(drawingHistory, replay.cursor, timeframe))} />
             <div className="recall-chart-column">
               <ReplayChartWithHandle
+                phaseKey={phase}
                 episodeId={episode.id}
-                viewportKey={`${episode.id}:${timeframe}:${editingSnapshotId ?? "working"}:${chartCandles[0]?.time ?? ""}:${chartCandles.at(-1)?.time ?? ""}`}
+                timeframe={timeframe}
+                viewportKey={JSON.stringify([episode.id, editingSnapshotId, timeframe, chartCandles[0]?.time, chartCandles.at(-1)?.time])}
                 candles={chartCandles}
-                executions={chartExecutions}
-                focusRange={{ start: episode.startedAt, end: episode.endedAt ?? replay.cursor }}
+                executions={markerExecutions}
+                focusRange={{ start: displayEpisode.startedAt, end: editingSnapshotId ? replay.cursor : episode.endedAt ?? replay.cursor }}
                 cursor={replay.cursor}
                 revealRequest={revealRequest}
                 averageCost={pnlAvailable ? Number(position.averageCost) : 0}
@@ -3060,6 +3586,7 @@ export function RecallWorkspace({
                 settings={pnlAvailable ? settings : { ...settings, showAverageCost: false }}
                 selectedDrawingId={selectedDrawingId}
                 planPriceLines={planPriceLines}
+                hidePlanPriceAction
                 planLinesEditable={chartPlanEditable}
                 onPlanPriceChange={changePlanPrice}
                 onPlanPriceSelect={selectPlanPrice}
@@ -3071,6 +3598,19 @@ export function RecallWorkspace({
                 onCommand={applyCommand}
                 onReady={handleChartReady}
               />
+              {showMarketNotice && <MarketReadNotice
+                key={JSON.stringify([episode.id, timeframe])}
+                timeframe={timeframe}
+                provider={marketDetail?.providerLabel}
+                issue={marketIssue}
+                empty={!allCandles.length}
+                unmatched={unmatchedDecisionIds.size > 0}
+                retry={onRetryMarketRead && (period => { setPlaying(false); return onRetryMarketRead(period); })}
+              />}
+              {fillBeforeFirstClose && !visibleDrawings.length && <p className="recall-chart-empty">已有成交，尚无完整 K 线</p>}
+              {waitingForFirstBar && !visibleDrawings.length && !marketCutoff && replay.executionCursor === NO_REVEALED_EXECUTIONS && (
+                <p className="recall-chart-empty">尚未揭示 K 线，点击「下一根 K 线」后可添加标注</p>
+              )}
               {layersOpen && (
                 <div className="recall-drawing-layers" role="region" aria-label="绘图图层面板">
                   <div className="recall-drawing-layers__heading">
@@ -3079,15 +3619,15 @@ export function RecallWorkspace({
                       <X size={16} aria-hidden="true" />
                     </button>
                   </div>
-                  <DrawingLayersPanel drawings={visibleDrawings} onCommand={applyCommand} onSelectDrawing={setSelectedDrawingId} selectedDrawingId={selectedDrawingId} />
+                  <DrawingLayersPanel drawings={manageableDrawings} onCommand={applyCommand} onSelectDrawing={setSelectedDrawingId} selectedDrawingId={selectedDrawingId} />
                 </div>
               )}
             </div>
-            <button type="button" className="recall-fit-all" onClick={() => chartHandleRef.current?.fitAll()} aria-label="适应全部">适应全部</button>
           </div>
 
           {
             <RecallPlanSidebar
+              entryVerb={entryVerb}
               hidden={!planOpen}
               input={planInput}
               missingReason={snapshotPlanAmbiguous ? "此快照包含多个原计划，尚未明确所展示的计划；请按原决策查看对应留存。" : undefined}
@@ -3101,19 +3641,20 @@ export function RecallWorkspace({
               hasSeenFuture={document.working.hasSeenFuture}
               knownQuantity={quantityAvailable ? position.quantity : undefined}
               primaryContent={sidebarPhase === "pre-entry" ? undefined : <div className="recall-plan-primary-content">
+                {exitAtCursor && <section aria-label="本次退出">
+                  <h3>退出记录</h3>
+                  <p>{formatMarketCursor(exitAtCursor.executedAt, instrument.market).slice(0, executionHasExactTime(exitAtCursor) ? 16 : 10)} · {executionLabel(exitAtCursor)}</p>
+                  <button type="button" className="recall-secondary-action" onClick={() => void switchPhase("post-review")}>揭示完整历史并评价退出</button>
+                </section>}
+                {!editingSnapshotId && positionProjection.notes.length > 0 && <p role="status">{positionProjection.notes.join("；")}</p>}
                 {editingSnapshotId
                   ? <RecallActualMetricsPanel metrics={actualMetrics} phase={sidebarPhase} retained />
-                  : <RecallActualMetricsPanel metrics={actualMetrics} phase={sidebarPhase} compact />}
+                  : actualMetrics && <RecallActualMetricsPanel metrics={actualMetrics} phase={sidebarPhase} compact
+                    markTime={latestCandle && formatMarketCursor(candleKnowledgeAt(latestCandle), instrument.market).slice(0, 16)} />}
                 {sidebarPhase === "post-review" && <RecallExitEvaluations
                   key={`evaluations:${episode.id}`}
                   document={viewedBundle ? { ...document, decisions: viewedBundle.decisions } : document}
-                  episode={viewedBundle ? {
-                    ...episode, ...viewedBundle.executionEvidence.payload.episode,
-                    instrument: { ...episode.instrument, ...viewedBundle.executionEvidence.payload.episode.instrument },
-                    executions: viewedBundle.executionEvidence.payload.executions.map(fill => ({
-                      ...fill, accountLabel: episode.accountLabel, instrument: { ...episode.instrument, ...fill.instrument },
-                    })),
-                  } : episode}
+                  episode={displayEpisode}
                   phase={sidebarPhase}
                   knowledgeCutoff={{ cursor: replay.cursor, executionCursor: replay.executionCursor }}
                   hasSeenFuture={document.working.hasSeenFuture === true}
@@ -3124,7 +3665,7 @@ export function RecallWorkspace({
                 />}
                 {sidebarPhase === "post-review" && <RecallManualEvaluations
                   document={document}
-                  episode={episode}
+                  episode={displayEpisode}
                   phase={sidebarPhase}
                   target={{ scope: "episode", decisionId: null, episodeId: episode.id }}
                   knowledgeCutoff={{ cursor: replay.cursor, executionCursor: replay.executionCursor }}
@@ -3137,7 +3678,8 @@ export function RecallWorkspace({
                 />}
               </div>}
               secondaryContent={sidebarPhase === "pre-entry" ? undefined : <RecallPlanSecondaryDetails key={`plan-secondary:${sidebarPhase}`} summary={sidebarPhase === "post-review" ? "完整实际结果、计划与修订" : "计划修订与来源详情"}>
-                {!editingSnapshotId && <RecallActualMetricsPanel metrics={actualMetrics} phase={sidebarPhase} retained={Boolean(editingSnapshotId)} />}
+                {!editingSnapshotId && actualMetrics && <RecallActualMetricsPanel metrics={actualMetrics} phase={sidebarPhase}
+                  markTime={latestCandle && formatMarketCursor(candleKnowledgeAt(latestCandle), instrument.market).slice(0, 16)} />}
                 <div hidden={Boolean(editingSnapshotId) || !document.plans?.versions.length}>
                   <RecallPlanRevisionSection
                     key={`revision:${episode.id}`}
@@ -3153,24 +3695,28 @@ export function RecallWorkspace({
               </RecallPlanSecondaryDetails>}
             />
           }
+          {desktopPanels && !planOpen && (
+            <button type="button" className="recall-panel-rail" aria-label="展开计划侧栏" aria-expanded={false}
+              onClick={() => { openPlanAndCloseMore(); planToggleRef.current?.focus(); }}>
+              <PanelRightOpen size={17} /><span>计划侧栏</span>
+            </button>
+          )}
           </div>
 
           <div className="recall-replay-bar">
             <div className="recall-position-strip recall-replay-bar__primary">
-              <div><span className={`live-dot${historyMode ? "" : " playing"}`} /><strong title={selectedLabel}>{historyMode ? "事后复盘" : "逐步"} · {selectedDecisionId === "global" ? "全局" : currentDecision ? `决策 ${decisionNumber}` : "未选择"}</strong><small className="recall-replay-cutoff" aria-label={historyMode ? "完整历史" : `行情时间 ${alignedMarketCutoff}；${executionCutoff}`}>
-                {historyMode ? <span>完整历史</span> : <><span title={alignedMarketCutoff}>行情时间 {alignedMarketCutoffShort}</span><span title={executionCutoff}>{visibleExecutionCutoff ? `成交截止 ${executionCutoffShort}` : executionCutoff}</span></>}
-              </small></div>
+              <div><span className={`live-dot${historyMode ? "" : " playing"}`} /><strong title={selectedLabel}>{historyMode ? "事后复盘" : "逐步"} · {recordLabel}</strong>{!desktopPanels && replayCutoff}</div>
               <span className="recall-replay-summary" aria-label={compactReplaySummaryTitle} title={compactReplaySummaryTitle}>{compactReplaySummary}</span>
             </div>
 
             <div className="recall-controls recall-replay-bar__primary" aria-label="回放控制">
-              <button type="button" aria-label="上一根 K 线" disabled={phase === "post-review" || historyMode || Boolean(editingSnapshotId) || replay.revealedCandles.length === 0} title={editingSnapshotId ? replayControlReason : undefined} onClick={() => {
-                setWorking(rewindRecallBar({ candles: allCandles, executions: currentExecutions, current: replay }));
+              <button type="button" aria-label="上一根 K 线" disabled={phase === "post-review" || historyMode || Boolean(editingSnapshotId) || replay.revealedCandles.length === 0} title={editingSnapshotId || historyMode || phase === "post-review" ? replayControlReason : !replay.revealedCandles.length ? "已到可用行情起点" : undefined} onClick={() => {
+                setWorking(eventReplaySource().rewindBar(replay));
               }}><ChevronLeft size={17} />上一根</button>
               <button type="button" className={playing ? "active" : ""} onClick={() => setPlaying((current) => !current)} disabled={phase === "post-review" || historyMode || Boolean(editingSnapshotId) || atReplayEnd} title={editingSnapshotId || atReplayEnd ? replayControlReason : undefined} aria-pressed={playing}>{playing ? "暂停" : "播放"}</button>
               <button type="button" onClick={nextBar} disabled={phase === "post-review" || historyMode || Boolean(editingSnapshotId) || atReplayEnd} title={editingSnapshotId || atReplayEnd ? replayControlReason : undefined}><ChevronDown size={17} />下一根 K 线</button>
               <button type="button" className="primary" onClick={nextDecision} disabled={phase === "post-review" || historyMode || Boolean(editingSnapshotId) || !hasNextDecision} title={editingSnapshotId || !hasNextDecision ? replayControlReason : undefined}><ChevronRight size={17} />下一笔决策</button>
-              {editingSnapshotId ? <><button type="button" className="primary" onClick={() => void updateSnapshot()}><FileImage size={15} />更新此快照</button><button type="button" onClick={leaveSnapshotEdit}><X size={15} />返回工作图</button></> : <button type="button" className="primary" onClick={() => void retain()} disabled={!selectedDecisionId || historyMode}><Save size={15} />留存当前快照</button>}
+              {editingSnapshotId ? <><button type="button" className="primary" onClick={() => void updateSnapshot()}><FileImage size={15} />更新此快照</button><button type="button" onClick={leaveSnapshotEdit}><X size={15} />返回工作图</button></> : <button type="button" className="primary" onClick={() => void retain()} disabled={!selectedDecisionId || historyMode || snapshotUnmatched} aria-description={snapshotUnmatched ? unmatchedSnapshotReason : undefined} title={snapshotUnmatched ? unmatchedSnapshotReason : undefined}><Save size={15} />留存当前快照</button>}
               <button ref={planToggleRef} type="button" aria-expanded={planOpen} onClick={() => updateRecallPanelState({ type: "toggle-plan", contentWidth: recallPanelContentWidth() })}>计划侧栏</button>
             </div>
 
@@ -3189,11 +3735,11 @@ export function RecallWorkspace({
                 </div>
 
                 <div className="recall-position-details" aria-label="完整持仓摘要">
-                  {phase === "pre-entry" ? <span>仅记录计划 · 成交尚未揭示</span> : <div className="recall-position-stats">
+                  {missingCapture ? <span>该快照未留存成交证据</span> : sidebarPhase === "pre-entry" ? <span>仅记录计划 · 成交尚未揭示</span> : <div className="recall-position-stats">
                     <span>持仓 <b>{quantityAvailable ? position.quantity : "待核对"}</b></span>
-                    <span>均价 <b>{pnlAvailable ? Number(position.averageCost).toFixed(2) : settlementCurrencyMismatch ? "币种待换算" : "待补齐成本"}</b></span>
-                    <span>估值 <b>{latestCandle?.close?.toFixed(2) ?? "—"}</b></span>
-                    <span className={pnlPositive ? "positive" : "negative"}>净盈亏 <b>{pnlAvailable ? money(position.netPnl, instrument.currency) : settlementCurrencyMismatch ? "币种待换算" : "历史不完整"}</b></span>
+                    <span>均价 <b>{pnlAvailable ? formatPrice(Number(position.averageCost)) : settlementCurrencyMismatch ? "币种待换算" : "待补齐成本"}</b></span>
+                    <span>估值 <b>{latestCandle ? formatPrice(latestCandle.close) : "—"}</b></span>
+                    <span className={directionUncertain ? undefined : pnlPositive ? "positive" : "negative"}>净盈亏 <b>{pnlAvailable ? money(position.netPnl, displayEpisode.instrument.currency) : settlementCurrencyMismatch ? "币种待换算" : "历史不完整"}</b></span>
                   </div>}
                 </div>
 
@@ -3201,37 +3747,42 @@ export function RecallWorkspace({
                   <summary>三阶段代表图</summary>
                   <RecallStoryboard
                     document={document}
-                    disabled={saving || Boolean(editingSnapshotId)}
+                    disabled={saving || conflict || Boolean(draftFailure) || Boolean(editingSnapshotId)}
                     onChangeDocument={next => { setDocument(touchRecallDraft(next)); markDirty(); }}
                   />
                 </details>
 
                 <details className="recall-snapshot-panel recall-replay-more__panel" aria-label="阶段快照"><summary>全部记录与快照（{document.snapshots.length}）</summary>
-                  <div className="recall-panel-heading"><div><strong>阶段快照</strong><small>{decisionSnapshots.length} 份决策快照{globalSnapshot ? " · 1 份全局总结" : ""}</small></div><span>{saving ? "保存中…" : dirty ? "自动保存将在 1 秒后执行" : "已保存"}</span></div>
+                  <div className="recall-panel-heading"><div><strong>阶段快照</strong><small>{decisionSnapshots.length} 份决策快照{globalSnapshot ? " · 1 份全局总结" : ""}</small></div><span>{saveStatus}</span></div>
                   {deletedNotice && <div className="recall-delete-notice" role="status"><Undo2 size={14} />快照已删除<button type="button" onClick={undoDeleteSnapshot}>撤销</button></div>}
                   {document.snapshots.length === 0 ? <p className="recall-empty">选中一笔成交，在图表上完成标注后留存快照。</p> : <ol className="recall-snapshot-list">
                     {document.snapshots.map((snapshot, index) => {
                       const owner = snapshot.decisionId === "global" ? "全局总结" : `决策 ${document.decisions.findIndex((decision) => decision.id === snapshot.decisionId) + 1}`;
                       return <li key={snapshot.id} draggable onDragStart={(event) => event.dataTransfer.setData("text/recall-snapshot", snapshot.id)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => onSnapshotDrop(event, snapshot.id)} className={editingSnapshotId === snapshot.id ? "editing" : ""}>
-                        <span className="recall-drag-handle" aria-hidden="true"><GripVertical size={16} /></span><span className="recall-snapshot-owner"><strong>{owner}</strong><small>{snapshotTitle(snapshot, index)} · {snapshot.drawings.filter((drawing) => drawing.tool === "text").length} 段文字</small></span><span className="recall-snapshot-actions"><button type="button" aria-label={`编辑${owner}快照`} title={`编辑${owner}快照`} onClick={() => editSnapshot(snapshot)}><ClipboardPenLine size={14} />编辑</button><button type="button" aria-label={`删除${owner}快照`} title={`删除${owner}快照`} onClick={() => removeSnapshot(snapshot)}><Trash2 size={14} /></button></span>
+                        <span className="recall-drag-handle" aria-hidden="true"><GripVertical size={16} /></span><span className="recall-snapshot-owner"><strong>{owner}</strong><small>{snapshotTitle(snapshot, index, preEntryLabel)} · {snapshot.drawings.filter((drawing) => drawing.tool === "text").length} 段文字</small></span><span className="recall-snapshot-actions"><button type="button" aria-label={`编辑${owner}快照`} title={`编辑${owner}快照`} onClick={() => editSnapshot(snapshot)}><ClipboardPenLine size={14} />编辑</button><button type="button" aria-label={`删除${owner}快照`} title={`删除${owner}快照`} onClick={() => removeSnapshot(snapshot)}><Trash2 size={14} /></button></span>
                       </li>;
                     })}
                   </ol>}
                 </details>
 
-                {selectedExecution && phase !== "pre-entry" && <p className="recall-selected-fill"><span>当前决策首笔成交</span> {executionLabel(selectedExecution)} · 成交事实来自导入记录</p>}
+                {selectedExecution && sidebarPhase !== "pre-entry" && <p className="recall-selected-fill"><span>当前决策首笔成交</span> {executionLabel(selectedExecution)} · 成交事实来自导入记录</p>}
               </div>
             </div>
 
-            {(showReplayControlReason || canReturnToPreEntry) && <div className="recall-replay-bar__secondary" role="status">
+            {(showReplayControlReason || canReturnToPreEntry || reviewingEarlier || showFirstCloseHint) && <div className="recall-replay-bar__secondary" role="status">
+              {showFirstCloseHint && <span className="recall-control-note recall-earlier-note">点击「下一根 K 线」查看首根收盘价。</span>}
+              {reviewingEarlier && <span className="recall-control-note recall-earlier-note">
+                当前回看位置早于所选的决策 {decisionNumber}。{visibleExecution ? "用「选择」工具点击图中已揭示的成交可切换决策。" : "推进回放后可查看成交。"}
+              </span>}
               {showReplayControlReason && <span className="recall-control-note">{replayControlReason}</span>}
-              {canReturnToPreEntry && <button type="button" className="recall-return-pre-entry" onClick={() => void switchPhase("pre-entry")}>回到买入前判断</button>}
+              {canReturnToPreEntry && <button type="button" className="recall-return-pre-entry" onClick={() => void switchPhase("pre-entry")}>回到{preEntryLabel}</button>}
             </div>}
           </div>
 
-          {!pnlAvailable && <p role="status">持仓历史、成本或费用尚未补齐，盈亏及成本线暂不展示。{settlementCurrencyMismatch ? "报价币种与结算币种不同，未换算汇率，盈亏不可用。" : position.accuracy?.reasons.includes("ambiguous-opening") ? "首笔卖出缺少期初持仓或明确卖空依据，持仓方向待核对。" : ""}</p>}
+          {positionProjection.notes.length > 0 && <p role="status">{positionProjection.notes.join("；")}</p>}
+          {position.accuracy && <p role="status">持仓历史、成本或费用尚未补齐，盈亏及成本线暂不展示。{settlementCurrencyMismatch ? "报价币种与结算币种不同，未换算汇率，盈亏不可用。" : position.accuracy?.reasons.includes("ambiguous-opening") ? "首笔卖出缺少期初持仓或明确卖空依据，持仓方向待核对。" : ""}</p>}
 
-          {statsOpen && <aside className="recall-stats-panel" aria-label="当前统计"><div><strong>当前统计</strong><button type="button" aria-label="关闭统计" onClick={() => setStatsOpen(false)}><X size={15} /></button></div><dl><dt>标记收盘价</dt><dd>{latestCandle?.close?.toFixed(2) ?? "—"}</dd><dt>标记时间</dt><dd>{latestCandle ? formatMarketCursor(latestCandle.time, instrument.market) : "—"}</dd><dt>已揭示成交</dt><dd>{chartExecutions.length} / {currentExecutions.length}</dd><dt>持仓数量</dt><dd>{quantityAvailable ? position.quantity : "待核对"}</dd><dt>平均成本</dt><dd>{pnlAvailable ? Number(position.averageCost).toFixed(2) : settlementCurrencyMismatch ? "币种待换算" : "待补齐成本"}</dd><dt>净盈亏</dt><dd className={pnlPositive ? "positive" : "negative"}>{pnlAvailable ? money(position.netPnl, instrument.currency) : settlementCurrencyMismatch ? "币种待换算" : "历史不完整"}</dd><dt>累计费用</dt><dd>{chartExecutions.some((execution) => execution.source.feeStatus === "unknown") ? "待核对" : feeCurrency ? fee(position.fees, feeCurrency) : "币种待核对"}</dd></dl></aside>}
+          {statsOpen && <aside className="recall-stats-panel" aria-label="当前统计"><div><strong>当前统计</strong><button type="button" aria-label="关闭统计" onClick={() => setStatsOpen(false)}><X size={15} /></button></div><dl><dt>标记收盘价</dt><dd><MarkedClose price={latestCandle?.close} /></dd><dt>标记时间</dt><dd>{latestCandle ? formatMarketCursor(candleKnowledgeAt(latestCandle), instrument.market) : "—"}</dd>{latestCandle && positionProjection.markPrice !== null && positionProjection.markPrice !== String(latestCandle.close) && <><dt>估值换算价</dt><dd>{positionProjection.markPrice} {instrument.currency}（拆股推算）</dd></>}<dt>已揭示成交</dt><dd>{missingCapture ? "未留存" : editingSnapshotId ? chartExecutions.length : `${chartExecutions.length} / ${currentExecutions.length}`}</dd><dt>持仓数量</dt><dd>{quantityAvailable ? position.quantity : "待核对"}</dd><dt>平均成本</dt><dd>{pnlAvailable ? formatPrice(Number(position.averageCost)) : settlementCurrencyMismatch ? "币种待换算" : "待补齐成本"}</dd><dt>净盈亏</dt><dd className={directionUncertain ? undefined : pnlPositive ? "positive" : "negative"}>{pnlAvailable ? money(position.netPnl, displayEpisode.instrument.currency) : settlementCurrencyMismatch ? "币种待换算" : "历史不完整"}</dd><dt>累计费用</dt><dd>{missingCapture ? "未留存" : chartExecutions.some((execution) => execution.source.feeStatus === "unknown") ? "待核对" : feeCurrency ? fee(position.fees, feeCurrency) : "币种待核对"}</dd></dl></aside>}
 
         </div>
       </div>

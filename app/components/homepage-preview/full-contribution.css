@@ -1,0 +1,45 @@
+.hp-full-contrib-market>span:first-child{color:#71829b;font-size:12px;line-height:16px}
+.hp-full-contrib-market>span:last-child{position:relative;display:block;width:120px;height:36px}
+.hp-full-contrib-market>span:last-child:before{content:'';position:absolute;inset:4px;border:1px solid #283448;border-radius:6px;background:#111a26;pointer-events:none}
+.hp-full-contrib-market select{appearance:none;position:relative;z-index:1;width:120px;height:36px;border:0;background:transparent;color:#e6edf7;padding:0 30px 0 14px;font-size:14px;cursor:pointer;outline-offset:1px}
+.hp-full-contrib-market option{color:#e6edf7;background:#162233}
+.hp-full-contrib-market svg{position:absolute;right:14px;top:10px;color:#a8b6cb;pointer-events:none}
+/* Approved panel anchors: label x712 / select x760, toolbar starts at x32.
+   An 848px flow toolbar leaves the final 168px group at offset680. It shrinks
+   with the available panel width; no viewport breakpoint changes positioning. */
+.hp-contrib-controls:has(>.hp-full-contrib-market){width:min(100%,848px);flex-wrap:wrap}
+.hp-contrib-scope.hp-full-contrib-market{margin-left:auto;min-width:168px;flex:none}
+.hp-full-contrib-market>span:last-child{margin-left:48px}
+@media(pointer:coarse){.hp-full-contrib-market>span:last-child,.hp-full-contrib-market select{min-height:44px}.hp-full-contrib-market svg{top:14px}}
+.hp-subtotal-label{font-size:12px;font-weight:600;color:#f3c969;letter-spacing:.02em}
+.hp-contrib-feedback{min-height:36px;height:auto;overflow-wrap:anywhere}
+/* Contribution geometry stays 14px while the native button owns a 36px hit area. */
+.hp-contrib-range{position:absolute;top:calc(50% - 18px);height:36px;container:contribution-bar / inline-size}
+button.hp-contrib-segment{inset:0;width:100%;height:36px;padding:0;border:0;border-radius:2px;background:transparent;box-shadow:none;appearance:none;z-index:1;overflow:visible}
+button.hp-contrib-segment::before{content:'';position:absolute;left:0;right:0;top:11px;height:14px;border-radius:1px;background:currentColor;pointer-events:none}
+button.hp-contrib-segment.hp-contrib-hollow{box-shadow:none}
+button.hp-contrib-segment.hp-contrib-hollow::before{background:transparent;box-shadow:inset 0 0 0 2px currentColor}
+.hp-contrib-range:focus-within{z-index:2}
+.hp-contribution button.hp-contrib-segment:focus-visible{outline:none}
+button.hp-contrib-segment:focus-visible::before{outline:2px solid #6ca8ff;outline-offset:1px}
+button.hp-contrib-segment:hover::before{filter:brightness(1.08)}
+/* Do not add an invisible tab stop or inflate tiny amounts. The row name remains actionable. */
+@container contribution-bar (width < 1px){button.hp-contrib-segment{display:none}}
+/* Fit the tooltip between adjacent 14px bars, inside the plot, away from the amount column. */
+.hp-contrib-plot>.hp-contrib-tooltip{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(50% + 12px);width:max-content;max-width:100%;box-sizing:border-box;display:flex;gap:10px;align-items:center;white-space:nowrap;padding:2px 8px;border-radius:5px;box-shadow:none}
+.hp-contrib-plot>.hp-contrib-tooltip[data-below=true]{top:calc(50% + 12px);bottom:auto}
+.hp-contrib-plot>.hp-contrib-tooltip strong{overflow:hidden;text-overflow:ellipsis}
+.hp-contrib-plot>.hp-contrib-tooltip :is(span,small){flex:none}
+.hp-contribution[data-contribution-mode] .hp-contrib-position,.hp-contribution[data-contribution-mode] .hp-contrib-crumb{height:36px}
+.hp-contribution[data-contribution-mode] .hp-contrib-legend{margin-top:0}
+.hp-contrib-status{margin-left:auto;display:flex;align-items:center;gap:12px;color:#ffc66d}
+.hp-contrib-status button{min-width:60px;height:36px;border:1px solid #7d643f;border-radius:6px;color:inherit;background:transparent;font-size:14px}
+/* Four labels retain the approved desktop toolbar anchors. */
+.hp-contrib-category{min-width:264px;flex:none}
+.hp-contribution .hp-contrib-category button{min-width:60px;flex:1}
+.hp-contrib-crumb button{height:36px;min-height:36px;padding:0 8px}
+@media(max-width:1100px){.hp-contrib-controls{flex-wrap:wrap}}
+@media(max-width:600px){
+  .hp-contribution .hp-contrib-heading{flex-direction:column;gap:8px}
+  .hp-contribution .hp-contrib-heading>strong{white-space:normal;overflow-wrap:anywhere}
+}

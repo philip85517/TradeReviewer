@@ -303,17 +303,74 @@ describe("attachStatementEvidence", () => {
     expect(parsed.monthly?.positions[0]).toMatchObject({ symbol: "QID", quantity: "-10", cost: "38.33", phase: "closing", date: "2025-01-31" });
   });
 
-  it("extracts a Tiger transfer independently of trade rows and zero cost", () => {
-    const parsed = attachStatementEvidence([page([
+  function tigerTransferPage(cost: string | undefined = "0.0000", costHeader: string | undefined = "成本价", currency?: string): PdfTextPage {
+    return { ...page([
       [[33, "头寸转账"]],
-      [[29, "产品"], [206, "代码"], [452, "日期"], [583, "方式"], [650, "转出方"], [732, "转入方"], [816, "转移数量"], [912, "费用数量"], [1001, "成本价"], [1078, "市值"], [1139, "币种"]],
-      [[29, "股票"], [218, "LI"], [333, "2025-01-08, 11:31:04, GMT+8"], [537, "外部转账 转入"], [729, "12345"], [856, "2"], [951, "0"], [1003, "0.0000"], [1075, "62.58"], [1146, "USD"]],
+      [[29, "产品"], [206, "代码"], [452, "日期"], [583, "方式"], [650, "转出方"], [732, "转入方"], [816, "转移数量"], [912, "费用数量"], ...(costHeader ? [[1001, costHeader] as [number, string]] : []), [1078, "市值"], [1139, "币种"]],
+      [[29, "股票"], [218, "LI"], [333, "2020-12-22, 11:31:04, GMT+8"], [537, "外部转账 转入"], [729, "12345"], [856, "2"], [951, "0"], ...(cost === undefined ? [] : [[1003, cost] as [number, string]]), [1075, "62.58"], ...(currency ? [[1146, currency] as [number, string]] : [])],
       [[192, "合计 LI"], [856, "2"], [951, "0"], [1075, "62.58"]],
-    ])], result("tiger"));
+    ]), pageNumber: 3 };
+  }
+
+  it("extracts a Tiger transfer independently of trade rows and zero cost", () => {
+    const parsed = attachStatementEvidence([tigerTransferPage("0.0000", "成本价", "USD")], result("tiger"));
     expect(parsed.monthly?.events).toHaveLength(1);
-    expect(parsed.monthly?.events[0]).toMatchObject({ documentId: "fixture", symbol: "LI", market: "US", kind: "transfer-in", quantity: "2", date: "2025-01-08T03:31:04.000Z" });
+    expect(parsed.monthly?.events[0]).toMatchObject({ documentId: "fixture", id: "fixture:evidence:3:3", accountId: "acct", symbol: "LI", market: "US", kind: "transfer-in", quantity: "2", reportedUnitCost: "0.0000", currency: "USD", date: "2020-12-22T03:31:04.000Z", source: [{ page: 3, row: 3, role: "transfer" }] });
+    expect(parsed.monthly?.events[0].amount).toBeUndefined();
     expect(isMonthlyStatement({ ...parsed.monthly, events: [{ ...parsed.monthly!.events[0], documentId: 42 }] })).toBe(false);
     expect(parsed.records).toEqual([]);
+  });
+
+  it.each(["成本价", "成本價格", "成本价格", "成本價"])("reads a positive Tiger transfer cost under %s without borrowing market value", (header) => {
+    const parsed = attachStatementEvidence([tigerTransferPage("12.3400", header, "USD")], result("tiger"));
+    expect(parsed.monthly?.events[0]).toMatchObject({ quantity: "2", reportedUnitCost: "12.3400", currency: "USD" });
+    expect(parsed.monthly?.events[0].amount).toBeUndefined();
+    expect(parsed.records).toEqual([]);
+  });
+
+  it("keeps missing transfer costs absent instead of borrowing market value or fee quantity", () => {
+    for (const layout of [tigerTransferPage("--", "成本价", "USD"), tigerTransferPage("--", "", "USD")]) {
+      const parsed = attachStatementEvidence([layout], result("tiger"));
+      expect(parsed.monthly?.events).toHaveLength(1);
+      expect(parsed.monthly?.events[0]).not.toHaveProperty("reportedUnitCost");
+      expect(parsed.monthly?.events[0].amount).toBeUndefined();
+      expect(parsed.monthly?.events[0].quantity).toBe("2");
+    }
+  });
+
+  it("does not infer a transfer currency from the account or preceding cash section", () => {
+    const cash = page([
+      [[20, "账户币种"], [200, "HKD"]],
+      [[20, "資金進出"]],
+      [[20, "日期"], [180, "金額"], [300, "備註"]],
+      [[20, "2020/12/21"], [180, "10"], [300, "存入現金"]],
+    ]);
+    const parsed = attachStatementEvidence([cash, tigerTransferPage("0.0000")], result("tiger"));
+    expect(parsed.monthly?.events.find(event => event.kind === "transfer-in")).toMatchObject({ reportedUnitCost: "0.0000", market: "US" });
+    expect(parsed.monthly?.events.find(event => event.kind === "transfer-in")?.currency).toBeUndefined();
+  });
+
+  it("accepts old and string-cost statement JSON while rejecting invalid reported costs", () => {
+    const monthly = attachStatementEvidence([tigerTransferPage("0.0000", "成本价", "USD")], result("tiger")).monthly!;
+    expect(isMonthlyStatement(JSON.parse(JSON.stringify(monthly)))).toBe(true);
+    const { reportedUnitCost: _cost, ...legacyEvent } = monthly.events[0];
+    expect(isMonthlyStatement({ ...monthly, events: [legacyEvent] })).toBe(true);
+    for (const reportedUnitCost of [0, null]) {
+      expect(isMonthlyStatement({ ...monthly, events: [{ ...monthly.events[0], reportedUnitCost }] })).toBe(false);
+    }
+  });
+
+  it("retains transfer evidence on history attachment and replaces it on the same document reparse", () => {
+    const execution: TradeExecution = { id: "li-sale", accountId: "acct", accountLabel: "Test", instrument: { id: "US:LI", market: "US", symbol: "LI", name: "LI", currency: "USD" }, source: { platform: "tiger", row: 1 }, side: "sell", executedAt: "2020-12-22T15:15:28Z", quantity: "2", price: "32.10", fee: "2.98" };
+    const first = attachStatementEvidence([tigerTransferPage("0.0000", "成本价", "USD")], result("tiger"));
+    const attached = applyMonthlyHistoryEvidence([execution], [first.monthly!]);
+    expect(attached[0].source.positionEvents).toEqual([expect.objectContaining({ documentId: "fixture", id: "fixture:evidence:3:3", reportedUnitCost: "0.0000", currency: "USD", source: [{ page: 3, row: 3, role: "transfer" }] })]);
+    const reparsed = attachStatementEvidence([tigerTransferPage("12.3400", "成本价", "USD")], first);
+    expect(reparsed.monthly?.events).toHaveLength(1);
+    const replaced = applyMonthlyHistoryEvidence(attached, [reparsed.monthly!]);
+    expect(replaced[0].source.positionEvents).toEqual([expect.objectContaining({ id: "fixture:evidence:3:3", quantity: "2", reportedUnitCost: "12.3400", currency: "USD" })]);
+    expect(first.monthly?.events[0]).toMatchObject({ reportedUnitCost: "0.0000" });
+    expect(execution.source.positionEvents).toBeUndefined();
   });
 
   it("retains Futu IPO and distribution cash evidence without turning share remarks into quantity", () => {
@@ -404,6 +461,26 @@ describe("attachStatementEvidence", () => {
     expect(parsed.diagnostics.filter((diagnostic) => diagnostic.code === "statement-stock-row-unparsed")).toHaveLength(1);
     expect(parsed.diagnostics.find((diagnostic) => diagnostic.code === "statement-stock-row-unparsed")?.instrumentSymbol).toBeUndefined();
     expect(parsed.monthly?.historyIncomplete).toBe(true);
+  });
+
+  it("links an explicit cancelled allotment and retains wrapped refund remarks", () => {
+    const parsed = attachStatementEvidence([legacyCashPage([
+      [[20, "港股保證金賬戶月結單(2020年11月)"]],
+      [[20, "資金進出"]],
+      [[20, "類型"], [120, "日期"], [260, "金額"], [390, "單號"], [520, "備註"]],
+      [[20, "存入現金"], [120, "2020/11/04"], [260, "+50.00"], [390, "19183088"], [520, "IPO #06688 HANDLING FEE REFUND"]],
+      [[520, "IPO Refund Amount for Allotment Qty"]],
+      [[20, "存入現金"], [120, "2020/11/06"], [260, "+4,040.31"], [390, "19594468"]],
+      [[520, "[Cancel Listing] - #06688"]],
+      [[20, "股票進出"]],
+      [[20, "類型"], [120, "日期"], [220, "股票"], [360, "變動數量"], [470, "單號"], [570, "備註"]],
+      [[20, "存入股票"], [120, "2020/11/04"], [220, "06688 蚂蚁"], [360, "50"], [570, "IPO Allotment Qty - #06688"]],
+      [[20, "提取股票"], [120, "2020/11/04"], [220, "06688 蚂蚁"], [360, "-50"], [570, "[Cancel Listing]Reverse IPO Allotment Qty #06688"]],
+    ])], result());
+    const events = parsed.monthly!.events;
+    expect(events[0]).toMatchObject({ kind: "fee", description: expect.not.stringContaining("Allotment"), source: [{page: 1, row: 4, role: "cash"}] });
+    expect(events[1]).toMatchObject({ source: [{page: 1, row: 6, role: "cash"}, {page: 1, row: 5, role: "cash"}, {page: 1, row: 7, role: "cash"}], kind: "other", ipoAction: "cash-refund", symbol: "06688", amount: "4040.31", description: expect.stringContaining("[Cancel Listing] - #06688") });
+    expect(events[3]).toMatchObject({ kind: "corporate-action", ipoAction: "ipo-cancellation", quantity: "-50", reversesEventId: events[2].id });
   });
 
   it("does not turn negative or cancelled IPO stock rows into positive IPO inventory", () => {

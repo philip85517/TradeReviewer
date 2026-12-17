@@ -5,7 +5,6 @@ app_root='/Users/zhoulin/projects/交易空间/TradingReview'
 start_script="$app_root/ops/start-native.command"
 release_link="$app_root/app/current"
 url='http://127.0.0.1:3022/'
-health_url='http://127.0.0.1:3022/api/storage/status'
 port=3022
 startup_timeout=60
 
@@ -13,12 +12,29 @@ fail() {
   print -u2 -- "TradeReview 启动失败：$1"
 }
 
-for utility in lsof curl open python3; do
+for utility in lsof open; do
   if ! command -v "$utility" >/dev/null 2>&1; then
     fail "找不到系统命令 $utility。"
     exit 1
   fi
 done
+
+# The HTTP status route opens SQLite. Never probe a listener on port alone.
+if [[ ! -x "$app_root/ops/native-node.sh" || ! -f "$app_root/ops/deploy-writer.mjs" ]]; then
+  fail "缺少数据库写入保护工具。请先核对已安装的版本。"
+  exit 1
+fi
+
+guarded_health() {
+  "$app_root/ops/native-node.sh" --input-type=module -e '
+    import { pathToFileURL } from "node:url";
+    const targetDir = process.argv[1];
+    const { nativeStatus, verifyNativeShortcut } = await import(pathToFileURL(targetDir + "/ops/deploy-native.mjs"));
+    if (typeof verifyNativeShortcut !== "function") process.exit(1);
+    const status = await nativeStatus({ targetDir });
+    if (!status.consistent || status.port !== Number(process.argv[2])) process.exit(1);
+  ' "$app_root" "$port"
+}
 
 if [[ ! -x "$start_script" ]]; then
   fail "正式启动脚本不存在或不可执行：$start_script"
@@ -30,9 +46,6 @@ if [[ ! -d "$release_link" ]]; then
   exit 1
 fi
 
-current_release="$(cd "$release_link" && pwd -P)"
-# lsof renders non-ASCII path bytes as \xNN; normalize the expected path to match.
-current_release_lsof="$(python3 -c 'import sys; print(sys.argv[1].encode().decode("ascii", "backslashreplace"))' "$current_release")"
 if listener_pids="$(lsof -nP -t -iTCP:$port -sTCP:LISTEN 2>&1)"; then
   :
 elif [[ -n "$listener_pids" ]]; then
@@ -41,16 +54,7 @@ elif [[ -n "$listener_pids" ]]; then
 fi
 
 if [[ -n "$listener_pids" ]]; then
-  all_listeners_match=1
-  for pid in ${(f)listener_pids}; do
-    process_cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true)"
-    if [[ "$process_cwd" != "$current_release_lsof" ]]; then
-      all_listeners_match=0
-    fi
-  done
-
-  if (( all_listeners_match == 1 )) \
-    && curl --fail --silent --show-error --max-time 5 "$health_url" >/dev/null 2>&1; then
+  if guarded_health; then
     print -- "TradeReview 已在运行，正在打开 $url"
     open "$url"
     exit 0
@@ -64,7 +68,7 @@ print -- "正在启动 TradeReview，服务就绪后会自动打开 $url"
 (
   attempt=0
   while (( attempt < startup_timeout )); do
-    if curl --fail --silent --max-time 3 "$health_url" >/dev/null 2>&1; then
+    if guarded_health; then
       if open "$url"; then
         print -- "TradeReview 已就绪：$url"
       else

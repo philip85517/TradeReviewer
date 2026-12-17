@@ -4,6 +4,7 @@ import type { TradeExecution } from "../trades/types";
 import {
   applyReconciliationDecisions,
   compareExecutions,
+  sortExecutions,
   reconcileExecutions,
 } from "./execution-reconciliation";
 
@@ -232,8 +233,8 @@ describe("execution reconciliation", () => {
     const statement = fill({
       fingerprint: "xlsx-b",
       inputKind: "statement",
-      accountId: "account-0855",
-      accountLabel: "Futu · 0855",
+      accountId: "account-9001",
+      accountLabel: "Futu · 9001",
       fee: "2.05",
       name: "Alibaba",
     });
@@ -388,6 +389,25 @@ describe("execution reconciliation", () => {
     },
   );
 
+  it("sorts precise instants, date-only evidence and invalid values with stable ties", () => {
+    const a = fill({ id: "a", executedAt: "2026-01-01T00:00:00.000000001Z", row: 2 });
+    const b = fill({ id: "b", executedAt: "2025-12-31T19:00:00-05:00", row: 3 });
+    const c = fill({ id: "c", executedAt: "2026-01-01T08:00:00+08:00", row: 1 });
+    const date = fill({ id: "date", executedAt: "2026-01-01", row: 9 });
+    const invalid = fill({ id: "invalid", executedAt: "invalid", row: 1 });
+    expect(sortExecutions([invalid, a, b, c]).map(x => x.id)).toEqual(["c", "b", "a", "invalid"]);
+    expect(sortExecutions([a, date]).map(x => x.id)).toEqual(["date", "a"]);
+    const same1 = fill({ id: "same", executedAt: "2026-01-02T00:00:00Z", row: 1 });
+    const same2 = fill({ id: "same", executedAt: "2026-01-02T00:00:00Z", row: 1 });
+    const stable = sortExecutions([same2, same1]);
+    expect(stable[0]).toBe(same2);
+    expect(stable[1]).toBe(same1);
+    const date1 = fill({ id: "z", executedAt: "2026-01-03", row: 1 });
+    const date2 = fill({ id: "a", executedAt: "2026-01-03", row: 2 });
+    date2.source.sourceOrder = 0;
+    expect(sortExecutions([date1, date2]).map(x => x.id)).toEqual(["a", "z"]);
+  });
+
   it("orders valid and invalid instants transitively for every input permutation", () => {
     const validFirst = fill({
       id: "valid-first",
@@ -459,8 +479,8 @@ describe("execution reconciliation", () => {
       id: "same-id",
       fingerprint: "same-source",
       inputKind: "statement",
-      accountId: "account-0855",
-      accountLabel: "Futu · 0855",
+      accountId: "account-9001",
+      accountLabel: "Futu · 9001",
       fee: "2.05",
       name: "Alibaba",
       price: "0",
@@ -598,8 +618,8 @@ describe("execution reconciliation", () => {
     const statement = fill({
       fingerprint: "statement",
       inputKind: "statement",
-      accountId: "account-0855",
-      accountLabel: "Futu · 0855",
+      accountId: "account-9001",
+      accountLabel: "Futu · 9001",
       fee: "2.05",
       name: "Alibaba",
     });

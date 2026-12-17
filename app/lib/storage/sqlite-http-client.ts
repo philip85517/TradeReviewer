@@ -1,3 +1,4 @@
+import type { RecallEvidenceScope, RecallEvidenceToken, RecallEvidenceSummary } from "../recall/evidence-contracts";
 import type {
   CoverageSegment,
   DailyCandleRecord,
@@ -7,9 +8,7 @@ import type {
 } from "../market/contracts";
 import type { EpisodeReviewRecord } from "../reviews/types";
 import type { EpisodeReviewState } from "./review-storage";
-import type { TradeExecution } from "../trades/types";
 import type { ChartSettings } from "./chart-settings";
-import type { ImportHistoryEntry } from "./import-history";
 import type { MarketDataJob } from "./market-data-jobs";
 import type {
   IntervalMarketDataCommit,
@@ -22,7 +21,9 @@ import type {
   MigrationReport,
   SqliteStatus,
   StorageBootstrap,
-  StoredInstrument,
+  LibraryScope,
+  LibraryScopeBootstrap,
+  MergeTradeDataInput,
 } from "./sqlite-contracts";
 import type { ResolvedInstrument } from "../instruments/metadata-contracts";
 import type { TagSuggestionRecord } from "../insights/types";
@@ -49,13 +50,7 @@ export type MarketDataWrite =
   | { kind: "daily"; result: MarketDataCommit }
   | { kind: "interval"; result: IntervalMarketDataCommit };
 
-export type MergeTradeDataInput = {
-  executions: TradeExecution[];
-  instruments?: StoredInstrument[];
-  importHistory?: ImportHistoryEntry[];
-  /** Existing execution ids intentionally removed by a client reconciliation decision. */
-  replaceExecutionIds?: string[];
-};
+export type { MergeTradeDataInput } from "./sqlite-contracts";
 
 export type SuggestionDecisionInput = {
   suggestion: TagSuggestionRecord;
@@ -65,10 +60,10 @@ export type SuggestionDecisionInput = {
 type SqliteHttpClientWithMetadata = ReturnType<typeof createSqliteHttpClient>;
 export type SqliteHttpClient = Omit<
   SqliteHttpClientWithMetadata,
-  "getInstrumentMetadata" | "putInstrumentMetadata"
+  "getInstrumentMetadata" | "putInstrumentMetadata" | "getLibraryScope"
 > & Partial<Pick<
   SqliteHttpClientWithMetadata,
-  "getInstrumentMetadata" | "putInstrumentMetadata"
+  "getInstrumentMetadata" | "putInstrumentMetadata" | "getLibraryScope"
 >>;
 
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
@@ -130,9 +125,17 @@ function instrumentMetadataUrl(instrumentIds: readonly string[]): string {
   return `/api/storage/instruments/metadata?${params.toString()}`;
 }
 
+export type LiveEntryRead = StorageBootstrap | (Omit<StorageBootstrap,"executions"> & {
+  liveEffective: import("../trades/live-effective").EffectiveArchive;
+});
+
 export function createSqliteHttpClient(fetcher: Fetcher = fetch): {
+  getRecallEvidence(scope: RecallEvidenceScope, episodeId: string, expectedToken: RecallEvidenceToken, signal?: AbortSignal): Promise<RecallEvidenceSummary>;
+  retryRecallEvidence(scope: RecallEvidenceScope, expectedToken: RecallEvidenceToken, signal?: AbortSignal): Promise<{ retried: boolean }>;
   getStatus(): Promise<SqliteStatus>;
-  getBootstrap(): Promise<StorageBootstrap>;
+  getBootstrap(signal?: AbortSignal): Promise<StorageBootstrap>;
+  getLiveEntry?(signal: AbortSignal): Promise<LiveEntryRead>;
+  getLibraryScope(scope: LibraryScope, signal?: AbortSignal): Promise<LibraryScopeBootstrap>;
   getInstrumentMetadata(instrumentIds: string[], signal?: AbortSignal): Promise<InstrumentMetadataRead>;
   putInstrumentMetadata(record: ResolvedInstrument): Promise<{ ok: true }>;
   migrate(payload: BrowserStatePayload): Promise<MigrationReport>;
@@ -155,8 +158,27 @@ export function createSqliteHttpClient(fetcher: Fetcher = fetch): {
   putSettings(settings: ChartSettings): Promise<ChartSettings>;
 } {
   return {
+    getRecallEvidence: async (scope, episodeId, expectedToken, signal) => {
+      if (scope.account !== expectedToken.account || scope.instrument !== expectedToken.instrument || !episodeId) throw new Error("Evidence request mismatch");
+      const params = new URLSearchParams({ ...expectedToken, version: String(expectedToken.version), episodeId });
+      const result = await parseResponse<RecallEvidenceSummary>(await fetcher(`/api/storage/recall-evidence?${params}`, { cache: "no-store", ...(signal ? { signal } : {}) }));
+      if (result.token.account !== scope.account || result.token.instrument !== scope.instrument || (result.status === "ready" && (result.episodeId !== episodeId || result.token.instance !== expectedToken.instance || result.token.rule !== expectedToken.rule || result.token.version !== expectedToken.version))) throw new Error("Evidence response mismatch");
+      return result;
+    },
+    retryRecallEvidence: async (scope, expectedToken, signal) => {
+      if (scope.account !== expectedToken.account || scope.instrument !== expectedToken.instrument) throw new Error("Evidence request mismatch");
+      return parseResponse<{ retried: boolean }>(await fetcher("/api/storage/recall-evidence", { ...jsonRequest("POST", { scope, expectedToken }), ...(signal ? { signal } : {}) }));
+    },
     getStatus: async () => parseResponse<SqliteStatus>(await fetcher("/api/storage/status", { cache: "no-store" })),
-    getBootstrap: async () => parseResponse<StorageBootstrap>(await fetcher("/api/storage/bootstrap", { cache: "no-store" })),
+    getLiveEntry: async signal => parseResponse<LiveEntryRead>(await fetcher("/api/storage/bootstrap?live=effective", { cache: "no-store", signal })),
+    getBootstrap: async signal => parseResponse<StorageBootstrap>(await fetcher("/api/storage/bootstrap", { cache: "no-store", ...(signal ? { signal } : {}) })),
+    getLibraryScope: async (scope, signal) => {
+      if (!scope?.accountId?.trim() || !scope?.instrumentId?.trim()) throw new Error("Invalid library scope");
+      const params = new URLSearchParams({accountId:scope.accountId,instrumentId:scope.instrumentId});
+      const value = await parseResponse<LibraryScopeBootstrap>(await fetcher(`/api/storage/library-scope?${params.toString()}`, {cache:"no-store",...(signal?{signal}:{})}));
+      if (value?.scope?.accountId !== scope.accountId || value?.scope?.instrumentId !== scope.instrumentId || typeof value.revision !== "string") throw new Error("Library scope response mismatch");
+      return value;
+    },
     getInstrumentMetadata: async (instrumentIds, signal) => parseResponse<InstrumentMetadataRead>(await fetcher(instrumentMetadataUrl(instrumentIds), { cache: "no-store", ...(signal ? { signal } : {}) })),
     putInstrumentMetadata: async (record) => parseResponse<{ ok: true }>(await fetcher("/api/storage/instruments/metadata", jsonRequest("PUT", record))),
     migrate: async (payload) => parseResponse<MigrationReport>(await fetcher("/api/storage/migrate", jsonRequest("POST", payload))),

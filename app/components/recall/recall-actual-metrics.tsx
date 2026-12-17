@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
-import type { RecallActualMetrics } from "../../lib/recall/actual-metrics";
+import { formatEvidenceAmount } from "../homepage-preview/evidence-amount";
+import type { RecallActualMetricKey, RecallActualMetrics } from "../../lib/recall/actual-metrics";
 import type { RecallPhase } from "../../lib/recall/types";
 import "./recall-actual-metrics.css";
 
@@ -21,6 +22,7 @@ const reasons: Record<string, string> = {
 };
 export function formatRecallActualMetricValue(metric: Metric): string {
   if (metric.value === null) return reasons[metric.reason ?? ""] ?? "待核算 · 来源不完整";
+  if (metric.unit === "money") return `${formatEvidenceAmount(metric.value)}${metric.currency ? ` ${metric.currency}` : ""}`;
   const value = new Decimal(metric.value);
   const shown = metric.unit === "ratio" ? value.mul(100) : value;
   const rounded = shown.toSignificantDigits(8);
@@ -28,24 +30,46 @@ export function formatRecallActualMetricValue(metric: Metric): string {
   return `${rounded.eq(shown) ? "" : "≈"}${rounded.toFixed()}${unit}`;
 }
 
-function Value({ metric }: { metric: Metric }) {
-  if (metric.value === null) return <span className="recall-actual-missing" title={metric.reason ?? undefined}>{formatRecallActualMetricValue(metric)}</span>;
-  return <span title={`${metric.value}${metric.currency ? ` ${metric.currency}` : ""}`}>{formatRecallActualMetricValue(metric)}</span>;
+const pnlKeys = new Set<RecallActualMetricKey>(["realizedGross", "realizedNet", "unrealizedGross", "netPnl"]);
+
+function MetricItem({ label, metric, pnl = false }: { label: string; metric: Metric; pnl?: boolean }) {
+  const currency = metric.currency ? ` ${metric.currency}` : "";
+  const missing = metric.value === null;
+  const title = missing ? metric.reason ?? undefined : metric.value + currency;
+  let text: string;
+  let tone: "positive" | "negative" | "zero" | undefined;
+  if (pnl && metric.value !== null) {
+    // Derive the sign from the same rounded readout, including sub-cent losses.
+    const amount = formatEvidenceAmount(metric.value);
+    tone = amount === "0.00" || amount === "-0.00" ? "zero" : amount.startsWith("-") ? "negative" : "positive";
+    text = (tone === "zero" ? "0.00" : tone === "positive" ? "+" + amount : amount) + currency;
+  } else {
+    text = formatRecallActualMetricValue(metric);
+  }
+  // The smaller desktop sidebar column fits 14 monospace characters at 14px.
+  return <div className={tone && text.length > 14 ? "recall-actual-wide" : undefined}>
+    <dt>{label}</dt>
+    <dd><span className={missing ? "recall-actual-missing" : undefined} data-pnl={tone} title={title}>{text}</span></dd>
+  </div>;
 }
 
 export type RecallActualMetricsPanelProps = {
   metrics: RecallActualMetrics | null;
   phase: RecallPhase;
   retained?: boolean;
+  /** Market-local time of the completed candle used for the live mark. */
+  markTime?: string;
   /** Show only the trusted headline values; the complete metric set stays in details. */
   compact?: boolean;
 };
 
-export function RecallActualMetricsPanel({ metrics, phase, retained = false, compact = false }: RecallActualMetricsPanelProps) {
+export function RecallActualMetricsPanel({ metrics, phase, retained = false, compact = false, markTime }: RecallActualMetricsPanelProps) {
   if (phase === "pre-entry") return null;
   const sectionClassName = compact ? "recall-actual-metrics recall-actual-metrics--compact" : "recall-actual-metrics";
   if (!metrics) return <section className={sectionClassName} aria-label="实际结果"><h3>实际结果</h3><p>该快照未留存统计口径；请新建快照以记录当前结果。</p></section>;
   const episodeOpen = metrics.metrics.netPnl.value === null && metrics.metrics.netPnl.reason === "episode-open";
+  const showMark = !retained && markTime && (phase === "holding" || episodeOpen)
+    && metrics.metrics.unrealizedGross.value !== null && metrics.metrics.remainingQuantity.value !== "0";
   const keys = compact
     ? phase === "holding"
       ? ["remainingQuantity", "realizedNet", "unrealizedGross"] as const
@@ -57,22 +81,28 @@ export function RecallActualMetricsPanel({ metrics, phase, retained = false, com
       : episodeOpen
         ? ["remainingQuantity", "averageEntryPrice", "weightedExitPrice", "realizedNet", "unrealizedGross", "netPnl", "actualR"] as const
         : ["averageEntryPrice", "weightedExitPrice", "netPnl", "actualR"] as const;
-  const labels: Record<keyof RecallActualMetrics["metrics"], string> = {
+  const labels: Record<RecallActualMetricKey, string> = {
     remainingQuantity: "剩余数量", averageEntryPrice: "实际入场均价", weightedExitPrice: "加权退出均价",
     realizedGross: "已实现毛盈亏", realizedNet: "已实现净盈亏", unrealizedGross: "持仓浮盈亏（未扣费）",
     remainingEntryFee: "剩余入场费用", totalFees: "已揭示费用", netPnl: "回合净盈亏", actualR: "实际 R",
     entryPriceDeviation: "入场偏差（正值更不利）", quantityDeviation: "初始执行量偏差", targetRealization: "目标利润兑现（净／毛）",
   };
+  const item = (key: RecallActualMetricKey) =>
+    <MetricItem key={key} label={labels[key]} metric={metrics.metrics[key]} pnl={pnlKeys.has(key)} />;
   return <section className={sectionClassName} aria-label="实际结果">
     <h3>{phase === "holding" ? "当前执行" : "实际结果"}</h3>
-    <p>{retained ? "留存版本" : "按当前已知成交计算"} · 原币口径</p>
-    <dl>{keys.map(key => <div key={key}><dt>{labels[key]}</dt><dd><Value metric={metrics.metrics[key]} /></dd></div>)}</dl>
-    {metrics.denominator && <p className="recall-actual-risk">{metrics.denominator.method === "fixed-budget" ? "预算 R" : "价格风险 R"} · 冻结分母 {metrics.denominator.amount} {metrics.denominator.currency}</p>}
+    <p>{showMark ? `已知成交 · 原币 · 浮盈亏估值 ${markTime}` : retained ? "留存版本 · 原币口径" : "按当前已知成交计算 · 原币口径"}</p>
+    <dl>{keys.map(item)}</dl>
+    {metrics.denominator && <p className="recall-actual-risk">{metrics.denominator.method === "fixed-budget" ? "预算 R" : "价格风险 R"} · 冻结分母 <span title={`${metrics.denominator.amount} ${metrics.denominator.currency}`}>{formatEvidenceAmount(metrics.denominator.amount)} {metrics.denominator.currency}</span></p>}
     <details><summary>费用、计划偏差与退出明细</summary>
-      <dl>{(["realizedGross", "totalFees", "remainingEntryFee", "entryPriceDeviation", "quantityDeviation", "targetRealization"] as const).map(key => <div key={key}><dt>{labels[key]}</dt><dd><Value metric={metrics.metrics[key]} /></dd></div>)}</dl>
+      <dl>{(["realizedGross", "totalFees", "remainingEntryFee", "entryPriceDeviation", "quantityDeviation", "targetRealization"] as const).map(item)}</dl>
       {metrics.exitAllocations.map((exit, index) => <div className="recall-actual-exit" key={exit.executionId}>
         <strong>退出 {index + 1} · 数量 {exit.quantity}</strong>
-        <dl><div><dt>分配入场费</dt><dd><Value metric={exit.entryFee} /></dd></div><div><dt>本次退出费</dt><dd><Value metric={exit.exitFee} /></dd></div><div><dt>本次净盈亏</dt><dd><Value metric={exit.netPnl} /></dd></div></dl>
+        <dl>
+          <MetricItem label="分配入场费" metric={exit.entryFee} />
+          <MetricItem label="本次退出费" metric={exit.exitFee} />
+          <MetricItem label="本次净盈亏" metric={exit.netPnl} pnl />
+        </dl>
       </div>)}
       <p className="recall-actual-source">口径 {metrics.methodVersion} · 文档修订 {metrics.source.documentRevision}。盈亏不自动评价执行质量。</p>
     </details>

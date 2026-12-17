@@ -73,8 +73,56 @@ describe('practice list controls', () => {
     expect(screen.getByText(/暂无练习/)).toBeInTheDocument();
     rerender(<PracticeList page={page} error="读取失败" onRefresh={() => {}} onRetry={retry} />);
     expect(screen.getByText(/读取失败/)).toBeInTheDocument();
-    expect(screen.getByText(/新范围.*未生效|新范围.*未应用/)).toBeInTheDocument();
+    expect(screen.getByText('上次结果 · 更新未生效')).toBeInTheDocument();
     expect(screen.getAllByText(new RegExp(page.rows[0].instrument.name)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /重试/ })); expect(retry).toHaveBeenCalledOnce();
   });
+});
+
+it('shows the scope total and stale state', async () => {
+  const page = await load();
+  const full = { ...page, rows: page.rows.slice(0, 1), scopeNet: { state: 'known' as const, value: { amount: '30680.40', currency: 'CNY' } } };
+  const { rerender } = render(<PracticeList page={full} error="" pending onRefresh={() => {}} />);
+  expect(screen.getByText('+3.07万')).toBeInTheDocument();
+  expect(screen.getByText('上次结果 · 更新中')).toBeInTheDocument();
+  rerender(<PracticeList page={full} error="读取失败" onRefresh={() => {}} />);
+  expect(screen.getByText('上次结果 · 更新未生效')).toBeInTheDocument();
+});
+
+it('renders first loading and error without a fabricated zero, and an empty known zero', async () => {
+  const page = await load();
+  const { rerender, container } = render(<PracticeList page={null} error="" pending onRefresh={() => {}} />);
+  expect(screen.getByText('加载中…')).toBeInTheDocument();
+  expect(container.querySelector('.practice-list-total')).toHaveTextContent('—');
+  expect(container.querySelector('.practice-list-total')).not.toHaveTextContent('0.00');
+  rerender(<PracticeList page={null} error="读取失败" onRefresh={() => {}} />);
+  expect(screen.getByText('读取失败')).toBeInTheDocument();
+  expect(container.querySelector('.practice-list-total')).not.toHaveTextContent('0.00');
+  rerender(<PracticeList page={{ ...page, rows: [], totalCount: 0, scopeNet: { state: 'known', value: { amount: '0', currency: 'CNY' } } }} error="" onRefresh={() => {}} />);
+  expect(container.querySelector('.practice-list-total')).toHaveTextContent('0.00');
+  expect(screen.getByText('暂无练习')).toBeInTheDocument();
+});
+
+it.each([['incomplete-net', '范围内存在未知净盈亏'], ['missing-fx', '缺少折算为 CNY 的汇率']])('discloses %s reason', async (reasonCode, reason) => {
+  const page = await load();
+  const { container } = render(<PracticeList page={{ ...page, scopeNet: { state: 'unknown', reasonCode, reason } }} error="" onRefresh={() => {}} />);
+  expect(container.querySelector('.practice-list-total')).toHaveTextContent('—');
+  fireEvent.focus(screen.getByRole('button', { name: '查看未知原因' }));
+  expect(screen.getByRole('tooltip')).toHaveTextContent(reason);
+});
+
+it('keeps server scope total through sorting and paging, then switches amount and applied scope together', async () => {
+  const page = await load(); const change = vi.fn();
+  const full = { ...page, rows: page.rows.slice(0, 1), pageCount: 2, scopeNet: { state: 'known' as const, value: { amount: '30680.40', currency: 'CNY' } } };
+  const { rerender, container } = render(<PracticeList page={full} appliedQuery={query} error="" onRefresh={() => {}} onQueryChange={change} />);
+  fireEvent.click(screen.getByRole('button', { name: /练习日期/ }));
+  expect(change).toHaveBeenCalledWith({ ...query, sort: 'date-desc', pageIndex: 1 });
+  fireEvent.click(screen.getByRole('button', { name: '2' }));
+  expect(change).toHaveBeenLastCalledWith({ ...query, pageIndex: 2 });
+  rerender(<PracticeList page={{ ...full, query: { ...query, sort: 'date-desc', pageIndex: 2 } }} appliedQuery={{ ...query, sort: 'date-desc', pageIndex: 2 }} error="" onRefresh={() => {}} onQueryChange={change} />);
+  expect(container.querySelector('.practice-list-total')).toHaveTextContent('+3.07万');
+  const switched = { ...query, market: 'SZ' };
+  rerender(<PracticeList page={{ ...full, query: switched, scopeNet: { state: 'known', value: { amount: '-10500', currency: 'CNY' } } }} appliedQuery={switched} error="" onRefresh={() => {}} />);
+  expect(container.querySelector('.practice-list-total')).toHaveTextContent('-1.05万');
+  expect(container.querySelector('.scope-summary')).toHaveTextContent('SZ');
 });

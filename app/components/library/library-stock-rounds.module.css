@@ -6,12 +6,199 @@
   border-bottom: 0;
 }
 
+.preparingApp[inert] .preparingScroll :global(section.trade-library[data-layout-shell="first-layout"]),
+.stockGroup[data-layout-cut] ~ .stockGroup {
+  display: none;
+}
+
+.preparingApp {
+  opacity: 0;
+}
+
+.preparingScroll:global(.workspace.library-mode) {
+  overflow-y: hidden;
+}
+
+.layoutLoading {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
 .stockRowShell {
   position: relative;
 }
 
 .stockRowShell > :global(.library-stock-row) {
+  min-height: 68px;
+  /* Match the header's 14px inset plus the sort button's 1px border and padding. */
   padding-right: 16px;
+}
+
+.stockRowShell > :global(.library-stock-row):focus-visible {
+  outline-offset: -2px;
+}
+
+@media (min-width: 1160px) {
+  :global(.trade-library) .stockHeader,
+  :global(.trade-library) .stockRowShell > :global(.library-stock-row) {
+    grid-template-columns: minmax(190px, 1.04fr) minmax(185px, 1fr) minmax(150px, .8fr) minmax(132px, .78fr) minmax(244px, 1.18fr) 20px;
+  }
+
+  :global(.trade-library) .stockRowShell > :global(.library-stock-row) {
+    min-height: 102px;
+    padding-block: 8px;
+    /* The group owns its divider even when a live status follows the button. */
+    border-bottom: 0;
+  }
+
+  :global(.trade-library) .stockRowShell :global(.library-stock-pnl) strong {
+    font-size: 16px;
+    line-height: 20px;
+  }
+
+  :global(.trade-library) .stockRowShell > :global(.library-stock-row)[aria-expanded="true"] > svg {
+    transform: rotate(90deg);
+  }
+
+  :global(.trade-library) .stockRowShell :global(.library-stock-row) :is(:global(.library-stock-meta), :global(.library-stock-pnl)) {
+    gap: 2px;
+    line-height: 18px;
+  }
+
+  :global(.trade-library) .stockRowShell :global(.library-stock-row) small {
+    font-size: 12px;
+    line-height: 16px;
+  }
+}
+
+.stockGroup { --green: #53d7a0; --red: #ff8592; }
+
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) > :global(.library-stock-identity),
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) > :global(.library-stock-meta),
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) > :global(.library-stock-status),
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) > :global(.library-stock-pnl) {
+  min-width: 0;
+}
+
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) :global(.library-stock-identity) strong,
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) :global(.library-stock-meta) small {
+  overflow-wrap: anywhere;
+}
+
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) :global(.library-stock-pnl) {
+  justify-items: end;
+  text-align: right;
+}
+
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) :global(.library-stock-pnl) strong,
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) :global(.library-stock-pnl) .amountNoWrap {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+/* Keep the extra price date within the existing five-line desktop row. */
+:global(.trade-library) .stockRowShell > :global(.library-stock-row) :global(.library-stock-pnl)[data-valued] {
+  row-gap: 0;
+}
+
+:global(.trade-library) .stockGroup small.quoteWarning {
+  color: #efc86f;
+}
+
+/* Holding status has one semantic color in both parent and expanded rows;
+   closed is deliberately distinct. */
+:global(.trade-library) .stockRowShell :global(.library-stock-status) :global(.open),
+:global(.trade-library) .roundPanel .roundRow :global(.open) {
+  color: #efc86f;
+  background: rgba(243, 186, 47, 0.1);
+}
+
+:global(.trade-library) .stockRowShell :global(.library-stock-status) :global(.closed),
+:global(.trade-library) .roundPanel .roundRow :global(.closed) {
+  color: #76c5b8;
+  background: rgba(38, 166, 154, 0.11);
+}
+
+/* A sign, currency marker and amount are one readable token. Keep only that
+   token together; surrounding explanations remain free to wrap. */
+.amountNoWrap {
+  display: inline-block;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+/* CN-SH (and other market codes) are identity tokens, not breakable prose. */
+.stockRowShell > :global(.library-stock-row) :global(.library-stock-identity) > b {
+  width: max-content;
+  padding-inline: 4px;
+  min-width: 34px;
+  white-space: nowrap;
+}
+
+:global(.trade-library) .stockHeader {
+  min-height: 40px;
+  padding-block: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.sortHeaderCell.amountSort {
+  width: 100%;
+  justify-content: flex-end;
+  text-align: right;
+  flex-wrap: nowrap;
+}
+
+.sortHeaderCell.amountSort button:last-child {
+  padding-inline: 1px;
+}
+
+:global(.trade-library) .stockHeader .sortHeaderCell button {
+  min-height: 36px;
+  justify-content: center;
+}
+
+:global(.trade-library) .stockHeader .sortHeaderCell button:focus-visible {
+  outline-offset: -2px;
+}
+
+.stockRowShell :global(.trade-nature-badge),
+.roundPanel .roundRow b { line-height: 20px; }
+
+.metadataNameNotice {
+  margin: 0;
+  padding: 0 16px 10px;
+  color: #d8b477;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* The first desktop column has at least 190px. Use the spare space below
+   its identity, keeping the status outside the button and later rows still. */
+@media (min-width: 1160px) {
+  .stockRowShell:has(> .metadataNameNotice:not([data-short-code])) :global(.library-stock-identity) {
+    padding-bottom: 36px;
+  }
+
+  .metadataNameNotice {
+    position: absolute;
+    left: 14px;
+    bottom: 10px;
+    width: 190px;
+    padding: 0;
+    text-wrap: balance;
+    line-height: 16px;
+    pointer-events: none;
+  }
+
+  /* Keep the code fallback on one line across fractional glyph widths. */
+  .metadataNameNotice[data-short-code] {
+    width: max-content;
+    white-space: nowrap;
+  }
 }
 
 .sortHeaderCell {
@@ -32,22 +219,25 @@
   border-bottom: 1px solid var(--line-soft);
   color: #d8b477;
   background: rgba(156, 109, 35, 0.08);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .pagination {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  min-height: 48px;
   gap: 8px;
-  padding: 7px 14px;
+  padding: 3px 14px;
   border-bottom: 1px solid var(--line-soft);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .pagination button {
-  min-height: 26px;
+  min-height: 36px;
+  font-size: 14px;
+  line-height: 20px;
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -62,6 +252,7 @@
 }
 
 .roundPanel {
+  container-type: inline-size;
   padding: 0 16px 14px;
   border-top: 1px solid var(--line-soft);
   background: rgba(18, 29, 43, 0.65);
@@ -87,7 +278,7 @@
 }
 
 .roundHeader button {
-  min-height: 30px;
+  min-height: 36px;
   padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -99,7 +290,7 @@
 .localScopeNotice {
   margin-left: auto;
   color: #d8b477;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .localExtraBadge {
@@ -142,7 +333,7 @@
   justify-items: end;
   gap: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   text-align: right;
 }
 
@@ -170,7 +361,7 @@
 
 .roundRow {
   display: grid;
-  grid-template-columns: minmax(130px, 0.8fr) minmax(200px, 1.2fr) minmax(90px, 0.6fr) minmax(110px, 0.7fr);
+  grid-template-columns: minmax(130px, 0.8fr) minmax(200px, 1.2fr) minmax(90px, 0.6fr) minmax(110px, 0.7fr) minmax(100px, 0.55fr);
   gap: 12px;
   align-items: center;
   min-width: 0;
@@ -184,27 +375,73 @@
 }
 
 .roundRow:hover,
-.roundRow:focus-visible {
+.roundRow:focus {
   border-color: #365a84;
   background: rgba(47, 128, 237, 0.08);
 }
 
-.roundRow span {
+.roundRow:focus-visible {
+  outline-offset: -2px;
+}
+
+.roundRow > span {
   display: grid;
   gap: 3px;
   min-width: 0;
 }
 
+.roundRow > span:nth-child(4) {
+  justify-items: end;
+  text-align: right;
+}
+
+.roundRow > .roundAction {
+  justify-items: end;
+  color: #8fbfff;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.roundPanel > :is([role="alert"], [role="status"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+
+.roundPanel [role="alert"] button {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface-soft);
+  cursor: pointer;
+}
+
+.pagination button:hover:enabled,
+.roundPanel [role="alert"] button:hover {
+  border-color: #456185;
+  color: #b8d5ff;
+}
+
+:global(.trade-library) .stockHeader .sortHeaderCell button:active:enabled,
+.pagination button:active:enabled,
+.roundPanel [role="alert"] button:active {
+  background: var(--line);
+}
+
 .roundRow strong {
   color: var(--text);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .roundRow small,
 .fullName small,
 .fullName p {
   color: var(--faint);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .roundRow b {
@@ -213,23 +450,46 @@
   border-radius: 4px;
   color: #76c5b8;
   background: rgba(38, 166, 154, 0.11);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
-.roundRow b.open {
-  color: #efc86f;
-  background: rgba(243, 186, 47, 0.1);
-}
 
 .fullName {
+  align-self: center;
   min-width: 86px;
-  padding: 9px 4px;
+  max-width: 248px;
+  overflow-wrap: anywhere;
+  padding: 0 4px;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 12px;
+}
+
+@container (min-width: 900px) {
+  .roundHeader { padding: 6px 2px; min-height: 36px; }
+  .roundHeader > div { display: flex; gap: 12px; align-items: baseline; }
+  .roundHeader strong { font-size: 14px; }
+  .runGroup { margin-top: 4px; gap: 0; }
+  .runGroupHeader { min-height: 36px; align-items: center; }
+  .runGroupMetrics {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+  }
+  .runGroupMetrics small { font-size: 12px; }
+  .runGroupMetrics strong { font-size: 14px; }
+  .roundRow {
+    grid-template-columns: minmax(140px, .75fr) minmax(220px, 1.15fr) minmax(80px, .42fr) minmax(220px, 1fr) minmax(94px, .44fr);
+    padding-block: 6px;
+  }
 }
 
 .fullName summary {
+  min-height: 36px;
+  padding: 8px 4px;
+  line-height: 20px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -240,7 +500,37 @@
   overflow-wrap: anywhere;
 }
 
+/* The four data columns and original-name action need separate rows
+   when the expanded panel is narrower than their combined minimums. */
+@container (max-width: 840px) {
+  .roundRowShell {
+    grid-template-columns: 1fr;
+  }
+
+  .roundRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+    overflow-wrap: anywhere;
+  }
+
+  .fullName {
+    padding: 0 8px 8px;
+  }
+}
+
+@media (pointer: coarse), (max-width: 759px) {
+  .fullName summary {
+    min-height: 44px;
+    padding-block: 12px;
+  }
+}
+
 @media (max-width: 759px) {
+  .metadataNameNotice {
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
   .roundPanel {
     padding-right: 10px;
     padding-left: 10px;

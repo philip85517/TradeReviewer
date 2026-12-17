@@ -39,6 +39,7 @@ function makeEnvironment({ env, runtime, binDir, targetDir, nodeExecutable = pro
   for (const key of OVERRIDE_VARS) delete result[key];
   result.NODE_ENV = "production";
   result.TRADEREVIEW_DB_PATH = runtime.databasePath;
+  result.TRADEREVIEW_DB_ROLE = "deployment";
   const bin = join(binDir, "node_modules", ".bin");
   result.PATH = `${dirname(nodeExecutable)}${delimiter}${bin}${delimiter}${result.PATH || ""}`;
   result.WRANGLER_LOG_PATH = join(targetDir, "logs", "wrangler.log");
@@ -113,7 +114,10 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
   }
 
   async function processInfo(pid) {
-    const result = await commandResult(commandRunner("ps", ["-p", String(pid), "-o", "pid=,ppid=,pgid=,lstart=,command="], { shell: false }));
+    // BSD ps otherwise escapes Chinese release paths in the C locale and
+    // localizes lstart under a Chinese locale. Keep both fields comparable.
+    const result = await commandResult(commandRunner("ps", ["-p", String(pid), "-o", "pid=,ppid=,pgid=,lstart=,command="],
+      { shell: false, env: { ...process.env, LC_ALL: "en_US.UTF-8" } }));
     if (result?.code !== 0 || !result.stdout?.trim()) return null;
     const line = result.stdout.trim().split(/\r?\n/).find(Boolean)?.trim();
     const match = line?.match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.{24})\s+(.+)$/);
@@ -155,6 +159,30 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
 
   function publicInfo(info) { return info ? { pid: info.pid, cwd: info.cwd, command: info.command, executable: info.executable ?? null, startTime: info.startTime } : null; }
 
+  // start-local owns three separate process groups. A detached web listener
+  // belongs to it only with a live, verified direct parent in the same release.
+  async function productionOwner(info) {
+    if (!info || info.groupPid !== info.pid || info.executable !== assertRuntime().nodeExecutable) return null;
+    const web = join(info.cwd, "scripts", "start-production.mjs");
+    if (!info.command.startsWith(`${info.executable} ${web} `)) return null;
+    const owner = await processInfo(info.parentPid);
+    if (!owner?.startTime) return null;
+    const launcher = join(info.cwd, "scripts", "start-local.mjs");
+    const commands = [`${info.executable} ${launcher}`, "node scripts/start-local.mjs"];
+    if (!commands.some(command => owner.command === command || owner.command.startsWith(command + " "))) return null;
+    // The production web process initializes SQLite before listening. A
+    // changed config can point to another approved file in the same release.
+    // Match the live descriptor before adopting, probing or stopping it.
+    const [cwd, exe, db] = await Promise.all([
+      cwdOf(owner.pid),
+      executableOf(owner.pid),
+      commandResult(commandRunner("lsof", ["-nP", "-a", "-p", String(info.pid), "-t", "--", runtime.databasePath],
+        { shell: false, timeoutMs: 5000 })),
+    ]);
+    if (db?.code !== 0 || db.stderr?.trim() || db.stdout?.trim() !== String(info.pid)) return null;
+    return cwd && exe && physical(cwd) === info.cwd && physical(exe) === info.executable ? owner : null;
+  }
+
   function isOwned(info, releaseDir, service) {
     if (!info || physical(info.cwd) !== physical(releaseDir)) return false;
     if (service && info.pid !== service.pid) return false;
@@ -166,7 +194,12 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
     return /(?:start-local\.mjs|vinext(?:\.cmd)?\s+(?:start|dev))/.test(info.command);
   }
 
-  async function inspect() { return publicInfo(await inspectDetailed()); }
+  async function inspect() {
+    const info = await inspectDetailed();
+    const owner = await productionOwner(info);
+    if (!owner) return publicInfo(info);
+    return { ...publicInfo(info), owner: { pid: owner.pid, startTime: owner.startTime } };
+  }
 
   async function build(releaseDir) {
     const native = assertRuntime();
@@ -222,16 +255,21 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
     let lastError;
     while (Date.now() < deadline) {
       const info = await inspectDetailed();
-      // A status probe has no owned child handle. It may verify an already
-      // running pinned listener read-only; only a runtime-owned start may
-      // adopt a different listener PID through the wrapper identity proof.
-      let adoptedFromVerifiedOwner = !activeService || info?.pid === activeService.pid;
-      if (info && activeService && info.pid !== activeService.pid) {
+      // A fresh controller must verify the wrapper before any HTTP probe.
+      let owned = false;
+      if (info && !activeService) {
+        owned = Boolean(await productionOwner(info));
+      } else if (info && info.pid === activeService.pid) {
+        owned = Boolean(activeService.startTime && info.startTime === activeService.startTime);
+      } else if (info && info.groupPid === activeService.groupPid) {
         const owner = await processInfo(activeService.pid);
         const ownerCwd = owner ? await cwdOf(activeService.pid) : null;
-        adoptedFromVerifiedOwner = Boolean(owner && owner.startTime === activeService.startTime && owner.groupPid === activeService.groupPid && ownerCwd && physical(ownerCwd) === physical(releaseDir));
+        owned = Boolean(owner && owner.startTime === activeService.startTime && owner.groupPid === activeService.groupPid && ownerCwd && physical(ownerCwd) === physical(releaseDir));
+      } else if (info) {
+        const owner = await productionOwner(info);
+        owned = Boolean(owner && owner.pid === activeService.pid && owner.startTime === activeService.startTime && owner.groupPid === activeService.groupPid);
       }
-      if (info && physical(info.cwd) === physical(releaseDir) && info.executable === assertRuntime().nodeExecutable && adoptedFromVerifiedOwner && (!activeService || (info.pid === activeService.pid ? info.startTime === activeService.startTime : info.groupPid === activeService.groupPid))) {
+      if (owned && physical(info.cwd) === physical(releaseDir) && info.executable === assertRuntime().nodeExecutable) {
         try {
           const base = `http://${runtime.hostname.includes(":") ? `[${runtime.hostname}]` : runtime.hostname}:${runtime.port}`;
           const controller = new AbortController();
@@ -246,7 +284,7 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
           }
           lastError = new Error(`health endpoint returned ${responses.map((response) => response.status).join(",")}`);
         } catch (error) { lastError = error; }
-      } else if (info) lastError = new Error("listener cwd does not match release");
+      } else if (info) lastError = new Error("listener identity or launch ownership does not match release");
       await new Promise((resolvePromise) => setTimeout(resolvePromise, POLL_INTERVAL));
     }
     throw new Error(`Native service health timeout: ${lastError?.message || "listener did not start"}`);
@@ -255,7 +293,16 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
   async function stop(service) {
     if (!service?.pid) throw new Error("service handle is required");
     const info = await processInfo(service.pid);
-    if (!info) {
+    if (service.owner) {
+      const current = await inspect();
+      if (!current?.owner || current.pid !== service.pid || current.startTime !== service.startTime ||
+          current.cwd !== service.cwd || current.owner.pid !== service.owner.pid || current.owner.startTime !== service.owner.startTime) {
+        throw new Error("Refusing to stop unrelated or stale production launcher");
+      }
+      // The launcher owns web + workers. Its own process group may include
+      // the user's terminal, so signal only the verified launcher PID.
+      process.kill(current.owner.pid, "SIGTERM");
+    } else if (!info) {
       const current = await inspectDetailed();
       if (!current) { if (activeService?.pid === service.pid) activeService = null; return; }
       if (service.startTime == null) throw new Error("Refusing to stop ambiguous process without verified start identity");
@@ -269,7 +316,7 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
         && physical(listener.cwd) === physical(current.cwd)
         && listener.executable === current.executable;
       if (!verifiedOrphan) throw new Error("Refusing to stop unrelated or stale process");
-      try { process.kill(-service.groupPid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+      try { process.kill(-listener.groupPid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
     } else {
       if (!isOwned({ ...info, cwd: await cwdOf(service.pid) }, service.cwd, service)) throw new Error("Refusing to stop unrelated or stale process");
       try { process.kill(-service.groupPid || -service.pid, "SIGTERM"); } catch (error) {

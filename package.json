@@ -16,7 +16,12 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
-    "assets:ocr": "node scripts/vendor-ocr-assets.mjs"
+    "assets:ocr": "node scripts/vendor-ocr-assets.mjs",
+    "test:runtime:isolation": "./scripts/native-node.sh scripts/accept-runtime-isolation.mjs",
+    "test:isolated": "./scripts/native-node.sh scripts/run-isolated-test.mjs run",
+    "test:resources": "./scripts/native-node.sh --test scripts/test-resources.test.mjs scripts/test-resources-race.test.mjs scripts/test-resource-copy.test.mjs scripts/test-resource-process.test.mjs",
+    "test:resources:cleanup": "./scripts/native-node.sh scripts/run-isolated-test.mjs cleanup",
+    "db:release-check": "./scripts/native-node.sh scripts/database-release-check.mjs"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",

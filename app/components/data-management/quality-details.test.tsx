@@ -48,7 +48,7 @@ function model(): TradingRoomQualityModel {
           reason: "费用未知",
           action: "open-data-check",
           at: "2026-09-19",
-          accountSuffix: "3456",
+          accountSuffix: "9002",
         }],
       },
       {
@@ -137,6 +137,7 @@ describe("QualityDetails", () => {
     render(
       <QualityDetails
         model={quality}
+        accountLabelsByEpisode={new Map([["ep-1", "示例券商 · 尾号9001"]])}
         onOpenDataManagement={onOpenDataManagement}
         onRetryDataQuality={onRetryDataQuality}
         onOpenDataCheck={onOpenDataCheck}
@@ -145,6 +146,10 @@ describe("QualityDetails", () => {
 
     expect(screen.getByRole("region", { name: "数据质量明细" })).toBeInTheDocument();
     expect(screen.getByText("交易盈亏可信度")).toBeInTheDocument();
+    expect(screen.getByText("账户 · 示例券商 · 尾号9001")).toBeInTheDocument();
+    expect(screen.queryByText(/9002/)).not.toBeInTheDocument();
+    expect(screen.getByRole("table")).toHaveTextContent("沿用旧汇率");
+    expect(screen.getByText("1 个外币回合使用上次汇率估算")).toBeInTheDocument();
     expect(screen.getByText("已用 1 / 2 个回合；受影响 1 个")).toBeInTheDocument();
     expect(screen.getByText("本次更新失败，沿用 2026-09-18 汇率")).toBeInTheDocument();
     expect(screen.getByText("行情源不支持")).toBeInTheDocument();
@@ -249,4 +254,14 @@ describe("QualityDetails", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("重试失败，请稍后再试");
     expect(retryButton).not.toBeDisabled();
   });
+});
+
+it("distinguishes an inapplicable check from successful coverage and preserves date-only precision", () => {
+  const base = model();
+  render(<QualityDetails model={{ ...base, dimensions: base.dimensions.map(d =>
+    d.id === "holdings" ? { ...d, totalCount: 0, availableCount: 0, reason: "当前范围没有持仓" } : d) }} />);
+  expect(screen.getByRole("table")).toHaveTextContent("不适用");
+  expect(screen.getByRole("table")).toHaveTextContent("当前范围没有持仓");
+  expect(screen.getByRole("table")).not.toHaveTextContent("0/0");
+  expect(screen.getByRole("table")).not.toHaveTextContent("08:00");
 });

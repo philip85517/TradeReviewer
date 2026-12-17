@@ -47,3 +47,56 @@ it('supports the existing host without a callback', () => {
   render(<PreviewShell>内容</PreviewShell>);
   expect(screen.getByLabelText('市场')).toBeDisabled(); expect(screen.getByRole('button', { name: /练习日期/ })).toHaveAttribute('aria-disabled', 'true');
 });
+it('uses the matched detail identity label and never exposes an unmatched id', () => {
+  const query = { ...decodePreviewLocation('?market=CN-SH&account=tradingview:simulation:de').query };
+  render(<PreviewShell isDetail query={query} detailIdentity={{ market: 'CN-SH', account: { id: 'tradingview:simulation:de', label: 'TradingView · 模拟盘' } }}>内容</PreviewShell>);
+  expect(screen.getByLabelText('市场')).toHaveDisplayValue('沪市');
+  expect(screen.getByLabelText('账户 / 身份')).toHaveDisplayValue('TradingView · 模拟盘');
+  expect(screen.queryByText('CN-SH')).not.toBeInTheDocument();
+  expect(screen.queryByText('tradingview:simulation:de')).not.toBeInTheDocument();
+});
+it('does not borrow a label from a different practice account', () => {
+  const query = decodePreviewLocation('?market=CN-SZ&account=unmatched').query;
+  render(<PreviewShell isDetail query={query} detailIdentity={{ market: 'CN-SH', account: { id: 'other', label: '其他账户' } }}>内容</PreviewShell>);
+  expect(screen.getByLabelText('市场')).toHaveDisplayValue('深市');
+  expect(screen.getByLabelText('账户 / 身份')).toHaveDisplayValue('未知账户（未提供中文名称）');
+});
+it('does not keep a loading label after detail failure', () => {
+  const query = { ...decodePreviewLocation('?market=CN-SH&account=tradingview:simulation:de').query };
+  render(<PreviewShell isDetail detailState="error" query={query}>内容</PreviewShell>);
+  expect(screen.getByLabelText('市场')).toHaveDisplayValue('沪市');
+  expect(screen.getByLabelText('账户 / 身份')).toHaveDisplayValue('未知账户（未提供中文名称）');
+  expect(screen.queryByText('正在读取详情…')).not.toBeInTheDocument();
+  expect(screen.queryByText('tradingview:simulation:de')).not.toBeInTheDocument();
+});
+it('uses stable loading placeholders before detail identity arrives', () => {
+  const query = { ...decodePreviewLocation('?market=CN-SH&account=tradingview:simulation:de').query };
+  render(<PreviewShell isDetail detailState="loading" query={query}>内容</PreviewShell>);
+  expect(screen.getByLabelText('市场')).toHaveDisplayValue('正在读取详情…');
+  expect(screen.getByLabelText('账户 / 身份')).toHaveDisplayValue('正在读取详情…');
+  expect(screen.queryByText('CN-SH')).not.toBeInTheDocument();
+  expect(screen.queryByText('tradingview:simulation:de')).not.toBeInTheDocument();
+});
+it('uses the injected Shanghai clock for the month preset', () => {
+  const change = vi.fn();
+  render(<PreviewShell query={query} onQueryChange={change} dateNow={() => new Date('2026-11-25T16:30:00Z')}>内容</PreviewShell>);
+  fireEvent.click(screen.getByRole('button', {name:/练习日期：/}));
+  fireEvent.click(screen.getByRole('button', {name:'本月'}));
+  expect(change).toHaveBeenCalledWith({...query, from:'2026-11-01', to:'2026-11-26', pageIndex:1});
+});
+it.each([
+  ['', '', '全部日期'],
+  ['2026-10-01', '', '2026-10-01 至 —'],
+  ['', '2026-10-02', '— 至 2026-10-02'],
+  ['2026-10-01', '2026-10-02', '2026-10-01 至 2026-10-02'],
+])('shows read-only detail date context for %s to %s', (from, to, text) => {
+  const change = vi.fn();
+  render(<PreviewShell isDetail query={{...query, from, to}} options={options} onQueryChange={change}>内容</PreviewShell>);
+  const date = screen.getByRole('button', {name: /练习日期/});
+  expect(date).toHaveTextContent(text);
+  expect(date).toHaveAttribute('aria-disabled', 'true');
+  expect(date).toHaveAccessibleDescription('返回列表后修改筛选');
+  fireEvent.click(date);
+  expect(screen.queryByLabelText('开始日期')).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+});

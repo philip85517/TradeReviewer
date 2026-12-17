@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LibraryReadError, type LibraryOptions, type LibraryReadPort, type PracticePage, type PracticeQuery, type PreviewLocation, type PracticeKey, type PracticeDetail, type PairPage } from '../../lib/library-preview/contracts';
 import { decodePreviewLocation, encodePreviewLocation, validatePreviewLocation } from '../../lib/library-preview/preview-url';
+import type { StatisticsReport, StatisticsSelection } from '../../lib/library-statistics';
+import { rememberLibraryMode } from '../../lib/navigation/library-mode';
 
 type State = {
   options: LibraryOptions | null;
   page: PracticePage | null;
+  statistics?: StatisticsReport & {snapshotVersion: string};
   error: string;
   listReadError: LibraryReadError | null;
   pending: boolean;
+  returningIdentity?: { market: string; account: PracticeDetail['practice']['account'] };
+  historyRevision: number;
   appliedLocation: PreviewLocation;
   notice: string;
   desiredLocation: PreviewLocation;
@@ -19,36 +24,46 @@ type State = {
   pairError: LibraryReadError | null;
 };
 
-export function useLibraryPreview(port: LibraryReadPort, initialLocation?: PreviewLocation, beforePop?: () => void) {
-  const beforePopRef = useRef(beforePop); beforePopRef.current = beforePop;
-  const initial = useRef(initialLocation ?? decodePreviewLocation(''));
+const write = (location: PreviewLocation, method: 'push' | 'replace') => {
+  if (typeof window === 'undefined') return;
+  const url = locationUrl(location);
+  window.history[method === 'push' ? 'pushState' : 'replaceState'](window.history.state, '', url);
+};
+const locationUrl = (location: PreviewLocation) => { const search = new URLSearchParams(encodePreviewLocation(location)); if (window.location.pathname === '/trades') search.set('view', 'simulation'); return window.location.pathname + '?' + search.toString(); };
+const rememberAppliedMode = () => {
+  if (typeof window === 'undefined' || window.location.pathname !== '/trades') return;
+  rememberLibraryMode('simulation', `${window.location.pathname}${window.location.search}`);
+};
+
+const asError = (error: unknown) => error instanceof LibraryReadError ? error : new LibraryReadError('network', error instanceof Error ? error.message : String(error), true);
+const sameKey = (a: PracticeKey, b: PracticeKey) => a.practiceId === b.practiceId && a.revisionId === b.revisionId && a.practiceVersion === b.practiceVersion;
+const validatePairs = (pairs: PairPage, key: PracticeKey, snapshot: string) => {
+  if (!sameKey(pairs.key, key) || pairs.rows.some(row => !sameKey(row.key, key))) throw new LibraryReadError('contract', '配对身份不匹配', false);
+  if (pairs.snapshotVersion !== snapshot) throw new LibraryReadError('version-expired', '快照已过期', false);
+};
+
+export function useLibraryPreview(port: LibraryReadPort, initialLocation?: PreviewLocation, beforePop?: () => boolean) {
+  const beforePopRef = useRef(beforePop); useLayoutEffect(() => { beforePopRef.current = beforePop; }, [beforePop]);
+  const [initial] = useState(() => initialLocation ?? decodePreviewLocation(''));
   const [state, setState] = useState<State>(() => ({
     options: null, page: null, error: '', listReadError: null, pending: false,
-    appliedLocation: initial.current, desiredLocation: initial.current, notice: '', detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null,
+    historyRevision: 0, appliedLocation: initial, desiredLocation: initial, notice: '', detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null,
   }));
   const stateRef = useRef(state);
   type Intent = 'initial' | 'push' | 'replace' | 'pop';
   const failedTarget = useRef<{ target: PreviewLocation; intent: Intent } | null>(null);
-  const write = (location: PreviewLocation, method: 'push' | 'replace') => {
-    if (typeof window === 'undefined') return;
-    const url = window.location.pathname + encodePreviewLocation(location);
-    window.history[method === 'push' ? 'pushState' : 'replaceState'](window.history.state, '', url);
-  };
+  const currentIntent = useRef<Intent>('initial');
   const requestId = useRef(0);
   const failedPair = useRef<number | null>(null);
-  const asError = (error: unknown) => error instanceof LibraryReadError ? error : new LibraryReadError('network', error instanceof Error ? error.message : String(error), true);
-  const sameKey = (a: PracticeKey, b: PracticeKey) => a.practiceId === b.practiceId && a.revisionId === b.revisionId && a.practiceVersion === b.practiceVersion;
-  const validatePairs = (pairs: PairPage, key: PracticeKey, snapshot: string) => {
-    if (!sameKey(pairs.key, key) || pairs.rows.some(row => !sameKey(row.key, key))) throw new LibraryReadError('contract', '配对身份不匹配', false);
-    if (pairs.snapshotVersion !== snapshot) throw new LibraryReadError('version-expired', '快照已过期', false);
-  };
   const controller = useRef<AbortController | null>(null);
   const update = useCallback((next: State) => {
+    if (!next.pending && next.returningIdentity) next = { ...next, returningIdentity: undefined };
     stateRef.current = next;
     setState(next);
   }, []);
 
   const run = useCallback(async (target: PreviewLocation, intent: Intent) => {
+    currentIntent.current = intent;
     controller.current?.abort();
     const id = ++requestId.current;
     const abort = new AbortController();
@@ -56,16 +71,17 @@ export function useLibraryPreview(port: LibraryReadPort, initialLocation?: Previ
     const active = () => id === requestId.current && !abort.signal.aborted;
     if (target.detail) {
       if (intent === 'push') {
-        const predecessor = !stateRef.current.desiredLocation.detail ? window.location.pathname + encodePreviewLocation(stateRef.current.appliedLocation) : null;
-        window.history.pushState({ ...window.history.state, previewListPredecessor: predecessor }, '', window.location.pathname + encodePreviewLocation(target));
+        const predecessor = !stateRef.current.desiredLocation.detail ? locationUrl(stateRef.current.appliedLocation) : null;
+        window.history.pushState({ ...window.history.state, previewListPredecessor: predecessor }, '', locationUrl(target));
       }
       update({ ...stateRef.current, desiredLocation: target, detail: null, pairs: null, detailStatus: 'loading', detailError: null, pairPending: false, pairError: null, pending: false });
       try {
-        const detail = await port.readPracticeDetail(target.detail, { signal: abort.signal });
+        const detail = await port.readPracticeDetail(target.detail, { signal: abort.signal,
+          ...(target.statistics && intent === 'push' ? { snapshotVersion: stateRef.current.statistics?.snapshotVersion } : {}) });
         if (!active()) return;
         const requested = target.detail;
         const key = detail.practice.key;
-        if (key.practiceId !== requested.practiceId || ('revisionId' in requested && (key.revisionId !== requested.revisionId || key.practiceVersion !== requested.practiceVersion))) throw new LibraryReadError('version-expired', '版本已过期', false);
+        if (key.practiceId !== requested.practiceId || (requested.revisionId !== undefined && key.revisionId !== requested.revisionId) || (requested.practiceVersion !== undefined && key.practiceVersion !== requested.practiceVersion)) throw new LibraryReadError('version-expired', '版本已过期', false);
         validatePairs(detail.pairs, key, detail.snapshotVersion);
         const resolved = { ...target, detail: key };
         write(resolved, 'replace');
@@ -78,61 +94,121 @@ export function useLibraryPreview(port: LibraryReadPort, initialLocation?: Previ
     const validation = validatePreviewLocation(target);
     if (validation) {
       failedTarget.current = { target, intent };
-      if (intent === 'pop' && stateRef.current.page) write(stateRef.current.appliedLocation, 'replace');
-      update({ ...stateRef.current, desiredLocation: intent === 'pop' && stateRef.current.page ? stateRef.current.appliedLocation : target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: false, listReadError: null, error: `${stateRef.current.page ? '新范围未应用：' : ''}${validation}` });
+      if (intent === 'pop' && (stateRef.current.page || stateRef.current.statistics)) write(stateRef.current.appliedLocation, 'replace');
+      update({ ...stateRef.current, desiredLocation: intent === 'pop' && (stateRef.current.page || stateRef.current.statistics) ? stateRef.current.appliedLocation : target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: false, listReadError: null, error: `${(stateRef.current.page || stateRef.current.statistics) ? '新范围未应用：' : ''}${validation}` });
       return;
     }
-    update({ ...stateRef.current, desiredLocation: target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: true, error: '', listReadError: null });
+    // A deep link has no list options yet. Keep only the matching display label during the return.
+    const practice = stateRef.current.detail?.practice;
+    const returningIdentity = practice && !stateRef.current.options && target.query.accountId === practice.account.id
+      && (target.query.market === 'all' || target.query.market === practice.instrument.market)
+      ? { market: practice.instrument.market, account: practice.account } : undefined;
+    update({ ...stateRef.current, returningIdentity, desiredLocation: target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: true, error: '', listReadError: null });
     try {
       const { from, to } = target.query;
-      const options = await port.readOptions({ mode: 'simulation', from, to }, { signal: abort.signal });
+      const previous = stateRef.current;
+      // Metric and member-page changes stay on the snapshot already displayed.
+      const reuse = target.statistics && target.query === previous.appliedLocation.query &&
+        previous.options && target.statistics !== previous.appliedLocation.statistics && !failedTarget.current && intent !== 'initial';
+      const options = reuse && previous.options ? previous.options : await port.readOptions({ mode: 'simulation', from, to }, { signal: abort.signal });
       if (!active()) return;
       const market = target.query.market === 'all' || options.markets.some(item => item.id === target.query.market) ? target.query.market : 'all';
       const accountId = target.query.accountId === 'all' || options.accounts.some(item => item.id === target.query.accountId) ? target.query.accountId : 'all';
       const notice = market !== target.query.market || accountId !== target.query.accountId ? '未知市场或账户已重置为全部' : '';
-      const query = { ...target.query, market, accountId };
-      const page = await port.readPracticePage(query, { signal: abort.signal, snapshotVersion: options.snapshotVersion });
+      const useDefaults = intent === 'initial' && window.location.pathname === '/trades' && !new URLSearchParams(window.location.search).has('from') && !new URLSearchParams(window.location.search).has('to');
+      const query = { ...target.query, ...(useDefaults ? { from: options.defaultScope.from, to: options.defaultScope.to } : {}), market, accountId };
+      const context = { signal: abort.signal, snapshotVersion: options.snapshotVersion };
+      const statistics = target.statistics && port.readStatistics
+        ? await port.readStatistics(query, target.statistics, context) : undefined;
+      const page = statistics ? null : await port.readPracticePage(query, context);
       if (!active()) return;
-      if (page.snapshotVersion !== options.snapshotVersion) throw new LibraryReadError('contract', '列表快照不匹配', false);
+      if ((statistics ?? page)?.snapshotVersion !== options.snapshotVersion) throw new LibraryReadError('contract', '列表快照不匹配', false);
       failedTarget.current = null;
-      const applied = { ...target, query: page.query };
+      const applied = { ...target, query: page?.query ?? query, statistics: statistics?.selection };
       if (typeof window !== 'undefined') {
-        const encoded = encodePreviewLocation(applied);
-        if (intent === 'push') write(applied, window.location.search === encoded ? 'replace' : 'push');
-        else if (intent !== 'pop' || window.location.search !== encoded) write(applied, 'replace');
+        const targetSearch = new URL(locationUrl(applied), window.location.origin).search;
+        if (intent === 'push') write(applied, window.location.search === targetSearch ? 'replace' : 'push');
+        else if (intent !== 'pop' || window.location.search !== targetSearch) write(applied, 'replace');
+        rememberAppliedMode();
       }
-      update({ ...stateRef.current, options, page, error: '', listReadError: null, pending: false, appliedLocation: applied, desiredLocation: applied, notice });
+      update({ ...stateRef.current, options, page, statistics, historyRevision: previous.historyRevision + (intent === 'pop' ? 1 : 0), error: '', listReadError: null, pending: false, appliedLocation: applied, desiredLocation: applied, notice });
     } catch (error) {
       if (!active()) return;
       failedTarget.current = { target, intent };
-      if (intent === 'pop' && stateRef.current.page) write(stateRef.current.appliedLocation, 'replace');
+      if (intent === 'pop' && (stateRef.current.page || stateRef.current.statistics)) write(stateRef.current.appliedLocation, 'replace');
       const reason = error instanceof Error ? error.message : String(error);
-      update({ ...stateRef.current, pending: false, listReadError: asError(error), error: `${stateRef.current.page ? '新范围未应用：' : ''}${reason}` });
+      update({ ...stateRef.current, pending: false, listReadError: asError(error), error: `${(stateRef.current.page || stateRef.current.statistics) ? '新范围未应用：' : ''}${reason}` });
     }
   }, [port, update]);
 
   useEffect(() => {
-    void run(initial.current, 'initial');
+    void run(initial, 'initial');
+    let hidden = false;
+    let hiddenUrl = '';
+    let restoreTimer: ReturnType<typeof setTimeout> | undefined;
+    let popDuringRestore = false;
     const onPop = () => {
+      if (hidden || restoreTimer !== undefined) { popDuringRestore = true; return; }
       const next = decodePreviewLocation(window.location.search);
-      if (next.scenario === initial.current.scenario) { beforePopRef.current?.(); void run(next, 'pop'); }
+      if (next.scenario === initial.scenario) { if (!beforePopRef.current?.()) void run(next, 'pop'); }
     };
-    if (typeof window !== 'undefined') window.addEventListener('popstate', onPop);
-    return () => { if (typeof window !== 'undefined') window.removeEventListener('popstate', onPop); controller.current?.abort(); requestId.current++; };
-  }, [run]);
+    const cancelRequest = () => {
+      controller.current?.abort();
+      requestId.current++;
+    };
+    const onHide = () => {
+      hidden = true;
+      hiddenUrl = window.location.href;
+      popDuringRestore = false;
+      if (restoreTimer !== undefined) clearTimeout(restoreTimer);
+      restoreTimer = undefined;
+      cancelRequest();
+    };
+    const onShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      hidden = false;
+      if (restoreTimer !== undefined) clearTimeout(restoreTimer);
+      restoreTimer = setTimeout(() => {
+        restoreTimer = undefined;
+        const navigated = popDuringRestore && window.location.href !== hiddenUrl;
+        popDuringRestore = false;
+        if (navigated) onPop();
+        else void run(stateRef.current.desiredLocation, currentIntent.current === 'initial' && !(stateRef.current.page || stateRef.current.statistics) ? 'initial' : 'replace');
+      }, 0);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('popstate', onPop);
+      window.addEventListener('pagehide', onHide);
+      window.addEventListener('pageshow', onShow);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('popstate', onPop);
+        window.removeEventListener('pagehide', onHide);
+        window.removeEventListener('pageshow', onShow);
+      }
+      if (restoreTimer !== undefined) clearTimeout(restoreTimer);
+      cancelRequest();
+    };
+  }, [initial, run]);
 
   const changeQuery = useCallback((query: PracticeQuery) => {
-    void run({ scenario: stateRef.current.appliedLocation.scenario, query }, 'push');
+    const { scenario, statistics } = stateRef.current.appliedLocation;
+    void run({ scenario, query, statistics: statistics && { metric: statistics.metric, bucket: null, page: 1 } }, 'push');
+  }, [run]);
+  const changeStatistics = useCallback((statistics?: StatisticsSelection) => {
+    const { scenario, query, statistics: last } = stateRef.current.appliedLocation;
+    void run({ scenario, query, statistics }, last && statistics ? 'replace' : 'push');
   }, [run]);
   const refresh = useCallback(() => { void run(stateRef.current.appliedLocation, 'replace'); }, [run]);
   const retry = useCallback(() => { const failed = failedTarget.current; void run(failed?.target ?? stateRef.current.appliedLocation, failed?.intent ?? 'replace'); }, [run]);
   const openDetail = useCallback((key: PracticeKey) => { void run({ ...stateRef.current.appliedLocation, detail: key }, 'push'); }, [run]);
   const backToList = useCallback(() => {
     const predecessor = window.history.state?.previewListPredecessor;
-    const { detail: _unused, ...list } = stateRef.current.desiredLocation;
-    if (predecessor === window.location.pathname + encodePreviewLocation(list)) { window.history.back(); return; }
-    const { detail: _detail, ...target } = stateRef.current.desiredLocation;
-    write(target, 'replace'); void run(target, 'replace');
+    const list = { ...stateRef.current.desiredLocation };
+    delete list.detail;
+    if (predecessor === locationUrl(list)) { window.history.back(); return; }
+    write(list, 'replace'); void run(list, 'replace');
   }, [run]);
   const retryDetail = useCallback(() => { void run(stateRef.current.desiredLocation, 'replace'); }, [run]);
   const changePairPage = useCallback(async (pageIndex: number) => {
@@ -149,5 +225,5 @@ export function useLibraryPreview(port: LibraryReadPort, initialLocation?: Previ
     } catch (error) { if (id === requestId.current && !abort.signal.aborted) update({ ...stateRef.current, pairPending: false, pairError: asError(error) }); }
   }, [port, update]);
   const retryPairs = useCallback(() => { if (failedPair.current !== null) void changePairPage(failedPair.current); }, [changePairPage]);
-  return { ...state, changeQuery, refresh, retry, openDetail, backToList, retryDetail, changePairPage, retryPairs };
+  return { ...state, changeQuery, changeStatistics, refresh, retry, openDetail, backToList, retryDetail, changePairPage, retryPairs };
 }

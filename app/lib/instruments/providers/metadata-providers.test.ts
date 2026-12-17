@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
+import * as workbookWorker from "./hkex-workbook-worker";
 
 import {
   EASTMONEY_BLANK_NAME,
@@ -37,6 +38,7 @@ import {
 } from "./hkex-directory";
 import { InstrumentMetadataProviderError } from "./metadata-errors";
 import {
+  loadCatalogFile,
   type CatalogCache,
   NasdaqDirectoryProvider,
   parseNasdaqDirectories,
@@ -73,6 +75,72 @@ const HKEX_ETPS = [
   "7226,CSOP Hang Seng TECH Index Daily (2x) Leveraged Product,B",
   "7552,CSOP Hang Seng TECH Index Daily (-2x) Inverse Product,B",
 ].join("\n");
+
+describe("C29 exact provider no-match classification", () => {
+  it("classifies the observed Tencent no-match sentinel through the real provider", async () => {
+    // Complete 21B body from the approved managed-CA probe; no live fetch.
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response('v_pv_none_match="1";\n', {
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      }),
+    );
+    const result = new TencentMetadataProvider().resolve(
+      { market: "HK", symbol: "2148" },
+      fetcher,
+    );
+
+    await expect(result).rejects.toBeInstanceOf(InstrumentMetadataProviderError);
+    await expect(result).rejects.toMatchObject({ code: "no-data" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
+      "https://qt.gtimg.cn/q=hk02148",
+    );
+  });
+
+  it("classifies a synthetic matching Sina empty payload through the real provider", async () => {
+    // Contract fixture only: the historical Sina raw body was redacted.
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response('var hq_str_rt_hk02148="";', {
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      }),
+    );
+    const result = new SinaMetadataProvider().resolve(
+      { market: "HK", symbol: "2148" },
+      fetcher,
+    );
+
+    await expect(result).rejects.toBeInstanceOf(InstrumentMetadataProviderError);
+    await expect(result).rejects.toMatchObject({ code: "no-data" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
+      "https://hq.sinajs.cn/list=rt_hk02148",
+    );
+  });
+
+  it("keeps whitespace, case variants, wrong variables, and nonempty blank names invalid", () => {
+    const lookup = { market: "HK", symbol: "2148" } as const;
+    const invalid = [
+      () => parseTencentMetadata('v_pv_none_match="";', lookup),
+      () => parseTencentMetadata('v_pv_none_match=" ";', lookup),
+      () => parseTencentMetadata('v_pv_none_match="1 ";', lookup),
+      () => parseTencentMetadata('v_PV_NONE_MATCH="1";', lookup),
+      () => parseTencentMetadata('v_pv_none_match_extra="1";', lookup),
+      () => parseTencentMetadata('v_hk02149="";', lookup),
+      () => parseSinaMetadata('var hq_str_rt_hk02149="";', lookup),
+      () => parseSinaMetadata('var hq_str_rt_hk02148=",1,2";', lookup),
+      () => parseSinaMetadata('var hq_str_rt_hk02148=" ";', lookup),
+    ];
+
+    for (const parse of invalid) {
+      expect(parse).toThrowError(InstrumentMetadataProviderError);
+      expect(parse).toThrowError(
+        expect.objectContaining<Partial<InstrumentMetadataProviderError>>({
+          code: "invalid-response",
+        }),
+      );
+    }
+  });
+});
 
 describe("portal metadata providers", () => {
   it("parses Tencent stock and ETF responses with matching codes", () => {
@@ -553,6 +621,7 @@ describe("official catalog providers", () => {
 
   it("reads HKEX xlsx bytes once for concurrent same-day lookups", async () => {
     const cache = new MemoryCatalogCache();
+    const parse = vi.spyOn(workbookWorker, "workbookRows");
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response(hkexWorkbookBytes()));
@@ -575,7 +644,25 @@ describe("official catalog providers", () => {
     ]);
 
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(parse).toHaveBeenCalledTimes(1);
+    parse.mockRestore();
     expect(cache.entries.size).toBe(1);
+  });
+
+  it("uses the cached source timestamp and retries a corrupt cached workbook", async () => {
+    const key = "https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx";
+    const cache = new MemoryCatalogCache();
+    const loadedAt = Date.UTC(2026, 6, 28);
+    await cache.put(key, new Response(hkexWorkbookBytes(), { headers: { "x-trade-reviewer-catalog-loaded-at": String(loadedAt) } }));
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(hkexWorkbookBytes()));
+    const value = await new HkexDirectoryProvider({ cache, fetcher, now: () => loadedAt + 1000 }).resolve({ market: "HK", symbol: "700" });
+    expect(value).toMatchObject({ market: "HK", symbol: "700", source: "hkex", confidence: "official", resolvedAt: new Date(loadedAt).toISOString() });
+    expect(fetcher).not.toHaveBeenCalled();
+    const corrupt = new MemoryCatalogCache();
+    await corrupt.put(key, new Response("invalid", { headers: { "x-trade-reviewer-catalog-loaded-at": String(loadedAt) } }));
+    const recovered = await new HkexDirectoryProvider({ cache: corrupt, fetcher, now: () => loadedAt + 1000 }).resolve({ market: "HK", symbol: "700" });
+    expect(recovered.resolvedAt).toBe(new Date(loadedAt + 1000).toISOString());
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it("locates the HKEX column headers after the title and update rows", async () => {
@@ -760,3 +847,9 @@ describe("official catalog providers", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 });
+
+ it("awaits asynchronous catalog validation before caching", async () => {
+  const put = vi.fn(async () => {});
+  await expect(loadCatalogFile({cache: {match: async () => undefined, put}, fetcher: async () => new Response("bad"), key: "https://example.test", now: 1, providerLabel: "test", validate: async () => { await Promise.resolve(); throw new Error("invalid"); }})).rejects.toThrow("invalid");
+  expect(put).not.toHaveBeenCalled();
+ });

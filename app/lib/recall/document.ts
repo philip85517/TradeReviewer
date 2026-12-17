@@ -304,6 +304,13 @@ function validateWorkingContext(value: unknown, field = "working.editingContext"
     invalid(`global editing context must use decisionId global`);
   }
   if (context.viewport !== undefined) validateViewport(context.viewport);
+  if (context.otherTimeframeViews !== undefined) {
+    for (const [period, view] of Object.entries(record(context.otherTimeframeViews, `${field}.otherTimeframeViews`))) {
+      validTimeframe(period, `${field}.otherTimeframeViews`);
+      if (period === context.timeframe) invalid(`${field}.otherTimeframeViews includes the active period`);
+      validateViewport(view);
+    }
+  }
   validateDrawings(context.drawings, `${field}.drawings`);
   validTimeframe(context.timeframe, field);
   nonEmptyString(context.cursor, `${field}.cursor`);

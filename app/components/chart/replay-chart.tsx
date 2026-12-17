@@ -3,8 +3,10 @@
 import { flushSync } from "react-dom";
 import {
   CANONICAL_CAPTURE_FRAME,
+  COST_LINE_ID,
   copyChartOptions,
-  drawExecutionMarkers,
+  createExecutionMarkerPainter,
+  createReplayPlot,
   renderCanonicalChartCapture,
   type CanonicalCaptureScene,
   type CanonicalChartMarker,
@@ -37,6 +39,7 @@ import {
 import type { ChartSettings } from "../../lib/storage/chart-settings";
 import { markerDisplayGeometry, markerLogicalPosition, markerRightLabelBoundary, markerTimelineTimes } from "../../lib/chart/marker-geometry";
 import { displayTimeForCandle } from "../../lib/replay/display-time";
+import { formatPrice } from "../../lib/market/format-price";
 import type { TradeExecution } from "../../lib/trades/types";
 import { tradeScopeKey } from "../../lib/trades/types";
 import {
@@ -81,6 +84,7 @@ export type ChartHandle = {
   getViewport: () => ChartViewport;
   restoreViewport: (viewport: ChartViewport) => void;
   fitAll: () => void;
+  fitPlanPrices?: () => void;
 };
 
 type Props = {
@@ -94,12 +98,14 @@ type Props = {
   onPlanInteractionStart?: () => void;
   onPlanPriceSelect?: (id: string) => void;
   planPriceLines?: { id: string; price: number; title: string }[];
+  hidePlanPriceAction?: boolean;
   drawings: NormalizedDrawing[];
   activeTool: DrawingTool;
   settings: ChartSettings;
   episodeId: string;
   timeframe?: Timeframe;
   viewportKey?: string;
+  phaseKey?: string;
   focusRange?: EpisodeViewport;
   revealRequest?: ReplayChartRevealRequest;
   locateRequest?: ReviewChartLocateRequest;
@@ -156,6 +162,8 @@ export type ReplayChartMarker = CanonicalChartMarker & {
 export type ReplayChartRevealRequest = {
   id: number;
   time: string;
+  /** Omit for a replay step. A new period starts at null or restores its own view. */
+  timeframeViewport?: ChartViewport | null;
 };
 
 function validCandles(candles: readonly Candle[]): Candle[] {
@@ -171,8 +179,8 @@ function validCandles(candles: readonly Candle[]): Candle[] {
     );
 }
 
-function chartCandleData(candles: readonly Candle[]): ChartCandleData[] {
-  return validCandles(candles).flatMap((candle) => {
+function chartCandleData(candles: readonly Candle[], preparedValid = validCandles(candles)): ChartCandleData[] {
+  return preparedValid.flatMap((candle) => {
     const time = chartTime(candle.time);
     if (time === null) return [];
     return [{
@@ -186,8 +194,8 @@ function chartCandleData(candles: readonly Candle[]): ChartCandleData[] {
   });
 }
 
-function candleDataSignature(candles: readonly Candle[]) {
-  return chartCandleData(candles)
+function candleDataSignature(candles: readonly Candle[], data = chartCandleData(candles)) {
+  return data
     .map((candle) => [
       candle.time,
       candle.open,
@@ -209,35 +217,9 @@ function candleMappingSignature(candles: readonly Candle[]) {
     .join("|");
 }
 
-function executionMarkerSignature(executions: readonly TradeExecution[]) {
-  return executions
-    .map((execution) => [
-      execution.id,
-      execution.side,
-      execution.executedAt,
-      execution.quantity,
-      execution.price,
-      execution.accountId,
-      execution.source.tradeNature ?? execution.source.tradingNature ?? "unknown",
-      execution.source.simulationRunId ?? "",
-      execution.source.marketCalendarDate ?? execution.source.tradingDate ?? "",
-      execution.source.timePrecision ?? "",
-      execution.source.sourceTimeKind ?? "",
-      execution.source.positionEffect ?? "",
-      execution.source.tradingSession ?? "",
-    ].join(","))
-    .join("|");
-}
-
-function positionEventSignature(positionEvents: readonly StatementEvent[]) {
-  return positionEvents
-    .map((event) => [event.id, event.kind, event.date, event.quantity ?? "", event.displayTimePolicy ?? ""].join(","))
-    .join("|");
-}
-
 type VisibleTimeRange = { from: Time; to: Time };
 type LogicalRange = { from: number; to: number };
-type ReplayChartClickParam = { hoveredInfo?: { objectId?: unknown }; hoveredObjectId?: unknown };
+type ReplayChartClickParam = { point?: { x: number; y: number }; hoveredInfo?: { objectId?: unknown }; hoveredObjectId?: unknown };
 
 function logicalRangesEqual(left: LogicalRange | null | undefined, right: LogicalRange | null | undefined) {
   return left !== null && left !== undefined && right !== null && right !== undefined &&
@@ -425,6 +407,8 @@ function actionLabelForExecution(
 
 type ReplayExecutionMarkerPrimitive = ISeriesPrimitive<Time> & {
   setMarkers: (markers: readonly ReplayChartMarker[]) => void;
+  setOwnedMarkers: (markers: readonly ReplayChartMarker[]) => void;
+  executionIdsAt: (x: number, y: number) => string[];
 };
 
 export function createExecutionMarkerPrimitive(
@@ -434,16 +418,43 @@ export function createExecutionMarkerPrimitive(
   let series: ISeriesApi<"Candlestick"> | null = null;
   let requestUpdate: (() => void) | null = null;
   let markers: readonly ReplayChartMarker[] = [];
-  const timeToX = (time: Time) => {
-    const candleData = getCandleData();
-    const seconds = numericChartTime(time);
-    if (seconds === null || !chart) return null;
-    const logical = markerLogicalPosition(candleData.map((candle) => Number(candle.time)), seconds);
-    if (logical === null) return null;
-    const exactCandleTime = Number.isInteger(logical);
-    return exactCandleTime
-      ? chart.timeScale().timeToCoordinate(time) ?? chart.timeScale().logicalToCoordinate(logical as Logical) ?? null
-      : chart.timeScale().logicalToCoordinate(logical as Logical) ?? null;
+  const markerPainter = createExecutionMarkerPainter();
+  let ownedScene: ReturnType<typeof markerPainter.createOwnedScene>;
+  const prepareResolver = () => {
+    const times = getCandleData().map((candle) => Number(candle.time)).filter(Number.isFinite);
+    const sorted = times.every((time, index) => index === 0 || times[index - 1] <= time);
+    return (target: number): number | null => {
+      if (!Number.isFinite(target) || times.length === 0) return null;
+      if (!sorted) return markerLogicalPosition(times, target);
+      let lo = 0;
+      let hi = times.length;
+      while (lo < hi) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        if (times[mid] < target) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo === times.length) return null;
+      if (target === times[lo]) return lo;
+      if (lo === 0) return null;
+      const previous = times[lo - 1];
+      const span = times[lo] - previous;
+      if (!(span > 0)) return null;
+      return lo - 1 + (target - previous) / span;
+    };
+  };
+  const createTimeToX = () => {
+    let resolve: ReturnType<typeof prepareResolver> | undefined;
+    return (time: Time) => {
+      resolve ??= prepareResolver();
+      const seconds = numericChartTime(time);
+      if (seconds === null || !chart) return null;
+      const logical = resolve(seconds);
+      if (logical === null) return null;
+      const exactCandleTime = Number.isInteger(logical);
+      return exactCandleTime
+        ? chart.timeScale().timeToCoordinate(time) ?? chart.timeScale().logicalToCoordinate(logical as Logical) ?? null
+        : chart.timeScale().logicalToCoordinate(logical as Logical) ?? null;
+    };
   };
   const renderer: IPrimitivePaneRenderer = {
     draw(target: CanvasRenderingTarget2D) {
@@ -451,16 +462,28 @@ export function createExecutionMarkerPrimitive(
       const liveChart = chart;
       const liveSeries = series;
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+        const resolveTime = createTimeToX();
+        const times = new Map<Time, number | null>();
+        const prices = new Map<number, number | null>();
         const plotWidth = liveChart.timeScale().width?.();
         const priceScaleWidth = liveSeries.priceScale().width?.();
-        drawExecutionMarkers(context, markers, {
-          timeToX,
-          priceToY: (price) => liveSeries.priceToCoordinate(price) ?? null,
+        const projection = {
+          timeToX: (time: Time) => {
+            if (!times.has(time)) times.set(time, resolveTime(time));
+            return times.get(time)!;
+          },
+          priceToY: (price: number) => {
+            if (!prices.has(price)) prices.set(price, liveSeries.priceToCoordinate(price) ?? null);
+            return prices.get(price)!;
+          },
+          maxY: mediaSize.height,
           maxX: Number.isFinite(plotWidth) && (plotWidth as number) > 0 ? plotWidth : mediaSize.width,
           rightLabelBoundaryX: Number.isFinite(plotWidth) && (plotWidth as number) > 0
             ? markerRightLabelBoundary(plotWidth as number, priceScaleWidth)
             : mediaSize.width,
-        });
+        };
+        if (ownedScene) markerPainter.drawOwned(context, ownedScene, projection);
+        else markerPainter.draw(context, markers, projection);
       });
     },
   };
@@ -470,7 +493,17 @@ export function createExecutionMarkerPrimitive(
   };
   return {
     setMarkers(nextMarkers: readonly ReplayChartMarker[]) {
+      ownedScene = undefined;
+      markerPainter.releaseOwnedScene();
       markers = nextMarkers;
+      if (!markers.length) markerPainter.clear();
+      requestUpdate?.();
+    },
+    setOwnedMarkers(nextMarkers: readonly ReplayChartMarker[]) {
+      markerPainter.releaseOwnedScene();
+      ownedScene = markerPainter.createOwnedScene(nextMarkers);
+      markers = ownedScene ? ownedScene.markers as readonly ReplayChartMarker[] : nextMarkers;
+      if (!markers.length) markerPainter.clear();
       requestUpdate?.();
     },
     attached(parameters: { chart: IChartApi; series: ISeriesApi<"Candlestick">; requestUpdate: () => void }) {
@@ -479,13 +512,29 @@ export function createExecutionMarkerPrimitive(
       requestUpdate = parameters.requestUpdate;
     },
     detached() {
+      ownedScene = undefined;
+      markerPainter.clear();
       chart = null;
       series = null;
       requestUpdate = null;
     },
     updateAllViews() {},
+    executionIdsAt(x: number, y: number) {
+      if (!chart || !series) return [];
+      const ids: string[] = [];
+      const timeToX = createTimeToX();
+      for (const marker of markers) {
+        const anchorX = timeToX(marker.time);
+        const anchorY = series.priceToCoordinate(marker.price);
+        if (anchorX === null || anchorY === null) continue;
+        const geometry = markerDisplayGeometry({ anchorX, anchorY, position: marker.position, offsetX: marker.offsetX, offsetY: marker.offsetY, maxX: chart.timeScale().width?.(), rightLabelBoundaryX: markerRightLabelBoundary(chart.timeScale().width?.() ?? NaN, series.priceScale?.().width?.()) });
+        if (Math.hypot(x - geometry.x, y - geometry.y) <= 14) ids.push(...(marker.executionIds ?? []));
+      }
+      return [...new Set(ids)];
+    },
     hitTest(x: number, y: number) {
       if (!chart || !series) return null;
+      const timeToX = createTimeToX();
       let nearest: { marker: ReplayChartMarker; distance: number } | null = null;
       for (const marker of markers) {
         const markerX = timeToX(marker.time);
@@ -498,6 +547,7 @@ export function createExecutionMarkerPrimitive(
           offsetX: marker.offsetX,
           offsetY: marker.offsetY,
           maxX: chart.timeScale().width?.(),
+          rightLabelBoundaryX: markerRightLabelBoundary(chart.timeScale().width?.() ?? NaN, series.priceScale?.().width?.()),
         });
         const distance = Math.hypot(x - geometry.x, y - geometry.y);
         if (distance <= 14 && (!nearest || distance < nearest.distance)) nearest = { marker, distance };
@@ -508,11 +558,11 @@ export function createExecutionMarkerPrimitive(
       return { externalId: executionId, distance: hit.distance, hitTestPriority: 2, cursorStyle: "pointer", zOrder: "top", itemType: "marker" };
     },
     autoscaleInfo(startTimePoint: Logical, endTimePoint: Logical) {
-      const candleTimes = getCandleData().map((candle) => Number(candle.time));
+      const resolve = prepareResolver();
       const prices = markers.flatMap((marker) => {
         if (!Number.isFinite(marker.price)) return [];
         const seconds = numericChartTime(marker.time);
-        const logical = seconds === null ? null : markerLogicalPosition(candleTimes, seconds);
+        const logical = seconds === null ? null : resolve(seconds);
         return logical !== null && logical >= Number(startTimePoint) && logical <= Number(endTimePoint)
           ? [marker.price]
           : [];
@@ -546,14 +596,27 @@ function isTimeAnchoredExecution(execution: TradeExecution) {
  * are registered as Lightweight Charts whitespace points; they carry no OHLC
  * and therefore cannot reveal a future candle.
  */
+function prepareChartObservation(candles: readonly Candle[], executions: readonly TradeExecution[]) {
+  let valid: Candle[] | undefined;
+  let data: ChartCandleData[] | undefined;
+  let mapped: ReturnType<typeof mapExecutionsToCandles> | undefined;
+  return {
+    valid: () => valid ??= validCandles(candles),
+    data: () => data ??= chartCandleData(candles, valid ??= validCandles(candles)),
+    mapped: () => mapped ??= mapExecutionsToCandles(candles, executions),
+  };
+}
+type ChartObservation = ReturnType<typeof prepareChartObservation>;
+
 function chartTimelineData(
   candles: readonly Candle[],
   executions: readonly TradeExecution[],
+  observation = prepareChartObservation(candles, executions),
 ): ChartTimelineData[] {
-  const candleData = chartCandleData(candles);
-  const validCandleTimes = new Set(validCandles(candles).map((candle) => candle.time));
+  const candleData = observation.data();
+  const validCandleTimes = new Set(observation.valid().map((candle) => candle.time));
   const mappedExecutionIds = new Set(
-    mapExecutionsToCandles(candles, executions)
+    observation.mapped()
       .filter((marker) => validCandleTimes.has(marker.candleTime))
       .map((marker) => marker.executionId),
   );
@@ -567,14 +630,116 @@ function chartTimelineData(
     const seconds = Number(time);
     if (!timeline.has(seconds)) timeline.set(seconds, { time });
   }
+  const candleTimes = new Set(candleData.map((candle) => Number(candle.time)));
   const axisTimes = markerTimelineTimes(
     candleData.map((candle) => Number(candle.time)),
-    [...timeline.keys()].filter((time) => !candleData.some((candle) => Number(candle.time) === time)),
+    [...timeline.keys()].filter((time) => !candleTimes.has(time)),
   );
   return axisTimes.flatMap((time) => {
     const point = timeline.get(time);
     return point ? [point] : [];
   });
+}
+
+type ObservationRow = { ref: object; values: unknown[]; frozen?: boolean };
+type ChartGeneration = {
+  snapshot: { candles: ObservationRow[]; executions: ObservationRow[] } | null;
+  result: {
+    observation: ChartObservation;
+    timeline: ChartTimelineData[];
+    valueToken: object;
+    candleSignature: string;
+    mappingSignature: string;
+  };
+};
+
+// Keep the previous generation immutable. A suspended render may prepare the
+// next episode without publishing it to the currently visible chart.
+function deriveChartGeneration(
+  candles: readonly Candle[], executions: readonly TradeExecution[], previous?: ChartGeneration,
+): ChartGeneration {
+  const sameValues = (left: ObservationRow[], right: ObservationRow[]) => left.length === right.length && left.every((row, i) =>
+    row.values.length === right[i].values.length && row.values.every((value, j) => Object.is(value, right[i].values[j])));
+  const sameRefs = (left: ObservationRow[], right: ObservationRow[]) => left.every((row, i) => row.ref === right[i].ref);
+  const ordinary = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+  const candleRows: ObservationRow[] = [];
+  const executionRows: ObservationRow[] = [];
+  let eligible = Array.isArray(candles) && Object.getPrototypeOf(candles) === Array.prototype &&
+    Array.isArray(executions) && Object.getPrototypeOf(executions) === Array.prototype &&
+    ![Symbol.iterator, "map", "filter", "sort", "flatMap"].some(key => Object.hasOwn(candles, key) || Object.hasOwn(executions, key));
+  if (eligible) {
+    for (let i = 0; i < candles.length; i++) {
+      if (!Object.hasOwn(candles, i)) { eligible = false; break; }
+      const candle = candles[i];
+      if (!ordinary(candle)) { eligible = false; break; }
+      const dates = candle.tradingDates;
+      if (dates !== undefined && (!Array.isArray(dates) || Object.getPrototypeOf(dates) !== Array.prototype ||
+          Object.hasOwn(dates, Symbol.iterator) || dates.some(date => typeof date !== "string") || Object.keys(dates).length !== dates.length)) { eligible = false; break; }
+      candleRows.push({ ref: candle, values: [candle.time, candle.knowledgeAt, candle.open, candle.high, candle.low, candle.close, candle.volume, dates === undefined ? undefined : dates.length, ...(dates ?? [])] });
+    }
+  }
+  if (eligible) {
+    for (let i = 0; i < executions.length; i++) {
+      if (!Object.hasOwn(executions, i)) { eligible = false; break; }
+      const execution = executions[i];
+      if (!ordinary(execution) || !ordinary(execution.source) || !ordinary(execution.instrument)) { eligible = false; break; }
+      const old = previous?.snapshot?.executions[i];
+      if (old?.frozen && old.ref === execution) { executionRows.push(old); continue; }
+      const source = execution.source;
+      const instrument = execution.instrument;
+      executionRows.push({ ref: execution, frozen: Object.isFrozen(execution) && Object.isFrozen(source) && Object.isFrozen(instrument),
+        values: [execution.id, execution.side, execution.executedAt, execution.quantity, execution.price, execution.accountId,
+          source.tradeNature, source.tradingNature, source.simulationRunId, source.marketCalendarDate, source.tradingDate,
+          source.sourceTimestampText, source.timePrecision, source.sourceTimeKind, source.positionEffect, source.tradingSession,
+          instrument.id, instrument.market] });
+    }
+  }
+  const snapshot = { candles: candleRows, executions: executionRows };
+  let valueToken = {};
+  if (eligible && previous?.snapshot && sameValues(previous.snapshot.candles, candleRows) &&
+      sameValues(previous.snapshot.executions, executionRows)) {
+    if (sameRefs(previous.snapshot.candles, candleRows) && sameRefs(previous.snapshot.executions, executionRows)) return previous;
+    valueToken = previous.result.valueToken;
+  }
+  const observation = prepareChartObservation(candles, executions);
+  const timeline = chartTimelineData(candles, executions, observation);
+  const result = {
+    observation, timeline, valueToken,
+    candleSignature: candleDataSignature(candles, observation.data()),
+    mappingSignature: candleMappingSignature(candles),
+  };
+  return { snapshot: eligible ? snapshot : null, result };
+}
+
+export function createChartObservationSlot() {
+  let previous: ChartGeneration | undefined;
+  return {
+    clear() { previous = undefined; },
+    observe(candles: readonly Candle[], executions: readonly TradeExecution[]) {
+      previous = deriveChartGeneration(candles, executions, previous);
+      return previous.result;
+    },
+  };
+}
+
+function useChartGeneration(episodeId: string, timeframe: Timeframe, candles: Candle[], executions: TradeExecution[]) {
+  const [owner, setOwner] = useState<{ episodeId: string; timeframe: Timeframe; generation: ChartGeneration }>();
+  const previous = owner?.episodeId === episodeId && owner.timeframe === timeframe ? owner.generation : undefined;
+  const next = deriveChartGeneration(candles, executions, previous);
+  if (next.snapshot && next !== previous) setOwner({ episodeId, timeframe, generation: next });
+  else if (!next.snapshot && owner) setOwner(undefined);
+  return next.result;
+}
+
+function useValueSnapshot<T>(values: unknown[], capture: () => T) {
+  const [previous, setPrevious] = useState(() => ({ values, data: capture() }));
+  if (previous.values.length === values.length && values.every((value, i) => Object.is(value, previous.values[i]))) {
+    return previous;
+  }
+  const next = { values, data: capture() };
+  setPrevious(next);
+  return next;
 }
 
 type MarkerExecutionFact = {
@@ -586,12 +751,12 @@ type MarkerExecutionFact = {
 };
 
 function executionMarkerFacts(
-  candles: readonly Candle[],
   executions: readonly TradeExecution[],
+  observation: ChartObservation,
 ) {
-  const candleByTime = new Map(validCandles(candles).map((candle) => [candle.time, candle]));
+  const candleByTime = new Map(observation.valid().map((candle) => [candle.time, candle]));
   const mapped = new Map(
-    mapExecutionsToCandles(candles, executions)
+    observation.mapped()
       .filter((marker) => candleByTime.has(marker.candleTime))
       .map((marker) => [marker.executionId, marker.candleTime]),
   );
@@ -618,12 +783,20 @@ export function buildReplayChartMarkers(
   positionEvents: readonly StatementEvent[] = [],
   highlightedExecutionId?: string,
 ): ReplayChartMarker[] {
-  const validChartCandles = validCandles(candles);
+  return buildPreparedReplayChartMarkers(executions, positionEvents, highlightedExecutionId, prepareChartObservation(candles, executions));
+}
+
+function buildPreparedReplayChartMarkers(
+  executions: readonly TradeExecution[],
+  positionEvents: readonly StatementEvent[], highlightedExecutionId: string | undefined,
+  observation: ChartObservation,
+): ReplayChartMarker[] {
+  const validChartCandles = observation.valid();
   const validChartTimes = new Set(validChartCandles.flatMap((candle) => {
     const time = chartTime(candle.time);
     return time === null ? [] : [time];
   }));
-  const executionFacts = executionMarkerFacts(candles, executions);
+  const executionFacts = executionMarkerFacts(executions, observation);
   const markerOffsetByExecutionId = new Map<string, number>();
   const markerOffsetYByExecutionId = new Map<string, number>();
   const sameTimeFacts = new Map<number, MarkerExecutionFact[]>();
@@ -828,6 +1001,7 @@ export function ReplayChart({
   cursor,
   averageCost,
   planPriceLines,
+  hidePlanPriceAction = false,
   planLinesEditable = false,
   onPlanPriceChange,
   onPlanInteractionStart,
@@ -838,6 +1012,7 @@ export function ReplayChart({
   episodeId,
   timeframe = "1D",
   viewportKey = episodeId,
+  phaseKey,
   focusRange,
   revealRequest,
   locateRequest,
@@ -868,6 +1043,9 @@ export function ReplayChart({
   const chartClickHandlerRef = useRef<((param: ReplayChartClickParam) => void) | null>(null);
   const visibleLogicalRangeHandlerRef = useRef<(() => void) | null>(null);
   const viewportKeyRef = useRef(viewportKey);
+  const viewportScopeRef = useRef(viewportIdentity(viewportKey));
+  const focusRangeRef = useRef(focusRange);
+  const appliedValidCandlesRef = useRef<Candle[]>([]);
   const coordinateAdapterRef = useRef<ChartCoordinateAdapter | null>(null);
   const chartSizeRef = useRef({ width: 0, height: 0 });
   const initialFitDoneRef = useRef(false);
@@ -881,6 +1059,7 @@ export function ReplayChart({
   });
   const restoreViewportRef = useRef<ChartHandle["restoreViewport"]>(() => undefined);
   const fitAllRef = useRef<ChartHandle["fitAll"]>(() => undefined);
+  const fitPlanPricesRef = useRef<() => void>(() => undefined);
   const fittedRef = useRef<string | null>(null);
   const locatedRequestRef = useRef<string | null>(null);
   const revealedRequestRef = useRef<number | null>(null);
@@ -895,8 +1074,17 @@ export function ReplayChart({
   // ResizeObserver can run in that gap, so keep the latest chart-owned range
   // as the authority instead of reading the still-old range back from LWC.
   const pendingLogicalRangeRef = useRef<LogicalRange | null>(null);
+  const pendingRestoreRef = useRef(false);
   const pendingLogicalRangeVersionRef = useRef(0);
   const [chartReady, setChartReady] = useState(false);
+  const [executionCandidates, setExecutionCandidates] = useState<string[]>([]);
+  const [candidateScope, setCandidateScope] = useState({ episodeId, viewportKey, phaseKey, cursor });
+  if (candidateScope.episodeId !== episodeId || candidateScope.viewportKey !== viewportKey ||
+      candidateScope.phaseKey !== phaseKey || candidateScope.cursor !== cursor) {
+    setCandidateScope({ episodeId, viewportKey, phaseKey, cursor });
+    if (executionCandidates.length) setExecutionCandidates([]);
+  }
+  const [hoveredExecutionId, setHoveredExecutionId] = useState<string | null>(null);
   const [coordinateVersion, setCoordinateVersion] = useState(0);
   const [crosshair, setCrosshair] = useState<CrosshairCandle | null>(
     null,
@@ -905,9 +1093,11 @@ export function ReplayChart({
   const requestLogicalRange = useCallback((
     scale: ReturnType<IChartApi["timeScale"]>,
     range: LogicalRange,
+    isRestore = false,
   ) => {
     const next = { from: range.from, to: range.to };
     pendingLogicalRangeRef.current = next;
+    pendingRestoreRef.current = isRestore;
     pendingLogicalRangeVersionRef.current += 1;
     scale.setVisibleLogicalRange(next);
   }, []);
@@ -982,10 +1172,22 @@ export function ReplayChart({
   useLayoutEffect(() => {
     candlesRef.current = candles;
     drawingsRef.current = drawings;
+    const nextScope = viewportIdentity(viewportKey);
+    if (viewportScopeRef.current !== nextScope) {
+      viewportScopeRef.current = nextScope;
+      pendingLogicalRangeRef.current = null;
+      pendingRestoreRef.current = false;
+      pendingLogicalRangeVersionRef.current += 1;
+      lastViewSnapshotRef.current = null;
+      fittedRef.current = null;
+      initialFitDoneRef.current = false;
+      waitingForUsableSizeRef.current = chartSizeRef.current.width < 400 || chartSizeRef.current.height < 180;
+    }
     viewportKeyRef.current = viewportKey;
+    focusRangeRef.current = focusRange;
     coordinateAdapterRef.current = coordinateAdapter;
     onExecutionSelectRef.current = onExecutionSelect;
-  }, [candles, coordinateAdapter, drawings, onExecutionSelect, viewportKey]);
+  }, [candles, coordinateAdapter, drawings, focusRange, onExecutionSelect, viewportKey]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -995,16 +1197,10 @@ export function ReplayChart({
     let observer: ResizeObserver | null = null;
 
     void import("lightweight-charts").then(
-      ({
-        CandlestickSeries,
-        ColorType,
-        CrosshairMode,
-        HistogramSeries,
-        LineStyle,
-        createChart,
-      }) => {
+      (library) => {
         if (disposed) return;
-        const chart = createChart(container, {
+        const { ColorType, CrosshairMode, HistogramSeries, LineStyle } = library;
+        const { chart, series: candleSeries, moveCursor } = createReplayPlot(library, container, {
           // The chart is sized by the observer below. Mixing autoSize with
           // explicit width/height updates leaves a zero-height price scale
           // during an update, which makes marker hit-testing throw when the
@@ -1028,17 +1224,20 @@ export function ReplayChart({
               labelBackgroundColor: "#2f80ed",
             },
             horzLine: {
+              labelVisible: false,
               color: "#52657e",
               labelBackgroundColor: "#2f80ed",
             },
           },
           rightPriceScale: {
             borderColor: "#273345",
+            entireTextOnly: true,
             minimumWidth: 84,
             scaleMargins: { top: 0.08, bottom: 0.2 },
           },
           localization: {
             locale: "zh-CN",
+            priceFormatter: formatPrice,
             timeFormatter: chartTimeLabel,
           },
           timeScale: {
@@ -1054,8 +1253,7 @@ export function ReplayChart({
                 timeframeFromViewportKey(viewportKeyRef.current),
               ),
           },
-        });
-        const candleSeries = chart.addSeries(CandlestickSeries, {
+        }, {
           upColor: "#26a69a",
           downColor: "#ef5350",
           borderVisible: false,
@@ -1078,17 +1276,22 @@ export function ReplayChart({
         );
         (candleSeries as ISeriesApi<"Candlestick"> & { attachPrimitive?: (primitive: ISeriesPrimitive<Time>) => void }).attachPrimitive?.(executionMarkerPrimitive);
         const costLine = candleSeries.createPriceLine({
+          id: COST_LINE_ID,
           price: 0,
           color: "#f3ba2f",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: false,
+          lineVisible: false,
           title: "成本",
         });
 
         chart.subscribeCrosshairMove((param) => {
           if (disposed) return;
+          moveCursor(param);
           setCoordinateVersion((version) => version + 1);
+          const hoveredId = param.hoveredObjectId;
+          setHoveredExecutionId(typeof hoveredId === "string" && visibleExecutionIdsRef.current.has(hoveredId) ? hoveredId : null);
           if (!param.time) {
             setCrosshair(null);
             return;
@@ -1106,8 +1309,13 @@ export function ReplayChart({
         });
         const handleChartClick = (param: ReplayChartClickParam) => {
           const objectId = param.hoveredInfo?.objectId ?? param.hoveredObjectId;
-          if (typeof objectId === "string" && visibleExecutionIdsRef.current.has(objectId)) {
-            onExecutionSelectRef.current?.(objectId);
+          const candidateIds = (param.point
+            ? executionMarkerPrimitive.executionIdsAt(param.point.x, param.point.y)
+            : typeof objectId === "string" ? [objectId] : []).filter(id => visibleExecutionIdsRef.current.has(id));
+          if (candidateIds.length > 1) setExecutionCandidates(candidateIds);
+          else {
+            setExecutionCandidates([]);
+            if (candidateIds[0]) onExecutionSelectRef.current?.(candidateIds[0]);
           }
         };
         const clickCapableChart = chart as IChartApi & {
@@ -1124,6 +1332,7 @@ export function ReplayChart({
             const version = pendingLogicalRangeVersionRef.current;
             if (logicalRangesEqual(pending, current)) {
               pendingLogicalRangeRef.current = null;
+              pendingRestoreRef.current = false;
             } else {
               // A range-change notification can be delivered before the
               // browser's paint that applies the target. Defer mismatch
@@ -1133,6 +1342,7 @@ export function ReplayChart({
                 const latest = chart.timeScale().getVisibleLogicalRange?.();
                 if (!logicalRangesEqual(pendingLogicalRangeRef.current, latest)) {
                   pendingLogicalRangeRef.current = null;
+                  pendingRestoreRef.current = false;
                 }
               });
             }
@@ -1155,7 +1365,10 @@ export function ReplayChart({
           const height = Math.max(1, container.clientHeight);
           const previousWidth = chartSizeRef.current.width;
           const widthChanged = previousWidth > 0 && width !== previousWidth;
-          const rangeBeforeResize = pendingLogicalRangeRef.current ?? chart.timeScale().getVisibleLogicalRange?.();
+          const rangeBeforeResize = pendingLogicalRangeRef.current ??
+            (fittedRef.current === viewportIdentity(viewportKeyRef.current)
+              ? chart.timeScale().getVisibleLogicalRange?.()
+              : null);
           chart.applyOptions({
             width,
             height,
@@ -1164,25 +1377,35 @@ export function ReplayChart({
           // preserve the chart-owned pending target when LWC's getter still
           // exposes the pre-paint range; otherwise preserve the stable range.
           if (widthChanged && width > 0) {
-            if (rangeBeforeResize) requestLogicalRange(chart.timeScale(), rangeBeforeResize);
+            if (rangeBeforeResize) requestLogicalRange(chart.timeScale(), rangeBeforeResize, pendingRestoreRef.current);
           }
           chartSizeRef.current = { width, height };
           const usable = width >= 400 && height >= 180;
           if (!usable) {
             waitingForUsableSizeRef.current = true;
           } else if (
-            waitingForUsableSizeRef.current ||
-            (!initialFitDoneRef.current && previousWidth === 0)
+            appliedCandleDataRef.current.length > 0 &&
+            (appliedValidCandlesRef.current.length > 0 || pendingLogicalRangeRef.current) &&
+            (waitingForUsableSizeRef.current ||
+            (!initialFitDoneRef.current && previousWidth === 0))
           ) {
-            const timelineCount = appliedCandleDataRef.current.length || candlesRef.current.length;
+            const timelineCount = appliedCandleDataRef.current.length;
             if (pendingLogicalRangeRef.current) {
-              requestLogicalRange(chart.timeScale(), pendingLogicalRangeRef.current);
+              requestLogicalRange(chart.timeScale(), pendingLogicalRangeRef.current, pendingRestoreRef.current);
+            } else if (!widthChanged && fittedRef.current === viewportIdentity(viewportKeyRef.current) && rangeBeforeResize) {
+              // A completed initial request or user pan already owns this view.
+              // A height-only resize must not replace it while leaving narrow mode.
+            } else if (focusRangeRef.current && appliedValidCandlesRef.current.length > 0) {
+              chart.timeScale().fitContent();
+              requestLogicalRange(chart.timeScale(), episodeViewport(appliedValidCandlesRef.current, focusRangeRef.current));
             } else {
               fitChartToCandles(chart, timelineCount, (range) => requestLogicalRange(chart.timeScale(), range));
             }
-            initialFitDoneRef.current = timelineCount > 0;
-            waitingForUsableSizeRef.current = false;
-            fittedRef.current = viewportIdentity(viewportKeyRef.current);
+            if (appliedValidCandlesRef.current.length > 0) {
+              initialFitDoneRef.current = true;
+              waitingForUsableSizeRef.current = false;
+              fittedRef.current = viewportIdentity(viewportKeyRef.current);
+            }
           }
           setCoordinateVersion((version) => version + 1);
         });
@@ -1206,12 +1429,15 @@ export function ReplayChart({
       }
       visibleLogicalRangeHandlerRef.current = null;
       pendingLogicalRangeRef.current = null;
+      pendingRestoreRef.current = false;
       pendingLogicalRangeVersionRef.current += 1;
       if (seriesRef.current && executionMarkerPrimitiveRef.current) {
         (seriesRef.current as ISeriesApi<"Candlestick"> & { detachPrimitive?: (primitive: ISeriesPrimitive<Time>) => void }).detachPrimitive?.(executionMarkerPrimitiveRef.current);
       }
       chartRef.current?.remove();
       chartRef.current = null;
+      appliedCandleDataRef.current = [];
+      appliedValidCandlesRef.current = [];
       seriesRef.current = null;
       volumeSeriesRef.current = null;
       executionMarkerPrimitiveRef.current = null;
@@ -1226,12 +1452,23 @@ export function ReplayChart({
     });
   }, [activeTool, chartReady]);
 
-  const candleSignature = candleDataSignature(candles);
-  const mappingSignature = candleMappingSignature(candles);
-  const validChartCandles = validCandles(candles);
-  const validCandleData = chartCandleData(candles);
-  const timelineData = chartTimelineData(candles, settings.showExecutions ? executions : []);
-  const timelineSignature = [candleSignature, mappingSignature, executionMarkerSignature(executions), settings.showExecutions ? "on" : "off"].join("\u0001");
+  const prepared = useChartGeneration(episodeId, timeframe, candles, settings.showExecutions ? executions : []);
+  const positionToken = useValueSnapshot(
+    positionEvents.flatMap(event => [event.id, event.kind, event.date, event.quantity, event.displayTimePolicy]),
+    () => positionEvents.map(event => ({ ...event })),
+  );
+  const { observation, candleSignature, mappingSignature } = prepared;
+  const validChartCandles = observation.valid();
+  const validCandleData = observation.data();
+  const timelineData = prepared.timeline;
+  // Location can still be requested while execution markers are hidden.
+  // Observe the selected row separately from the visible-marker generation.
+  const locateExecution = locateRequest ? executions.find(item => item.id === locateRequest.executionId) : undefined;
+  const locateValues = locateExecution ? [locateExecution, locateExecution.id, locateExecution.executedAt,
+    locateExecution.instrument.id, locateExecution.instrument.market, locateExecution.source.tradingSession,
+    locateExecution.source.timePrecision, locateExecution.source.sourceTimeKind,
+    locateExecution.source.marketCalendarDate, locateExecution.source.tradingDate, locateExecution.source.sourceTimestampText] : [];
+  const locateToken = useValueSnapshot(locateValues, () => locateExecution);
   const highlightedExecutionId = locateRequest?.episodeId === episodeId &&
     executions.some((execution) =>
       execution.id === locateRequest.executionId &&
@@ -1241,25 +1478,15 @@ export function ReplayChart({
     : undefined;
   const markerData = useMemo(
     () => settings.showExecutions
-      ? buildReplayChartMarkers(
-          candles,
+      ? buildPreparedReplayChartMarkers(
           executions,
-          positionEvents,
+          positionToken.data,
           highlightedExecutionId,
+          observation,
         )
       : [],
-    [candles, executions, highlightedExecutionId, positionEvents, settings.showExecutions],
+    [observation, executions, highlightedExecutionId, positionToken, settings.showExecutions],
   );
-  // Marker and source signatures are deliberately value based. Refreshing
-  // metadata often creates new arrays with the same bars; those updates must
-  // not tear down the chart or move the user's viewport.
-  const markerSignature = [
-    mappingSignature,
-    executionMarkerSignature(executions),
-    positionEventSignature(positionEvents),
-    settings.showExecutions ? "on" : "off",
-    highlightedExecutionId ?? "",
-  ].join("\u0001");
   const focusRangeSignature = focusRange
     ? `${focusRange.start}\u0001${focusRange.end}`
     : "";
@@ -1292,6 +1519,7 @@ export function ReplayChart({
     // temporarily returns an empty array.
     const preserveViewport = fittedRef.current === viewportIdentity(viewportKey);
     if (!preserveViewport) lastViewSnapshotRef.current = null;
+    const pendingBeforeData = preserveViewport && pendingRestoreRef.current ? pendingLogicalRangeRef.current : null;
     const previousRange = preserveViewport
       ? scale?.getVisibleLogicalRange?.()
       : null;
@@ -1335,18 +1563,21 @@ export function ReplayChart({
     const restoredTimeRange = snapshot?.timeRange &&
       snapshot.data.length > 0 &&
       logicalRangeForVisibleTimes(timelineData, snapshot.timeRange);
-    if (timelineData.length > 0 && restoredLogicalRange) {
+    if (timelineData.length > 0 && pendingBeforeData) {
+      requestLogicalRange(scale, pendingBeforeData, true);
+    } else if (timelineData.length > 0 && restoredLogicalRange) {
       requestLogicalRange(scale!, restoredLogicalRange);
     } else if (timelineData.length > 0 && restoredTimeRange) {
       requestLogicalRange(scale!, restoredTimeRange);
     } else if (timelineData.length > 0 && snapshot?.logicalRange) {
       requestLogicalRange(scale!, snapshot.logicalRange);
     }
+    appliedValidCandlesRef.current = validChartCandles;
     appliedCandleDataRef.current = timelineData;
     setCoordinateVersion((version) => version + 1);
-  // Value signature dependencies intentionally ignore refreshed array identity.
+  // Value token dependencies intentionally ignore refreshed array identity.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chartReady, requestLogicalRange, timelineSignature, viewportKey]);
+  }, [chartReady, requestLogicalRange, prepared.valueToken, settings.showExecutions, viewportKey]);
 
   useLayoutEffect(() => {
     const scale = chartRef.current?.timeScale();
@@ -1392,7 +1623,12 @@ export function ReplayChart({
     // effect has already queued a preservation range for the next paint. The
     // queued range is authoritative for this reveal transaction; reading the
     // transient getter can make the target look visible and skip navigation.
-    const current = pendingLogicalRangeRef.current ?? scale.getVisibleLogicalRange?.();
+    // On a period switch the scale can still expose the previous period's
+    // logical indices. Only a preference for the target period can seed it.
+    const { timeframeViewport } = revealRequest;
+    const current = timeframeViewport === undefined
+      ? pendingLogicalRangeRef.current ?? scale.getVisibleLogicalRange?.()
+      : timeframeViewport?.logicalRange;
     // On the first commit lightweight-charts may report an empty range before
     // its first layout. Seed that one request from the caller's revealed
     // episode window so the initial navigation does not collapse to a single
@@ -1402,9 +1638,16 @@ export function ReplayChart({
       : focusRange
         ? episodeViewport(validChartCandles, focusRange)
         : current;
-    const next = logicalRangeIncludingIndex(seedRange, targetLogical, timelineData.length);
-    if (next !== current) requestLogicalRange(scale, next);
     const priceScale = seriesRef.current?.priceScale();
+    // Returning to the same observation is not a replay step. A user may
+    // have deliberately panned or scaled the newest bar out of the view.
+    if (timeframeViewport?.logicalRange) {
+      restoreViewportRef.current(timeframeViewport);
+    } else {
+      const next = logicalRangeIncludingIndex(seedRange, targetLogical, timelineData.length);
+      if (next !== current) requestLogicalRange(scale, next, timeframeViewport === null);
+      if (timeframeViewport === null) priceScale?.setAutoScale(true);
+    }
     const priceScaleOptions = (priceScale as unknown as { options?: () => { autoScale?: boolean } } | undefined)?.options?.();
     // The replay request is a knowledge cutoff, not necessarily the execution
     // timestamp. Use the latest revealed execution at or before that cutoff,
@@ -1424,7 +1667,7 @@ export function ReplayChart({
     const targetPriceValues = targetCandle
       ? [targetCandle.low, targetCandle.high, ...latestExecutionPrices]
       : latestExecutionPrices;
-    if (targetPriceValues.length > 0 && priceScaleOptions?.autoScale === false) {
+    if (!timeframeViewport?.logicalRange && targetPriceValues.length > 0 && priceScaleOptions?.autoScale === false) {
       const currentPriceRange = priceScale?.getVisibleRange?.();
       const nextPriceRange = priceRangeIncludingValues(currentPriceRange, targetPriceValues);
       if (nextPriceRange && nextPriceRange !== currentPriceRange) priceScale?.setVisibleRange(nextPriceRange);
@@ -1461,10 +1704,11 @@ export function ReplayChart({
     visibleExecutionIdsRef.current = new Set(
       markerData.flatMap((marker) => marker.executionIds ?? []),
     );
-    markerPrimitive.setMarkers(markerData);
-  // Marker values are derived from the signature; array identity is irrelevant.
+    markerPrimitive.setOwnedMarkers(markerData);
+    setExecutionCandidates([]);
+  // Keep every data-effect dependency so markers are reinstalled after setData.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chartReady, markerSignature]);
+  }, [chartReady, requestLogicalRange, prepared.valueToken, positionToken, settings.showExecutions, highlightedExecutionId, viewportKey]);
 
   useEffect(() => {
     const scale = chartRef.current?.timeScale();
@@ -1482,6 +1726,9 @@ export function ReplayChart({
           },
     );
     fittedRef.current = viewportIdentity(viewportKey);
+    const usableSize = chartSizeRef.current.width >= 400 && chartSizeRef.current.height >= 180;
+    initialFitDoneRef.current = usableSize;
+    waitingForUsableSizeRef.current = !usableSize;
     setCrosshair(null);
     setCoordinateVersion((version) => version + 1);
   }, [
@@ -1563,6 +1810,7 @@ export function ReplayChart({
     mappingSignature,
     validCandleData,
     validChartCandles,
+    locateToken,
   ]);
 
   useEffect(() => {
@@ -1574,9 +1822,10 @@ export function ReplayChart({
 
   useEffect(() => {
     if (!chartReady) return;
+    const showCost = settings.showAverageCost && averageCost > 0;
     costLineRef.current?.applyOptions({
       price: averageCost > 0 ? averageCost : validCandleData.at(-1)?.close ?? 0,
-      axisLabelVisible: settings.showAverageCost && averageCost > 0,
+      lineVisible: showCost,
     });
   }, [averageCost, chartReady, candleSignature, settings.showAverageCost, validCandleData]);
 
@@ -1608,15 +1857,9 @@ export function ReplayChart({
     volumeSeriesRef.current?.applyOptions({
       visible: settings.showVolume,
     });
-    costLineRef.current?.applyOptions({
-      axisLabelVisible:
-        settings.showAverageCost && averageCost > 0,
-    });
   }, [
-    averageCost,
     chartReady,
     settings.colorScheme,
-    settings.showAverageCost,
     settings.showGrid,
     settings.showVolume,
   ]);
@@ -1627,14 +1870,13 @@ export function ReplayChart({
     if (!chart || !stage) throw new Error("图表尚未就绪");
     const scale = chart.timeScale();
     const options = scale.options();
+    const logicalRange = pendingLogicalRangeRef.current ?? scale.getVisibleLogicalRange();
     const rect = stage.getBoundingClientRect();
     return {
       version: 1,
-      logicalRange: scale.getVisibleLogicalRange()
-        ? { ...scale.getVisibleLogicalRange()! }
-        : null,
+      logicalRange: logicalRange ? { ...logicalRange } : null,
       barSpacing: Number(options.barSpacing),
-      rightOffset: Number(options.rightOffset),
+      rightOffset: Number(scale.scrollPosition?.() ?? options.rightOffset),
       width: Math.round(rect.width || stage.clientWidth),
       height: Math.round(rect.height || stage.clientHeight),
       ...(seriesRef.current?.priceScale().getVisibleRange?.() ? { priceRange: {...seriesRef.current.priceScale().getVisibleRange()!} } : {}),
@@ -1666,7 +1908,10 @@ export function ReplayChart({
         ...(Number.isFinite(viewport.rightOffset) ? { rightOffset: viewport.rightOffset } : {}),
       });
     }
-    if (viewport.logicalRange) requestLogicalRange(scale, { ...viewport.logicalRange });
+    if (viewport.logicalRange) {
+      requestLogicalRange(scale, { ...viewport.logicalRange }, true);
+      fittedRef.current = viewportIdentity(viewportKeyRef.current);
+    }
     if (viewport.priceScaleOptions) seriesRef.current?.priceScale().applyOptions(viewport.priceScaleOptions);
     if (viewport.priceRange) seriesRef.current?.priceScale().setVisibleRange(viewport.priceRange);
     // LWC's explicit-range setter disables auto scaling. Restore the saved
@@ -1738,6 +1983,7 @@ export function ReplayChart({
         getViewport: () => getViewportRef.current(),
         restoreViewport: (viewport) => restoreViewportRef.current(viewport),
         fitAll: () => fitAllRef.current(),
+        fitPlanPrices: () => fitPlanPricesRef.current(),
       };
     }
     onReady?.(chartHandleRef.current);
@@ -1775,6 +2021,12 @@ export function ReplayChart({
     });
     setCoordinateVersion(version => version + 1);
   };
+  useLayoutEffect(() => { fitPlanPricesRef.current = fitPlanPrices; });
+  const candidateRows = executionCandidates
+    .filter(id => markerData.some(marker => marker.executionIds?.includes(id)))
+    .map(id => executions.find(execution => execution.id === id))
+    .filter((execution): execution is TradeExecution => execution !== undefined);
+  const hoveredIds = hoveredExecutionId && markerData.find(marker => marker.executionIds?.includes(hoveredExecutionId))?.executionIds;
   return (
     <div
       className="chart-stage"
@@ -1798,9 +2050,9 @@ export function ReplayChart({
         </span>
         {displayCandle && (
           <>
-            <b>开 {displayCandle.open.toFixed(2)}</b>
-            <b>高 {displayCandle.high.toFixed(2)}</b>
-            <b>低 {displayCandle.low.toFixed(2)}</b>
+            <b>开 {formatPrice(displayCandle.open)}</b>
+            <b>高 {formatPrice(displayCandle.high)}</b>
+            <b>低 {formatPrice(displayCandle.low)}</b>
             <b
               className={
                 displayCandle.close >= displayCandle.open
@@ -1808,13 +2060,30 @@ export function ReplayChart({
                   : "negative"
               }
             >
-              收 {displayCandle.close.toFixed(2)}
+              收 {formatPrice(displayCandle.close)}
             </b>
           </>
         )}
       </div>
       <div ref={containerRef} className="lightweight-chart" />
-      {safePlanLines.length > 0 && (
+      {candidateRows.length > 1 && (
+        <div role="dialog" aria-label="选择成交" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setExecutionCandidates([]); } }} style={{ position: "absolute", left: 56, top: 40, zIndex: 12, padding: 12, background: "#162233", border: "1px solid #40566D", borderRadius: 6, maxWidth: "calc(100% - 120px)", maxHeight: "65%", overflowY: "auto" }}>
+          <button type="button" autoFocus onClick={() => setExecutionCandidates([])}>关闭成交候选</button>
+          {candidateRows.map(execution => (
+            <button type="button" key={execution.id} style={{ display: "block", marginTop: 8, minHeight: 44 }} onClick={() => { setExecutionCandidates([]); onExecutionSelectRef.current?.(execution.id); }}>
+              {formatBeijingDateTime(execution.executedAt)} · {execution.side === "buy" ? "买入" : "卖出"} · {execution.quantity} · {execution.price} {execution.instrument.currency}
+            </button>
+          ))}
+        </div>
+      )}
+      {hoveredIds && (
+        <div role="tooltip" style={{ position: "absolute", left: 56, top: 40, zIndex: 9, padding: "8px 12px", background: "#162233", border: "1px solid #40566D", borderRadius: 6, pointerEvents: "none", maxWidth: "calc(100% - 120px)" }}>
+          {executions.filter(execution => hoveredIds.includes(execution.id)).map(execution => (
+            <div key={execution.id}>{formatBeijingDateTime(execution.executedAt)} · {execution.side === "buy" ? "买入" : "卖出"} · {execution.quantity} @ {execution.price}</div>
+          ))}
+        </div>
+      )}
+      {!hidePlanPriceAction && safePlanLines.length > 0 && (
         <button type="button" className="recall-plan-price-action" onClick={fitPlanPrices}
           style={{ position: "absolute", left: 76, bottom: 48, zIndex: 8 }}>
           显示计划价格

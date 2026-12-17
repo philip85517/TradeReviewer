@@ -9,7 +9,7 @@ import type { DateRange } from "./coverage-planner";
 /** Coverage metadata must not claim a session for which no bar is stored. */
 export function reconcileDailyCoverage(
   market: SupportedMarket, required: DateRange,
-  coverage: CoverageSegment[], candles: readonly DailyCandleRecord[],
+  coverage: CoverageSegment[], candles: readonly Pick<DailyCandleRecord, "tradingDate">[],
 ) {
   const dates = new Set(candles.map(c => c.tradingDate));
   return coverage.map(segment => {
@@ -38,7 +38,7 @@ export const MAX_PROVIDER_LATEST_TAIL_DATES = 5;
 export function normalizeProviderLatestTails(
   market: SupportedMarket,
   coverage: CoverageSegment[],
-  candles: readonly DailyCandleRecord[],
+  candles: readonly Pick<DailyCandleRecord, "tradingDate">[],
 ) {
   return coverage.map((segment) => {
     if (

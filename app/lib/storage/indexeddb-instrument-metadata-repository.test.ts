@@ -32,6 +32,8 @@ describe("IndexedDbInstrumentMetadataRepository", () => {
       market: "US",
       symbol: "SPY",
       name: "SPDR S&P 500 ETF Trust",
+      exchange: { code: "ARCA", source: "other-provider", resolvedAt: "2026-01-01T00:00:00.000Z" },
+      localizedNameLookup: { checkedAt: "2026-07-30T00:00:00.000Z", source: "nasdaq" },
       localizedName: {
         name: "标普500指数基金",
         locale: "zh-CN",
@@ -45,6 +47,8 @@ describe("IndexedDbInstrumentMetadataRepository", () => {
     });
     await expect(repository.get("US:SPY")).resolves.toMatchObject({
       name: "SPDR S&P 500 ETF Trust",
+      exchange: { code: "ARCA", source: "other-provider", resolvedAt: "2026-01-01T00:00:00.000Z" },
+      localizedNameLookup: { checkedAt: "2026-07-30T00:00:00.000Z", source: "nasdaq" },
       localizedName: { name: "标普500指数基金", locale: "zh-CN" },
       assetType: "etf",
     });

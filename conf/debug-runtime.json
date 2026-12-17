@@ -1,0 +1,7 @@
+{
+  "role": "test",
+  "databasePath": ".data/tradereview-test.sqlite",
+  "hostname": "127.0.0.1",
+  "port": 3333,
+  "initializationSource": "runtime.json"
+}

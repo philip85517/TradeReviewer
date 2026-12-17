@@ -425,15 +425,21 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     expect(details.queryByText("US:LATEST")).toBeNull();
     expect(details.queryByText("US:PENDING")).toBeNull();
     await user.click(screen.getByRole("button", { name: "重试队列中的 2 个标的" }));
+    let refreshButton: HTMLElement;
     try {
       expect(screen.getByText("本次更新 · 2 只")).toBeVisible();
-      expect(screen.getByRole("button", { name: "正在更新行情" })).toBeDisabled();
+      refreshButton = screen.getByRole("button", { name: "正在更新行情" });
+      expect(refreshButton).toBeDisabled();
       expect(screen.getByRole("button", { name: "取消本次行情更新" })).toBeEnabled();
       expect(screen.getByRole("progressbar", { name: "本次行情更新进度" })).toHaveAttribute("aria-valuemax", "2");
     } finally {
       providerGate.resolve();
     }
-    await waitFor(() => expect(screen.getByRole("button", { name: "更新全部数据" })).toBeEnabled());
+    await waitFor(() => {
+      // Avoid repeated document-wide role queries while IndexedDB work is pending.
+      expect(refreshButton).toBeEnabled();
+      expect(screen.getByRole("button", { name: "更新全部数据" })).toBeEnabled();
+    });
     for (const request of [refreshMocks.daily, refreshMocks.intraday]) {
       expect(request.mock.calls.map(([input]) => input.instrumentId).sort()).toEqual(["US:FAILED", "US:MIXED"]);
     }

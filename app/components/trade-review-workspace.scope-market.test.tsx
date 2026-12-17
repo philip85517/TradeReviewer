@@ -18,8 +18,14 @@ import * as libraryCache from "../lib/reviews/trade-library-entry-cache";
 
 // Keep the real selection, bootstrap and market hydration chain; inspect the
 // exact candles delivered to the downstream chart consumer.
-vi.mock("./recall/recall-workspace",()=>({RecallWorkspace:(props:RecallWorkspaceProps)=><><output data-testid="recall-daily">{props.candlesByTimeframe?.["1D"]?.length??0}</output><output data-testid="recall-hour-status">{props.dataDetails?.[0]?.status}</output></>}));
-const execution: TradeExecution = { id:"a-buy",source:{platform:"futu",row:2},accountId:"acct",accountLabel:"账户 A",instrument:{id:"US:A",symbol:"A",name:"Alpha",market:"US",currency:"USD"},side:"buy",executedAt:"2016-01-04T14:30:00.000Z",quantity:"1",price:"10",fee:"0" };
+vi.mock("./recall/recall-workspace", () => ({
+  RecallWorkspace: (props: RecallWorkspaceProps) => <>
+    <output data-testid="recall-daily">{props.candlesByTimeframe?.["1D"]?.length ?? 0}</output>
+    <output data-testid="recall-hour-status">{props.dataDetails?.[0]?.status}</output>
+    <output data-testid="recall-market">{JSON.stringify(props.dataDetails)}</output>
+  </>,
+}));
+const execution: TradeExecution = { id:"a-buy",source:{platform:"futu",row:2,tradeNature:"live"},accountId:"acct",accountLabel:"账户 A",instrument:{id:"US:A",symbol:"A",name:"Alpha",market:"US",currency:"USD"},side:"buy",executedAt:"2016-01-04T14:30:00.000Z",quantity:"1",price:"10",fee:"0" };
 const bootstrap: StorageBootstrap={schemaVersion:1,migration:null,executions:[execution],importHistory:[],instruments:[],reviews:[],reviewStates:[],tagSuggestions:[],marketDataJobs:[],settings:{}};
 const scoped: LibraryScopeBootstrap={scope:{accountId:"acct",instrumentId:"US:A"},revision:"scope",effectiveExecutions:[execution],evidenceEpisodes:buildTradeEpisodes([execution]),bootstrap,accountDirectory:[{id:"acct",label:"账户 A",natures:["live"]}],accountAliases:[],recallSummaries:[]};
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
@@ -271,6 +277,12 @@ const savedComplete = (symbol: string): StorageBootstrap["marketDataJobs"][numbe
     { interval: "1h", status: "complete" },
   ],
 });
+const savedFailure = (symbol: string): StorageBootstrap["marketDataJobs"][number] => ({
+  ...savedComplete(symbol), status: "source-unavailable", intervals: [
+    { interval: "1D", status: "source-unavailable" },
+    { interval: "1h", status: "source-forbidden" },
+  ],
+});
 const marketFrame = { cursorIndex: 0, cursor: "2026-11-20T14:30:00Z", candles15m: [], executions: [], canGoBack: false, canGoForward: false };
 const mark = (instrumentId: string, tradingDate: string) => ({
   instrumentId, tradingDate, open: "12", high: "12", low: "12", close: "12", volume: "1", currency: "USD",
@@ -305,14 +317,14 @@ it.each(["?mode=stocks&market=US", "?mode=stocks&currency=HKD", "?mode=queue", "
 it.each(["/trades", "/trades?mode=stocks"])("checks each directory quote and recovers a failed full read on reload at %s", async href => {
   vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
   window.localStorage.clear();
-  const symbols = ["A", "B", "C", "D"];
+  const symbols = ["A", "B", "C", "D", "E", "F"];
   const executions = symbols.map(symbol => ({
     ...execution, source: { ...execution.source, tradeNature: "live" as const }, id: "buy-" + symbol, executedAt: "2026-11-20T14:30:00Z",
     instrument: { ...execution.instrument, id: "US:" + symbol, symbol, name: "Stock " + symbol },
   }));
   const liveDirectory = buildLiveDirectory(prepareLivePairIndex({ executions, importHistory: [] }).prepared);
   const page = { ...bootstrap, liveDirectory, liveDirectoryRevision: "directory", liveIndexRevision: "index",
-    marketDataJobs: symbols.map(savedComplete), recallSummaries: [] };
+    marketDataJobs: symbols.map(symbol => ["E", "F"].includes(symbol) ? savedFailure(symbol) : savedComplete(symbol)), recallSummaries: [] };
   const historyReads: string[] = [];
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -323,7 +335,9 @@ it.each(["/trades", "/trades?mode=stocks"])("checks each directory quote and rec
       await pending;
       return Response.json({ items: items.map(item => {
         if (item.id === "US:D") return null;
+        if (item.id === "US:E") return { ...item, dailyStatus: "partial", hasCoverage: true, hasDaily: false, latest: null, holding: null };
         const candle = mark(item.id, item.id === "US:A" ? "2026-11-20" : "2026-11-30");
+        if (item.id === "US:F") return { ...item, dailyStatus: "partial", hasCoverage: true, hasDaily: true, latest: candle, holding: candle };
         const dailyStatus = item.id === "US:A" ? "stale" : item.id === "US:B" ? "complete" : "not-requested";
         return { ...item, dailyStatus, hasCoverage: item.id !== "US:C", hasDaily: true, latest: candle, holding: candle };
       }) });
@@ -358,6 +372,8 @@ it.each(["/trades", "/trades?mode=stocks"])("checks each directory quote and rec
     expect(label("A")).toHaveTextContent("日线：行情可更新；1H：上次同步完整");
     expect(label("B")).toHaveTextContent("日线：本地行情完整；1H：上次同步完整");
     expect(label("C")).toHaveTextContent("日线：覆盖未确认；1H：上次同步完整");
+    expect(label("E")).toHaveTextContent("日线：行情源暂不可用；1H：行情源拒绝访问");
+    expect(label("F")).toHaveTextContent("日线：行情部分可用；1H：行情源拒绝访问");
     expect(row("C")?.querySelector(".library-stock-pnl")).toHaveTextContent("2026-11-30");
     expect(historyReads).toEqual(["US:D"]);
     first.unmount();
@@ -368,6 +384,39 @@ it.each(["/trades", "/trades?mode=stocks"])("checks each directory quote and rec
     window.history.replaceState(previousState, "", previousUrl);
     localStorage.clear();
   }
+});
+
+it("keeps each saved failure after reading gap-only daily and hourly coverage and returning to the list", async () => {
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  window.localStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+  const data = { ...bootstrap, marketDataJobs: [savedFailure("A")] };
+  const client = { ...createLegacySqliteClient(), getLibraryScope: async () => ({ ...scoped, bootstrap: data }) };
+  const fetchedAt = "2026-11-30T22:00:00Z";
+  vi.spyOn(client, "getMarketData").mockImplementation(async input => ({
+    candles: [],
+    intervalCoverage: input.dailyOnly ? [] : [{
+      interval: "1h" as const, requestedStart: input.start!, requestedEnd: input.end!, status: "partial" as const, fetchedAt,
+    }],
+    ...(input.dailyOnly ? { dailyCandles: [], coverage: [{
+      startDate: "2026-11-30", endDate: "2026-11-30", status: "partial" as const, missingTradingDates: ["2026-11-30"],
+    }] } : {}),
+  }));
+  render(<TradeReviewWorkspace initialFrame={marketFrame} showDemo={false} storageClient={client} legacyStateExporter={async () => null}
+    homeLibraryEntry={{ market: "all", accounts: ["acct"], from: null, to: null, instrumentId: "US:A", returnTo: "/home", notice: "" }} />);
+  await waitFor(() => expect(document.querySelector(".library-stock-row")).not.toBeNull());
+  fireEvent.click(document.querySelector<HTMLButtonElement>(".library-stock-row")!);
+  fireEvent.click(await screen.findByRole("button", { name: /打开.*第.*次交易/ }));
+  const details = await screen.findByTestId("recall-market");
+  // The hourly job is visible before its deferred coverage has arrived.
+  await waitFor(() => expect(details).toHaveTextContent(fetchedAt));
+  const [hourly, daily] = JSON.parse(details.textContent!);
+  expect(hourly.status).toBe("source-forbidden");
+  expect(daily.status).toBe("source-unavailable");
+  expect(daily.coverageStart).toBeUndefined();
+  expect(daily.coverageEnd).toBeUndefined();
+  fireEvent.click(screen.getByRole("button", { name: "交易库" }));
+  await waitFor(() => expect(document.querySelector(".library-stock-status")).toHaveTextContent("日线：行情源暂不可用；1H：行情源拒绝访问"));
 });
 
 it.each(["empty", "15m"])("keeps unverified daily prices and qualifies saved hourly success after a %s fallback", async fallback => {

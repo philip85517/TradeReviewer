@@ -519,15 +519,34 @@ function displaySavedMarketDataStatus(status: MarketDataSyncStatus) {
   return status === "syncing" ? "not-requested" as const : status;
 }
 
+// A partial segment can record only gaps. Use the matching interval's
+// failure for display once a projection or a full read confirms zero bars.
+function marketIntervalDisplayStatuses(
+  state: InstrumentMarketState | undefined,
+  job: MarketDataJob | undefined,
+  quote?: MarketProjection,
+) {
+  const daily = state?.dailyStatus ?? "not-requested";
+  const intraday = state?.intradayStatus ?? "not-requested";
+  const emptyDaily = quote ? !quote.hasDaily : state?.daily.length === 0 && state.dailyCoverage.length > 0;
+  const emptyHourly = state?.intradayInterval === "1h" && !state.intraday.length && state.intradayCoverage.length > 0;
+  const dailyJob = daily === "partial" && emptyDaily ? job?.intervals.find(item => item.interval === "1D") : undefined;
+  const hourlyJob = intraday === "partial" && emptyHourly ? job?.intervals.find(item => item.interval === "1h") : undefined;
+  return {
+    daily: dailyJob && isHardMarketDataFailure(dailyJob.status) ? dailyJob.status : daily,
+    intraday: hourlyJob && isHardMarketDataFailure(hourlyJob.status) ? hourlyJob.status : intraday,
+  };
+}
+
 // A saved job can supply a status even when this range has no coverage.
 // Qualify the text only, keeping the business statuses used by notifications.
 function liveLibraryMarketLabel(
   state: InstrumentMarketState | undefined,
   quote: MarketProjection | undefined,
   dailyRead: boolean,
+  job: MarketDataJob | undefined,
 ) {
-  const daily = state?.dailyStatus ?? "not-requested";
-  const hourly = state?.intradayStatus ?? "not-requested";
+  const { daily, intraday: hourly } = marketIntervalDisplayStatuses(state, job, quote);
   let dailyLabel: string = marketDataStatusLabel(daily);
   let hourlyLabel: string = marketDataStatusLabel(hourly);
   if (daily === "complete" || daily === "ready") {
@@ -1125,7 +1144,9 @@ function resolveEpisodeTimeframeAvailability(
 function marketDataDetails(
   state: InstrumentMarketState,
   availability: TimeframeAvailability,
+  job: MarketDataJob | undefined,
 ): MarketDataDetails[] {
+  const { daily, intraday } = marketIntervalDisplayStatuses(state, job);
   const firstDaily = state.daily[0];
   const lastDaily = state.daily.at(-1);
   const firstIntraday = state.intraday[0];
@@ -1146,7 +1167,7 @@ function marketDataDetails(
         lastIntraday?.fetchedAt ??
         state.intradayCoverage.findLast((segment) => segment.fetchedAt)
           ?.fetchedAt,
-      status: state.intradayStatus,
+      status: intraday,
       limitationReason:
         state.intradayMessage ??
         (availability[state.intradayInterval].enabled
@@ -1159,15 +1180,13 @@ function marketDataDetails(
     {
       providerLabel: providerLabel(firstDaily?.provider),
       nativeInterval: "1D",
-      coverageStart:
-        firstDaily?.tradingDate ?? state.dailyCoverage[0]?.startDate,
-      coverageEnd:
-        lastDaily?.tradingDate ?? state.dailyCoverage.at(-1)?.endDate,
+      coverageStart: firstDaily?.tradingDate,
+      coverageEnd: lastDaily?.tradingDate,
       fetchedAt:
         lastDaily?.fetchedAt ??
         state.dailyCoverage.findLast((segment) => segment.fetchedAt)
           ?.fetchedAt,
-      status: state.dailyStatus,
+      status: daily,
       limitationReason: state.dailyMessage,
       availableTimeframes: (["1D", "1W"] as const).filter(
         (timeframe) => availability[timeframe].enabled,
@@ -2220,10 +2239,10 @@ export function TradeReviewWorkspace({
     () => Object.fromEntries(pageInstruments.map(({ instrument: { id } }) => {
       const state = listStates[id];
       return [id, showLiveCoverage
-        ? liveLibraryMarketLabel(state, listQuotes?.get(id), hydratedMarketIds.has(id))
+        ? liveLibraryMarketLabel(state, listQuotes?.get(id), hydratedMarketIds.has(id), marketDataJobs[id])
         : `日线：${marketDataStatusLabel(state?.dailyStatus ?? "not-requested")}；1H：${marketDataStatusLabel(state?.intradayStatus ?? "not-requested")}`];
     })),
-    [pageInstruments, listStates, showLiveCoverage, listQuotes, hydratedMarketIds],
+    [pageInstruments, listStates, showLiveCoverage, listQuotes, hydratedMarketIds, marketDataJobs],
   );
   const marketDataDailyStatuses = useMemo(
     () => Object.fromEntries(pageInstruments.map(({ instrument }) => [
@@ -2664,7 +2683,7 @@ export function TradeReviewWorkspace({
     replayError,
     replayNotice: null,
     dataDetails: selectedImportedInstrument
-      ? marketDataDetails(selectedMarketState, importedAvailability)
+      ? marketDataDetails(selectedMarketState, importedAvailability, marketDataJobs[selectedImportedInstrument.instrument.id])
       : [
           {
             providerLabel: "内置演示数据",
@@ -7528,7 +7547,7 @@ export function TradeReviewWorkspace({
                   onRetryMarketRead={retryMarketRead}
                   settings={settings}
                   initialDrawings={drawingHistory.present}
-                  dataDetails={marketDataDetails(selectedMarketState, importedAvailability)}
+                  dataDetails={marketDataDetails(selectedMarketState, importedAvailability, marketDataJobs[selectedImportedInstrument.instrument.id])}
                   onEpisodeChange={selectEpisode}
                   onInstrumentChange={selectInstrument}
                   onTimeframeChange={(nextTimeframe) => {

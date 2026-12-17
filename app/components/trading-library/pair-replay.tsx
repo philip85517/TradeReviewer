@@ -1,19 +1,30 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PairReplayAction, PairReplayFrame, PairReplaySelection } from '../../lib/library-read-model/pair-replay';
 import { formatMoney } from '../../lib/library-preview/format';
 import { formatPrice } from '../../lib/market/format-price';
-import { ReplayChart } from '../chart/replay-chart';
+import { ReplayChart, type ChartHandle, type ChartViewport } from '../chart/replay-chart';
 import styles from './pair-replay.module.css';
 
 type Props = PairReplaySelection & { onClose: () => void };
-type Command = { action: PairReplayAction; step: number };
+type Observation = { step: number; viewport?: ChartViewport };
+type Command = Observation & { action: PairReplayAction };
 const chartSettings = {
   version: 1, showGrid: true, showVolume: true, showExecutions: true,
   showAverageCost: false, colorScheme: 'teal-red',
 } as const;
 const noop = () => {};
+
+function readViewport(chart: ChartHandle | null) {
+  try {
+    const viewport = chart?.getViewport();
+    return viewport?.logicalRange ? viewport : undefined;
+  } catch {
+    // The chart can be between layouts. Keep step navigation available.
+    return undefined;
+  }
+}
 
 function matches(frame: PairReplayFrame, query: string, instrumentId: string, command: Command) {
   const { executions, net, step } = frame;
@@ -39,8 +50,10 @@ export default function PairReplay(props: Props) {
 
 function Player({ query, instrument, practiceLabel, pairNumber, displayTimezone, target, onClose }: Props & { query: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const chart = useRef<ChartHandle | null>(null);
+  const onReady = useCallback((handle: ChartHandle | null) => { chart.current = handle; }, []);
   const [frame, setFrame] = useState<PairReplayFrame>();
-  const [history, setHistory] = useState<number[]>([]);
+  const [history, setHistory] = useState<Observation[]>([]);
   const [command, setCommand] = useState<Command>({ action: 'start', step: 0 });
   const [message, setMessage] = useState('');
   const [status, setStatus] = useState<'loading' | 'error' | 'ready'>('loading');
@@ -54,7 +67,7 @@ function Player({ query, instrument, practiceLabel, pairNumber, displayTimezone,
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const { action, step } = command;
+    const { action, step, viewport } = command;
     async function load() {
       try {
         const response = await fetch(`/api/trading-library/replay?${query}&action=${action}&step=${step}`, { signal, cache: 'no-store' });
@@ -70,7 +83,7 @@ function Player({ query, instrument, practiceLabel, pairNumber, displayTimezone,
         if (!matches(next, query, instrument.id, command)) throw new Error();
         if (signal.aborted) return;
         // A trade jump can skip several bars. Undo the action, not a single bar.
-        setHistory(prior => action === 'restore' ? prior.slice(0, -1) : action === 'start' ? [] : [...prior, step]);
+        setHistory(prior => action === 'restore' ? prior.slice(0, -1) : action === 'start' ? [] : [...prior, { step, viewport }]);
         setFrame(next);
         setStatus('ready');
       } catch {
@@ -85,7 +98,10 @@ function Player({ query, instrument, practiceLabel, pairNumber, displayTimezone,
     if (status === 'loading') return;
     setMessage('');
     setStatus('loading');
-    setCommand(next);
+    // A retry keeps the original observation, as does a restore from history.
+    setCommand(status === 'ready' && (next.action === 'bar' || next.action === 'trade')
+      ? { ...next, viewport: readViewport(chart.current) }
+      : next);
   }
 
   const last = frame?.candles.at(-1);
@@ -96,6 +112,8 @@ function Player({ query, instrument, practiceLabel, pairNumber, displayTimezone,
   const net = frame?.net;
   const previous = history.at(-1);
   const blocked = status !== 'ready';
+  const restoredViewport = !blocked && command.action === 'restore' && command.step === frame?.step
+    ? command.viewport : undefined;
 
   return (
     <dialog ref={dialog} className={styles.player} aria-label="模拟配对回放"
@@ -119,7 +137,8 @@ function Player({ query, instrument, practiceLabel, pairNumber, displayTimezone,
           avoidMarkerCandleOverlap
           candles={frame.candles} executions={frame.executions} cursor={cursor}
           averageCost={0} drawings={[]} activeTool="cursor" settings={chartSettings}
-          episodeId={target.pairId} timeframe="1D" revealRequest={{ id: frame.step, time: cursor }}
+          episodeId={target.pairId} timeframe="1D" onReady={onReady}
+          revealRequest={{ id: frame.step, time: cursor, timeframeViewport: restoredViewport }}
           selectedDrawingId={null} plannedRiskAmount={undefined} currency={fill?.instrument.currency ?? ''}
           onSelectDrawing={noop} onCommand={noop}
         />}
@@ -142,7 +161,7 @@ function Player({ query, instrument, practiceLabel, pairNumber, displayTimezone,
         </> : <span role="status">{blocked ? '正在读取回放…' : !frame?.canTrade && !frame?.canBar ? '回放结束' : `第 ${history.length} 步`}</span>}
         <div className={styles.actions}>
           <button type="button" disabled={previous === undefined} aria-disabled={blocked || previous === undefined}
-            onClick={() => !blocked && previous !== undefined && request({ action: 'restore', step: previous })}>上一步</button>
+            onClick={() => !blocked && previous !== undefined && request({ action: 'restore', ...previous })}>上一步</button>
           <button type="button" disabled={!frame?.canBar} aria-disabled={blocked || !frame?.canBar}
             onClick={() => !blocked && frame?.canBar && request({ action: 'bar', step: frame.step })}>下一根 K 线</button>
           <button type="button" disabled={!frame?.canTrade} aria-disabled={blocked || !frame?.canTrade}

@@ -62,7 +62,8 @@ vi.mock("lightweight-charts", () => ({
   CrosshairMode: { MagnetOHLC: 1 },
   LineStyle: { Dashed: 1 },
   createSeriesMarkers: () => ({ setMarkers: () => {} }),
-  createChart: (_container: Element, options: Record<string, unknown>) => {
+  defaultHorzScaleBehavior: () => class {},
+  createChartEx: (_container: Element, _behavior: unknown, options: Record<string, unknown>) => {
     engine.options = options;
     const setAutoScale=(value:boolean)=>{if(!_container.closest('[data-recall-capture]'))engine.autoScale=value;};
     const scale = {
@@ -248,6 +249,20 @@ it("formats daily tick marks compactly while retaining Asia/Shanghai date conver
   expect(intraday).toBe("00:00");
 });
 
+it("shows the same rounded quote in the OHLC header and on the price axis", async () => {
+  stubResize();
+  const bar = { ...candle("2026-02-13T00:00:00Z"), open: 10.582, high: 10.617, low: 10.508, close: 10.575 };
+  const { container } = render(<ReplayChart {...props({ candles: [bar] })} />);
+
+  await waitFor(() => expect(engine.options).not.toBeNull());
+  const { priceFormatter } = engine.options?.localization as { priceFormatter: (price: number) => string };
+  expect(priceFormatter(bar.close)).toBe("10.58");
+  expect(priceFormatter(1.005)).toBe("1.01");
+  expect(Array.from(container.querySelectorAll(".chart-ohlc b"), el => el.textContent))
+    .toEqual(["开 10.58", "高 10.62", "低 10.51", "收 10.58"]);
+  expect(engine.data.at(-1)).toMatchObject({ close: 10.575 });
+});
+
 it("passes real plot bounds to Text editing without shrinking the full chart", async () => {
   stubResize(640, 220);
   engine.timeScaleWidth = 560;
@@ -343,11 +358,18 @@ it("fits once after a zero-sized mount becomes usable", async () => {
   await waitFor(() => expect(engine.fitCalls).toBe(1));
 });
 
+function captureContext() {
+  return {
+    drawImage: vi.fn(), setTransform: vi.fn(), save: vi.fn(), restore: vi.fn(),
+    beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(),
+  };
+}
+
 it("captures the real chart plus a 2x drawing overlay after committing focused Text", async () => {
   stubResize(400, 200);
-  const drawImage = vi.fn();
+  const drawing = captureContext();
   const toDataURL = vi.fn(() => "data:image/png;base64,review");
-  const context = { drawImage, toDataURL, setTransform:vi.fn() } as unknown as CanvasRenderingContext2D;
+  const context = { ...drawing, toDataURL } as unknown as CanvasRenderingContext2D;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(toDataURL);
   const onReady = vi.fn();
@@ -381,7 +403,9 @@ it("captures the real chart plus a 2x drawing overlay after committing focused T
 
   expect(engine.drawingCommit).toHaveBeenCalledTimes(1);
   expect(engine.screenshotArgs).toEqual([true, false]);
-  expect(drawImage).toHaveBeenCalledTimes(1);
+  expect(drawing.drawImage).toHaveBeenCalledTimes(1);
+  expect(drawing.clip).toHaveBeenCalledTimes(1);
+  expect(drawing.restore).toHaveBeenCalledTimes(1);
   expect(toDataURL).toHaveBeenCalledWith("image/png");
   expect(capture.imageDataUrl).toBe("data:image/png;base64,review");
 });
@@ -390,8 +414,7 @@ it("captures current data and overlays even when requestAnimationFrame never run
   stubResize(400, 200);
   vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    drawImage: vi.fn(),
-    setTransform:vi.fn(),
+    ...captureContext(),
     toDataURL: vi.fn(() => "data:image/png;base64:stalled-rAF"),
   } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
@@ -472,7 +495,7 @@ it("captures current data and overlays even when requestAnimationFrame never run
 
 function captureHarness() {
   stubResize(400,200);
-  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:vi.fn(),setTransform:vi.fn()} as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(captureContext() as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/png;base64,capture');
   const onReady=vi.fn();
   return {onReady,prepare:(container:HTMLElement)=>{vi.spyOn(container.querySelector('.chart-stage')!,'getBoundingClientRect').mockReturnValue({width:400,height:200} as DOMRect);},handle:()=>onReady.mock.calls.find(([v])=>v)?.[0] as import('./replay-chart').ChartHandle};
@@ -632,6 +655,47 @@ it("keeps a pending restored range authoritative during a same-frame width resiz
   act(() => resizeCallback([], {} as ResizeObserver));
   flushPendingRanges();
   expect(engine.range).toEqual({ from: 1, to: 4 });
+});
+
+it("uses only the target period's viewport through an empty week and a stale setData range", async () => {
+  engine.asyncRange = true;
+  stubResize();
+  const onReady = vi.fn();
+  const episodeId = "episode:%5B518880%5D:1";
+  const daily = Array.from({ length: 55 }, (_, index) => ({
+    ...candle(new Date(Date.UTC(2026, 0, index + 1)).toISOString()),
+    low: 101, high: 102, open: 101, close: 102,
+  }));
+  const weekly = daily.filter((_, index) => index % 7 === 4 && index < 53);
+  const time = daily[54].time;
+  const frame = (timeframe: "1D" | "1W") => props({
+    onReady, episodeId, timeframe, viewportKey: JSON.stringify([episodeId, "working", timeframe]),
+    candles: timeframe === "1D" ? daily : weekly, focusRange: { start: daily[39].time, end: time },
+  });
+  const { rerender } = render(<ReplayChart {...frame("1D")} />);
+  await waitFor(() => expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ getViewport: expect.any(Function) })));
+  const handle = onReady.mock.calls.at(-1)![0] as ChartHandle;
+  act(flushPendingRanges);
+  // A deliberate pan and manual price scale exclude the newest candle.
+  engine.range = { from: 21.5, to: 32.5 };
+  engine.autoScale = false;
+  const savedDay = { ...handle.getViewport(), priceRange: { from: 108, to: 110 } };
+  const switchToWeek = { id: 1, time, timeframeViewport: null };
+  engine.setDataRangeShift = { from: -302, to: 141 };
+  rerender(<ReplayChart {...frame("1W")} candles={[]} revealRequest={switchToWeek} />);
+  expect(engine.pendingRanges).toEqual([]);
+  rerender(<ReplayChart {...frame("1W")} revealRequest={switchToWeek} />);
+  // The two known weeks from Feb 9 through Feb 16 get three bars of padding.
+  expect(handle.getViewport().logicalRange).toEqual({ from: 2, to: 9 });
+  act(flushPendingRanges);
+  expect(engine.range).toEqual({ from: 2, to: 9 });
+  expect(engine.autoScale).toBe(true);
+  rerender(<ReplayChart {...frame("1D")} revealRequest={{ id: 2, time, timeframeViewport: savedDay }} />);
+  expect(handle.getViewport().logicalRange).toEqual({ from: 21.5, to: 32.5 });
+  act(flushPendingRanges);
+  expect(engine.range).toEqual({ from: 21.5, to: 32.5 });
+  expect(engine.autoScale).toBe(false);
+  expect(engine.priceRanges.at(-1)).toEqual(savedDay.priceRange);
 });
 
 it("lets reveal override a pending data-preservation range after setData shifts the getter", async () => {

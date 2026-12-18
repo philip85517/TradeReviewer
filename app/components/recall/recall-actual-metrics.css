@@ -3,7 +3,11 @@
 .recall-actual-metrics p, .recall-actual-metrics dt { font-size:12px; line-height:1.5; color:var(--muted, #8291a6); }
 .recall-actual-metrics dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 10px; margin:0; }
 .recall-actual-metrics dl > div { min-width:0; }
+.recall-actual-metrics .recall-actual-wide { grid-column:1 / -1; }
 .recall-actual-metrics dd { margin:4px 0 0; font-size:14px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.recall-actual-metrics [data-pnl] { overflow-wrap:normal; }
+.recall-actual-metrics [data-pnl="positive"] { color:#53d7a0; }
+.recall-actual-metrics [data-pnl="negative"] { color:#ff8592; }
 .recall-actual-metrics summary { display:flex; align-items:center; min-height:36px; cursor:pointer; font-size:12px; }
 .recall-actual-metrics details > dl { margin-block:10px; }
 .recall-actual-metrics .recall-actual-missing { color:var(--muted, #8291a6); font-size:12px; }

@@ -8,6 +8,7 @@ import {
 import { composeAbortSignals } from "../abort-signal";
 import {
   METADATA_DEADLINE_GUARD_MS,
+  HKEX_PROVIDER_TIMEOUT_MS,
   METADATA_REQUEST_TIMEOUT_MS,
   OPTIONAL_LOCALIZATION_MAX_TIMEOUT_MS,
 } from "../metadata-timeouts";
@@ -103,9 +104,11 @@ function safeAttempt(
 
 function selectedErrorCode(
   attempts: InstrumentMetadataFailure["attempts"],
+  deadlineReached: boolean,
 ): InstrumentMetadataProviderErrorCode {
   return (
     ERROR_PRIORITY.find((code) =>
+      (deadlineReached && code === "source-timeout") ||
       attempts.some((attempt) => attempt.code === code),
     ) ?? "no-data"
   );
@@ -124,6 +127,53 @@ function throwIfChainAborted(signal?: AbortSignal) {
 
 function hasChineseName(name: string) {
   return HAN_CHARACTER.test(name);
+}
+
+function hkProviderTimeoutMs(
+  provider: InstrumentMetadataProvider,
+  remainingMs: number,
+  isLast: boolean,
+) {
+  if (provider.id === "hkex") return Math.min(HKEX_PROVIDER_TIMEOUT_MS, remainingMs);
+  // Share unused time with later sources. After a full HKEX timeout this
+  // leaves about 4s for Tencent, then 2s each for Eastmoney and Sina.
+  return isLast ? remainingMs : Math.floor(remainingMs / 2);
+}
+
+async function resolveHongKongProvider(
+  provider: InstrumentMetadataProvider,
+  lookup: InstrumentLookup,
+  fetcher: typeof fetch,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<ResolvedInstrument> {
+  const controller = new AbortController();
+  let onAbort: (() => void) | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const interruption = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      const reason = signal?.reason ?? new DOMException("Aborted", "AbortError");
+      controller.abort(reason);
+      reject(reason);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    timeout = setTimeout(() => {
+      const error = new InstrumentMetadataProviderError("source-timeout", "港股证券元数据请求超时");
+      reject(error);
+      controller.abort(error);
+    }, timeoutMs);
+  });
+  const boundedFetch: typeof fetch = (input, init) => fetcher(input, {
+    ...init,
+    signal: composeAbortSignals(controller.signal, init?.signal),
+  });
+  try {
+    return await Promise.race([provider.resolve(lookup, boundedFetch), interruption]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+  }
 }
 
 function withPrimaryLocalizedName(
@@ -203,12 +253,28 @@ export function createMetadataRouter(
     async resolve(lookup, signal) {
       const attempts: InstrumentMetadataFailure["attempts"] = [];
       const deadlineAt = clock() + METADATA_REQUEST_TIMEOUT_MS;
-      for (const provider of providers[lookup.market]) {
+      const sources = providers[lookup.market];
+      let deadlineReached = false;
+      for (const [index, provider] of sources.entries()) {
         throwIfChainAborted(signal);
         if (!provider.supports(lookup)) continue;
+        let timeoutMs: number | undefined;
+        if (lookup.market === "HK") {
+          timeoutMs = hkProviderTimeoutMs(
+            provider,
+            deadlineAt - clock() - METADATA_DEADLINE_GUARD_MS,
+            index === sources.length - 1,
+          );
+          if (timeoutMs <= 0) {
+            deadlineReached = true;
+            break;
+          }
+        }
         let resolved: ResolvedInstrument;
         try {
-          resolved = await provider.resolve(lookup, fetcher);
+          resolved = timeoutMs !== undefined
+            ? await resolveHongKongProvider(provider, lookup, fetcher, timeoutMs, signal)
+            : await provider.resolve(lookup, fetcher);
         } catch (error) {
           throwIfChainAborted(signal);
           attempts.push(safeAttempt(provider, error));
@@ -279,7 +345,7 @@ export function createMetadataRouter(
       }
 
       throw new InstrumentMetadataResolutionError(
-        selectedErrorCode(attempts),
+        selectedErrorCode(attempts, deadlineReached),
         {
           ...lookup,
           attempts,

@@ -1,0 +1,72 @@
+.card {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.copy {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.copy p,
+.heading h2 {
+  margin: 0;
+}
+
+.heading,
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 14px;
+}
+
+.heading h2,
+.status {
+  color: #e7f0fb;
+}
+
+.heading span,
+.status time {
+  color: #aebdd0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.status {
+  margin-top: 8px;
+}
+
+.action {
+  flex: none;
+  min-height: 36px;
+  min-width: 124px;
+  padding: 7px 12px;
+  border: 1px solid rgba(117, 181, 255, 0.32);
+  border-radius: 7px;
+  background: rgba(47, 128, 237, 0.08);
+  color: #b7d2f5;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.action:hover:not(:disabled) {
+  color: #fff;
+  background: rgba(47, 128, 237, 0.18);
+}
+
+.action:focus-visible {
+  outline: 2px solid #75b5ff;
+  outline-offset: 3px;
+}
+
+.action:disabled {
+  opacity: 0.72;
+  cursor: default;
+}

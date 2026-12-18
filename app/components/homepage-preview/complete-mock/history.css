@@ -96,8 +96,10 @@
 .hp-history-real .hp-history-line-cumulative .hp-history-series { stroke:#b49aff; }
 .hp-history-real .hp-history-line-cumulative .hp-history-point { fill:#b49aff; }
 @media(max-width:600px) {
-  .hp-history-real .hp-history-chart-title { gap:8px; }
-  .hp-history-real .hp-history-legend { gap:8px; }
+  .hp-history-real .hp-history-chart-title { gap:8px; height:auto; min-height:24px; flex-wrap:wrap; align-items:flex-start; justify-content:flex-start; row-gap:4px; }
+  .hp-history-real .hp-history-chart-title h3 { white-space:normal; }
+  .hp-history-real .hp-history-chart-title>span { flex:0 0 auto; margin-left:auto; }
+  .hp-history-real .hp-history-legend { flex:1 1 100%; min-width:0; order:3; justify-content:flex-start; flex-wrap:wrap; gap:4px 8px; white-space:normal; }
 }
 
 @media(min-width:901px) {

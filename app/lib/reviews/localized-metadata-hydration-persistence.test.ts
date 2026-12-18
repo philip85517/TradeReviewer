@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { openSqliteDatabase } from '../../../db/sqlite';
 import { SqliteStore } from '../storage/sqlite-store';
-import { LocalizedMetadataHydrationQueue, LOCALIZED_LOOKUP_TTL_MS } from './localized-metadata-hydration';
+import { LocalizedMetadataHydrationQueue, LOCALIZED_LOOKUP_TTL_MS, missingLocalizedMetadataLookups } from './localized-metadata-hydration';
 import type { InstrumentMetadataRepository } from '../storage/instrument-metadata-repository';
 
 it('persists a valid no-Chinese lookup across reopen, preserves source time, and retries after TTL', async () => {
@@ -44,6 +44,16 @@ it('persists a valid no-Chinese lookup across reopen, preserves source time, and
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now + LOCALIZED_LOOKUP_TTL_MS + 1_000);
     try { await run(); } finally { clock.mockRestore(); }
     expect(fetcher).toHaveBeenCalledTimes(2);
+    // A newer full provider record and its own lookup stay associated on disk.
+    const switched = { ...initial, source: 'nasdaq' as const, name: 'New provider record', confidence: 'official' as const, resolvedAt: new Date(now + 120_000).toISOString(), localizedNameLookup: { source: 'nasdaq' as const, checkedAt: new Date(now).toISOString() } };
+    store.putInstrumentMetadata(switched);
+    db.close();
+    db = new DatabaseSync(path);
+    store = new SqliteStore(db);
+    const reopened = store.getInstrumentMetadata(['HK:100'])[0];
+    expect(reopened.metadata).toMatchObject(switched);
+    expect(missingLocalizedMetadataLookups([reopened])).toEqual([]);
+    expect(missingLocalizedMetadataLookups([{ ...reopened, metadata: { ...reopened.metadata!, localizedNameLookup: { source: 'tencent', checkedAt: new Date(now).toISOString() } } }])).toHaveLength(1);
   } finally {
     db.close();
     rmSync(directory, { recursive: true, force: true });

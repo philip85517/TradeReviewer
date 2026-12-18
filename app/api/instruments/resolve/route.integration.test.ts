@@ -20,6 +20,81 @@ describe("GET /api/instruments/resolve integration", () => {
     vi.useRealTimers();
   });
 
+  it("aborts the active Tencent transport when the client cancels", async () => {
+    vi.useFakeTimers();
+    const client = new AbortController();
+    let release: (() => void) | undefined;
+    let started!: (signal: AbortSignal) => void;
+    const transportStarted = new Promise<AbortSignal>((resolve) => { started = resolve; });
+    const fetcher = vi.fn<typeof fetch>((input, init) => {
+      if (!String(input).includes("qt.gtimg.cn")) throw new Error(`Unexpected subsequent source: ${input}`);
+      const signal = init?.signal;
+      if (!signal) throw new Error("Tencent transport did not receive a signal");
+      return new Promise<Response>((resolve, reject) => {
+        release = () => resolve(new Response("", { status: 200 }));
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+        started(signal);
+      });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const response = GET(new Request("http://localhost/api/instruments/resolve?market=CN-SH&symbol=600330", { signal: client.signal, headers: { "x-forwarded-for": "198.51.100.99" } }));
+    try {
+      const transportSignal = await transportStarted;
+      client.abort();
+      await Promise.resolve();
+      expect(transportSignal.aborted).toBe(true);
+      const result = await response;
+      expect(result.status).toBe(499);
+      expect(result.headers.get("cache-control")).toBeNull();
+      expect(await result.json()).toEqual({ error: { code: "aborted", message: "证券元数据请求已取消" } });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      release?.();
+      await vi.runAllTimersAsync();
+      await response;
+    }
+  });
+
+  it("does not start a provider for a pre-cancelled request", async () => {
+    const client = new AbortController();
+    client.abort();
+    const fetcher = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetcher);
+    const result = await GET(new Request("http://localhost/api/instruments/resolve?market=CN-SH&symbol=600330", { signal: client.signal }));
+    expect(result.status).toBe(499);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("finishes cancellation even when transport ignores abort and responds late", async () => {
+    vi.useFakeTimers();
+    const client = new AbortController();
+    let release!: (response: Response) => void;
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const fetcher = vi.fn<typeof fetch>(() => new Promise<Response>((resolve) => { release = resolve; started(); }));
+    vi.stubGlobal("fetch", fetcher);
+    const request = new Request("http://localhost/api/instruments/resolve?market=CN-SH&symbol=600330", { signal: client.signal });
+    const remove = vi.spyOn(request.signal, "removeEventListener");
+    const pending = GET(request);
+    try {
+      await ready;
+      client.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      const result = await Promise.race([pending, Promise.resolve(null)]);
+      expect(result?.status).toBe(499);
+      expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+      expect(vi.getTimerCount()).toBe(0);
+      release(new Response(""));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      release?.(new Response(""));
+      await vi.runAllTimersAsync();
+      await pending;
+    }
+  });
+
   it("returns a late valid primary before the outer deadline while cancelling hanging Chinese lookup", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-12T05:00:00.000Z"));

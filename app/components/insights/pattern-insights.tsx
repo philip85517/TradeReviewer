@@ -30,6 +30,7 @@ import { OutcomeDiagnostics } from "./outcome-diagnostics";
 import { IpoBreakdown } from "./ipo-breakdown";
 import { MarketBreakdown } from "./market-breakdown";
 import styles from "./pattern-insights.module.css";
+import { SegmentedTabs } from "./segmented-tabs";
 
 export type Category = "all" | InsightCategory;
 type OutcomeView = "overall" | "ipo" | "market";
@@ -53,6 +54,7 @@ type Props = {
     suggestion: TagSuggestionRecord,
   ) => void | Promise<void>;
   onOpenEpisode: (instrumentId: string, episodeId: string) => void;
+  initialOutcomeView?: OutcomeView;
   category?: Category;
   onCategoryChange?: (category: Category) => void;
 };
@@ -333,6 +335,7 @@ export function PatternInsights({
   onRejectSuggestion,
   onRevokeSuggestion,
   onOpenEpisode,
+  initialOutcomeView = "overall",
   category: controlledCategory,
   onCategoryChange,
 }: Props) {
@@ -342,7 +345,7 @@ export function PatternInsights({
     if (controlledCategory === undefined) setLocalCategory(next);
     onCategoryChange?.(next);
   };
-  const [outcomeView, setOutcomeView] = useState<OutcomeView>("overall");
+  const [outcomeView, setOutcomeView] = useState<OutcomeView>(initialOutcomeView);
   const factsByEpisode = useMemo(
     () => new Map(facts.map((fact) => [fact.episodeId, fact])),
     [facts],
@@ -357,6 +360,22 @@ export function PatternInsights({
   const outcomeExclusions = report.outcomeStructure?.excluded ?? [];
   const ipoExclusions = report.ipoBreakdown?.excluded ?? [];
   const marketExclusions = report.marketBreakdown?.groups.flatMap((group) => group.excluded) ?? [];
+  const reports = {
+    overall: report.outcomeStructure,
+    ipo: report.ipoBreakdown,
+    market: report.marketBreakdown,
+  };
+  const outcomeOptions = OUTCOME_VIEW_OPTIONS.map(({ id, label }) => ({
+    id,
+    label,
+    disabled: !reports[id],
+    buttonId: `outcome-view-tab-${id}`,
+    controls: `outcome-view-panel-${id}`,
+  }));
+  const activeOutcomeView = reports[outcomeView]
+    ? outcomeView
+    : outcomeOptions.find((option) => !option.disabled)?.id;
+  const missing = outcomeOptions.filter((option) => option.disabled);
   const exclusions = Array.from(
     new Map(
       [...report.excluded, ...outcomeExclusions, ...ipoExclusions, ...marketExclusions].map((item) => [
@@ -385,38 +404,20 @@ export function PatternInsights({
         </div>
       </header>
 
-      {(report.outcomeStructure || report.ipoBreakdown || report.marketBreakdown) && (
+      {activeOutcomeView && (
         <section aria-label="收益结构分析" style={{ marginTop: 18 }}>
-          <div
-            role="tablist"
-            aria-label="收益结构分析分组"
-            style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}
-          >
-            {OUTCOME_VIEW_OPTIONS.map((option) => {
-              const available =
-                option.id === "overall"
-                  ? Boolean(report.outcomeStructure)
-                  : option.id === "ipo"
-                    ? Boolean(report.ipoBreakdown)
-                    : Boolean(report.marketBreakdown);
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="tab"
-                  id={`outcome-view-tab-${option.id}`}
-                  aria-selected={outcomeView === option.id}
-                  aria-controls={`outcome-view-panel-${option.id}`}
-                  disabled={!available}
-                  onClick={() => setOutcomeView(option.id)}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedTabs
+            ariaLabel="收益结构分析分组"
+            value={activeOutcomeView}
+            onChange={setOutcomeView}
+            selection="selected"
+            options={outcomeOptions}
+          />
+          {missing.length > 0 && (
+            <p>{missing.map((option) => option.label).join("、")}暂无分析数据，暂不可选。</p>
+          )}
 
-          {outcomeView === "overall" && report.outcomeStructure && (
+          {activeOutcomeView === "overall" && report.outcomeStructure && (
             <div
               role="tabpanel"
               id="outcome-view-panel-overall"
@@ -437,7 +438,7 @@ export function PatternInsights({
             </div>
           )}
 
-          {outcomeView === "ipo" && report.ipoBreakdown && (
+          {activeOutcomeView === "ipo" && report.ipoBreakdown && (
             <div
               role="tabpanel"
               id="outcome-view-panel-ipo"
@@ -451,7 +452,7 @@ export function PatternInsights({
             </div>
           )}
 
-          {outcomeView === "market" && report.marketBreakdown && (
+          {activeOutcomeView === "market" && report.marketBreakdown && (
             <div
               role="tabpanel"
               id="outcome-view-panel-market"

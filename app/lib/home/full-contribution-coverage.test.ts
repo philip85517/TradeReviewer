@@ -7,6 +7,7 @@ import {initializeSqlite} from '../../../db/sqlite';
 import {buildOnce} from '../../../scripts/home-build-entry';
 import {FullHomeStore} from './full-store';
 import {defaultFullRequest,initialFullRequest} from './full-contracts';
+import {validateFull} from './full-persistence';
 
 it('preserves unknown-only source coverage through actual isolated publication and current contribution read',()=>{
  const directory=mkdtempSync(join(tmpdir(),'contribution-unknown-')),path=join(directory,'private.sqlite'),previous=process.env.TRADEREVIEW_DB_PATH;
@@ -35,6 +36,45 @@ it('preserves unknown-only source coverage through actual isolated publication a
   expect(mixed.catalogCount).toBe(1);expect(mixed.contribution.coverage.universeComplete).toBe(false);
   expect(mixed.contribution.coverage.reasons).toContain('unknown-trading-nature');expect(mixed.contribution.coverage.eligibleCount).toBe(1);expect(mixed.contribution.coverage.classifiedCount).toBe(0);expect(mixed.contribution.rows).toEqual([]);expect(mixed.contribution.net.value).toBeNull();
  }finally{db.close();rmSync(directory,{recursive:true,force:true});if(previous===undefined)delete process.env.TRADEREVIEW_DB_PATH;else process.env.TRADEREVIEW_DB_PATH=previous;}
+});
+
+it('keeps verified close roles and net while an unknown fill shares its scope',()=>{
+ const directory=mkdtempSync(join(tmpdir(),'contribution-known-close-unknown-')),path=join(directory,'private.sqlite'),db=new DatabaseSync(path);
+ try{
+  initializeSqlite(db);
+  db.exec("INSERT INTO instruments(id,symbol,name,market,currency)VALUES('CN-SH:600001','600001','Known close','CN-SH','CNY'),('CN-SH:600003','600003','Open holding','CN-SH','CNY')");
+  const add=(id:string,instrument:string,side:string,at:string,quantity:string,price:string,nature:string,source:Record<string,unknown>={})=>db.prepare('INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,trade_nature,evidence_json)VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,instrument,'audit-live',side,at,quantity,price,'1',nature,JSON.stringify({source:{platform:'fixture',...source}}));
+  add('600001-buy','CN-SH:600001','buy','2026-01-02T06:00:00Z','100','10','live',{positionEffect:'open-long'});
+  add('600001-sell','CN-SH:600001','sell','2026-01-08T02:00:00Z','100','12','live',{positionEffect:'close-long'});
+  add('600001-unknown','CN-SH:600001','sell','2026-01-07T06:00:00Z','7','11','unknown');
+  add('600003-buy','CN-SH:600003','buy','2026-01-03T06:00:00Z','100','10','live',{positionEffect:'open-long'});
+
+  const built=buildOnce(path,'2026-01-08T03:00:00Z');
+  expect(built.classification).toMatchObject({live:3,unknown:1});
+  const full=validateFull(db,built.release);
+  expect(full).not.toBeNull();
+  const allocation=full!.modules.allocations.find(item=>item.instrumentId==='CN-SH:600001')!;
+  expect(allocation.category).toBeNull();
+  expect(allocation.reasons).toContain('unknown-trading-nature');
+  expect(allocation.parts?.map(part=>[part.sourceRef.executionId,part.role])).toEqual([
+   ['600001-buy','open-long'],['600001-sell','close-long'],
+  ]);
+  expect(allocation.parts?.some(part=>part.sourceRef.executionId==='600001-unknown')).toBe(false);
+  const round=full!.modules.closeRounds.find(item=>item.instrumentId==='CN-SH:600001')!;
+  expect(round.closingExecutionIds).toEqual(['600001-sell']);
+  expect(round.net).toMatchObject({value:'198.00',currency:'CNY'});
+  const coverage=full!.modules.coverage.find(item=>item.instrumentId==='CN-SH:600001')!;
+  expect(coverage).toMatchObject({universeComplete:false,category:null});
+  expect(coverage.reasons).toContain('unknown-trading-nature');
+  expect(full!.modules.catalog.find(item=>item.instrumentId==='CN-SH:600003')).toMatchObject({open:true});
+
+  const request=defaultFullRequest('2026-01-08');request.historyRange={fromYear:2026,toYear:2026};request.contribution.mode='historical';request.contribution.category='all';
+  const view=new FullHomeStore(db).read(request,built.release);
+  expect(view.history.confirmedNet).toMatchObject({value:'198.00',currency:'CNY'});
+  expect(view.history.net.value).toBeNull();
+  expect(view.history.coverage.universeComplete).toBe(false);
+  expect(view.history.coverage.reasons).toContain('unknown-trading-nature');
+ }finally{db.close();rmSync(directory,{recursive:true,force:true});}
 });
 
 it('keeps a historical classified subtotal when another market remains unknown',()=>{

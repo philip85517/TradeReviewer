@@ -11,7 +11,9 @@ import type {
   LibraryPerformanceSummary,
 } from "../../lib/reviews/library-performance";
 import type { RoomTargetCurrency } from "../../lib/reviews/trading-room-scope";
+import { holdingValuation, useCompletedClosingDates } from "./holding-valuation";
 import { formatSimulationRunLabel } from "./library-filter-options";
+import { displayMoneyValue } from "./library-money";
 import styles from "./library-performance-summary.module.css";
 
 export type LibraryPerformanceSummaryViewProps = {
@@ -22,6 +24,7 @@ export type LibraryPerformanceSummaryViewProps = {
   progressTotal: number;
   groupLabels?: Record<string, string>;
   reportCurrency?: "original" | RoomTargetCurrency;
+  pendingConversion?: boolean;
 };
 
 const EXCLUSION_LABELS: Record<string, string> = {
@@ -59,23 +62,19 @@ function currencyPrefix(currency: string): string {
 function signedCurrency(value: string | null, currency = "CNY", forceNegative = false): string {
   const parsed = numeric(value);
   if (parsed === null) return "不可用";
-  const sign = forceNegative
-    ? "-"
-    : parsed > 0 ? "+" : parsed < 0 ? "-" : "";
+  const amount = displayMoneyValue(parsed);
+  const sign = amount === 0 ? "" : forceNegative || amount < 0 ? "-" : "+";
   return `${sign}${currencyPrefix(currency)}${Math.abs(parsed).toLocaleString("zh-CN", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 }
 
-function toneFor(value: string | null): "positive" | "negative" | "neutral" {
+function toneClass(value: string | null, money = false): string {
   const parsed = numeric(value);
-  return parsed === null ? "neutral" : parsed > 0 ? "positive" : parsed < 0 ? "negative" : "neutral";
-}
-
-function toneClass(value: string | null): string {
-  const tone = toneFor(value);
-  return tone === "neutral" ? styles.neutral : tone;
+  if (parsed === null) return styles.neutral;
+  const amount = money ? displayMoneyValue(parsed) : parsed;
+  return amount > 0 ? "positive" : amount < 0 ? "negative" : styles.neutral;
 }
 
 function formatRatio(value: string | null): string {
@@ -140,17 +139,19 @@ function MetricCard({
   value,
   detail,
   tone,
+  pending,
 }: {
   label: string;
   value: string;
   detail: string;
   tone?: string;
+  pending?: boolean;
 }) {
   return (
     <article className={`${styles.metricCard} metricCard`} aria-label={label}>
       <span className={styles.metricLabel}>{label}</span>
-      <strong className={`${styles.metricValue} ${tone ?? styles.neutral}`}>{value}</strong>
-      <small>{detail}</small>
+      <strong className={`${styles.metricValue} ${pending ? styles.neutral : tone ?? styles.neutral}`}>{pending ? "—" : value}</strong>
+      <small>{pending ? "等待汇率折算" : detail}</small>
     </article>
   );
 }
@@ -179,7 +180,7 @@ function RawCurrencyList({ groups }: { groups: LibraryPerformanceCurrencyGroup[]
                 <strong>{group.currency}</strong>
                 <small>{group.sampleCount} 个回合 · 净盈亏样本 {group.netPnlSampleCount} · 收益率样本 {group.returnSampleCount}</small>
               </span>
-              <span className={`${styles.rawValue} ${toneClass(group.netPnl)}`}>
+              <span className={`${styles.rawValue} ${toneClass(group.netPnl, true)}`}>
                 <b>{signedCurrency(group.netPnl, group.currency)}</b>
                 <small>已平仓净盈亏</small>
               </span>
@@ -207,7 +208,9 @@ export function LibraryPerformanceSummaryView({
   progressTotal,
   groupLabels,
   reportCurrency = "CNY",
+  pendingConversion = false,
 }: LibraryPerformanceSummaryViewProps) {
+  const closingDates = useCompletedClosingDates();
   const groups = summary.comparableGroups;
   const [selectedGroupKey, setSelectedGroupKey] = useState(groups[0]?.key ?? "");
   const selectedGroup = groups.find(group => group.key === selectedGroupKey) ?? groups[0] ?? null;
@@ -252,7 +255,7 @@ export function LibraryPerformanceSummaryView({
   return (
     <section className={`${styles.summary} library-performance-summary`} aria-label="当前筛选绩效汇总">
       <details className={styles.mobileSummary}>
-        <summary>绩效摘要 · {metricGroup.netPnlSampleCount} 个可信已平仓回合 · {signedCurrency(reportCurrency === "original" ? null : metricGroup.netPnl, metricGroup.currency)}</summary>
+        <summary>绩效摘要 · {pendingConversion ? "等待汇率折算" : <>{metricGroup.netPnlSampleCount} 个可信已平仓回合 · {signedCurrency(reportCurrency === "original" ? null : metricGroup.netPnl, metricGroup.currency)}</>}</summary>
         <span>展开统计详情与原币分组</span>
       </details>
       <header className={styles.header}>
@@ -280,18 +283,21 @@ export function LibraryPerformanceSummaryView({
       ) : <div className={`${styles.primaryGrid} primaryGrid`}>
         <MetricCard
           label="已平仓净盈亏"
+          pending={pendingConversion}
           value={signedCurrency(metricGroup.netPnl, metricGroup.currency)}
           detail={netPnlDetail}
-          tone={toneClass(metricGroup.netPnl)}
+          tone={toneClass(metricGroup.netPnl, true)}
         />
         <MetricCard
           label="加权收益率（按开仓金额）"
+          pending={pendingConversion}
           value={signedNumber(metricGroup.weightedReturn, "%")}
           detail={`${returnDetail} · 开仓金额不含费用`}
           tone={toneClass(metricGroup.weightedReturn)}
         />
         <MetricCard
           label="胜率"
+          pending={pendingConversion}
           value={winRate ? signedNumber(String(winRate.wins / winRate.denominator * 100), "%") : "不可用"}
           detail={winRate ? `胜 ${winRate.wins}/${winRate.denominator} · 保本 ${breakEven}` : `保本 ${breakEven}`}
           tone={winRate ? "positive" : styles.neutral}
@@ -304,10 +310,11 @@ export function LibraryPerformanceSummaryView({
         />
       </div>}
 
-      {!showingOriginal && reason && <p className={styles.notice} role="status">{metricGroup.currency}绩效暂不可用：{reason}。原币金额仍可查。</p>}
+      {!showingOriginal && !pendingConversion && reason && <p className={styles.notice} role="status">{metricGroup.currency}绩效暂不可用：{reason}。原币金额仍可查。</p>}
 
       {!showingOriginal && <details className={styles.disclosure}>
-        <summary>统计详情 <span>样本、次级指标、排除原因与持仓说明</span></summary>
+        <summary>统计详情 <span>{pendingConversion ? "汇率更新后显示完整统计" : "样本、次级指标、排除原因与持仓说明"}</span></summary>
+        {pendingConversion ? <p className={styles.details}>等待折算期间，可在原币金额中按币种核对。</p> :
         <section className={styles.details} aria-label="绩效详情">
           <div className={styles.sectionHeading}>
             <h3>统计详情</h3>
@@ -333,10 +340,13 @@ export function LibraryPerformanceSummaryView({
           {open && open.count > 0 && (
             <div className={styles.openNote}>
               <span>持仓中 {open.count} 个回合</span>
-              {open.groups.map(group => <span key={group.key}> · {openPnlText(group)}</span>)}
+              {open.groups.map(group => {
+                const mark = holdingValuation([group], closingDates);
+                return <span key={group.key}> · {openPnlText(group)}{mark && <>（{mark.label}{mark.warning && ` · ${mark.warning}`}）</>}</span>;
+              })}
             </div>
           )}
-        </section>
+        </section>}
       </details>}
 
       {!showingOriginal && <details className={styles.disclosure}>

@@ -54,7 +54,6 @@ vi.mock("../market/sync-service", () => ({
 }));
 
 const root = process.cwd();
-const workspacePath = join(root, "app/components/trade-review-workspace.tsx");
 const exporterPath = join(root, "app/lib/storage/browser-state-export.ts");
 const legacyStoragePaths = [
   "chart-settings.ts",
@@ -82,7 +81,7 @@ const initialFrame: DemoReplayFrame = {
 
 const importedExecution: TradeExecution = {
   id: "boundary:trade:1",
-  source: { platform: "china-merchants", page: 1, row: 1 },
+  source: { platform: "china-merchants", page: 1, row: 1, tradingNature: "live" },
   accountId: "boundary-account",
   accountLabel: "边界测试账户",
   instrument: {
@@ -154,6 +153,8 @@ function allowsPureImportLibraryImport(statement: string) {
 
 function emptySqliteClient(): SqliteHttpClient {
   return {
+    getRecallEvidence: vi.fn<SqliteHttpClient["getRecallEvidence"]>().mockRejectedValue(new Error("Unexpected evidence read")),
+    retryRecallEvidence: vi.fn<SqliteHttpClient["retryRecallEvidence"]>().mockRejectedValue(new Error("Unexpected evidence retry")),
     getStatus: vi.fn(),
     getBootstrap: vi.fn().mockResolvedValue({
       schemaVersion: 1,
@@ -186,7 +187,7 @@ function emptySqliteClient(): SqliteHttpClient {
     putMarketDataJob: vi.fn().mockResolvedValue({}),
     getSettings: vi.fn().mockResolvedValue({}),
     putSettings: vi.fn().mockResolvedValue({}),
-  } as SqliteHttpClient;
+  };
 }
 
 describe("SQLite production storage boundary", () => {
@@ -337,7 +338,7 @@ describe("SQLite production storage boundary", () => {
 
     await user.click(await screen.findByRole("button", { name: "交易库" }));
     await user.click(await screen.findByRole("tab", { name: "按标的浏览" }));
-    await user.click(await screen.findByRole("button", { name: "展开中国海油交易回合" }));
+    await user.click(await screen.findByRole("button", { name: /^展开中国海油交易回合（[^，]+，[^）]+）$/ }));
     await user.click(await screen.findByRole("button", { name: /打开中国海油第1次交易/ }));
     const chartSettingsButton = screen.queryByRole("button", { name: "图表设置" });
     if (chartSettingsButton) {

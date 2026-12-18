@@ -133,10 +133,10 @@ describe("TradeLibrary pagination acceptance", () => {
     await user.click(screen.getByRole("button", { name: "下一页" }));
 
     expect(withinText(pagination, "显示 101-101/101")).toBe(true);
-    expect(screen.getByRole("button", { name: "展开分页标的100交易回合" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "展开分页标的0交易回合" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^展开分页标的100交易回合（[^，]+，[^）]+）$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^展开分页标的0交易回合（[^，]+，[^）]+）$/ })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "展开分页标的100交易回合" }));
+    await user.click(screen.getByRole("button", { name: /^展开分页标的100交易回合（[^，]+，[^）]+）$/ }));
     await user.click(screen.getByRole("button", { name: "打开分页标的100第1次交易 分页账户" }));
     expect(onOpenInReview).toHaveBeenCalledWith(
       expectedEntry?.instrument.id,

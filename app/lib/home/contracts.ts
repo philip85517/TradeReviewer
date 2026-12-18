@@ -1,10 +1,11 @@
 import type { Holding, HomeRequest, HomeView, TradeCollection } from '../../components/homepage-preview/display-contract';
 
-export const HOME_POLICY = 'native-object-subtotals-v18-mixed-fifo-canonical';
+export const HOME_POLICY = 'native-object-subtotals-v19-flat-net-scope';
 export const HOME_METRIC_ORDERING = 'native-first-appearance-v1';
 export type NativeOrdering = {version:1;currencies:{code:string;date:string;index:number;reasons:{reason:string;date:string;index:number}[]}[]};
 export const HOME_PREPARED_SUBTOTAL_VERSION = 2;
 export const HOME_FINANCIAL_PARTITION_VERSION = 4;
+export const HOME_CATALOG_VERSION = 'catalog-v2-listing-exchange';
 /** R/F keep known prefixes plus counts, so old unrelated gaps do not poison new periods. */
 export type NativeBucket = {
   market: string | null; unrealized: string | null;

@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { DailyCandleRecord } from "../market/contracts";
 import { buildInstrumentTradeSummaries } from "../trades/instruments";
-import { buildTradeLibraryEntries, type TradeLibraryEntry } from "../trades/library";
+import { buildTradeLibraryEntries, buildTradeLibraryInstrumentFacts, projectTradeLibraryInstrument, type TradeLibraryEntry } from "../trades/library";
 import type { TradeExecution } from "../trades/types";
+import { createScopedRecallEvidencePublication } from "../recall/evidence-publication";
+import { buildCachedTradeLibraryEntries } from "../reviews/trade-library-entry-cache";
 import {
   buildTagSuggestions,
   type TagSuggestionRecord,
@@ -266,5 +268,101 @@ describe("buildCachedTagSuggestions", () => {
     expect(second.suggestions).toEqual(expected);
     expect(second.recomputedEntryCount).toBe(0);
     expect(oracleState.calls).toBe(0);
+  });
+});
+
+
+describe("projection identity reuse", () => {
+  it("reuses complete candidates after a real summary projection and invalidates changed contracts", () => {
+    const inst = instrument("US:REAL");
+    const executions = [execution("a", inst, "a", "r", "buy", "2025-01-02T15:00:00Z", "50", "9"), execution("b", inst, "a", "r", "buy", "2025-01-03T15:00:00Z", "50", "9.5"), execution("c", inst, "a", "r", "sell", "2025-01-04T15:00:00Z", "100", "10")];
+    const facts = buildTradeLibraryInstrumentFacts(buildInstrumentTradeSummaries(executions)[0]);
+    const id = facts[0].episodes[0].episode.id;
+    const project = (text: string) => projectTradeLibraryInstrument(facts, inst, undefined, "ready", {}, { [id]: { episodeId: id, status: "completed", updatedAt: text, text, snapshotCount: 1 } });
+    const firstEntries = project("one");
+    const updated = project("two");
+    expect(updated[0].episodes[0].recallReview?.text).toBe("two");
+    expect(firstEntries[0].episodes[0].recallReview?.text).toBe("one");
+    const candles = { [inst.id]: [] as DailyCandleRecord[] };
+    const first = buildCachedTagSuggestions(undefined, firstEntries, candles, [], GENERATED_AT);
+    const prior = first.suggestions.map(rejected);
+    const expected = buildTagSuggestions(updated, candles, prior, GENERATED_AT);
+    resetOracleCalls();
+    const next = buildCachedTagSuggestions(first.cache, updated, candles, prior, GENERATED_AT);
+    expect(next.suggestions).toEqual(expected);
+    expect(next.recomputedEntryCount).toBe(0);
+    expect(oracleState.calls).toBe(0);
+    const changed = updated.map(entry => ({ ...entry, episodes: entry.episodes.map(item => ({ ...item, confirmedTagIds: ["scale-in"] })) }));
+    const mixed = [updated[0], changed[0]];
+    const expectedMixed = buildTagSuggestions(mixed, candles, [], GENERATED_AT);
+    const result = buildCachedTagSuggestions(next.cache, mixed, candles, [], GENERATED_AT);
+    expect(result.suggestions).toEqual(expectedMixed);
+    expect(result.recomputedEntryCount).toBe(1);
+    const duplicate = [{ ...updated[0], episodes: [changed[0].episodes[0], updated[0].episodes[0]] }];
+    const duplicateExpected = buildTagSuggestions(duplicate, candles, [], GENERATED_AT);
+    const duplicateResult = buildCachedTagSuggestions(result.cache, duplicate, candles, [], GENERATED_AT);
+    expect(duplicateResult.suggestions).toEqual(duplicateExpected);
+    expect(duplicateResult.recomputedEntryCount).toBe(1);
+    const replacement = updated.map(entry => ({ ...entry, episodes: entry.episodes.map(item => ({ ...item, episode: { ...item.episode, direction: "short" as const } })) }));
+    const replacementExpected = buildTagSuggestions(replacement, candles, [], GENERATED_AT);
+    const replaced = buildCachedTagSuggestions(result.cache, replacement, candles, [], GENERATED_AT);
+    expect(replaced.suggestions).toEqual(replacementExpected);
+    expect(replaced.recomputedEntryCount).toBe(1);
+    const removed = buildCachedTagSuggestions(result.cache, [], candles, [], GENERATED_AT);
+    expect(buildCachedTagSuggestions(removed.cache, updated, candles, [], GENERATED_AT).recomputedEntryCount).toBe(1);
+  });
+});
+
+
+describe("publication correction chain", () => {
+  it("reuses summary-only projections and recomputes corrected same-ID facts", () => {
+    const inst = instrument("US:CORRECTED");
+    const trades = [
+      execution("open-1", inst, "account", "run", "buy", "2025-01-02T15:00:00Z", "50", "9"),
+      execution("open-2", inst, "account", "run", "buy", "2025-01-03T15:00:00Z", "50", "9.5"),
+      execution("close", inst, "account", "run", "sell", "2025-01-04T15:00:00Z", "100", "10"),
+    ];
+    const publication = createScopedRecallEvidencePublication({
+      effectiveExecutions: trades, evidenceEpisodes: [], tokens: [],
+    });
+    const reviews = {};
+    const candles = { [inst.id]: [] as DailyCandleRecord[] };
+    const first = buildCachedTradeLibraryEntries(
+      undefined, publication.summaries, candles, {}, reviews, {}, publication,
+    );
+    const firstEpisode = first.entries[0].episodes[0].episode;
+    const firstTags = buildCachedTagSuggestions(undefined, first.entries, candles, [], GENERATED_AT);
+    const summaries = {
+      [firstEpisode.id]: {
+        episodeId: firstEpisode.id, status: "in-progress" as const,
+        updatedAt: "2026-01-01", text: "updated", snapshotCount: 1,
+      },
+    };
+    const projected = buildCachedTradeLibraryEntries(
+      first.cache, publication.summaries, candles, {}, reviews, summaries, publication,
+    );
+    expect(projected.entries[0].episodes[0].episode).toBe(firstEpisode);
+    expect(projected.entries[0].episodes[0].recallReview?.text).toBe("updated");
+    const projectedTags = buildCachedTagSuggestions(firstTags.cache, projected.entries, candles, [], GENERATED_AT);
+    expect(projectedTags.suggestions).toEqual(buildTagSuggestions(projected.entries, candles, [], GENERATED_AT));
+    expect(projectedTags.recomputedEntryCount).toBe(0);
+
+    const corrected = createScopedRecallEvidencePublication({
+      effectiveExecutions: trades.map(trade => trade.id === "close" ? { ...trade, price: "12" } : trade),
+      evidenceEpisodes: [], tokens: [],
+    });
+    const next = buildCachedTradeLibraryEntries(
+      projected.cache, corrected.summaries, candles, {}, reviews, summaries, corrected,
+    );
+    const nextEpisode = next.entries[0].episodes[0].episode;
+    expect(nextEpisode.id).toBe(firstEpisode.id);
+    expect(nextEpisode).not.toBe(firstEpisode);
+    expect(nextEpisode.executions.find(trade => trade.id === "close")?.price).toBe("12");
+    const expected = buildTagSuggestions(next.entries, candles, [], GENERATED_AT);
+    resetOracleCalls();
+    const nextTags = buildCachedTagSuggestions(projectedTags.cache, next.entries, candles, [], GENERATED_AT);
+    expect(nextTags.suggestions).toEqual(expected);
+    expect(nextTags.recomputedEntryCount).toBe(1);
+    expect(oracleState.calls).toBe(1);
   });
 });

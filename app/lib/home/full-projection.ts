@@ -7,7 +7,7 @@ import {ordinaryPairingCandidates} from './business-pairing-candidates';
 import {canonicalInstrumentId} from '../instruments/display-name';
 import {createHash} from 'node:crypto';
 import type {SourceSnapshot} from './source';
-import type {ReleaseInput} from './contracts';
+import type {ReleaseInput,SourceFifoProof} from './contracts';
 import type {BusinessPairingStore,PairingInspection} from './business-pairing-store';
 import {executionBusinessDay} from './finance';
 import {nativePosition} from './finance';
@@ -35,6 +35,11 @@ export type FullBuild={manifest:FullManifestV1;modules:FullModules};
 const market=(m:string):FullCatalogItem['market']=>m.startsWith('CN')?'CN':m==='HK'?'HK':m==='US'?'US':'all';
 const cents=(v:string|null)=>v===null?null:decimal(v).toFixed(2);
 const feeValue=(e:SourceSnapshot['executions'][number])=>e.source.feeStatus==='unknown'||!e.fee.trim()?null:e.fee;
+type CategoryMetric = NonNullable<ReleaseInput['scopes'][number]['categoryMetricObjects']>[number];
+function hasFifoSources(row:CategoryMetric): row is CategoryMetric & {sourceFifo:SourceFifoProof} {
+ const proof = row.sourceFifo;
+ return Array.isArray(proof?.sourceQuantities) && Array.isArray(proof?.lots) && proof.lots.length > 0;
+}
 const canonicalCategoryConserves=(original:NonNullable<ReleaseInput['scopes'][number]['metricObjects']>[number],parts:readonly NonNullable<ReleaseInput['scopes'][number]['categoryMetricObjects']>[number][])=>{
  if(!parts.length||parts.some(part=>!part.sourceFifo))return false;
  const money=['realized','fees','closedFees','market','unrealized'] as const;
@@ -74,9 +79,10 @@ export function buildFullRelease(source:SourceSnapshot,core:ReleaseInput,capture
   const currencies=[...new Set(evidence.flatMap(p=>'currency' in p&&typeof p.currency==='string'?[p.currency]:[]))];
   const proof=evidence[0];
   const metadata=source.instruments.find(i=>i.id===instrumentId)?.metadata;
+  const listingExchange=typeof metadata?.exchange?.code==='string'?metadata.exchange.code.trim():undefined;
   const instrument=source.instruments.find(i=>i.id===instrumentId)??e?.instrument??source.instruments.find(i=>i.id===(h?.instrumentId??instrumentId))??(proof?{id:instrumentId,symbol:proof.symbol!,market:proof.market!,name:proof.symbol!,currency:currencies.length===1?currencies[0]:'UNKNOWN'}:null);
   if(!instrument)throw new Error('catalog instrument missing '+instrumentId);
-  return {id:t.positionKey,positionKey:t.positionKey,instrumentId:instrument.id,accountId:t.accountId!,market:t.market!,name:instrument.localizedName?.name??instrument.name,code:instrument.symbol,exchange:instrument.market,currency:instrument.currency,assetType:metadata?.assetType??null,tradeSetId:t.id,open:!!h};
+  return {id:t.positionKey,positionKey:t.positionKey,instrumentId:instrument.id,accountId:t.accountId!,market:t.market!,name:instrument.localizedName?.name??instrument.name,code:instrument.symbol,exchange:instrument.market,...(listingExchange?{listingExchange}:{}),currency:instrument.currency,assetType:metadata?.assetType??null,tradeSetId:t.id,open:!!h};
  });
  const closeRounds:FullRound[]=[],coverage:FullSourceCoverage[]=[],allocations:FullAllocation[]=[];
  for(const inspection of capture.inspections){
@@ -127,13 +133,13 @@ export function buildFullRelease(source:SourceSnapshot,core:ReleaseInput,capture
   const ordinary=rounds.length>0&&candidateReasons.every(reason=>reason==='source-negative-inventory')&&!reasons.length;
   if(!ordinary)reasons.push(...candidateReasons);
   const original=core.scopes.flatMap(s=>s.metricObjects??[]).find(o=>o.positionKey===item?.positionKey);
-  const canonicalCandidates=category===null&&item?(['long','short','ipo'] as const).flatMap(category=>canonicalCategories.get(JSON.stringify([item.positionKey,category]))??[]).filter(v=>Array.isArray((v as any).sourceFifo?.sourceQuantities)&&Array.isArray((v as any).sourceFifo?.lots)&&((v as any).sourceFifo.lots.length>0)):[];
+  const canonicalCandidates=category===null&&item?(['long','short','ipo'] as const).flatMap(category=>canonicalCategories.get(JSON.stringify([item.positionKey,category]))??[]).filter(hasFifoSources):[];
   const canonical=original&&canonicalCategoryConserves(original,canonicalCandidates)?canonicalCandidates:[];
-  const categoryMetrics=canonical.length?canonical.map(v=>({category:v.category,executionIds:[...new Set(((v as any).sourceFifo.sourceQuantities as {executionId?:string;category:string}[]).filter(x=>x.category===v.category).flatMap(x=>x.executionId?[x.executionId]:[]))],metric:v.metric})):category===null&&original?buildContributionMetrics(executions,source,original):null;
+  const categoryMetrics=canonical.length?canonical.map(v=>({category:v.category,executionIds:[...new Set(v.sourceFifo.sourceQuantities.filter(x=>x.category===v.category).flatMap(x=>x.executionId?[x.executionId]:[]))],metric:v.metric})):category===null&&original?buildContributionMetrics(executions,source,original):null;
   const canonicalProof=canonical.length?{sourceFifo:{
-    sourceQuantities:[...new Map(canonical.flatMap(v=>(v as any).sourceFifo.sourceQuantities??[]).map((q:any)=>[JSON.stringify([q.executionId,q.sourceKey,q.category,q.role]),q])).values()],
-    consumptions:[...new Map(canonical.flatMap(v=>(v as any).sourceFifo.consumptions??[]).map((c:any)=>[JSON.stringify(c),c])).values()],
-    lots:[...new Map(canonical.flatMap(v=>(v as any).sourceFifo.lots??[]).map((l:any)=>[l.sourceKey,l])).values()],
+    sourceQuantities:[...new Map(canonical.flatMap(v=>v.sourceFifo.sourceQuantities??[]).map(q=>[JSON.stringify([q.executionId,q.sourceKey,q.category,q.role]),q])).values()],
+    consumptions:[...new Map(canonical.flatMap(v=>v.sourceFifo.consumptions??[]).map(c=>[JSON.stringify(c),c])).values()],
+    lots:[...new Map(canonical.flatMap(v=>v.sourceFifo.lots??[]).map(l=>[l.sourceKey,l])).values()],
   }}:undefined;
   const coverageReasons=[...reasons,...(unpairedRounds.length?['source-negative-inventory']:[])];
   coverage.push({accountId,instrumentId,market:item?.market??market(executions[0]?.instrument.market??''),reasons:[...new Set(coverageReasons)],sourceRefs:inspection.refs,universeComplete:category!==null&&(ordinary||!executions.some(e=>e.side==='sell'))&&!coverageReasons.length,category});
@@ -169,6 +175,7 @@ export function buildFullRelease(source:SourceSnapshot,core:ReleaseInput,capture
   };
   const publish=(value:string|null,key:string)=>{if(value===null)return null;const before=rounding.get(key)??decimal('0'),after=before.plus(value);rounding.set(key,after);return decimal(after.toFixed(2)).minus(before.toFixed(2)).toFixed(2);};
   const orderedRounds=rounds.filter(r=>r.closingExecutionIds.every(id=>executions.some(e=>e.id===id))).sort((a,b)=>{const close=(ids:string[])=>executions.filter(e=>ids.includes(e.id)).map(e=>e.executedAt).sort().at(-1)??'';return close(a.closingExecutionIds).localeCompare(close(b.closingExecutionIds))||a.id.localeCompare(b.id);});
+  let publishedNet = decimal('0');
   for(const round of orderedRounds){
    const roundAllocation=allocations.find(a=>a.positionKey===item.positionKey);
    const closing=executions.filter(e=>round.closingExecutionIds.includes(e.id));
@@ -180,10 +187,29 @@ export function buildFullRelease(source:SourceSnapshot,core:ReleaseInput,capture
    const ledgerValue=ledgerPnl(round),fallback=roundedValue&&roundedValue.net.value!==null?roundedValue:ledgerValue;
    const exactIncomplete=exact&&(exact.net.value===null||exact.gross.value===null);
    const mixedCanonical=!!roundAllocation?.sourceQuantities&&new Set(roundAllocation.sourceQuantities.filter(q=>q.role.startsWith('close-')&&q.executionId!==undefined&&round.closingExecutionIds.includes(q.executionId)).map(q=>q.category)).size>1;
-   const pnl=mixedCanonical?ledgerValue:exact?(exactIncomplete&&ledgerValue.net.value!==null?ledgerValue:roundedValue&&(precisionOnly||exact.net.value===null||exact.gross.value===null)?roundedValue:exact):fallback;
+   // A rounded fallback cannot resolve conflicting order or settlement evidence.
+   const blocked=closing.flatMap(e=>ledger.realizedContributions[`execution:${e.id}:${item.currency}`]?.blockedReason??[]);
+   const pending={currency:item.currency,value:null,reasons:[...new Set(blocked)]};
+   const pnl=blocked.length?{gross:pending,net:pending,fees:[pending]}:mixedCanonical?ledgerValue:exact?(exactIncomplete&&ledgerValue.net.value!==null?ledgerValue:roundedValue&&(precisionOnly||exact.net.value===null||exact.gross.value===null)?roundedValue:exact):fallback;
    const money=(value:typeof pnl extends undefined?never:NonNullable<typeof pnl>['net']|undefined)=>({currency:value?.currency??item.currency,value:cents(value?.value??null),reasons:value?.reasons??['round-financial-unavailable']});
    const gross={...money(pnl?.gross),value:publish(pnl?.gross.value??null,'gross')},fees=(pnl?.fees??[{currency:item.currency,value:null}]).map(f=>({currency:f.currency,value:publish(f.value,'fee:'+f.currency),reasons:f.value===null?['round-fees-unavailable']:[]}));
    const net=pnl?.net.value!==null&&pnl?.net.value!==undefined&&gross.value!==null&&fees.every(f=>f.value!==null&&f.currency===gross.currency)?{currency:gross.currency,value:fees.reduce((v,f)=>v.minus(f.value!),decimal(gross.value)).toFixed(2),reasons:[]}:money(pnl?.net);
+   // Keep partial closes and fee-pool allocations unchanged. At a proven
+   // flat boundary, round the cumulative net once, then balance published
+   // gross against the fees. Never round gross first across a sign change.
+   if (net.value!==null && gross.value!==null && gross.currency===item.currency &&
+       fees.every(f=>f.value!==null && f.currency===item.currency)) {
+    const rawFee=rounding.get('fee:'+item.currency);
+    const rawNet=rawFee && rounding.get('gross')?.minus(rawFee);
+    if (rawNet && closing.some(e=>{
+     const target=ledger.realizedContributions[`execution:${e.id}:${item.currency}`]?.flatNet;
+     return target!==undefined && rawNet.eq(target);
+    })) {
+     net.value=rawNet.toDecimalPlaces(2).minus(publishedNet).toFixed(2);
+     gross.value=fees.reduce((v,f)=>v.plus(f.value!),decimal(net.value)).toFixed(2);
+    }
+    publishedNet=publishedNet.plus(net.value);
+   }
    const roundCategory=roundDirections.get(round.id)??(category==='short'?'short':category==='ipo'?'ipo':'long');
    closeRounds.push({id:JSON.stringify([accountId,instrumentId,inspection.revision,round.id]),roundId:round.id,accountId,instrumentId,market:item.market,name:item.name,code:item.code,category:roundCategory,closeBusinessDay:proven?closing.map(executionBusinessDay).sort().at(-1)!:null,revision:inspection.revision,fingerprint:inspection.fingerprint,closingExecutionIds:round.closingExecutionIds,pairings:round.pairings,sourceRefs:inspection.refs.filter(r=>round.closingExecutionIds.includes(r.executionId)||round.pairings.some(p=>p.openingExecutionId===r.executionId)),gross,net,fees});
   }
@@ -199,7 +225,14 @@ export function buildFullRelease(source:SourceSnapshot,core:ReleaseInput,capture
   if(existing){existing.reasons=[...new Set([...existing.reasons,'unknown-trading-nature'])];existing.universeComplete=false;existing.category=null;}
   else coverage.push({accountId:u.accountId,instrumentId:u.instrumentId,market:market(u.market),reasons:['unknown-trading-nature'],sourceRefs:[],universeComplete:false,category:null});
   const allocation=allocations.find(a=>a.accountId===u.accountId&&a.instrumentId===u.instrumentId);
-  if(allocation){delete allocation.categoryMetrics;allocation.category=null;allocation.reasons=[...new Set([...allocation.reasons,'unknown-trading-nature'])];for(const part of allocation.parts??[])part.role=null;}
+  if(allocation){
+   // The unknown execution is intentionally absent from source.executions and
+   // must not acquire a financial role.  The known live members in this same
+   // scope still carry authoritative open/close roles, however: clearing all
+   // parts would make an otherwise valid close fail persistence validation.
+   // Keep the allocation category unavailable while preserving those members.
+   delete allocation.categoryMetrics;allocation.category=null;allocation.reasons=[...new Set([...allocation.reasons,'unknown-trading-nature'])];
+  }
  }
  const effectiveReview:FullModules['effectiveReview']=catalog.map(item=>{
   const rounds=closeRounds.filter(r=>r.accountId===item.accountId&&r.instrumentId===item.instrumentId);

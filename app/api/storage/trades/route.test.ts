@@ -33,6 +33,13 @@ describe("storage trades route", () => {
   });
 });
 
+it("distinguishes a replacement identity conflict from a CSV conflict or an unavailable store", async () => {
+  mergeTradeData.mockImplementation(() => { throw new Error("Execution replacement identity conflict"); });
+  const result = await PUT(request({ executions: [execution], replaceExecutionIds: [execution.id] }));
+  expect(result.status).toBe(409);
+  expect(await result.json()).toMatchObject({ error: { code: "execution-identity-conflict" } });
+});
+
 it("returns a conflict for an already-associated simulation CSV", async()=>{
  mergeTradeData.mockImplementation(()=>{throw new Error('Simulation context conflict');});
  const result=await PUT(request({executions:[execution]}));

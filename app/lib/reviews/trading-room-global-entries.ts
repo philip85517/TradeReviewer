@@ -1,7 +1,8 @@
 import type { MarketDataSyncStatus } from "../market/sync-status";
 import type { TradeLibraryEntry, TradeLibraryEpisode } from "../trades/library";
+import type { Instrument } from "../trades/types";
 import type { SharedScope } from "./shared-scope";
-import { filterEntriesBySharedScope } from "./shared-scope";
+import { sharedScopeMatchesEpisode } from "./shared-scope";
 import { reviewState } from "./review-queue";
 import { tradingViewEpisodeBusinessScope } from "../trades/tradingview-account-identity";
 
@@ -42,9 +43,20 @@ export type GlobalNotificationModel = {
   items: GlobalNotification[];
 };
 
-type ScopedEpisode = {
-  entry: TradeLibraryEntry;
-  item: TradeLibraryEpisode;
+/** One episode in shared scope, in source order, before local filters or pagination. */
+export type GlobalEpisodeFact = {
+  instrument: Instrument;
+  episodeId: string;
+  status: "open" | "closed";
+  startedAt: string;
+  endedAt?: string;
+  dataIssue: string | null;
+  pending: boolean;
+};
+
+type NotificationOptions = {
+  marketDataStatuses?: Readonly<Record<string, MarketDataSyncStatus | undefined>>;
+  marketDataLabels?: Readonly<Record<string, string | undefined>>;
 };
 
 const HEALTHY_MARKET_DATA = new Set<MarketDataSyncStatus>(["complete", "ready"]);
@@ -53,13 +65,25 @@ function normalized(value: string | null | undefined): string {
   return value?.trim().toLocaleLowerCase("zh-CN") ?? "";
 }
 
-function entryEpisodes(entries: readonly TradeLibraryEntry[], scope: GlobalEntryScope): ScopedEpisode[] {
-  return filterEntriesBySharedScope(entries, {
-    nature: scope.nature,
-    accountIds: scope.accountIds,
-    reportCurrency: "original",
-    simulationRunId: scope.simulationRunId,
-  }).flatMap(entry => entry.episodes.map(item => ({ entry, item })));
+function entryEpisodes(entries: readonly TradeLibraryEntry[], scope: GlobalEntryScope, includeIssues: boolean): GlobalEpisodeFact[] {
+  const identity: SharedScope = { ...scope, reportCurrency: "original" };
+  const rows: GlobalEpisodeFact[] = [];
+  for (const entry of entries) {
+    for (const item of entry.episodes) {
+      const { episode } = item;
+      if (!sharedScopeMatchesEpisode(entry, episode, identity)) continue;
+      rows.push({
+        instrument: entry.instrument,
+        episodeId: episode.id,
+        status: episode.status,
+        startedAt: episode.startedAt,
+        endedAt: episode.endedAt,
+        dataIssue: includeIssues ? globalDataIssue(item) : null,
+        pending: reviewState(item) === "pending",
+      });
+    }
+  }
+  return rows;
 }
 
 function hasCanonicalSimulationScope(entries: readonly TradeLibraryEntry[], scope: GlobalEntryScope): boolean {
@@ -79,19 +103,13 @@ function requiresSimulationRun(entries: readonly TradeLibraryEntry[], scope: Glo
     !hasCanonicalSimulationScope(entries, scope);
 }
 
-function episodeTime(item: TradeLibraryEpisode): string {
-  return item.episode.endedAt ?? item.episode.startedAt;
+function newestFirst(left: GlobalEpisodeFact, right: GlobalEpisodeFact): number {
+  return (right.endedAt ?? right.startedAt).localeCompare(left.endedAt ?? left.startedAt) ||
+    left.episodeId.localeCompare(right.episodeId);
 }
 
-function newestFirst(left: ScopedEpisode, right: ScopedEpisode): number {
-  return episodeTime(right.item).localeCompare(episodeTime(left.item)) ||
-    left.item.episode.id.localeCompare(right.item.episode.id);
-}
-
-function matchesQuery(entry: TradeLibraryEntry, query: string): boolean {
-  const needle = normalized(query);
+function matchesQuery(instrument: Instrument, needle: string): boolean {
   if (!needle) return true;
-  const instrument = entry.instrument;
   return [instrument.id, instrument.symbol, instrument.name, instrument.localizedName?.name]
     .some(value => normalized(value).includes(needle));
 }
@@ -103,33 +121,38 @@ export function searchGlobalInstruments(
   query: string,
 ): GlobalSearchResult[] {
   if (scope.nature === "unknown" || requiresSimulationRun(entries, scope)) return [];
-  const grouped = new Map<string, ScopedEpisode[]>();
-  for (const scoped of entryEpisodes(entries, scope)) {
-    if (!matchesQuery(scoped.entry, query)) continue;
-    const bucket = grouped.get(scoped.entry.instrument.id) ?? [];
-    bucket.push(scoped);
-    grouped.set(scoped.entry.instrument.id, bucket);
+  return searchGlobalFacts(entryEpisodes(entries, scope, false), query);
+}
+
+export function searchGlobalFacts(rows: readonly GlobalEpisodeFact[], query: string): GlobalSearchResult[] {
+  const needle = normalized(query);
+  const grouped = new Map<string, GlobalEpisodeFact[]>();
+  for (const row of rows) {
+    if (!matchesQuery(row.instrument, needle)) continue;
+    const bucket = grouped.get(row.instrument.id) ?? [];
+    bucket.push(row);
+    grouped.set(row.instrument.id, bucket);
   }
   return [...grouped.entries()]
-    .map(([instrumentId, rows]) => {
-      const ordered = [...rows].sort(newestFirst);
-      const first = ordered[0].entry.instrument;
+    .map(([instrumentId, group]) => {
+      const ordered = group.sort(newestFirst);
+      const first = ordered[0].instrument;
       return {
         instrumentId,
         symbol: first.symbol,
         name: first.name || first.symbol,
         market: first.market,
         currency: first.currency,
-        episodeId: ordered[0].item.episode.id,
+        episodeId: ordered[0].episodeId,
         episodeCount: ordered.length,
-        openEpisodeCount: ordered.filter(row => row.item.episode.status === "open").length,
-        pendingEpisodeCount: ordered.filter(row => row.item.episode.status === "closed" && reviewState(row.item) === "pending").length,
+        openEpisodeCount: ordered.filter(row => row.status === "open").length,
+        pendingEpisodeCount: ordered.filter(row => row.status === "closed" && row.pending).length,
       };
     })
     .sort((left, right) => left.name.localeCompare(right.name, "zh-CN") || left.symbol.localeCompare(right.symbol));
 }
 
-function dataIssueReason(item: TradeLibraryEpisode): string | null {
+export function globalDataIssue(item: TradeLibraryEpisode): string | null {
   if (item.episode.accuracy?.pnl === "unavailable") return "交易盈亏证据待核对";
   if (item.episode.executions.some(execution => execution.source.historyIncomplete?.length)) return "历史证据覆盖待核对";
   if (item.episode.executions.some(execution => execution.source.feeStatus === "unknown")) return "费用证据待核对";
@@ -162,68 +185,62 @@ function marketIssueDescription(status: MarketDataSyncStatus): string {
 export function buildGlobalNotifications(
   entries: readonly TradeLibraryEntry[],
   scope: GlobalEntryScope,
-  options: {
-    marketDataStatuses?: Readonly<Record<string, MarketDataSyncStatus | undefined>>;
-    marketDataLabels?: Readonly<Record<string, string | undefined>>;
-  } = {},
+  options: NotificationOptions = {},
 ): GlobalNotificationModel {
   if (scope.nature === "unknown" || requiresSimulationRun(entries, scope)) {
     return { state: "needs-scope", items: [] };
   }
-  const scopedEntries = filterEntriesBySharedScope(entries, {
-    nature: scope.nature,
-    accountIds: scope.accountIds,
-    reportCurrency: "original",
-    simulationRunId: scope.simulationRunId,
-  });
-  const rows = entryEpisodes(entries, scope);
-  const items: GlobalNotification[] = [];
+  return globalFactNotifications(entryEpisodes(entries, scope, true), options);
+}
 
-  for (const row of [...rows].sort(newestFirst)) {
+export function globalFactNotifications(
+  rows: readonly GlobalEpisodeFact[],
+  options: NotificationOptions = {},
+): GlobalNotificationModel {
+  const items: GlobalNotification[] = [];
+  const ordered = [...rows].sort(newestFirst);
+
+  for (const { instrument, episodeId, dataIssue } of ordered) {
     // A currently open holding can still carry incomplete transaction or fee
     // evidence. Keep it visible until the data issue is actually resolved.
-    const reason = dataIssueReason(row.item);
-    if (reason) {
+    if (dataIssue) {
       items.push({
-        id: `data:${row.item.episode.id}`,
+        id: `data:${episodeId}`,
         kind: "data",
-        label: `${row.entry.instrument.name || row.entry.instrument.symbol}（${row.entry.instrument.symbol}）`,
-        description: reason,
-        instrumentId: row.entry.instrument.id,
-        episodeId: row.item.episode.id,
+        label: `${instrument.name || instrument.symbol}（${instrument.symbol}）`,
+        description: dataIssue,
+        instrumentId: instrument.id,
+        episodeId,
         action: "open-data-check",
       });
     }
   }
 
-  const uniqueEntries = new Map<string, TradeLibraryEntry>();
-  for (const entry of scopedEntries) {
-    if (!uniqueEntries.has(entry.instrument.id)) uniqueEntries.set(entry.instrument.id, entry);
-  }
-  for (const entry of uniqueEntries.values()) {
-    const status = options.marketDataStatuses?.[entry.instrument.id] ?? "not-requested";
+  const seen = new Set<string>();
+  for (const { instrument } of rows) {
+    if (seen.has(instrument.id)) continue;
+    seen.add(instrument.id);
+    const status = options.marketDataStatuses?.[instrument.id] ?? "not-requested";
     if (HEALTHY_MARKET_DATA.has(status)) continue;
-    const label = entry.instrument.name || entry.instrument.symbol;
     items.push({
-      id: `market:${entry.instrument.id}`,
+      id: `market:${instrument.id}`,
       kind: "market",
-      label: `${label}（${entry.instrument.symbol}）`,
-      description: options.marketDataLabels?.[entry.instrument.id] ?? marketIssueDescription(status),
-      instrumentId: entry.instrument.id,
+      label: `${instrument.name || instrument.symbol}（${instrument.symbol}）`,
+      description: options.marketDataLabels?.[instrument.id] ?? marketIssueDescription(status),
+      instrumentId: instrument.id,
       action: "open-market-data",
     });
   }
 
-  for (const row of [...rows]
-    .filter(({ item }) => item.episode.status === "closed" && reviewState(item) === "pending")
-    .sort(newestFirst)) {
+  for (const { instrument, episodeId, endedAt, pending, status } of ordered) {
+    if (status !== "closed" || !pending) continue;
     items.push({
-      id: `pending-review:${row.item.episode.id}`,
+      id: `pending-review:${episodeId}`,
       kind: "pending-review",
-      label: `${row.entry.instrument.name || row.entry.instrument.symbol}（${row.entry.instrument.symbol}）`,
-      description: `已平仓 · ${row.item.episode.endedAt?.slice(0, 10) ?? "日期待核对"}`,
-      instrumentId: row.entry.instrument.id,
-      episodeId: row.item.episode.id,
+      label: `${instrument.name || instrument.symbol}（${instrument.symbol}）`,
+      description: `已平仓 · ${endedAt?.slice(0, 10) ?? "日期待核对"}`,
+      instrumentId: instrument.id,
+      episodeId,
       action: "open-review",
     });
   }

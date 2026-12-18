@@ -1,5 +1,5 @@
 import { canonicalInstrumentSymbol } from "../display-name";
-import * as XLSX from "xlsx";
+import { workbookRows } from "./hkex-workbook-worker";
 import type {
   InstrumentLookup,
   InstrumentAssetType,
@@ -159,73 +159,12 @@ export function parseHkexEtpRows(
   return directory;
 }
 
-function rowsFromWorksheet(
-  worksheet: XLSX.WorkSheet,
-  requiredHeaders: readonly string[],
-): unknown[] {
-  const values = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
-    header: 1,
-    defval: "",
-  });
-  const headerIndex = values.findIndex(
-    (row) =>
-      Array.isArray(row) &&
-      requiredHeaders.every((header) =>
-        row.some(
-          (value) =>
-            String(value).trim().replaceAll(/\s+/gu, " ") === header,
-        ),
-      ),
-  );
-  if (headerIndex < 0) {
-    return invalidMetadataResponse("港交所证券目录文件结构无效");
-  }
-  return XLSX.utils.sheet_to_json(worksheet, {
-    range: headerIndex,
-    defval: "",
-  });
-}
-
-function parseHkexWorkbook(
-  bytes: ArrayBuffer,
-  resolvedAt = new Date().toISOString(),
-): Map<string, ResolvedInstrument> {
+async function parseWorkbook(bytes: ArrayBuffer, etp: boolean): Promise<Map<string, ResolvedInstrument>> {
   try {
-    const workbook = XLSX.read(bytes, { type: "array" });
-    const firstSheet = workbook.SheetNames[0];
-    if (!firstSheet) invalidMetadataResponse("港交所证券目录无法解析");
-    const worksheet = workbook.Sheets[firstSheet];
-    if (!worksheet) invalidMetadataResponse("港交所证券目录无法解析");
-    return parseHkexRows(
-      rowsFromWorksheet(worksheet, [
-        "Stock Code",
-        "Name of Securities",
-        "Category",
-        "Sub-Category",
-      ]),
-      resolvedAt,
-    );
+    const rows = await workbookRows(bytes, etp ? ["Stock Code", "Name of ETP"] : ["Stock Code", "Name of Securities", "Category", "Sub-Category"]);
+    return etp ? parseHkexEtpRows(rows) : parseHkexRows(rows);
   } catch {
-    return invalidMetadataResponse("港交所证券目录无法解析");
-  }
-}
-
-function parseHkexEtpWorkbook(
-  bytes: ArrayBuffer,
-  resolvedAt = new Date().toISOString(),
-): Map<string, ResolvedInstrument> {
-  try {
-    const workbook = XLSX.read(bytes, { type: "array" });
-    const firstSheet = workbook.SheetNames[0];
-    if (!firstSheet) invalidMetadataResponse("港交所 ETP 目录无法解析");
-    const worksheet = workbook.Sheets[firstSheet];
-    if (!worksheet) invalidMetadataResponse("港交所 ETP 目录无法解析");
-    return parseHkexEtpRows(
-      rowsFromWorksheet(worksheet, ["Stock Code", "Name of ETP"]),
-      resolvedAt,
-    );
-  } catch {
-    return invalidMetadataResponse("港交所 ETP 目录无法解析");
+    return invalidMetadataResponse(etp ? "港交所 ETP 目录无法解析" : "港交所证券目录无法解析");
   }
 }
 
@@ -263,20 +202,20 @@ async function loadHkexDirectory(
   if (state.inFlight) return state.inFlight;
 
   const request = (async () => {
+    let directory: Map<string, ResolvedInstrument> | undefined;
     const file = await loadCatalogFile({
       cache,
       fetcher,
       key: HKEX_SECURITIES_URL,
       now: currentTime,
       providerLabel: "港交所证券目录",
-      validate: (bytes) => {
-        parseHkexWorkbook(bytes);
+      validate: async (bytes) => {
+        directory = await parseWorkbook(bytes, false);
       },
     });
-    const directory = parseHkexWorkbook(
-      file.bytes,
-      new Date(file.loadedAt).toISOString(),
-    );
+    if (!directory) throw new Error("catalog validation did not produce a directory");
+    const resolvedAt = new Date(file.loadedAt).toISOString();
+    for (const value of directory.values()) value.resolvedAt = resolvedAt;
     state.snapshot = { loadedAt: file.loadedAt, value: directory };
     return directory;
   })();
@@ -305,20 +244,20 @@ async function loadHkexEtpDirectory(
   if (state.etpInFlight) return state.etpInFlight;
 
   const request = (async () => {
+    let directory: Map<string, ResolvedInstrument> | undefined;
     const file = await loadCatalogFile({
       cache,
       fetcher,
       key: HKEX_ETPS_URL,
       now: currentTime,
       providerLabel: "港交所 ETP 目录",
-      validate: (bytes) => {
-        parseHkexEtpWorkbook(bytes);
+      validate: async (bytes) => {
+        directory = await parseWorkbook(bytes, true);
       },
     });
-    const directory = parseHkexEtpWorkbook(
-      file.bytes,
-      new Date(file.loadedAt).toISOString(),
-    );
+    if (!directory) throw new Error("catalog validation did not produce a directory");
+    const resolvedAt = new Date(file.loadedAt).toISOString();
+    for (const value of directory.values()) value.resolvedAt = resolvedAt;
     state.etpSnapshot = { loadedAt: file.loadedAt, value: directory };
     return directory;
   })();

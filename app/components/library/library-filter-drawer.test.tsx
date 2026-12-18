@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TradeLibraryEntry } from "../../lib/trades/library";
@@ -126,19 +126,47 @@ function Harness({
   onApplied?: (patch: Partial<TradeLibraryBrowseState>) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   return <>
-    <button type="button" onClick={() => setOpen(true)}>打开高级筛选</button>
-    {open && <LibraryFilterDrawer
+    <button ref={triggerRef} type="button" onClick={() => setOpen(true)}>打开高级筛选</button>
+    <LibraryFilterDrawer
       value={initial}
       entries={entries}
       options={options}
+      open={open}
+      triggerRef={triggerRef}
       onApply={(patch) => { onApplied(patch); setOpen(false); }}
       onClose={() => setOpen(false)}
-    />}
+    />
   </>;
 }
 
 describe("LibraryFilterDrawer", () => {
+  it("applies only complete, ordered live closing dates and can clear both bounds", async () => {
+    const user = userEvent.setup();
+    const onApplied = vi.fn();
+    render(<Harness initial={{ ...baseState, tradeNature: "live" }} onApplied={onApplied} />);
+    const trigger = screen.getByRole("button", { name: "打开高级筛选" });
+    await user.click(trigger);
+    const apply = screen.getByRole("button", { name: "应用筛选" });
+    const setDate = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    setDate("平仓开始日期", "2026-01-02");
+    expect(apply).toBeDisabled();
+    setDate("平仓结束日期", "2026-01-01");
+    expect(apply).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("不能晚于");
+    setDate("平仓结束日期", "2026-01-02");
+    await user.click(apply);
+    expect(onApplied).toHaveBeenCalledWith(expect.objectContaining({
+      closeDateFrom: "2026-01-02", closeDateTo: "2026-01-02",
+    }));
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "清除高级条件" }));
+    await user.click(screen.getByRole("button", { name: "应用筛选" }));
+    expect(onApplied).toHaveBeenLastCalledWith(expect.objectContaining({ closeDateFrom: null, closeDateTo: null }));
+  });
+
   it("stages source/account/year changes until Apply and represents same-dimension OR arrays", async () => {
     const user = userEvent.setup();
     const onApplied = vi.fn();
@@ -227,7 +255,7 @@ describe("LibraryFilterDrawer", () => {
     expect(within(dialog).queryByRole("checkbox", { name: "富途" })).not.toBeInTheDocument();
   });
 
-  it("discards draft values on close and starts from the applied state after reopen", async () => {
+  it("keeps draft values when closed and restores them on reopen", async () => {
     const user = userEvent.setup();
     const onApplied = vi.fn();
     render(<Harness onApplied={onApplied} />);
@@ -240,7 +268,60 @@ describe("LibraryFilterDrawer", () => {
     expect(trigger).toHaveFocus();
 
     await user.click(trigger);
+    expect(within(screen.getByRole("dialog", { name: "高级筛选" })).getByRole("combobox", { name: "年份" })).toHaveValue("2026");
+  });
+
+  it("discards the draft only when Cancel is used", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const trigger = screen.getByRole("button", { name: "打开高级筛选" });
+    await user.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "高级筛选" });
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "年份" }), "2026");
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    await user.click(trigger);
     expect(within(screen.getByRole("dialog", { name: "高级筛选" })).getByRole("combobox", { name: "年份" })).toHaveValue("all");
+  });
+
+  it("keeps Clear local until Apply and discards it when the applied scope changes", async () => {
+    const user = userEvent.setup();
+    const onApplied = vi.fn();
+    const view = render(<Harness initial={baseState} onApplied={onApplied} />);
+    const trigger = screen.getByRole("button", { name: "打开高级筛选" });
+    await user.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "高级筛选" });
+    await user.click(within(dialog).getByRole("button", { name: "清除高级条件" }));
+    expect(within(dialog).getByRole("combobox", { name: "年份" })).toHaveValue("all");
+    expect(onApplied).not.toHaveBeenCalled();
+    view.rerender(<Harness initial={{ ...baseState, year: "2026", market: "HK" }} onApplied={onApplied} />);
+    const reopened = screen.getByRole("dialog", { name: "高级筛选" });
+    await waitFor(() => expect(within(reopened).getByRole("combobox", { name: "年份" })).toHaveValue("2026"));
+  });
+
+  it("does not discard a draft when unrelated search state changes", async () => {
+    const user = userEvent.setup();
+    const view = render(<Harness initial={baseState} />);
+    const trigger = screen.getByRole("button", { name: "打开高级筛选" });
+    await user.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "高级筛选" });
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "年份" }), "2026");
+
+    view.rerender(<Harness initial={{ ...baseState, query: "new search", reviewStatus: "pending" }} />);
+    await waitFor(() => expect(within(screen.getByRole("dialog", { name: "高级筛选" })).getByRole("combobox", { name: "年份" })).toHaveValue("2026"));
+  });
+
+  it("closes on a real outside target without stealing its focus", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "打开高级筛选" }));
+    const outside = document.createElement("button");
+    outside.type = "button";
+    outside.textContent = "外部目标";
+    document.body.appendChild(outside);
+    await user.click(outside);
+    expect(screen.queryByRole("dialog", { name: "高级筛选" })).not.toBeInTheDocument();
+    expect(outside).toHaveFocus();
+    outside.remove();
   });
 
   it("closes on Escape and restores focus through useModalFocus", async () => {

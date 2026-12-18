@@ -65,7 +65,39 @@ export class FullHomeStore{
   }
   const result={CN:[...groups.CN].sort(),HK:[...groups.HK].sort(),US:[...groups.US].sort()};this.accountDirectoryMemo.set(full,result);return result;
  }
- private convert(value:FullMoney,full:FullBuild):FullMoney{const amount=convertNative({[value.currency]:value.value},'CNY',full.manifest.fx,[...value.reasons,...(value.valuationNotes??[])]);return money(amount.value,amount.reasons,amount.valuationNotes);}
+ // The known subset is defined in native currency. A missing FX rate must
+ // invalidate its CNY subtotal, never silently shrink the displayed coverage.
+ private confirmedCloses(rounds:FullRound[],full:FullBuild){
+  const groups=new Map<string,{net:FullMoney[];fees:FullMoney[]}>();
+  for(const row of rounds){
+   if(row.net.value===null)continue;
+   if(!row.closeBusinessDay){
+    const unknown=money(null,['close-business-day-unknown']);
+    return {net:unknown,fees:unknown};
+   }
+   const key=JSON.stringify([row.accountId,row.instrumentId]);
+   let group=groups.get(key);
+   if(!group){group={net:[],fees:[]};groups.set(key,group);}
+   group.net.push(row.net);
+   group.fees.push(...row.fees);
+  }
+  if(!groups.size&&rounds.length){
+   const reasons=[...new Set(rounds.flatMap(row=>row.net.reasons))];
+   return {net:money(null,reasons),fees:money(null,reasons)};
+  }
+  // Match the historical detail boundary: round once per account/instrument.
+  const toCny=(entries:FullMoney[])=>{
+   const native:Record<string,string|null>={};
+   for(const {currency,value} of entries){
+    const prior=native[currency];
+    native[currency]=value===null||prior===null?null:decimal(prior??'0').plus(value).toString();
+   }
+   const amount=convertNative(native,'CNY',full.manifest.fx,entries.flatMap(v=>[...v.reasons,...(v.valuationNotes??[])]));
+   return money(amount.value,amount.reasons,amount.valuationNotes);
+  };
+  const items=[...groups.values()];
+  return {net:sum(items.map(g=>toCny(g.net))),fees:sum(items.map(g=>toCny(g.fees)))};
+ }
  private coverage(full:FullBuild,ids:Set<string>,rounds:FullRound[]):FullCoverage{
   let bySelection=this.coverageSources.get(full);if(!bySelection){bySelection=new WeakMap();this.coverageSources.set(full,bySelection);}
   let source=bySelection.get(ids);if(!source){const scopes=full.modules.coverage.filter(s=>ids.has(JSON.stringify([s.accountId,s.instrumentId])));source={scopes,refs:scopes.flatMap(s=>s.sourceRefs)};this.coverageRecipes.set(source.refs,full.modules.coverage.flatMap((scope,index)=>ids.has(JSON.stringify([scope.accountId,scope.instrumentId]))?[index]:[]));bySelection.set(ids,source);}const {scopes}=source;
@@ -97,7 +129,7 @@ export class FullHomeStore{
   const all=full.modules.closeRounds.filter(v=>ids.has(JSON.stringify([v.accountId,v.instrumentId])));
   const rounds=all.filter(v=>v.closeBusinessDay===null||Number(v.closeBusinessDay.slice(0,4))>=r.historyRange.fromYear&&Number(v.closeBusinessDay.slice(0,4))<=r.historyRange.toYear);
   const coverage=this.coverage(full,ids,rounds);if(reviewUnknown){coverage.universeComplete=false;coverage.closedCount=null;coverage.reasons.push('selection-membership-unknown');}
-  const totals=(rows:FullRound[])=>({net:sum(rows.map(v=>this.convert(v.net,full))),fees:sum(rows.flatMap(v=>v.fees.map(f=>this.convert(f,full))))});
+  const confirmed=this.confirmedCloses(rounds,full);
   const keys=new Set(full.modules.catalog.filter(v=>ids.has(JSON.stringify([v.accountId,v.instrumentId]))).map(v=>v.positionKey));
   const financialObjects=preloaded??this.objects(full,keys,this.historyEndpoints(r,full));
   const unknownNature=full.modules.coverage.some(v=>ids.has(JSON.stringify([v.accountId,v.instrumentId]))&&v.reasons.includes('unknown-trading-nature'));
@@ -112,7 +144,7 @@ export class FullHomeStore{
   const bucketKeys=monthly?Array.from({length:12},(_,i)=>`${r.historyRange.fromYear}-${String(i+1).padStart(2,'0')}`):years.map(y=>String(y.year));
   let cumulative=money('0');const buckets=bucketKeys.map(key=>{const rows=rounds.filter(v=>v.closeBusinessDay?.startsWith(key)),c=this.coverage(full,ids,rows);if(!coverage.universeComplete){c.universeComplete=false;c.closedCount=null;c.reasons=coverage.reasons;}const t=financial(`${key}${monthly?'-01':'-01-01'}`,monthly?nextDay(`${Number(key.slice(5))===12?Number(key.slice(0,4))+1:Number(key.slice(0,4))}-${String(Number(key.slice(5))===12?1:Number(key.slice(5))+1).padStart(2,'0')}-01`,-1):`${key}-12-31`);if(!t.net.reasons.includes('no-closed-transactions'))cumulative=financial(`${r.historyRange.fromYear}-01-01`,monthly?nextDay(`${Number(key.slice(5))===12?Number(key.slice(0,4))+1:Number(key.slice(0,4))}-${String(Number(key.slice(5))===12?1:Number(key.slice(5))+1).padStart(2,'0')}-01`,-1):`${key}-12-31`).net;return {key,granularity:monthly?'month' as const:'year' as const,...t,count:rows.length,knownWins:wins(rows),winRate:rate(rows,c),cumulativeNet:cumulative,coverage:c};});
   const knownRate=coverage.knownCount?decimal(String(coverage.knownWins??0)).div(coverage.knownCount).mul(100).toFixed(2):null;
-  return {coverage,...complete(rounds,coverage),confirmedNet:totals(rounds).net,confirmedFees:totals(rounds).fees,winRate:rate(rounds,coverage),confirmedWinRate:knownRate,years,buckets};
+  return {coverage,...complete(rounds,coverage),confirmedNet:confirmed.net,confirmedFees:confirmed.fees,winRate:rate(rounds,coverage),confirmedWinRate:knownRate,years,buckets};
  }
  private historyEndpoints(r:FullRequestV1,full:FullBuild):string[]{
   const dates=new Set<string>([`${r.historyRange.fromYear-1}-12-31`,full.manifest.businessDate]);
@@ -432,7 +464,7 @@ export class FullHomeStore{
   const rows=this.db.prepare('SELECT row_json FROM home_holding WHERE scope_version=? AND instr(search_text,?)>0').all(String(version),request.holdings.query.toLocaleLowerCase()).map(v=>{const h=JSON.parse(String(v.row_json)) as Holding;return {...h,marketValue:revalueAmount(h.marketValue,'CNY',full.manifest.fx),unrealized:revalueAmount(h.unrealized,'CNY',full.manifest.fx)};});
   return rows.sort((a,b)=>{const key=request.holdings.sort;return (key==='name'?a.name.localeCompare(b.name,'zh-CN'):a[key].value===null||b[key].value===null?a[key].value===b[key].value?0:a[key].value===null?1:-1:decimal(a[key].value!).comparedTo(b[key].value!))*(request.holdings.direction==='asc'?1:-1)||a.id.localeCompare(b.id);});
  }
- search(id:string,query:string){const full=this.resolve(id),items=full.modules.catalog.filter(c=>`${c.name} ${c.code} ${c.exchange}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));return {schema:FULL_SCHEMA,releaseId:id,items,total:items.length};}
+ search(id:string,query:string){const full=this.resolve(id),items=full.modules.catalog.filter(c=>`${c.name} ${c.code} ${c.exchange}${c.listingExchange?' '+c.listingExchange:''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));return {schema:FULL_SCHEMA,releaseId:id,items,total:items.length};}
  detail(id:string,target:FullDetailTarget,cursor=0):FullDetail{
   const full=this.resolve(id);const round=full.modules.closeRounds.find(r=>r.id===target.id);
   // Holding rows have an opaque ID. Resolve it inside this release, where the

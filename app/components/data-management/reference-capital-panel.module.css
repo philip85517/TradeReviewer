@@ -3,6 +3,9 @@
 .panel h2 { margin: 4px 0; font-size: 18px; }
 .panel p { margin: 0; color: var(--dashboard-muted, #69727f); font-size: 12px; line-height: 1.5; }
 .form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(140px, 1.15fr) minmax(180px, 1.25fr); gap: 10px; align-items: end; }
+@media (min-width: 1101px) {
+  .form { grid-template-columns: minmax(180px, 1fr) minmax(88px, 1fr) repeat(2, minmax(144px, 1fr)) minmax(140px, 1.15fr) minmax(180px, 1.25fr); }
+}
 .form label, .formActions { min-width: 0; }
 .form label { display: grid; gap: 5px; font-size: 14px; }
 .form input, .form select, .form button, .panel button { box-sizing: border-box; min-width: 0; min-height: 36px; border: 1px solid var(--dashboard-line, #d9dee5); border-radius: 6px; padding: 7px 9px; background: #182337; color: var(--text, #e7edf6); font: inherit; }
@@ -14,6 +17,7 @@
 .panel table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .panel th, .panel td { padding: 8px; border-bottom: 1px solid var(--dashboard-line, #d9dee5); text-align: left; }
 .panel caption { margin-bottom: 6px; text-align: left; font-weight: 600; }
+.empty { padding: 12px 0; }
 .rowActions { display: flex; gap: 5px; white-space: nowrap; }
 @media (max-width: 800px) { .form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .formActions { grid-column: 1 / -1; } .panel { overflow-x: auto; } }
 

@@ -71,6 +71,8 @@ export type RecallWorkingState = {
 };
 
 export type RecallWorkingContext = {
+  /** Inactive periods at this exact decision and replay boundary. */
+  otherTimeframeViews?: Partial<Record<Timeframe, RecallViewport>>;
   /** Last actually revealed completed candle; null means no completed candle was visible. */
   revealedCandleCursor?: string | null;
   viewport?: RecallViewport;

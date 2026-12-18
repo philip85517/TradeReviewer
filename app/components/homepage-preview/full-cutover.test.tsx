@@ -5,16 +5,16 @@ import {fullLibraryParameters} from './full-client';
 import {TradeLibrary} from '../library/trade-library';
 import {FullHistoryPanel} from './full-history';
 import {useFullHome} from './full-state';
-import {defaultFullRequest,type FullResultV1,type FullDetail} from '../../lib/home/full-contracts';
+import {defaultFullRequest,type FullRequestV1,type FullResultV1,type FullDetail} from '../../lib/home/full-contracts';
 import {createMockSource,DEFAULT_REQUEST} from './mock-source';
 import {buildInstrumentTradeSummaries} from '../../lib/trades/instruments';
 import {buildTradeLibraryEntries} from '../../lib/trades/library';
 import type {TradeExecution} from '../../lib/trades/types';
-import {fullLibraryActivityEntries,fullLibraryEntry,fullLibraryBrowse} from './full-library';
+import {fullLibraryActivityEntries,fullLibraryActivityEntriesForNature,fullLibraryEntry,fullLibraryBrowse} from './full-library';
 afterEach(()=>{cleanup();vi.unstubAllGlobals();sessionStorage.clear();window.history.replaceState(null,'','/home');vi.useRealTimers();});
 const coverage={universeComplete:true,confirmedClosedCount:0,closedCount:0,knownNetCount:0,unknownNetCount:0,reasons:[],sourceRefsKey:"empty",affectedSourceRefs:[]};
 const money={value:'0.00',currency:'CNY',reasons:[]};
-async function response(market:'all'|'CN'|'HK'='all'):Promise<FullResultV1>{
+async function response(market:FullRequestV1['selection']['market']='all'):Promise<FullResultV1>{
  const core=await createMockSource({scenario:'normal',delayMs:0}).readHome(DEFAULT_REQUEST,new AbortController().signal);
  const request=defaultFullRequest('2026-11-18');request.selection.market=market;
  core.holdings.rows=core.holdings.rows.slice(0,1).map(row=>({...row,id:'position-101',accountId:'account-real-101'}));
@@ -58,6 +58,14 @@ it('keeps an open episode with activity in the homepage range, excludes inactive
  const filtered=fullLibraryActivityEntries(entries,{from:'2026-11-17',to:'2026-11-17'});expect(filtered.flatMap(e=>e.episodes.map(p=>p.episode.accountId))).toEqual(['a']);expect(filtered[0].episodes[0].episode.status).toBe('open');expect(fullLibraryActivityEntries(entries,{from:'2026-11-18',to:'2026-11-18'})).toHaveLength(0);
 });
 
+it('does not carry the live homepage activity range into simulation scope',()=>{
+ const instrument={id:'US:SIM',symbol:'SIM',name:'Simulation',market:'US',currency:'USD'};
+ const fill=(id:string,day:string,nature:'live'|'simulation'):TradeExecution=>({id,instrument,accountId:nature,accountLabel:nature,side:'buy',executedAt:day+'T23:00:00Z',quantity:'1',price:'10',fee:'0',source:{platform:'fixture',row:1,tradeNature:nature,simulationRunId:nature==='simulation'?'run-1':undefined}});
+ const entries=buildTradeLibraryEntries(buildInstrumentTradeSummaries([fill('live','2026-11-17','live'),fill('sim','2021-02-19','simulation')]),{},{});
+ expect(fullLibraryActivityEntriesForNature(entries,{from:'2026-11-17',to:'2026-11-17'},'live').flatMap(e=>e.episodes.map(p=>p.episode.tradeNature))).toEqual(['live']);
+ expect(fullLibraryActivityEntriesForNature(entries,{from:'2026-11-17',to:'2026-11-17'},'simulation').flatMap(e=>e.episodes.map(p=>p.episode.tradeNature))).toEqual(['live','simulation']);
+});
+
 it('translates displayed asset choices to API values and disables undefined fund filtering',async()=>{
  const data=await response();data.capabilities.assetTypes=true;const fetcher=vi.fn(async(input:RequestInfo|URL)=>{const r=JSON.parse(new URL(String(input),'http://localhost').searchParams.get('request')!);return Response.json({...data,request:r});});vi.stubGlobal('fetch',fetcher);render(<FullHomepage/>);await screen.findByRole('button',{name:/查看.*详情/});fireEvent.click(screen.getByRole('button',{name:'附加筛选'}));expect(screen.getByRole('checkbox',{name:'基金'})).toBeDisabled();fireEvent.click(screen.getByRole('checkbox',{name:'股票'}));fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));expect(JSON.parse(new URL(String(fetcher.mock.lastCall![0]),'http://localhost').searchParams.get('request')!).selection.assetTypes).toEqual(['stock']);await screen.findByRole('button',{name:'移除股票筛选'});
 });
@@ -79,7 +87,7 @@ it.each([
  {name:'holdings while historical contribution is selected',entry:'holding',mode:'historical',all:false,from:'2026-01-01',to:'2026-11-18'},
  {name:'current contribution',entry:'contribution',mode:'current',all:false,from:'2026-01-01',to:'2026-11-18'},
 ] as const)('preserves the library range from the $name entry',async({entry,mode,all,from,to})=>{
- const data=await response(),accountId='tiger:5793572';
+ const data=await response(),accountId='tiger:9001';
  data.request.selection={...data.request.selection,market:'US',accountId};data.request.contribution.mode=mode;
  data.request.historyRange=all?{fromYear:2020,toYear:2026,scope:'all'}:{fromYear:2020,toYear:2020};
  data.core.accounts=[{id:'all',name:'全部实盘账户'},{id:accountId,name:'Tiger'}];data.accountIdsByMarket.US=[accountId];
@@ -90,7 +98,7 @@ it.each([
  const browser=window,assign=vi.fn(),location={get href(){return browser.location.href;},get search(){return browser.location.search;},assign};
  vi.stubGlobal('window',new Proxy(browser,{get:(target,key)=>key==='location'?location:Reflect.get(target,key)}));
  render(<FullHomepage/>);
- fireEvent.click(await screen.findByRole('button',{name:entry==='holding'?'查看理想汽车详情':'查看理想汽车贡献详情（US:LI）'}));
+ fireEvent.click(await screen.findByRole('button',{name:entry==='holding'?'查看理想汽车详情':'查看理想汽车贡献详情（US:LI · Tiger）'}));
  const dialog=await screen.findByRole('dialog');fireEvent.click(within(dialog).getByRole('button',{name:'查看交易'}));
  expect(assign).toHaveBeenCalledOnce();const url=new URL(assign.mock.calls[0][0],'http://localhost');
  expect(url.pathname).toBe('/trades');expect(fullLibraryEntry(Object.fromEntries(url.searchParams))).toMatchObject({market:'US',accounts:[accountId],instrumentId:'US:LI',from,to,returnTo:'/home'});
@@ -107,7 +115,93 @@ it('keeps a slow market read cancelable and announces progress to screen readers
  const data=await response();let reads=0;vi.stubGlobal('fetch',vi.fn(async()=>{if(reads++===0)return Response.json(data);return new Promise<Response>(()=>{});}));render(<FullHomepage/>);await screen.findByRole('button',{name:/查看.*详情/});vi.useFakeTimers();fireEvent.click(screen.getByRole('button',{name:'A股'}));expect(screen.queryByText('更新中，仍显示上次完整结果')).not.toBeInTheDocument();await act(async()=>vi.advanceTimersByTimeAsync(499));expect(screen.queryByText('更新中，仍显示上次完整结果')).not.toBeInTheDocument();await act(async()=>vi.advanceTimersByTimeAsync(1));expect(screen.getByText('更新中，仍显示上次完整结果').parentElement).toHaveClass('hp-performance-chart__sr-only');fireEvent.click(screen.getByRole('button',{name:'取消读取'}));expect(screen.queryByText('更新中，仍显示上次完整结果')).not.toBeInTheDocument();
 });
 it('restores search context and exact selected result on a fresh homepage read after library return',async()=>{
- const data=await response('HK');const item={id:'position-search-201',instrumentId:'US:NVDA',accountId:'US-account',market:'US',name:'NVIDIA',code:'NVDA',exchange:'NASDAQ',currency:'USD',assetType:'stock',positionKey:'position-search-201',tradeSetId:'trades-201',open:false};sessionStorage.setItem('tradereview-full-home-context-v1',JSON.stringify({request:data.request,search:{query:'NVDA',open:true,selectedId:item.id},scroll:0,focus:{id:item.id,source:'performance-heading'}}));const fetcher=vi.fn(async(input:RequestInfo|URL)=>String(input).includes('/search')?Response.json({schema:'full-home-v1',releaseId:data.releaseId,items:[item]}):Response.json(data));vi.stubGlobal('fetch',fetcher);render(<FullHomepage/>);const result=await screen.findByRole('button',{name:/NVIDIA NVDA NASDAQ USD 股票 已平仓/});expect(screen.getByRole('searchbox',{name:'搜索全部标的'})).toHaveValue('NVDA');await waitFor(()=>expect(result).toHaveFocus());expect(JSON.parse(new URL(String(fetcher.mock.calls[0][0]),'http://localhost').searchParams.get('request')!).selection.market).toBe('HK');expect(new URL(String(fetcher.mock.calls[0][0]),'http://localhost').searchParams.has('version')).toBe(false);
+ const data=await response('HK');const item={id:'position-search-201',instrumentId:'US:NVDA',accountId:'US-account',market:'US',name:'NVIDIA',code:'NVDA',exchange:'NASDAQ',currency:'USD',assetType:'stock',positionKey:'position-search-201',tradeSetId:'trades-201',open:false};sessionStorage.setItem('tradereview-full-home-context-v1',JSON.stringify({request:data.request,search:{query:'NVDA',open:true,selectedId:item.id},scroll:0,focus:{id:item.id,source:'performance-heading'}}));
+ let publish!:(value:Response)=>void;
+ const initialRead=new Promise<Response>(resolve=>{publish=resolve;});
+ const fetcher=vi.fn(async(input:RequestInfo|URL)=>String(input).includes('/search')?Response.json({schema:'full-home-v1',releaseId:data.releaseId,items:[item]}):initialRead);
+ vi.stubGlobal('fetch',fetcher);
+ render(<FullHomepage/>);
+ await act(async()=>{});
+ expect(screen.getByText('正在搜索…')).toBeVisible();
+ expect(screen.queryByText('没有匹配的标的')).not.toBeInTheDocument();
+ expect(fetcher.mock.calls.some(([input])=>String(input).includes('/search'))).toBe(false);
+ await act(async()=>publish(Response.json(data)));
+ const result=await screen.findByRole('button',{name:/NVIDIA NVDA NASDAQ USD 股票 已平仓/});expect(screen.getByRole('searchbox',{name:'搜索全部标的'})).toHaveValue('NVDA');await waitFor(()=>expect(result).toHaveFocus());expect(JSON.parse(new URL(String(fetcher.mock.calls[0][0]),'http://localhost').searchParams.get('request')!).selection.market).toBe('HK');expect(new URL(String(fetcher.mock.calls[0][0]),'http://localhost').searchParams.has('version')).toBe(false);
+});
+it('restores focus to a holding trigger after a fresh homepage read',async()=>{
+ const data=await response();
+ sessionStorage.setItem('tradereview-full-home-context-v1',JSON.stringify({request:data.request,scroll:120,focus:{id:'position-101',source:'holdings-heading'}}));
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json(data)));
+ render(<FullHomepage/>);
+ const trigger=await screen.findByRole('button',{name:/查看.*详情/});
+ await waitFor(()=>expect(trigger).toHaveAttribute('data-home-object','position-101'));
+ await waitFor(()=>expect(trigger).toHaveFocus());
+});
+it('keeps a stable object marker on contribution detail triggers',async()=>{
+ const data=await response('US'),holding=data.core.holdings.rows[0];
+ data.contribution={...data.contribution,rows:[{id:holding.id,name:holding.name,code:holding.code,accountId:holding.accountId,instrumentId:holding.id,market:'US',net:money,realized:money,unrealizedChange:money,fees:money,open:true,roundCount:1}],total:1};
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json(data)));
+ render(<FullHomepage/>);
+ const trigger=await screen.findByRole('button',{name:/查看.*贡献详情/});
+ expect(trigger).toHaveAttribute('data-home-object',holding.id);
+});
+
+it('drills the formal market row to a symbol and opens one detail for either segment or name',async()=>{
+ const data=await response();
+ const amount=(value:string|null,reasons:string[]=[]):FullResultV1['contribution']['net']=>({value,currency:'CNY',reasons});
+ const item={id:'position-chip',instrumentId:'CN:159813',accountId:'account-real-101',market:'CN' as const,name:'芯片',code:'159813',exchange:'CN-SZ',currency:'CNY',assetType:'stock',positionKey:'position-chip',tradeSetId:'trades-chip',open:true};
+ const symbol={id:item.id,name:item.name,code:item.code,accountId:item.accountId,instrumentId:item.id,market:item.market,net:amount('60'),realized:amount('80'),unrealizedChange:amount('-20'),fees:amount('0'),open:true,roundCount:1};
+ const market=(market:'CN'|'HK'|'US',value:string)=>({market,net:amount(value),realized:amount(value),unrealizedChange:amount('0'),fees:amount('0'),count:1,coverage});
+ data.request.contribution={...data.request.contribution,category:'all'};
+ data.contribution={...data.contribution,category:'all',total:3,pages:1,markets:[market('CN','60'),market('HK','0'),market('US','0')]};
+ const drilled={...data,request:{...data.request,contribution:{...data.request.contribution,drillMarket:'CN'}},contribution:{...data.contribution,rows:[symbol],total:1,pages:1,net:amount('60')}};
+ const detail:FullDetail={schema:'full-home-v1',releaseId:data.releaseId,target:{kind:'position',id:item.id,accountScope:[item.accountId],sourceContext:''},items:[item],holding:null,description:'芯片正式详情',rounds:[],trades:[],nextCursor:null};
+ const fetcher=vi.fn(async(input:RequestInfo|URL)=>{
+  const url=new URL(String(input),'http://localhost');
+  if(url.pathname.endsWith('/detail'))return Response.json({...detail,target:JSON.parse(url.searchParams.get('target')!)});
+  const request=JSON.parse(url.searchParams.get('request')!);
+  return Response.json(request.contribution.drillMarket==='CN'?drilled:data);
+ });
+ vi.stubGlobal('fetch',fetcher);render(<FullHomepage/>);
+ const region=await screen.findByRole('region',{name:'当前期间贡献'});
+ const marketRow=region.querySelector('[data-contribution-row="CN"]')!;
+ const marketSegment=marketRow.querySelector('button.hp-contrib-segment[data-contribution-segment="realized"]') as HTMLButtonElement|null;
+ expect(marketSegment).not.toBeNull();fireEvent.click(marketSegment!);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'返回全部市场贡献'})).toBeInTheDocument());
+ expect(within(screen.getByLabelText('市场范围')).getByRole('button',{name:'全部'})).toHaveAttribute('aria-pressed','true');
+ const drilledRegion=screen.getByRole('region',{name:'当前期间贡献'}),symbolRow=drilledRegion.querySelector('[data-contribution-row="position-chip"]')!;
+ const realized=symbolRow.querySelector('button.hp-contrib-segment[data-contribution-segment="realized"]') as HTMLButtonElement|null;
+ expect(realized).not.toBeNull();expect(realized).toHaveAccessibleName(/^芯片 已实现（实心）/);
+ fireEvent.click(realized!);
+ const dialog=await screen.findByRole('dialog',{name:'芯片 · 标的详情'});
+ const detailCalls=()=>fetcher.mock.calls.filter(([input])=>String(input).includes('/detail?'));
+ expect(detailCalls()).toHaveLength(1);expect(JSON.parse(new URL(String(detailCalls()[0][0]),'http://localhost').searchParams.get('target')!)).toMatchObject({kind:'position',id:item.id,accountScope:[item.accountId]});
+ fireEvent.keyDown(dialog,{key:'Escape'});await waitFor(()=>expect(screen.queryByRole('dialog',{name:'芯片 · 标的详情'})).not.toBeInTheDocument());
+ fireEvent.click(screen.getByRole('button',{name:/查看芯片贡献详情/}));await screen.findByRole('dialog',{name:'芯片 · 标的详情'});
+ expect(detailCalls()).toHaveLength(2);expect(detailCalls().map(([input])=>JSON.parse(new URL(String(input),'http://localhost').searchParams.get('target')!).id)).toEqual([item.id,item.id]);
+});
+
+it('keeps real partial values while zero and missing contribution rows have no segment controls',async()=>{
+ const data=await response('CN');
+ const amount=(value:string|null,reasons:string[]=[]):FullResultV1['contribution']['net']=>({value,currency:'CNY',reasons});
+ const row=(id:string,name:string,realized:string|null,floating:string|null,net:string|null,reasons:string[]=[]):FullResultV1['contribution']['rows'][number]=>({id,name,code:id,accountId:'account-real-101',instrumentId:id,market:'CN',net:amount(net,reasons),realized:amount(realized,reasons),unrealizedChange:amount(floating,reasons),fees:amount('0'),open:true,roundCount:1});
+ const chip=row('position-chip','芯片','80','-20','60'),zero=row('position-zero','零值','0','0','0'),missing=row('position-missing','缺失',null,null,null,['行情缺失']),partial=row('position-partial','部分已知','4',null,null,['浮盈变化缺失']);
+ data.request.contribution={...data.request.contribution,category:'all'};data.contribution={...data.contribution,category:'all',rows:[chip,zero,missing,partial],total:4,pages:1,net:amount(null,['净额不可计算'])};
+ const detail=(id:string):FullDetail=>({schema:'full-home-v1',releaseId:data.releaseId,target:{kind:'position',id,accountScope:['account-real-101'],sourceContext:''},items:[{id,instrumentId:id,accountId:'account-real-101',market:'CN',name:id==='position-chip'?'芯片':'部分已知',code:id,exchange:'CN-SZ',currency:'CNY',assetType:'stock',positionKey:id,tradeSetId:id,open:true}],holding:null,description:'正式详情',rounds:[],trades:[],nextCursor:null});
+ const fetcher=vi.fn(async(input:RequestInfo|URL)=>{const url=new URL(String(input),'http://localhost');if(url.pathname.endsWith('/detail')){const target=JSON.parse(url.searchParams.get('target')!);return Response.json({...detail(target.id),target});}return Response.json(data);});
+ vi.stubGlobal('fetch',fetcher);render(<FullHomepage/>);const region=await screen.findByRole('region',{name:'当前期间贡献'});
+ for(const id of ['position-zero','position-missing'])expect(region.querySelector(`[data-contribution-row="${id}"] .hp-contrib-segment`)).toBeNull();
+ const partialRow=region.querySelector('[data-contribution-row="position-partial"]')!;const partialRealized=partialRow.querySelector('button.hp-contrib-segment[data-contribution-segment="realized"]') as HTMLButtonElement|null;expect(partialRealized).not.toBeNull();expect(partialRealized).toHaveAccessibleName(/^部分已知 已实现（实心）/);expect(partialRow.querySelector('button.hp-contrib-segment[data-contribution-segment="floating"]')).toBeNull();
+ const chipRow=region.querySelector('[data-contribution-row="position-chip"]')!;const negative=chipRow.querySelector('button.hp-contrib-segment[data-contribution-segment="floating"]') as HTMLButtonElement|null;expect(negative).not.toBeNull();expect(negative).toHaveAccessibleName(/^芯片 浮盈变化（中空）/);fireEvent.click(negative!);
+ await screen.findByRole('dialog',{name:'芯片 · 标的详情'});const calls=fetcher.mock.calls.filter(([input])=>String(input).includes('/detail?'));expect(calls).toHaveLength(1);expect(JSON.parse(new URL(String(calls[0][0]),'http://localhost').searchParams.get('target')!)).toMatchObject({id:'position-chip',accountScope:['account-real-101']});
+});
+it('falls back to the source heading when the saved object is gone',async()=>{
+ const data=await response();
+ sessionStorage.setItem('tradereview-full-home-context-v1',JSON.stringify({request:data.request,scroll:120,focus:{id:'position-gone',source:'holdings-heading'}}));
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json(data)));
+ render(<FullHomepage/>);
+ await screen.findByRole('button',{name:/查看.*详情/});
+ await waitFor(()=>expect(screen.getByRole('heading',{name:'当前持仓（最新）'})).toHaveFocus());
 });
 it('shows future history cards and tooltip values as unknown despite backend empty numeric buckets',async()=>{
  const data=await response();data.history.buckets=[{key:'2027-01',granularity:'month',net:money,fees:money,count:0,knownWins:0,winRate:null,cumulativeNet:money,coverage}];render(<FullHistoryPanel request={DEFAULT_REQUEST} range={{fromYear:2027,toYear:2027}} onRangeChange={vi.fn()} history={data.history} today='2026-11-18' firstYear={2020}/>);const point=screen.getByRole('button',{name:/2027-01 该期间尚未到达/});fireEvent.focus(point);expect(screen.getByRole('tooltip')).toHaveTextContent('当期净盈亏：— CNY');expect(screen.getByRole('tooltip')).toHaveTextContent('盈利 / 全部回合：— / —');

@@ -1,0 +1,71 @@
+.practice-list h2 { font-size: 18px; line-height: 24px; margin: 0; }
+.practice-list-feedback > span { display: block; font-size: 12px; line-height: 16px; }
+.practice-list-actions { gap: 28px; }
+.practice-search { position: relative; display: flex; flex: none; width: 220px; height: 36px; }
+.practice-search > svg { position: absolute; top: 9px; left: 10px; color: #aab9ce; pointer-events: none; }
+.practice-search input { min-width: 0; flex: 1; }
+.practice-search :is(input, button):focus-visible { position: relative; outline-offset: -2px; }
+.practice-search:focus-within > svg { z-index: 1; }
+.practice-list-toolbar .toolbar > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.practice-search button, .practice-list-actions > button, .practice-sort, .practice-list-footer button { min-width: 36px; height: 36px; }
+/* Keep the focus ring inside the scrollport and clear of the header text. */
+.practice-list-scroll .practice-sort { padding-inline: 5px; margin-inline: -5px; }
+.practice-sort:hover { color: #a8c5ff; }
+.practice-sort:active { background: #273e5d; }
+.practice-list-status { height: 36px; display: flex; align-items: center; gap: 8px; }
+.practice-list-status button { min-width: 36px; height: 36px; flex: 0 0 auto; white-space: nowrap; }
+.practice-list-scroll { overflow-x: auto; min-height: 328px; }
+.practice-list-scroll table { min-width: 950px; }
+.practice-list-scroll tbody tr { height: 48px; }
+.practice-list-footer { min-height: 48px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.practice-list-footer > span { flex: 0 0 auto; white-space: nowrap; }
+.practice-list-footer nav { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-left: auto; }
+.practice-list-footer nav button { flex: 0 0 auto; white-space: nowrap; }
+.practice-list-footer nav button[aria-current="page"] { background: #263c5d; color: #8db5ff; }
+.practice-list-footer nav button:disabled, .practice-list-footer nav button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.practice-list-reason { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.practice-list-scroll table { width: 100%; table-layout: fixed; }
+.practice-list-scroll col:nth-child(1) { width: 14%; }
+.practice-list-scroll col:nth-child(2) { width: 28%; }
+.practice-list-scroll col:nth-child(3) { width: 11%; }
+.practice-list-scroll col:nth-child(4) { width: 14%; }
+.practice-list-scroll col:nth-child(5) { width: 10%; }
+.practice-list-scroll col:nth-child(6) { width: 12%; }
+.practice-list-scroll col:nth-child(7) { width: 11%; }
+.practice-list-scroll td:not(:nth-child(2)):not(:nth-child(3)) { white-space: nowrap; }
+.practice-identity { display: flex; align-items: center; min-width: 0; }
+.practice-identity .practice-button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.practice-identity > button:last-child { flex: 0 0 36px; }
+.practice-instrument { display: block; overflow-wrap: anywhere; }
+
+.practice-list-total { min-height: 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; line-height: 20px; }
+.practice-list-total .metric-value { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; vertical-align: middle; font-size: 18px; line-height: 24px; }
+
+@media (width < 1160px) {
+  .practice-list-toolbar { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+  .practice-list-toolbar .toolbar, .practice-list-feedback .practice-list-status { flex: 0 0 100%; }
+  .practice-list-feedback { display: contents; }
+}
+
+@media (min-width: 1160px) {
+  .library-preview .card.practice-list { padding-top: 3px; }
+  .practice-list-toolbar {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) 300px max-content;
+    grid-template-areas:
+      "count   total   feedback actions"
+      "summary summary feedback actions";
+    align-items: center;
+    column-gap: 12px;
+    overflow-wrap: anywhere;
+  }
+  .library-preview .practice-list-toolbar .toolbar,
+  .practice-list-toolbar .toolbar > div:first-child { display: contents; }
+  .practice-list-toolbar h2 { grid-area: count; width: fit-content; }
+  .library-preview .practice-list-toolbar .scope-summary { grid-area: summary; margin-top: 0; line-height: 16px; }
+  .practice-list-toolbar .practice-list-actions { grid-area: actions; }
+  .practice-list-total { grid-area: total; line-height: 16px; }
+  .practice-list-total .metric-value__text { white-space: normal; overflow: visible; }
+  .practice-list-feedback { grid-area: feedback; }
+  .practice-list-feedback .practice-list-status { height: auto; min-height: 36px; }
+}

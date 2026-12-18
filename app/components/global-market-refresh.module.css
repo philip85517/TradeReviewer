@@ -1,7 +1,8 @@
 .root {
   --refresh-border: rgba(117, 181, 255, 0.32);
   --refresh-surface: rgba(47, 128, 237, 0.08);
-  --refresh-muted: #aebdd0;
+  --refresh-muted: #a8b6cb;
+  --refresh-warning: #ffc66d;
   min-width: 0;
   width: min(34vw, 360px);
   position: relative;
@@ -9,9 +10,18 @@
   align-content: center;
 }
 
+:global(.data-management-card) .root {
+  width: 100%;
+  max-width: 520px;
+}
+
+:global(.data-management-card) .resultSummary {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .actionRow {
   min-width: 0;
-  min-height: 29px;
+  min-height: 36px;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -22,21 +32,40 @@
 .retryButton,
 .recoverButton {
   display: inline-flex;
+  min-height: 36px;
   align-items: center;
   justify-content: center;
   gap: 5px;
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.root button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.root :is(button, summary):focus-visible {
+  outline: 2px solid #a9c8ff;
+  outline-offset: 1px;
+}
+
+.root summary:hover {
+  color: #fff;
+}
+
+.root :is(button:enabled, summary):active {
+  background-color: #233c5f;
 }
 
 .refreshButton {
-  min-height: 29px;
   padding: 5px 8px;
   border: 1px solid var(--refresh-border);
   color: #b7d2f5;
   background: var(--refresh-surface);
-  font-size: 12px;
 }
 
 .refreshButton:hover:not(:disabled),
@@ -61,19 +90,18 @@
   min-width: 0;
   overflow: hidden;
   color: var(--refresh-muted);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .cancelButton {
-  min-height: 26px;
   margin-left: auto;
   padding: 4px 7px;
   border: 1px solid rgba(239, 83, 80, 0.35);
   color: #ffaaa7;
   background: rgba(239, 83, 80, 0.08);
-  font-size: 11px;
 }
 
 .statusArea {
@@ -92,14 +120,15 @@
   background: #111b29;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
   color: var(--refresh-muted);
-  font-size: 11px;
-  line-height: 1.25;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 /* A saved/terminal result belongs to the header flow so it cannot cover the
  * navigation or the page title. Running progress keeps its anchored panel to
  * avoid moving adjacent controls while work is in flight. */
-.idleStatusArea {
+.idleStatusArea,
+:global(.data-management-card) .statusArea {
   position: static;
   width: 100%;
   min-width: 0;
@@ -138,7 +167,8 @@
   grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
   gap: 4px;
   color: #d8e3f1;
-  font-size: 10px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .resultSummary > span {
@@ -149,7 +179,7 @@
 }
 
 .resultSummary > span:nth-child(2) {
-  color: #e7c76f;
+  color: var(--refresh-warning);
 }
 
 .resultSummary > span:nth-child(3) {
@@ -160,11 +190,11 @@
   color: #b7d2f5;
 }
 
-.failure {
+.retryCount {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: #f4aaa6;
+  color: var(--refresh-warning);
   white-space: nowrap;
 }
 
@@ -194,22 +224,29 @@
   white-space: nowrap;
 }
 
-.failureDetails {
+.retryDetails {
   min-width: 0;
   border-top: 1px solid rgba(174, 189, 208, 0.16);
   padding-top: 3px;
 }
 
-.failureDetails > summary {
+.retryDetails > summary,
+.unfinishedDetails > summary {
+  min-height: 36px;
+  font-size: 14px;
+  line-height: 20px;
+  padding-block: 8px;
+  border-radius: 4px;
   cursor: pointer;
-  color: #f4aaa6;
+}
+
+.retryDetails > summary {
+  color: var(--refresh-warning);
 }
 
 .retryHint {
   margin: 0;
-  color: #91a3ba;
-  font-size: 10px;
-  line-height: 1.35;
+  color: var(--refresh-muted);
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -232,7 +269,7 @@
   min-width: 0;
   padding: 4px 5px;
   border-radius: 4px;
-  background: rgba(239, 83, 80, 0.06);
+  background: rgba(231, 199, 111, 0.06);
 }
 
 .failureInstrument {
@@ -246,14 +283,14 @@
 .failureInstrument strong {
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #f4aaa6;
+  color: var(--refresh-warning);
   white-space: nowrap;
 }
 
 .failureInstrument span,
 .failureInstrument small {
-  color: #aebdd0;
-  font-size: 10px;
+  color: var(--refresh-muted);
+  font-size: inherit;
 }
 
 .failureInstrument small {
@@ -274,8 +311,7 @@
 .failureIntervals {
   display: grid;
   gap: 2px;
-  color: #d4aead;
-  font-size: 10px;
+  color: #d8e3f1;
 }
 
 .failureIntervals li {
@@ -298,9 +334,7 @@
 }
 
 .unfinishedDetails > summary {
-  cursor: pointer;
   color: #b7d2f5;
-  font-size: 10px;
 }
 
 .unfinishedList {
@@ -335,32 +369,32 @@
 }
 
 .unfinishedItem > span:nth-child(2) {
-  color: #e7c76f;
+  color: var(--refresh-warning);
   text-align: right;
 }
 
 .unfinishedItem > small {
   grid-column: 1 / -1;
-  color: #91a3ba;
-  font-size: 10px;
+  color: var(--refresh-muted);
+  font-size: inherit;
 }
 
 .retryButton {
   width: fit-content;
+  margin-top: 6px;
   padding: 4px 7px;
   border: 1px solid rgba(231, 199, 111, 0.32);
-  color: #e7c76f;
+  color: var(--refresh-warning);
   background: rgba(231, 199, 111, 0.08);
-  font-size: 11px;
 }
 
 .recoverButton {
   width: fit-content;
+  margin-top: 6px;
   padding: 4px 7px;
   border: 1px solid rgba(183, 210, 245, 0.32);
   color: #b7d2f5;
   background: rgba(47, 128, 237, 0.08);
-  font-size: 11px;
 }
 
 .spin {

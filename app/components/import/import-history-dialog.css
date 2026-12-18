@@ -4,8 +4,12 @@
 .history-table-wrap { overflow: auto; border: 1px solid #293b53; border-radius: 8px; }
 .history-table { width: 100%; border-collapse: collapse; min-width: 620px; font-size: 12px; }
 .history-table th, .history-table td { padding: 9px 10px; border-bottom: 1px solid #26374b; text-align: left; white-space: nowrap; }
-.history-table th { color: #8ea0b7; font-size: 12px; letter-spacing: .04em; }
-.history-table th button { border: 0; padding: 0; color: inherit; background: transparent; font: inherit; cursor: pointer; }
+.history-dialog .modal-header .icon-button { min-width: 36px; min-height: 36px; }
+.history-table th { height: 40px; padding-block: 0; color: #8ea0b7; font-size: 12px; letter-spacing: .04em; }
+.history-table th button { min-width: 36px; min-height: 36px; border: 0; margin-inline: -6px; padding: 0 6px; color: inherit; background: transparent; font: inherit; cursor: pointer; }
+.history-table th button:hover { color: var(--text); }
+.history-table th button:active { color: #9dccff; }
+.history-table th button:focus-visible { outline-offset: -2px; }
 .history-table td { color: #e7edf6; }
 .history-table td small { display: block; margin-top: 3px; color: #8ea0b7; font-size: 12px; }
 .history-table tbody tr { cursor: pointer; }

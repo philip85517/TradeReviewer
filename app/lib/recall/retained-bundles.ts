@@ -36,7 +36,7 @@ function assertBoundSnapshot(snapshot: RecallSnapshot, bundle: NonNullable<Recal
     if (bundle.snapshotContentDigest !== undefined && bundle.snapshotContentDigest !== snapshotContentDigest(snapshot))
         planError('retainedBundle.snapshotContentDigest', 'snapshot content changed; retain a new bundle');
 }
-export function captureRecallExecutionEvidence(episode: TradeEpisode): RecallExecutionEvidence {
+export function recallExecutionEvidenceMaterial(episode: TradeEpisode) {
     const identity = (instrument: TradeEpisode['instrument']) => ({
         id: instrument.id, symbol: instrument.symbol, market: instrument.market, currency: instrument.currency
     });
@@ -53,9 +53,11 @@ export function captureRecallExecutionEvidence(episode: TradeEpisode): RecallExe
         })
     };
     const safe = JSON.parse(JSON.stringify(payload)) as typeof payload;
-    return {
-        version: 1, executionIds: safe.executions.map(e => e.id), digest: sha256(canonicalRecallJson(safe)), payload: safe
-    };
+    return safe;
+}
+export function captureRecallExecutionEvidence(episode: TradeEpisode): RecallExecutionEvidence {
+    const safe = recallExecutionEvidenceMaterial(episode);
+    return { version: 1, executionIds: safe.executions.map(e => e.id), digest: sha256(canonicalRecallJson(safe)), payload: safe };
 }
 export function freezeRecallSnapshotBundle(document: RecallDocument, snapshotId: string, options: {
     bundleId: string;

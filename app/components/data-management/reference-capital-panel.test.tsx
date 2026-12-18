@@ -20,6 +20,25 @@ function renderPanel(overrides: Partial<Parameters<typeof ReferenceCapitalPanel>
 describe("ReferenceCapitalPanel", () => {
   afterEach(() => cleanup());
 
+  it("explains an empty account scope only after a successful read", () => {
+    const props = { state, accounts: [{ id: "acct-c", label: "第三账户" }], nature: "live" as const, simulationRunId: null, onSave: vi.fn(), onRemove: vi.fn() };
+    const empty = "当前范围暂无参考本金配置。";
+    const view = render(<ReferenceCapitalPanel {...props} loading />);
+    expect(screen.getByText("正在读取")).toBeVisible();
+    expect(screen.queryByText(empty)).not.toBeInTheDocument();
+    view.rerender(<ReferenceCapitalPanel {...props} error="读取失败" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("读取失败");
+    expect(screen.queryByText(empty)).not.toBeInTheDocument();
+    view.rerender(<ReferenceCapitalPanel {...props} />);
+    expect(screen.getByRole("table", { name: "当前账本期间配置" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "期间" })).toBeVisible();
+    expect(screen.getByText(empty)).toBeVisible();
+    expect(screen.getByRole("button", { name: "保存参考资本" })).toBeEnabled();
+    view.rerender(<ReferenceCapitalPanel {...props} accounts={[{ id: "acct-a", label: "主账户" }]} />);
+    expect(screen.getByRole("cell", { name: "1000" })).toBeVisible();
+    expect(screen.queryByText(empty)).not.toBeInTheDocument();
+  });
+
   it("shows only the selected account scope and resets a draft when scope changes", async () => {
     const user = userEvent.setup();
     const view = renderPanel({ accounts: [{ id: "acct-a", label: "主账户" }] });

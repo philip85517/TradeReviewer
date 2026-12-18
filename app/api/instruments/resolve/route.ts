@@ -104,7 +104,25 @@ export async function GET(request: Request) {
     );
   }
 
+  let removeAbortListener = () => {};
+  const abortedResponse = () =>
+    json(
+      { error: { code: "aborted", message: "证券元数据请求已取消" } },
+      499,
+    );
+  if (request.signal.aborted) return abortedResponse();
+
   const controller = new AbortController();
+  const cancellation = new Promise<never>((_, reject) => {
+    const onAbort = () => {
+      controller.abort(request.signal.reason);
+      reject(request.signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    request.signal.addEventListener("abort", onAbort, { once: true });
+    removeAbortListener = () =>
+      request.signal.removeEventListener("abort", onAbort);
+    if (request.signal.aborted) onAbort();
+  });
   const providerFetch: typeof fetch = (input, init) =>
     fetch(input, {
       ...init,
@@ -115,6 +133,7 @@ export async function GET(request: Request) {
   try {
     const result = await Promise.race([
       createMetadataRouter(providerFetch).resolve(lookup, controller.signal),
+      cancellation,
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => {
           const timeoutError = new InstrumentMetadataProviderError(
@@ -128,6 +147,7 @@ export async function GET(request: Request) {
     ]);
     return json(result);
   } catch (error) {
+    if (request.signal.aborted) return abortedResponse();
     if (error instanceof InstrumentMetadataResolutionError) {
       return json(
         {
@@ -157,6 +177,7 @@ export async function GET(request: Request) {
       errorStatus(providerError?.code ?? "source-unavailable"),
     );
   } finally {
+    removeAbortListener();
     if (timeout) clearTimeout(timeout);
   }
 }

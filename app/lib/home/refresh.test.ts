@@ -4,7 +4,7 @@ import {initializeSqlite} from '../../../db/sqlite';
 import {HomeRefresh} from './refresh';
 import {HomeStore} from './store';
 import {request,release} from './test-fixtures';
-import {HOME_FINANCIAL_PARTITION_VERSION} from './contracts';
+import {HOME_CATALOG_VERSION,HOME_FINANCIAL_PARTITION_VERSION} from './contracts';
 const opened:DatabaseSync[]=[];
 afterEach(()=>opened.splice(0).forEach(db=>db.close()));
 function setup(){const db=new DatabaseSync(':memory:');opened.push(db);initializeSqlite(db);return{db,refresh:new HomeRefresh(db),store:new HomeStore(db)};}
@@ -14,10 +14,21 @@ describe('durable refresh coordination',()=>{
  it('asynchronously upgrades an old full financial partition version while keeping the old publication readable',()=>{
   const {db,store}=setup(),refresh=new HomeRefresh(db,true);store.stage(release('old-finance',0));store.publish('old-finance',null);
   db.prepare("UPDATE home_release SET manifest_json=json_set(manifest_json,'$.financialPartitionVersion',?) WHERE release_id='old-finance'").run(HOME_FINANCIAL_PARTITION_VERSION-1);
-  db.prepare('INSERT INTO home_full_release VALUES(?,?,?)').run('old-finance','{}',now);
+  db.prepare('INSERT INTO home_full_release VALUES(?,?,?)').run('old-finance',JSON.stringify({versions:{catalog:HOME_CATALOG_VERSION}}),now);
   expect(refresh.status(now).state).toBe('updating');
   expect(store.readHome(request).stamp.version).toBe('old-finance');
   expect(db.prepare('SELECT release_id FROM home_head').get()?.release_id).toBe('old-finance');
+ });
+ it('requests one catalog upgrade without a source change and keeps the previous publication readable',()=>{
+  const {db,store}=setup(),refresh=new HomeRefresh(db,true);
+  store.stage(release('previous',0));store.publish('previous',null);
+  db.prepare("UPDATE home_release SET manifest_json=json_set(manifest_json,'$.financialPartitionVersion',?) WHERE release_id='previous'").run(HOME_FINANCIAL_PARTITION_VERSION);
+  db.prepare('INSERT INTO home_full_release VALUES(?,?,?)').run('previous',JSON.stringify({versions:{catalog:'catalog-v1'}}),now);
+  expect(refresh.status(now)).toMatchObject({state:'updating',fullReady:true,releaseId:'previous'});
+  expect(store.readHome(request).stamp.version).toBe('previous');
+  db.prepare("UPDATE home_full_release SET manifest_json=json_set(manifest_json,'$.versions.catalog',?) WHERE release_id='previous'").run(HOME_CATALOG_VERSION);
+  expect(refresh.status(now).state).toBe('ready');
+  expect(refresh.claim('again',now)).toBe(false);
  });
  it('upgrades the year-only format while its previous publication remains readable',()=>{
   const {db,refresh,store}=setup();store.stage(release('year-only',0));store.publish('year-only',null);

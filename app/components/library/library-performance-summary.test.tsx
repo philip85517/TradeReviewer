@@ -134,6 +134,18 @@ function summary(
 afterEach(() => cleanup());
 
 describe("LibraryPerformanceSummaryView", () => {
+  it("shows sub-cent totals and loss magnitudes as unsigned zero without changing the win count", () => {
+    const input = summary({cny: cnySummary({ netPnl: "-0.0037", averageLoss: "0.0037" })});
+    input.rawCurrencyGroups[0]!.netPnl = "0.0037";
+    render(<LibraryPerformanceSummaryView summary={input} stockCount={1} roundCount={2} reviewedCount={1} progressTotal={2} />);
+    const net = within(screen.getByRole("article", {name: "已平仓净盈亏"})).getByText("¥0.00");
+    const raw = screen.getByText("¥0.00", {selector: "b"});
+    expect(net.className).not.toMatch(/positive|negative/);
+    expect(raw.parentElement?.className).not.toMatch(/positive|negative/);
+    expect(screen.getByText("平均亏损").nextElementSibling?.textContent).toBe("¥0.00");
+    expect(screen.getByRole("article", {name: "胜率"})).toHaveTextContent("胜 1/2");
+  });
+
   it("renders the four main metrics, distinct coverage, details, raw currency and open PnL", () => {
     const input = summary({
       open: {

@@ -62,6 +62,9 @@ export function parseTencentMetadata(
   if (!match) invalidMetadataResponse("腾讯证券元数据无法解析");
 
   const [, responseVariable = "", payload = ""] = match;
+  if (responseVariable === "pv_none_match" && payload === "1") {
+    noMetadata("腾讯未找到证券元数据");
+  }
   if (
     responseVariable.toUpperCase() !== tencentSymbol(lookup).toUpperCase()
   ) {

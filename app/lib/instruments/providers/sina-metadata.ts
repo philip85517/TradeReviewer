@@ -44,6 +44,8 @@ export function parseSinaMetadata(
     invalidMetadataResponse("新浪证券元数据代码不匹配");
   }
 
+  if (payload === "") noMetadata("新浪未找到证券元数据");
+
   const name = payload.split(",")[0]?.trim() ?? "";
   if (!name) invalidMetadataResponse("新浪证券元数据名称为空");
 

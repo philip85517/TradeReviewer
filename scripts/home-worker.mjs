@@ -1,7 +1,7 @@
 import {build} from 'vite';
 import {fork} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {mkdirSync,mkdtempSync,rmSync} from 'node:fs';
+import {lstatSync,mkdirSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {dirname,isAbsolute,resolve} from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {resolveRuntimeConfig} from './runtime-config.mjs';
@@ -14,7 +14,16 @@ if(sourceSync!=='0'&&sourceSync!=='1')throw new Error('HOME_SOURCE_SYNC must be 
 const childMode=process.argv[2];
 let bundle=process.env.TRADEREVIEW_HOME_WORKER_BUNDLE;
 if(childMode&&(!bundle||!isAbsolute(bundle)))throw new Error('后台子进程需要父进程的绝对运行模块路径');
-if(!childMode){mkdirSync(resolve('.data'),{recursive:true});const runtime=mkdtempSync(resolve('.data/home-worker-runtime-'));bundle=resolve(runtime,'home-build-entry.mjs');process.env.TRADEREVIEW_HOME_WORKER_BUNDLE=bundle;process.once('exit',()=>rmSync(runtime,{recursive:true,force:true}));}
+if(!childMode){
+ const managedRoot=process.env.TRADEREVIEW_TEST_RESOURCE_ROOT;
+ if(managedRoot!==undefined&&(!isAbsolute(managedRoot)||!lstatSync(managedRoot).isDirectory()))throw new Error('Invalid test resource root');
+ const runtimeRoot=managedRoot===undefined?resolve('.data'):realpathSync(managedRoot);
+ if(managedRoot===undefined)mkdirSync(runtimeRoot,{recursive:true});
+ const runtime=mkdtempSync(resolve(runtimeRoot,'home-worker-runtime-'));
+ bundle=resolve(runtime,'home-build-entry.mjs');
+ process.env.TRADEREVIEW_HOME_WORKER_BUNDLE=bundle;
+ process.once('exit',()=>rmSync(runtime,{recursive:true,force:true}));
+}
 if(childMode==='--sources'||childMode==='--sources-requested'){
  const {coordinator,sourceCompletion}=await import(pathToFileURL(bundle).href);
  const {db,close}=coordinator(path),completion=sourceCompletion(db),controller=new AbortController();
@@ -32,7 +41,7 @@ if(childMode==='--sources'||childMode==='--sources-requested'){
  try{const result=buildOnce(path,undefined,process.argv[3]);process.send?.({result});}
  catch(error){process.send?.({error:error instanceof Error?error.message:String(error)});process.exitCode=1;}
 }else{
- await build({configFile:false,logLevel:'error',resolve:{alias:{'server-only':resolve('tests/server-only.ts')}},build:{ssr:'scripts/home-build-entry.ts',outDir:dirname(bundle),emptyOutDir:true,minify:false,rollupOptions:{output:{entryFileNames:'home-build-entry.mjs'}}}});
+ await build({configFile:false,logLevel:'error',resolve:{alias:{'server-only':resolve('tests/server-only.ts')}},build:{copyPublicDir:false,ssr:'scripts/home-build-entry.ts',outDir:dirname(bundle),emptyOutDir:true,minify:false,rollupOptions:{output:{entryFileNames:'home-build-entry.mjs'}}}});
  const {coordinator,sourceCompletion}=await import(pathToFileURL(bundle).href);
  const {db,refresh,close}=coordinator(path),sourceJobs=sourceCompletion(db).jobs;let child=null,owner=null,stopped=false,collector=null,pendingResult=null;
  // Maintenance cannot hold the scheduler hostage or turn an accepted release

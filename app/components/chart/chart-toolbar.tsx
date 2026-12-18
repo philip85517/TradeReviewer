@@ -44,6 +44,7 @@ type Props = {
   layersOpen: boolean;
   layersDisabledReason: string | undefined;
   onToggleLayers: () => void;
+  onFitAll?: () => void;
   fullscreen: ReturnType<typeof useFullscreen>;
   settings: ChartSettings;
   onSettingsChange: (settings: ChartSettings) => void;
@@ -64,6 +65,7 @@ export function ChartToolbar({
   layersOpen,
   layersDisabledReason,
   onToggleLayers,
+  onFitAll,
   fullscreen,
   settings,
   onSettingsChange,
@@ -79,6 +81,15 @@ export function ChartToolbar({
   const dataTriggerRef = useRef<HTMLButtonElement>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement>(null);
   const availability = timeframeAvailability;
+  // A disabled button cannot receive Tab. Group equal reasons into one
+  // keyboard stop without making an unavailable period actionable.
+  const unavailable = new Map<string, string[]>();
+  for (const item of timeframes) {
+    if (availability[item.value].enabled) continue;
+    const reason = availability[item.value].reason || "当前周期不可用";
+    unavailable.set(reason, [...(unavailable.get(reason) ?? []), item.label]);
+  }
+  const periodHelp = Array.from(unavailable, ([why, periods]) => periods.join("、") + " · " + why).join("。");
   const fullscreenDisabledReason = fullscreen.supported
     ? undefined
     : "浏览器不支持全屏";
@@ -112,7 +123,10 @@ export function ChartToolbar({
         <Search size={17} />
       </button>
       <div className="toolbar-divider" />
-      <div className="timeframe-group" aria-label="K 线周期">
+      <div className="timeframe-group" role="group" aria-label="K 线周期"
+        tabIndex={periodHelp ? 0 : undefined}
+        aria-description={periodHelp || undefined}
+      >
         {timeframes.map((item) => {
           const currentAvailability = availability[item.value];
           const disabledReason = currentAvailability.reason;
@@ -194,6 +208,7 @@ export function ChartToolbar({
       >
         <Settings size={17} />
       </button>
+      {onFitAll && <button type="button" className="recall-fit-all" onClick={onFitAll}>适应全部</button>}
       <InstrumentSearchPopover
         open={searchOpen}
         instruments={instruments}

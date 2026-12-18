@@ -73,7 +73,7 @@ export function TradingViewContextDialog({
           </label>
         </div>
         <p className="tradingview-context-hint">TradingView 导出只有日期，导入后会按上海时区的日期精度回放。</p>
-        <footer className="modal-actions">
+        <footer className="modal-footer">
           <button className="secondary-button" onClick={onCancel}>取消</button>
           <button
             className="primary-button"

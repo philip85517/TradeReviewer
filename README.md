@@ -2,6 +2,8 @@
 
 一个本地优先的历史交易复盘工具。它把券商真实成交组织为交易回合，在图表上标记实际买卖点，供用户事后回忆并整理理由、心态和评价。
 
+[交易库 PC 交接与待办](docs/reports/2026-12-15-library-pc-handoff/README.md) 汇总了实盘索引、首页联动、已知限制与合入后需要复验的场景。
+
 ## 当前可用能力
 
 - TradingView 风格的专业图表工作区
@@ -112,7 +114,7 @@ TIGER_OPENAPI_CONFIG=/absolute/path/tiger_openapi_config.properties npm run dev
 
 ## 本机发布
 
-默认发布到 `/Users/zhoulin/projects/交易空间/TradingReview`，采用原生 Node 生产服务，统一入口为 `http://127.0.0.1:3022/`。在 Git 工作副本中执行：
+默认发布到独立应用目录，采用原生 Node 生产服务，统一入口为 `http://127.0.0.1:3022/`。在 Git 工作副本中执行：
 
 ```bash
 make deploy                       # 当前 worktree 已提交 HEAD

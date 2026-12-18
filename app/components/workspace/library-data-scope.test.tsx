@@ -4,7 +4,7 @@ import type { LibraryScopeBootstrap, StorageBootstrap } from "../../lib/storage/
 import { libraryScopeRequest, useLibraryDataScope } from "./library-data-scope";
 const entry = { accounts: ["live:a"], instrumentId: "US:A", returnTo: "/home" };
 const bootstrap: StorageBootstrap = { schemaVersion: 1, migration: null, executions: [], importHistory: [], instruments: [], reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [], settings: {} };
-const scoped: LibraryScopeBootstrap = { scope: { accountId: "live:a", instrumentId: "US:A" }, revision: "scope-only", bootstrap, accountDirectory: [{ id: "live:a", label: "账户 A", natures: ["live"] }], accountAliases: [], recallSummaries: [] };
+const scoped: LibraryScopeBootstrap = { scope: { accountId: "live:a", instrumentId: "US:A" }, revision: "scope-only", effectiveExecutions: [], evidenceEpisodes: [], bootstrap, accountDirectory: [{ id: "live:a", label: "账户 A", natures: ["live"] }], accountAliases: [], recallSummaries: [] };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; }
 afterEach(cleanup);
 describe("explicit library data scope", () => {

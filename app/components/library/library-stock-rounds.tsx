@@ -1,12 +1,16 @@
 "use client";
 
 import { ChevronRight } from "lucide-react";
-import { useEffect } from "react";
+import { Fragment, type ReactNode, createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { LiveDirectoryModel } from "../../lib/trades/live-directory-client";
 
 import { tradingViewEpisodeBusinessScope, TRADINGVIEW_CANONICAL_ACCOUNT_LABEL } from "../../lib/trades/tradingview-account-identity";
+import { holdingValuation, useCompletedClosingDates } from "./holding-valuation";
+import { providerLabel } from "../../lib/market/provider-label";
 import { formatMarketTradingDate } from "../../lib/market/trading-date";
 import type { MarketDataSyncStatus } from "../../lib/market/sync-status";
 import { instrumentPresentation } from "../../lib/instruments/instrument-presentation";
+import { canonicalInstrumentId, canonicalInstrumentSymbol } from "../../lib/instruments/display-name";
 import {
   reviewQueueBrokerTags,
   reviewState,
@@ -25,9 +29,13 @@ import {
   type LibraryFxSnapshot,
   type LibraryPerformanceSummary,
 } from "../../lib/reviews/library-performance";
+import { buildPendingClosingFacts } from "../../lib/reviews/trading-room-pending";
 import type { RoomTargetCurrency } from "../../lib/reviews/trading-room-scope";
 import { tradeNatureForReviewRow } from "./library-browse-state";
 import { formatSimulationRunLabel } from "./library-filter-options";
+import { libraryMoneyClass } from "./library-money";
+import { episodePositionLabel } from "./episode-position";
+import { StockExecutionLedger } from "./stock-execution-ledger";
 import styles from "./library-stock-rounds.module.css";
 
 export type TradeLibraryStockGroup = {
@@ -38,10 +46,15 @@ export type TradeLibraryStockGroup = {
 
 export type LibraryStockRoundsProps = {
   groups: TradeLibraryStockGroup[];
+  roundsOnly?: boolean;
+  liveRoundNumbers?: ReadonlyMap<string, number>;
+  directoryStocks?: LiveDirectoryModel["stocks"];
+  onRequireStock?: (instrumentId: string) => Promise<void>;
   expandedStockIds: readonly string[];
   includeReviewedStockIds: readonly string[];
   reviewStatus: "pending" | "completed" | "all";
   marketDataLabels?: Record<string, string>;
+  localizedMetadataFailures?: ReadonlySet<string>;
   marketDataStatuses: Record<string, MarketDataSyncStatus>;
   performanceByInstrument?: ReadonlyMap<string, LibraryPerformanceSummary>;
   performanceByEpisode?: ReadonlyMap<string, LibraryPerformanceSummary>;
@@ -61,6 +74,23 @@ export type LibraryStockRoundsProps = {
   reportCurrency?: "original" | RoomTargetCurrency;
 };
 
+type StockMarket = Pick<LibraryStockRoundsProps, "marketDataLabels" | "marketDataStatuses">;
+export const StockMarketContext = createContext<StockMarket | null>(null);
+
+function StockMarketLabel({ instrumentId, label, status, format }: {
+  instrumentId: string;
+  label?: string;
+  status?: MarketDataSyncStatus;
+  format: LibraryStockRoundsProps["marketDataStatusLabel"];
+}) {
+  const market = useContext(StockMarketContext);
+  if (market) {
+    label = market.marketDataLabels?.[instrumentId];
+    status = market.marketDataStatuses[instrumentId];
+  }
+  return <small>{label ?? format(status ?? "not-requested")}</small>;
+}
+
 function runIdForRow(row: ReviewQueueItem) {
   return row.item.episode.simulationRunId ?? row.entry.simulationRunId ?? null;
 }
@@ -78,8 +108,15 @@ function runLabel(rows: ReviewQueueItem[], runId: string | null) {
   } : undefined)}`;
 }
 
-function statusLabel(status: ReviewQueueItem["item"]["episode"]["status"]) {
-  return status === "open" ? "持仓中" : "已平仓";
+const STOCK_MARKET_LABELS: Record<string, string> = {
+  "CN-SH": "沪市",
+  "CN-SZ": "深市",
+  HK: "港股",
+  US: "美股",
+};
+
+function stockMarketLabel(market: string) {
+  return STOCK_MARKET_LABELS[market] ?? market;
 }
 
 function reviewLabel(row: ReviewQueueItem) {
@@ -91,11 +128,17 @@ function rowKey(row: ReviewQueueItem) {
   return `${row.entry.instrument.id}:${row.item.episode.id}`;
 }
 
-/**
- * The library entry owns the stable display order used by the review
- * workspace.  Derive the ordinal from that immutable list instead of the
- * currently filtered or sorted child rows.
- */
+// Sources for one live instrument, before local filters. Legacy inferred-live
+// and explicit live entries can coexist. Merge only a display copy in that case.
+export function liveInstrumentRoundNumbers(sources: TradeLibraryEntry["episodes"][]) {
+  const rows = sources.flat();
+  if (sources.length > 1) {
+    rows.sort(({ episode: a }, { episode: b }) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
+  }
+  return new Map(rows.map(({ episode }, index) => [episode.id, rows.length - index]));
+}
+
+// Use the immutable source order even when child rows are filtered or sorted.
 function chronologicalEpisodeNumber(entry: TradeLibraryEntry, episodeId: string) {
   const index = entry.episodes.findIndex(item => item.episode.id === episodeId);
   return index >= 0 ? entry.episodes.length - index : 1;
@@ -131,7 +174,7 @@ function displayPerformance(
     ? []
     : (summary?.rawCurrencyGroups ?? [])
       .filter(group => group.netPnl !== null && group.netPnlSampleCount > 0 && (!target?.available || group.currency !== target.currency))
-      .map(group => `${group.currency} ${money(group.netPnl, group.currency)}`);
+      .map(group => ({ currency: group.currency, value: money(group.netPnl, group.currency) }));
   const sampleByGroup = target?.reason === "multiple-scopes";
   if (reportCurrency !== "original" && target?.available && target.netPnl !== null) {
     return {
@@ -214,6 +257,10 @@ function weightedReturnLabel(
     : `加权收益率（按开仓金额）：${formatted}`;
 }
 
+function Amount({ children }: { children: ReactNode }) {
+  return <span className={styles.amountNoWrap}>{children}</span>;
+}
+
 function performanceStatusLabel(metrics: ReturnType<typeof displayPerformance>) {
   if (!metrics.summaryPresent) return "统计数据暂不可用";
   if (metrics.reportCurrency === "original" && !metrics.cnyUnavailable) return `${metrics.currency}原币已平仓净盈亏`;
@@ -233,35 +280,45 @@ function sampleCoverageLabel(metrics: ReturnType<typeof displayPerformance>) {
   return `${prefix}净盈亏样本 ${metrics.pnlSampleCount} · ${prefix}收益率样本 ${metrics.returnSampleCount}`;
 }
 
-function rawPnlDetailsLabel(metrics: ReturnType<typeof displayPerformance>) {
+function rawPnlDetailsLabel(metrics: ReturnType<typeof displayPerformance>): ReactNode | null {
   if ((metrics.cnyUnavailable && metrics.pnlValue !== null) || metrics.rawPnlDetails.length === 0) return null;
-  return `原币金额：${metrics.rawPnlDetails.join(" · ")}`;
-}
-
-function metricSignClass(metrics: ReturnType<typeof displayPerformance>) {
-  return metrics.pnlValue === null ? undefined : Number(metrics.pnlValue) >= 0 ? "positive" : "negative";
+  return <>
+    原币金额：
+    {metrics.rawPnlDetails.map(({ currency, value }, index) => (
+      <Fragment key={currency}>
+        {index > 0 && " · "}
+        <Amount>{currency} {value}</Amount>
+      </Fragment>
+    ))}
+  </>;
 }
 
 function openValuesLabel(
   summary: LibraryPerformanceSummary | null | undefined,
   money: (value: string | null, currency: string) => string,
-) {
+): ReactNode | null {
   const open = summary?.open;
   if (!open || open.count === 0) return null;
-  const groups = open.groups.map(group => {
+  if (open.groups.length === 0) return "浮盈亏不可用";
+  return <>{open.groups.map((group, index) => {
     const value = group.unrealizedPnl === null ? "不可用" : money(group.unrealizedPnl, group.currency);
-    return `${group.currency}浮盈亏 ${value}${group.unavailable > 0 ? `（${group.unavailable} 个不可用）` : ""}`;
-  });
-  return groups.join(" · ") || "浮盈亏不可用";
+    return <Fragment key={group.currency}>
+      {index > 0 && " · "}
+      {group.currency}浮盈亏 <Amount>{value}</Amount>
+      {group.unavailable > 0 ? `（${group.unavailable} 个不可用）` : ""}
+    </Fragment>;
+  })}</>;
 }
 
 function openSummaryLabel(
   summary: LibraryPerformanceSummary | null | undefined,
   money: (value: string | null, currency: string) => string,
-) {
+  holdingPending = false,
+): ReactNode | null {
   const open = summary?.open;
   if (!open || open.count === 0) return null;
-  return `持仓中 ${open.count} 个回合 · ${openValuesLabel(summary, money)}`;
+  const values = openValuesLabel(summary, money);
+  return <>{holdingPending ? `未平仓 ${open.count} 个回合 · 持仓待核对` : `持仓中 ${open.count} 个回合`}{values && <> · {values}</>}</>;
 }
 
 function sortButtonLabel(
@@ -299,13 +356,183 @@ export function buildTradeLibraryStockGroups(
   }));
 }
 
+// Only an expanded, visible stock asks for its source-backed rounds. A response
+// can resolve before React has committed them, so the rows own readiness.
+function ExpandedStock({ instrumentId, indexed, ready, load, children }: {
+  indexed: boolean;
+  ready: boolean;
+  children: ReactNode;
+  instrumentId: string;
+  load: LibraryStockRoundsProps["onRequireStock"];
+}) {
+  const latest = useRef(load);
+  useLayoutEffect(() => { latest.current = load; }, [load]);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  useEffect(() => {
+    if (!indexed) return;
+    let active = true;
+    const request = async () => {
+      try {
+        if (!latest.current) throw Error("缺少回合读取入口");
+        await latest.current(instrumentId);
+        if (active) setConfirmed(true);
+      } catch {
+        if (active) setFailed(true);
+      }
+    };
+    void request();
+    return () => { active = false; };
+  }, [instrumentId, indexed, attempt]);
+  if (!indexed || (ready && confirmed)) return children;
+  return failed
+    ? <div role="alert">交易回合读取失败。<button type="button" onClick={() => {
+        setFailed(false);
+        setAttempt(value => value + 1);
+      }}>重试</button></div>
+    : <div role="status">正在读取交易回合…</div>;
+}
+
+function shortColumns(entry: LiveDirectoryModel["stocks"][number], name: string) {
+  return entry.tradeNature === "live"
+    && /^(?:CN-SH|CN-SZ|US|HK)$/.test(entry.instrument.market)
+    && /^[\p{Unified_Ideograph}A-Za-z0-9]{1,8}$/u.test(name)
+    && /^[A-Za-z0-9]{1,6}$/.test(entry.instrument.symbol)
+    && !entry.confirmedTagIds.length && entry.cumulativeR === null
+    && entry.accountCount < 100 && entry.tradeCount < 10000 && entry.episodeCount < 1000;
+}
+
+type StockRowProps = Pick<LibraryStockRoundsProps,
+  "onToggleExpanded" | "money" | "natureLabel" | "marketDataStatusLabel" | "reviewTagLabel"
+> & {
+  entry: TradeLibraryEntry | LiveDirectoryModel["stocks"][number];
+  allRows: ReviewQueueItem[];
+  expanded: boolean;
+  roundsId: string;
+  position: number;
+  reviewedCount: number;
+  metadataFailed: boolean;
+  stockPerformance?: LibraryPerformanceSummary;
+  reportCurrency: NonNullable<LibraryStockRoundsProps["reportCurrency"]>;
+  closingDates: ReturnType<typeof useCompletedClosingDates>;
+  marketLabel?: string;
+  marketStatus?: MarketDataSyncStatus;
+};
+
+function shallowEqual<T extends object>(a: T, b: T) {
+  if (a === b) return true;
+  const keys = Object.keys(a) as (keyof T)[];
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && Object.is(a[key], b[key]));
+}
+
+// Only reuse the summary. Expanded rounds always read the current queue and callbacks.
+const StockRow = memo(function StockRow({
+  entry, allRows, expanded, roundsId, position, reviewedCount, metadataFailed,
+  stockPerformance, reportCurrency, closingDates, marketLabel, marketStatus,
+  onToggleExpanded, money, natureLabel, marketDataStatusLabel, reviewTagLabel,
+}: StockRowProps) {
+  const instrumentId = entry.instrument.id;
+  const presentation = instrumentPresentation(entry.instrument);
+  const showNameFailure = metadataFailed && !presentation.hasChineseName;
+  const isCodeFallback = canonicalInstrumentSymbol(entry.instrument.name, entry.instrument.market)
+    === canonicalInstrumentSymbol(entry.instrument.symbol, entry.instrument.market);
+  const nameNoticeId = showNameFailure
+    ? `metadata-name-notice-${canonicalInstrumentId(entry.instrument.symbol, entry.instrument.market).replace(/[^a-zA-Z0-9_-]/g, "-")}`
+    : undefined;
+  const stockMetrics = displayPerformance(stockPerformance, money, reportCurrency);
+  const indexed = "firstDay" in entry;
+  const holdingPending = indexed
+    ? entry.holdingPending
+    : entry.episodes.some(({ episode }) => episode.status === "open" && episode.directionKnown === false);
+  const stockOpenLabel = openSummaryLabel(stockPerformance, money, holdingPending);
+  const valuation = stockPerformance?.open.count ? holdingValuation(stockPerformance.open.groups, closingDates) : null;
+  const stockRawPnlDetails = rawPnlDetailsLabel(stockMetrics);
+  const hasMultipleNatures = !indexed && new Set(allRows.map(tradeNatureForReviewRow)).size > 1;
+  const simulationRunCount = indexed ? 0 : new Set(allRows
+    .filter(row => tradeNatureForReviewRow(row) === "simulation")
+    .map(runIdForRow)
+    .filter((runId): runId is string => Boolean(runId))).size;
+  const firstDay = indexed ? entry.firstDay : tradeEntryOpeningTradingDate(entry);
+  const lastDay = indexed ? entry.lastDay : tradeEntryClosingTradingDate(entry);
+  const notes = indexed ? entry.notes : [...new Set(entry.episodes.flatMap(item => item.valuationNote ? [item.valuationNote] : []))];
+  const short = indexed && !expanded && position >= 2 && shortColumns(entry, presentation.primaryName);
+  const prefix = (
+    <>
+      <span className="library-stock-identity">
+        <b>{entry.instrument.market}</b>
+        <span>
+          <strong>{presentation.primaryName}</strong>
+          <small>{entry.instrument.symbol}</small>
+        </span>
+        <em className={`trade-nature-badge ${hasMultipleNatures ? "unknown" : entry.tradeNature ?? "unknown"}`}>
+          {hasMultipleNatures ? "多种性质" : natureLabel(entry.tradeNature)}
+        </em>
+      </span>
+      <span className="library-stock-meta">
+        <span>{entry.accountCount} 个账户 · {entry.tradeCount} 笔成交 · {entry.episodeCount} 个回合</span>
+        <small>
+          {entry.cumulativeR === null ? "累计 R —" : `累计 ${entry.cumulativeR}R`} · {entry.confirmedTagIds.length === 0 ? "标签待确认" : entry.confirmedTagIds.map(reviewTagLabel).join("、")}
+        </small>
+        <small>复盘进度 {reviewedCount}/{indexed ? entry.episodeCount : allRows.length || entry.episodeCount}</small>
+        {simulationRunCount > 1 && <small>{simulationRunCount} 个模拟运行 · 展开查看</small>}
+        <small>{sampleCoverageLabel(stockMetrics)}</small>
+        {notes.map(note => <small key={note}>{note}</small>)}
+      </span>
+      <span>{formatMarketTradingDate(firstDay, entry.instrument.market)}—{formatMarketTradingDate(lastDay, entry.instrument.market)}</span>
+    </>
+  );
+  return (
+    <div className={styles.stockRowShell}>
+      <button
+        className="library-stock-row"
+        data-library-focus={`stock:${instrumentId}`}
+        aria-controls={roundsId}
+        aria-describedby={[showNameFailure && nameNoticeId, valuation?.warning && `${roundsId}-warning`, valuation && `${roundsId}-valuation`].filter(Boolean).join(" ") || undefined}
+        aria-expanded={expanded}
+        aria-label={`${expanded ? "收起" : "展开"}${presentation.primaryName}交易回合（${stockMarketLabel(entry.instrument.market)}，${entry.instrument.symbol}）`}
+        onClick={() => onToggleExpanded(instrumentId)}
+        type="button"
+      >
+        {short ? <span className="readingPrefix">{prefix}</span> : prefix}
+        <span className="library-stock-status">
+          <b className={entry.status}>{episodePositionLabel({ status: entry.status, directionKnown: holdingPending ? false : undefined })}</b>
+          {valuation?.warning && <small id={`${roundsId}-warning`} className={styles.quoteWarning}>{valuation.warning}</small>}
+          <StockMarketLabel instrumentId={instrumentId} label={marketLabel} status={marketStatus} format={marketDataStatusLabel} />
+        </span>
+        <span className="library-stock-pnl" data-valued={valuation ? true : undefined} id={valuation ? `${roundsId}-valuation` : undefined}>
+          <strong className={libraryMoneyClass(stockMetrics.pnlValue)}>
+            <Amount>{stockMetrics.pnl ?? "已平仓净盈亏暂不可用"}</Amount>
+          </strong>
+          <small>{performanceStatusLabel(stockMetrics)}</small>
+          <small>{weightedReturnLabel(stockMetrics.returnValue, stockMetrics.currency, stockMetrics.cnyUnavailable, reportCurrency)}</small>
+          {stockRawPnlDetails && <small>{stockRawPnlDetails}</small>}
+          {valuation && <small className={valuation.warning ? styles.quoteWarning : undefined}>{valuation.label}</small>}
+          {stockOpenLabel && <small>{stockOpenLabel}</small>}
+        </span>
+        <ChevronRight size={16} />
+      </button>
+      {showNameFailure && <p id={nameNoticeId} className={styles.metadataNameNotice}
+        data-short-code={isCodeFallback && presentation.primaryName.length <= 8 || undefined}
+        role="status" aria-atomic="true">
+        {isCodeFallback ? "证券名称暂未解析，当前显示代码。" : "中文名称暂未解析，当前显示原始名称。"}
+      </p>}
+    </div>
+  );
+}, ({ entry, allRows, ...props }, { entry: nextEntry, allRows: nextRows, ...nextProps }) =>
+  shallowEqual(props, nextProps) && shallowEqual(entry, nextEntry) &&
+  (allRows === nextRows || (allRows.length === nextRows.length && allRows.every((row, i) => row === nextRows[i]))));
+
 export function LibraryStockRounds({
   groups,
+  liveRoundNumbers,
+  directoryStocks,
+  roundsOnly,
+  onRequireStock,
   expandedStockIds,
   includeReviewedStockIds,
   reviewStatus,
-  marketDataLabels,
-  marketDataStatuses,
+  localizedMetadataFailures,
   performanceByInstrument,
   performanceByEpisode,
   fxSnapshot,
@@ -322,17 +549,28 @@ export function LibraryStockRounds({
   natureLabel,
   marketDataStatusLabel,
   reviewTagLabel,
+  ...market
 }: LibraryStockRoundsProps) {
+  const closingDates = useCompletedClosingDates();
   const toggleSort = (high: ReviewQueueSort, low: ReviewQueueSort) => {
     onSort?.(sort === high ? low : high);
   };
   const performanceSortDisabled = !performanceSortAvailability.allowed;
   const pageSize = 100;
-  const totalGroups = groups.length;
+  const totalGroups = directoryStocks?.length ?? groups.length;
   const requestedPage = Number.isInteger(page) && page > 0 ? page : 1;
   const totalPages = Math.max(1, Math.ceil(totalGroups / pageSize));
   const currentPage = Math.min(requestedPage, totalPages);
-  const visibleGroups = groups.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const start = (currentPage - 1) * pageSize;
+  const details = directoryStocks && groups.length
+    ? new Map(groups.map(group => [group.entry.instrument.id, group]))
+    : undefined;
+  const visibleGroups = directoryStocks
+    ? directoryStocks.slice(start, start + pageSize).map(entry => {
+        const group = details?.get(entry.instrument.id);
+        return { entry, rows: group?.rows ?? [], allRows: group?.allRows ?? [] };
+      })
+    : groups.slice(start, start + pageSize);
   const visibleStart = totalGroups === 0 ? 0 : (currentPage - 1) * pageSize + 1;
   const visibleEnd = Math.min(currentPage * pageSize, totalGroups);
 
@@ -341,8 +579,9 @@ export function LibraryStockRounds({
   }, [currentPage, onPageChange, requestedPage]);
 
   return (
-    <div className="library-stock-list">
-      <div className="library-stock-head" role="group" aria-label="股票列表排序">
+    <div className={roundsOnly ? undefined : "library-stock-list"}>
+      {!roundsOnly && <>
+      <div className={`${styles.stockHeader} library-stock-head`} role="group" aria-label="股票列表排序">
         <span>股票</span>
         <span>账户 / 成交 / 回合</span>
         <span className={styles.sortHeaderCell}>
@@ -356,17 +595,7 @@ export function LibraryStockRounds({
           </button>
         </span>
         <span>状态</span>
-        <span className={styles.sortHeaderCell}>
-          <button
-            type="button"
-            aria-label={sortButtonLabel("净盈亏", sort, "net-profit", "net-loss")}
-            aria-pressed={sort === "net-profit" || sort === "net-loss"}
-            disabled={performanceSortDisabled}
-            title={performanceSortDisabled ? performanceSortAvailability.reason ?? "绩效排序不可用" : undefined}
-            onClick={() => toggleSort("net-profit", "net-loss")}
-          >
-            净盈亏{sort === "net-profit" ? " ↓" : sort === "net-loss" ? " ↑" : ""}
-          </button>
+        <span className={`${styles.sortHeaderCell} ${styles.amountSort}`}>
           <button
             type="button"
             aria-label={sortButtonLabel("收益率", sort, "return-high", "return-low")}
@@ -375,7 +604,17 @@ export function LibraryStockRounds({
             title={performanceSortDisabled ? performanceSortAvailability.reason ?? "绩效排序不可用" : undefined}
             onClick={() => toggleSort("return-high", "return-low")}
           >
-            收益率{sort === "return-high" ? " ↓" : sort === "return-low" ? " ↑" : ""}
+            {sort === "return-high" ? "↓ " : sort === "return-low" ? "↑ " : ""}收益率
+          </button>
+          <button
+            type="button"
+            aria-label={sortButtonLabel("净盈亏", sort, "net-profit", "net-loss")}
+            aria-pressed={sort === "net-profit" || sort === "net-loss"}
+            disabled={performanceSortDisabled}
+            title={performanceSortDisabled ? performanceSortAvailability.reason ?? "绩效排序不可用" : undefined}
+            onClick={() => toggleSort("net-profit", "net-loss")}
+          >
+            {sort === "net-profit" ? "↓ " : sort === "net-loss" ? "↑ " : ""}净盈亏
           </button>
         </span>
         <span />
@@ -387,85 +626,46 @@ export function LibraryStockRounds({
         <span aria-label={`第${currentPage}页，共${totalPages}页`}>{currentPage}/{totalPages}</span>
         <button type="button" disabled={currentPage >= totalPages} onClick={() => onPageChange?.(currentPage + 1)}>下一页</button>
       </nav>}
-      {visibleGroups.map(({ entry, rows, allRows }) => {
+      </>}
+      {visibleGroups.map(({ entry, rows, allRows }, position) => {
         const instrumentId = entry.instrument.id;
         const expanded = expandedStockIds.includes(instrumentId);
+        const expandedName = expanded ? instrumentPresentation(entry.instrument).primaryName : undefined;
         const includeReviewed = includeReviewedStockIds.includes(instrumentId);
         const displayedRows = includeReviewed && reviewStatus !== "all" ? allRows : rows;
-        const stockPerformance = performanceByInstrument?.get(instrumentId);
-        const stockMetrics = displayPerformance(stockPerformance, money, reportCurrency);
-        const stockOpenLabel = openSummaryLabel(stockPerformance, money);
-        const pendingCount = allRows.filter((row) => reviewState(row.item) === "pending").length;
-        const reviewedCount = allRows.filter((row) => reviewState(row.item) === "completed").length;
-        const status = marketDataStatuses[instrumentId] ?? "not-requested";
-        const hasMultipleNatures = new Set(allRows.map(tradeNatureForReviewRow)).size > 1;
-        const simulationRunCount = new Set(allRows
-          .filter(row => tradeNatureForReviewRow(row) === "simulation")
-          .map(runIdForRow)
-          .filter((runId): runId is string => Boolean(runId))).size;
+        const indexed = "firstDay" in entry;
+        const pendingCount = expanded ? allRows.filter((row) => reviewState(row.item) === "pending").length : 0;
+        const reviewedCount = indexed ? entry.reviewedCount : allRows.filter((row) => reviewState(row.item) === "completed").length;
         const roundsId = `stock-rounds-${instrumentId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
         return (
           <div className={styles.stockGroup} key={instrumentId}>
-            <div className={styles.stockRowShell}>
-              <button
-                className="library-stock-row"
-                aria-controls={roundsId}
-                aria-expanded={expanded}
-                aria-label={`${expanded ? "收起" : "展开"}${entry.instrument.name}交易回合`}
-                onClick={() => onToggleExpanded(instrumentId)}
-                type="button"
-              >
-                <span className="library-stock-identity">
-                  <b>{entry.instrument.market}</b>
-                  <span>
-                    <strong>{entry.instrument.name}</strong>
-                    <small>{entry.instrument.symbol}</small>
-                  </span>
-                  <em className={`trade-nature-badge ${hasMultipleNatures ? "unknown" : entry.tradeNature ?? "unknown"}`}>
-                    {hasMultipleNatures ? "多种性质" : natureLabel(entry.tradeNature)}
-                  </em>
-                </span>
-                <span className="library-stock-meta">
-                  <span>{entry.accountCount} 个账户 · {entry.tradeCount} 笔成交 · {entry.episodeCount} 个回合</span>
-                  <small>
-                    {entry.cumulativeR === null ? "累计 R —" : `累计 ${entry.cumulativeR}R`} · {entry.confirmedTagIds.length === 0 ? "标签待确认" : entry.confirmedTagIds.map(reviewTagLabel).join("、")}
-                  </small>
-                  <small>复盘进度 {reviewedCount}/{allRows.length || entry.episodeCount}</small>
-                  {simulationRunCount > 1 && <small>{simulationRunCount} 个模拟运行 · 展开查看</small>}
-                </span>
-                <span>{formatMarketTradingDate(tradeEntryOpeningTradingDate(entry), entry.instrument.market)}—{formatMarketTradingDate(tradeEntryClosingTradingDate(entry), entry.instrument.market)}</span>
-                <span className="library-stock-status">
-                  <b className={entry.status}>{statusLabel(entry.status)}</b>
-                  <small>{marketDataLabels?.[instrumentId] ?? marketDataStatusLabel(status)}</small>
-                </span>
-                <span className="library-stock-pnl">
-                  <strong className={stockMetrics.pnlValue === null ? undefined : Number(stockMetrics.pnlValue) >= 0 ? "positive" : "negative"}>
-                    {stockMetrics.pnl ?? "已平仓净盈亏暂不可用"}
-                  </strong>
-                  <small>{performanceStatusLabel(stockMetrics)}</small>
-                  <small>{sampleCoverageLabel(stockMetrics)}</small>
-                  <small>{weightedReturnLabel(stockMetrics.returnValue, stockMetrics.currency, stockMetrics.cnyUnavailable, reportCurrency)}</small>
-                  {rawPnlDetailsLabel(stockMetrics) && <small>{rawPnlDetailsLabel(stockMetrics)}</small>}
-                  {stockOpenLabel && <small>{stockOpenLabel}</small>}
-                  {[...new Set(entry.episodes.flatMap(item => item.valuationNote ? [item.valuationNote] : []))].map(note => <small key={note}>{note}</small>)}
-                </span>
-                <ChevronRight size={16} />
-              </button>
-            </div>
-            {expanded && <section id={roundsId} className={styles.roundPanel} aria-label={`${entry.instrument.name}交易回合`}>
+            {!roundsOnly && <StockRow
+              entry={entry} allRows={allRows} expanded={expanded} roundsId={roundsId}
+              position={position} reviewedCount={reviewedCount}
+              metadataFailed={localizedMetadataFailures?.has(canonicalInstrumentId(entry.instrument.symbol, entry.instrument.market)) ?? false}
+              stockPerformance={performanceByInstrument?.get(instrumentId)}
+              reportCurrency={reportCurrency} closingDates={closingDates}
+              marketLabel={market.marketDataLabels?.[instrumentId]} marketStatus={market.marketDataStatuses[instrumentId]}
+              onToggleExpanded={onToggleExpanded} money={money} natureLabel={natureLabel}
+              marketDataStatusLabel={marketDataStatusLabel} reviewTagLabel={reviewTagLabel}
+            />}
+            {expanded && <section id={roundsId} className={styles.roundPanel} aria-label={`${expandedName}交易回合`}>
+              <ExpandedStock instrumentId={instrumentId} load={onRequireStock} indexed={indexed} ready={rows.length === entry.episodeCount}>
               <header className={styles.roundHeader}>
                 <div>
-                  <strong>{entry.instrument.name} · 交易回合</strong>
+                  <strong>{expandedName} · 交易回合</strong>
                   <span>{pendingCount} 待复盘 · {reviewedCount} 已复盘 · {allRows.length} 个匹配回合</span>
                 </div>
-                {reviewStatus !== "all" && allRows.length > rows.length && <button type="button" onClick={() => onToggleIncludeReviewed(instrumentId)}>
+                {reviewStatus !== "all" && allRows.length > rows.length && <button type="button" data-library-focus={`stock-include-reviewed:${instrumentId}`} onClick={() => onToggleIncludeReviewed(instrumentId)}>
                   {includeReviewed ? "收起已复盘回合" : "包含已复盘回合"}
                 </button>}
                 {includeReviewed && <small className={styles.localScopeNotice}>仅此标的范围；全局统计与开始复盘不变。</small>}
               </header>
+              {!roundsOnly && entry.tradeNature === "live" && <StockExecutionLedger rows={displayedRows} />}
               {groupRoundRows(displayedRows).map(([runGroupId, runRows]) => {
                 const runSummary = summarizeLibraryPerformance(runRows, fxSnapshot ?? undefined, reportCurrency === "HKD" ? "HKD" : "CNY");
                 const runMetrics = displayPerformance(runSummary, money, reportCurrency);
+                const runRawPnlDetails = rawPnlDetailsLabel(runMetrics);
                 const runLabelText = runGroupId === "live"
                   ? "实盘回合"
                   : runGroupId === "unknown"
@@ -476,10 +676,10 @@ export function LibraryStockRounds({
                   <div className={styles.runGroupHeader}>
                     <h3>{runLabelText}</h3>
                     <div className={styles.runGroupMetrics}>
-                      <strong className={metricSignClass(runMetrics)}>{runMetrics.pnl ?? "已平仓净盈亏暂不可用"}</strong>
+                      <strong className={libraryMoneyClass(runMetrics.pnlValue)}><Amount>{runMetrics.pnl ?? "已平仓净盈亏暂不可用"}</Amount></strong>
                       <small>{performanceStatusLabel(runMetrics)}</small>
                       <small>{sampleCoverageLabel(runMetrics)} · {weightedReturnLabel(runMetrics.returnValue, runMetrics.currency, runMetrics.cnyUnavailable, reportCurrency)}</small>
-                      {rawPnlDetailsLabel(runMetrics) && <small>{rawPnlDetailsLabel(runMetrics)}</small>}
+                      {runRawPnlDetails && <small>{runRawPnlDetails}</small>}
                     </div>
                   </div>
                   {runRows.map((row) => {
@@ -488,33 +688,44 @@ export function LibraryStockRounds({
                     const brokerLabels = reviewQueueBrokerTags(row).map((tag) => tag.label).join("、");
                     const roundPerformance = performanceByEpisode?.get(episode.id);
                     const roundMetrics = displayPerformance(roundPerformance, money, reportCurrency);
+                    const positionLabel = episodePositionLabel(episode);
                     const roundOpenLabel = openValuesLabel(roundPerformance, money);
+                    const mark = roundPerformance?.open.count ? holdingValuation(roundPerformance.open.groups, closingDates) : null;
+                    const closingFacts = buildPendingClosingFacts(episode);
+                    const quantityLabel = closingFacts.quantity ? `平仓数量 ${closingFacts.quantity}`
+                      : episode.status === "open" && closingFacts.reason === "closing-fill-unavailable" ? "尚无平仓成交"
+                      : "配对数量待核对";
                     const locallyIncludedExtra = includeReviewed && reviewStatus !== "all" &&
                       !rows.some(candidate => candidate.item.episode.id === episode.id);
-                    // Use the source scope attached to this row.  The outer
-                    // aggregate may contain only the currently filtered
-                    // episodes, which must not renumber a child.
-                    const ordinal = chronologicalEpisodeNumber(row.entry, episode.id);
+                    // The filtered outer aggregate must not renumber a child.
+                    const ordinal = liveRoundNumbers?.get(episode.id) ?? chronologicalEpisodeNumber(row.entry, episode.id);
+                    const valuationId = mark ? `${roundsId}-valuation-${ordinal}` : undefined;
                     return (
                       <div className={styles.roundRowShell} key={rowKey(row)}>
                         <button
                           type="button"
                           className={styles.roundRow}
+                          aria-describedby={valuationId}
+                          data-library-focus={`stock-round:${episode.id}`}
                           aria-label={`打开${childPresentation.primaryName}第${ordinal}次交易 ${episode.accountLabel}`}
                           onClick={() => onOpenRound(row, displayedRows.map((candidate) => candidate.item.episode.id))}
                         >
                           <span><strong>第 {ordinal} 次交易</strong><small>{episode.accountLabel}</small></span>
-                          <span><strong>{formatMarketTradingDate(tradeEpisodeOpeningTradingDate(episode), episode.instrument.market)}—{episode.endedAt ? formatMarketTradingDate(tradeEpisodeClosingTradingDate(episode), episode.instrument.market) : "持仓中"}</strong><small>{episode.executions.length} 笔成交{brokerLabels ? ` · ${brokerLabels}` : ""}</small></span>
-                          <span><b className={episode.status}>{statusLabel(episode.status)}</b><small>{reviewLabel(row)}</small></span>
-                          <span>
-                            <strong className={episode.status === "open" ? undefined : metricSignClass(roundMetrics)}>{episode.status === "open" ? "持仓中" : roundMetrics.pnl ?? "已平仓净盈亏暂不可用"}</strong>
+                          <span><strong>{formatMarketTradingDate(tradeEpisodeOpeningTradingDate(episode), episode.instrument.market)}—{episode.endedAt ? formatMarketTradingDate(tradeEpisodeClosingTradingDate(episode), episode.instrument.market) : positionLabel}</strong><small>{quantityLabel}{roundsOnly && episode.status === "open" && episode.directionKnown !== false && ` · 剩余 ${episode.remainingQuantity}`} · {episode.executions.length} 笔成交{brokerLabels ? ` · ${brokerLabels}` : ""}</small></span>
+                          <span><b className={episode.status}>{positionLabel}</b><small>{reviewLabel(row)}</small></span>
+                          <span id={valuationId}>
+                            <strong className={episode.status === "open" ? undefined : libraryMoneyClass(roundMetrics.pnlValue)}>{episode.status === "open" ? positionLabel : <Amount>{roundMetrics.pnl ?? "已平仓净盈亏暂不可用"}</Amount>}</strong>
+                            {mark?.warning && <small className={styles.quoteWarning}>{mark.warning}</small>}
+                            {mark && <small className={mark.warning ? styles.quoteWarning : undefined}>{mark.label}</small>}
+                            {mark?.quote && <small>{providerLabel(mark.quote.provider) ?? mark.quote.provider} · {mark.quote.close} {episode.instrument.currency}</small>}
                             <small>{episode.status === "open" ? (roundOpenLabel ?? "浮盈亏暂不可用") : weightedReturnLabel(roundMetrics.returnValue, roundMetrics.currency, roundMetrics.cnyUnavailable, reportCurrency)}</small>
                           </span>
+                          <span className={styles.roundAction} aria-hidden="true">进入复盘 →</span>
                         </button>
                         {row.item.valuationNote && <small>{row.item.valuationNote}</small>}
                         {locallyIncludedExtra && <small className={styles.localExtraBadge}>局部额外显示 · 不计入当前统计</small>}
                         <details className={styles.fullName}>
-                          <summary>查看完整原名</summary>
+                          <summary data-library-focus={`stock-round-name:${episode.id}`}>查看完整原名</summary>
                           <p>原名：{childPresentation.originalName}</p>
                           <small>账户：{episode.accountLabel}</small>
                         </details>
@@ -524,6 +735,7 @@ export function LibraryStockRounds({
                 </div>
                 );
               })}
+              </ExpandedStock>
             </section>}
           </div>
         );

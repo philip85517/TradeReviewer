@@ -110,11 +110,13 @@ export function RecallExitEvaluations(props: RecallExitEvaluationsProps) {
   if (!draft) return null;
   const comparison = document.plans?.versions.find(v => v.id === draft.comparedPlanVersionId);
   const coverage = readOnly ? null : calculateRecallExitEvaluationCoverage(document, episode);
-  const exitLabel = (id: string, index: number) => {
-    const facts = exits.find(exit => exit.decisionId === id);
-    const action = facts?.action === 'close' ? '清仓' : facts?.action === 'reduce' ? '减仓' : '动作未知';
-    return `退出 ${index+1} · ${facts?.executedAt?.slice(0,10) ?? '日期未知'} · ${action} · ${episode.direction === 'short' ? '买入平仓' : '卖出'} · 数量 ${facts?.quantity ?? '未知'} · 均价 ${facts?.averagePrice ?? '未知'}`;
-  };
+  // A retained subset can start at the second exit. Number by decision, not by revision.
+  const labels = new Map(exits.map((facts, index) => {
+    const action = facts.action === 'close' ? '清仓' : facts.action === 'reduce' ? '减仓' : '动作未知';
+    const heading = `退出 ${index+1} · ${facts.executedAt?.slice(0,10) ?? '日期未知'} · ${action} · ${episode.direction === 'short' ? '买入平仓' : '卖出'}`;
+    return [facts.decisionId, `${heading}\n数量 ${facts.quantity ?? '未知'} · 均价 ${facts.averagePrice ?? '未知'}`];
+  }));
+  const exitLabel = (id: string) => labels.get(id) ?? '退出待核对 · 日期未知 · 动作未知\n数量 未知 · 均价 未知';
   const kindLabels = {initial:'初始计划',adjustment:'计划调整',correction:'录入纠错'};
   const toggleEvidence = (pointer: RecallEvaluationEvidence, checked: boolean) => change({ evidence: checked ? [...draft.evidence, pointer] : draft.evidence.filter(e => JSON.stringify(e) !== JSON.stringify(pointer)) });
   return <section className="recall-exit-evaluations" aria-label="退出执行评价">
@@ -123,12 +125,23 @@ export function RecallExitEvaluations(props: RecallExitEvaluationsProps) {
       评价 {index+1} 待重新关联
       <select aria-label={`重新关联退出评价 ${index+1}`} value="" onChange={event => {
         if(event.target.value) onChangeDocument(resolveRecallExitEvaluationAssociation(document,association.evaluationId,event.target.value));
-      }}><option value="">选择对应的实际退出</option>{exits.map((exit,exitIndex)=><option key={exit.decisionId} value={exit.decisionId}>{exitLabel(exit.decisionId,exitIndex)}</option>)}</select>
+      }}><option value="">选择对应的实际退出</option>{exits.map(exit=><option key={exit.decisionId} value={exit.decisionId}>{exitLabel(exit.decisionId)}</option>)}</select>
     </label>) : null}
     <p className="recall-exit-note">人工补记 · 提前退出不等于错误；不按盈亏自动评价。</p>
-    <label>退出决策<select aria-label="退出决策" value={selected?.key ?? ''} onChange={event => setSelectedId(event.target.value)}>
-      {choices.map((c, index) => <option key={c.key} value={c.key}>{exitLabel(c.decisionId,index)}</option>)}
-    </select></label>
+    <label>退出决策
+      <span className="recall-exit-picker">
+        <select aria-label="退出决策" value={selected.key} onChange={event => setSelectedId(event.target.value)}
+          onKeyDown={event => {
+            // While the picker owns focus, Escape cancels it and chart shortcuts stay idle.
+            if (event.target !== event.currentTarget || (globalThis.CSS?.supports?.('selector(:open)') && event.currentTarget.matches(':open'))) {
+              event.stopPropagation();
+            }
+          }}>
+          {choices.map(c => <option key={c.key} value={c.key}>{exitLabel(c.decisionId)}</option>)}
+        </select>
+        <span aria-hidden="true">{exitLabel(selected.decisionId)}</span>
+      </span>
+    </label>
     <p>实际退出数量：{exit?.quantity ?? '未知'}{exit?.executionIds.length ? ` · ${exit.executionIds.length} 笔成交` : ''} · 真实加权均价：{exit?.averagePrice ?? '未知'}</p>
     {association.length > 1 && !readOnly ? <label>选择此退出当前采用的评价
       {!saved ? <p role="alert">合并后存在多次评价，请明确当前采用哪一条；全部历史仍保留。</p> : <p className="recall-exit-note">仅当前选择用于编辑、覆盖率和新留存；可随时切换。</p>}

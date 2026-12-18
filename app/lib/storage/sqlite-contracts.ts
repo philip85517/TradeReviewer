@@ -2,7 +2,7 @@ import type { TagSuggestionRecord } from "../insights/types";
 import type { CoverageSegment, DailyCandleRecord, IntervalCoverageSegment, MarketCandleRecord } from "../market/contracts";
 import type { EpisodeReviewRecord } from "../reviews/types";
 import type { ResolvedInstrument } from "../instruments/metadata-contracts";
-import type { Instrument, TradeExecution } from "../trades/types";
+import type { Instrument, TradeExecution, TradeEpisode } from "../trades/types";
 import type { ChartSettings } from "./chart-settings";
 import type { ImportHistoryEntry } from "./import-history";
 import type { MarketDataJob } from "./market-data-jobs";
@@ -27,6 +27,11 @@ export type ProviderSymbolRecord = {
 export type StorageMigrationStatus = MigrationReport | null;
 
 export type StorageBootstrap = {
+  /** Source revision and optional validated historical facts for this full read. */
+  liveIndexRevision?: string;
+  holdingQuoteRevision?: string;
+  livePairIndex?: import("../trades/live-pair-index").LivePairIndex;
+  recallEvidenceTokens?: import("../recall/evidence-contracts").RecallEvidenceToken[];
   schemaVersion: number;
   migration: StorageMigrationStatus;
   executions: TradeExecution[];
@@ -39,9 +44,21 @@ export type StorageBootstrap = {
   settings: Record<string, unknown>;
 };
 
+/** Read-only page data. Never supply these fields as the base of an import or correction. */
+export type LiveDirectoryBootstrap = Omit<StorageBootstrap,
+  "executions" | "importHistory" | "livePairIndex" | "recallEvidenceTokens"> & {
+  liveIndexRevision: string;
+  liveDirectoryRevision: string;
+  initialHoldingQuotes?: import("../market/library-market-client").MarketProjection[];
+  recallSummaries: import("../recall/summary").RecallReviewSummary[];
+  liveDirectory: import("../trades/live-directory").LiveDirectory;
+};
+
 export type LibraryScope = { accountId: string; instrumentId: string };
 export type LibraryScopeBootstrap = {
   scope: LibraryScope;
+  effectiveExecutions: TradeExecution[];
+  evidenceEpisodes: TradeEpisode[];
   /** Content identity of this single consistent read snapshot, not a full-bootstrap revision. */
   revision: string;
   bootstrap: StorageBootstrap;
@@ -83,6 +100,16 @@ export type MigrationReport = {
   conflict: number;
   failed: number;
   validationDigest: string;
+};
+
+export type MergeTradeDataInput = {
+  executions: TradeExecution[];
+  instruments?: StoredInstrument[];
+  importHistory?: ImportHistoryEntry[];
+  /** Existing rows covered by an explicit decision, including retained fills. */
+  replaceExecutionIds?: string[];
+  /** Only the affected originals as seen when the preview was prepared. */
+  expectedReplacements?: TradeExecution[];
 };
 
 export type ExecutionMergeReport = Pick<MigrationReport, "inserted" | "duplicate" | "conflict">;

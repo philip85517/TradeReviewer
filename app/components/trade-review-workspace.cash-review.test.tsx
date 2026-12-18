@@ -63,7 +63,7 @@ function switchAccount(id: string) { act(() => probe.dashboard?.onSharedScopeCha
 
 describe("independent workspace cash race acceptance", () => {
   it("defers hidden dashboard/data cash initialization on a homepage library entry and loads it on navigation", async () => {
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={createLegacySqliteClient()} legacyStateExporter={async () => null} homeLibraryEntry={{market:"all",accounts:[],from:null,to:null,instrumentId:"US:A",returnTo:"/home",notice:""}} />);
+    const entry = render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={createLegacySqliteClient()} legacyStateExporter={async () => null} homeLibraryEntry={{market:"all",accounts:[],from:null,to:null,instrumentId:"US:A",returnTo:"/home",notice:""}} />);
     await screen.findByRole("button", {name:/^交易库$/});
     expect(probe.dashboard).toBeNull();
     expect(probe.panel).toBeNull();
@@ -71,8 +71,24 @@ describe("independent workspace cash race acceptance", () => {
     fireEvent.click(screen.getByRole("button", {name:/^数据$/}));
     await waitFor(()=>expect(probe.panel).not.toBeNull());
     await waitFor(()=>expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).includes("/trading-room/cash"))).toBe(true));
-    fireEvent.click(screen.getByRole("button", {name:/^我的交易室$/}));
-    await waitFor(()=>expect(probe.dashboard?.cashSummary).toEqual(summary("A")));
+    await waitFor(() => expect(probe.panel?.loading).toBe(false));
+    expect(probe.panel?.error).toBeNull();
+
+    // /home loads a separate document. Verify the navigation intent in jsdom,
+    // then check the full cash summary on a fresh dashboard entry.
+    const assign = vi.fn();
+    const home = screen.getByRole("button", { name: /^我的交易室$/ });
+    const originalWindow = window;
+    vi.stubGlobal("window", Object.create(window, { location: { value: { assign } } }));
+    try {
+      fireEvent.click(home);
+      expect(assign).toHaveBeenCalledExactlyOnceWith("/home");
+      expect(probe.dashboard).toBeNull();
+    } finally {
+      vi.stubGlobal("window", originalWindow);
+    }
+    entry.unmount();
+    await mount();
   });
 
   it("clears the previous amount while the next identity GET waits, and ignores an older successful GET", async () => {

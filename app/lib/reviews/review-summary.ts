@@ -5,6 +5,7 @@ import type {
   TradeLibraryEntry,
   TradeLibraryEpisode,
 } from "../trades/library";
+import { sourceExecutionsForEpisodes } from "../trades/episode-sources";
 import { tradingViewEpisodeBusinessScope } from "../trades/tradingview-account-identity";
 import type { RuleCheck } from "./types";
 import { stableAccountDisplayLabels } from "./review-queue";
@@ -199,18 +200,17 @@ export function filterTradeLibraryEntriesByScope(
       },
     );
     if (episodes.length === 0) return [];
-    const executionIds = new Set(
-      episodes.flatMap(({ episode }) =>
-        episode.executions.map(({ id }) => id),
-      ),
+    const executions = sourceExecutionsForEpisodes(
+      entry.executions,
+      episodes.map(({ episode }) => episode),
     );
     return [
       {
         ...entry,
         episodes,
-        executions: entry.executions.filter(({ id }) => executionIds.has(id)),
+        executions,
         episodeCount: episodes.length,
-        tradeCount: executionIds.size,
+        tradeCount: executions.length,
       },
     ];
   });

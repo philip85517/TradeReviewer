@@ -1,10 +1,10 @@
 import { carryGiftAcquisitionEvidence, collectGiftAcquisitionEvidence, giftEventIdentity, isGiftAcquisitionEvidence } from "./gift-acquisition-evidence";
 import Decimal from "decimal.js";
-import { simulationScope } from "./trading-nature";
+import { resolvedTradeScopeKey, simulationScope } from "./trading-nature";
 
 import { canonicalInstrumentId } from "../instruments/display-name";
 import type { MonthlyStatement, StatementPosition, StatementEvent } from "../import/monthly-statement";
-import { executionDocumentKey, executionHasExactTime, executionSourceOrderConflictsWithTime, explicitExecutionSourceOrder, isExecutionBackedIpoAllocation, replayExecutionAt, replayCursorAt, statementPositionAt, statementEventAt, statementPositionEvidenceKey, statementPositionMatchesExecution } from "../import/statement-evidence";
+import { executionDocumentKey, executionHasExactTime, hasExecutionTimeConflict, explicitExecutionSourceOrder, isExecutionBackedIpoAllocation, replayExecutionAt, replayCursorAt, statementPositionAt, statementEventAt, statementPositionEvidenceKey, statementPositionMatchesExecution } from "../import/statement-evidence";
 import { bonusShareEvidenceKey, collectBonusShareEvidence, isBonusShareEvidence } from "./bonus-share-evidence";
 import { resolveIpoAcquisitionCost, type IpoAcquisitionCost } from "./ipo-cost";
 import { isCanonicalTradingViewAccountExecution } from "./tradingview-account-identity";
@@ -14,6 +14,7 @@ import {
   type TradeEpisode,
   type TradeExecution,
 } from "./types";
+import { resolvedTradeNatureOf } from "./nature-resolution";
 
 type EpisodeAccumulator = {
   episode: TradeEpisode;
@@ -34,7 +35,7 @@ function sortByExecutionTime(a: TradeExecution, b: TradeExecution) {
   );
 }
 
-function episodeKey(execution: TradeExecution) {
+function rawEpisodeKey(execution: TradeExecution) {
   const instrumentId = canonicalInstrumentId(
     execution.instrument.symbol,
     execution.instrument.market,
@@ -45,6 +46,15 @@ function episodeKey(execution: TradeExecution) {
     return `${execution.accountId}:${instrumentId}:simulation`;
   }
   return `${execution.accountId}:${instrumentId}${tradeNatureOf(execution) === "unknown" ? "" : `:${tradeScopeKey(execution)}`}`;
+}
+
+/** Read-side pairing key. Raw source identity remains available for IDs/audit. */
+function episodeKey(execution: TradeExecution) {
+  const instrumentId = canonicalInstrumentId(execution.instrument.symbol, execution.instrument.market);
+  if (isCanonicalTradingViewAccountExecution(execution)) {
+    return `${execution.accountId}:${instrumentId}:simulation`;
+  }
+  return `${execution.accountId}:${instrumentId}:${resolvedTradeScopeKey(execution)}`;
 }
 
 function signedQuantity(execution: TradeExecution) {
@@ -59,6 +69,12 @@ function isZeroStatementQuantity(value: string | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+function isLiveAShareExecution(execution: TradeExecution): boolean {
+  if (resolvedTradeNatureOf(execution) !== "live") return false;
+  const market = execution.instrument.market.trim().toUpperCase();
+  return ["CN", "CN-SH", "CN-SZ", "CN-BJ", "SH", "SZ", "SSE", "SZSE"].includes(market);
 }
 
 function statementCoverageGaps(previous: string | undefined, next: string, coveredMonths: string[]): Array<{ from: string; to: string }> {
@@ -91,7 +107,7 @@ function stableOpeningKey(execution: TradeExecution) {
     (execution.source.tradingNature === "simulated" || execution.source.simulationRole !== undefined);
   const openingScope = legacySimulation
     ? `${simulationScope(execution)}:${execution.accountId}:${canonicalInstrumentId(execution.instrument.symbol, execution.instrument.market)}`
-    : episodeKey(execution);
+    : rawEpisodeKey(execution);
   return JSON.stringify([
     openingScope,
     execution.executedAt,
@@ -154,18 +170,77 @@ export function buildTradeEpisodes(
   executions: TradeExecution[],
   evidence: Pick<MonthlyStatement, "positions" | "events" | "month" | "accountId">[] = [],
 ): TradeEpisode[] {
-  const active = new Map<string, EpisodeAccumulator>();
+  // Position snapshots and allocation events identify an account/security but
+  // have no nature key. Never let the first row in a mixed input decide which
+  // ledger receives them. Keep opening IDs unique across the two partitions.
   const openingOccurrences = new Map<string, number>();
+  const live: TradeExecution[] = [], other: TradeExecution[] = [];
+  for (const execution of executions) {
+    (resolvedTradeNatureOf(execution) === "live" ? live : other).push(execution);
+  }
+  if (!live.length || !other.length) return buildScopedEpisodes(executions, evidence, openingOccurrences);
+  // A monthly statement can travel on a different security's row. Those
+  // separately keyed balances are independent of the carrier's own fill.
+  // Never forward its local openingPosition or a simulation's inventory.
+  const carried: StatementPosition[] = [];
+  for (const row of other) {
+    if (!row.source.statementPositions?.length || resolvedTradeNatureOf(row) === "simulation") continue;
+    const instrument = canonicalInstrumentId(row.instrument.symbol, row.instrument.market);
+    for (const position of row.source.statementPositions) {
+      if (position.accountId === row.accountId && canonicalInstrumentId(position.symbol, position.market) !== instrument) {
+        carried.push(position);
+      }
+    }
+  }
+  return [
+    ...buildScopedEpisodes(live, evidence, openingOccurrences, carried),
+    ...buildScopedEpisodes(other, [], openingOccurrences),
+  ].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+}
+
+function buildScopedEpisodes(
+  executions: TradeExecution[],
+  evidence: Pick<MonthlyStatement, "positions" | "events" | "month" | "accountId">[],
+  openingOccurrences: Map<string, number>,
+  carried: StatementPosition[] = [],
+): TradeEpisode[] {
+  // Index only this build: callers may change evidence or executions before the next one.
+  const keyCache = new WeakMap<TradeExecution, string>();
+  const indexedKey = (execution: TradeExecution) => {
+    let key = keyCache.get(execution);
+    if (key === undefined) {
+      key = episodeKey(execution);
+      keyCache.set(execution, key);
+    }
+    return key;
+  };
+  const grouped = new Map<string, TradeExecution[]>();
+  const templates = new Map<string, TradeExecution>();
+  for (const execution of executions) {
+    const key = indexedKey(execution);
+    const group = grouped.get(key) ?? [];
+    group.push(execution);
+    grouped.set(key, group);
+    if (resolvedTradeNatureOf(execution) !== "simulation") {
+      const instrumentKey = JSON.stringify([execution.accountId, canonicalInstrumentId(execution.instrument.symbol, execution.instrument.market)]);
+      // Preserve find's first matching non-simulation execution in input order.
+      if (!templates.has(instrumentKey)) templates.set(instrumentKey, execution);
+    }
+  }
+  const active = new Map<string, EpisodeAccumulator>();
   const episodes: TradeEpisode[] = [];
   const issues = new Map<string, Set<string>>();
   const blockingReason = (reason: string) => reason !== "coverage-gap";
   const reasonsForAccuracy = (reasons: Iterable<string>) => [...new Set([...reasons].filter(blockingReason))];
+  const markEpisode = (episode: TradeEpisode, reasons: Iterable<string>) => {
+    const combined = reasonsForAccuracy([...(episode.accuracy?.reasons ?? []), ...reasons]);
+    if (combined.length) episode.accuracy = { pnl: "unavailable", reasons: combined };
+  };
   const flag = (key: string, reason: string, episode?: TradeEpisode) => {
     const reasons = issues.get(key) ?? new Set<string>();
     reasons.add(reason);
     issues.set(key, reasons);
-    const accuracyReasons = reasonsForAccuracy([...(episode?.accuracy?.reasons ?? []), ...reasons]);
-    if (episode && accuracyReasons.length) episode.accuracy = { pnl: "unavailable", reasons: accuracyReasons };
+    if (episode) markEpisode(episode, reasons);
   };
   // Evidence objects recur throughout timeline and output assembly. Cache only
   // for this build so first matching execution semantics and fresh data survive.
@@ -173,9 +248,9 @@ export function buildTradeEpisodes(
   const evidenceKey = (item: StatementPosition | StatementEvent) => {
     if (evidenceKeys.has(item)) return evidenceKeys.get(item);
     // Broker inventory is evidence for actual fills only, never a simulation run.
-    const template = executions.find(execution =>
-      tradeNatureOf(execution) !== "simulation" && execution.accountId === item.accountId &&
-      item.symbol && item.market && canonicalInstrumentId(execution.instrument.symbol, execution.instrument.market) === canonicalInstrumentId(item.symbol, item.market));
+    const template = item.symbol && item.market
+      ? templates.get(JSON.stringify([item.accountId, canonicalInstrumentId(item.symbol, item.market)]))
+      : undefined;
     const key = template ? episodeKey(template) : undefined;
     evidenceKeys.set(item, key);
     return key;
@@ -199,9 +274,18 @@ export function buildTradeEpisodes(
   });
   const timeline: Entry[] = executions.filter(e => !new Decimal(e.quantity).isZero()).map(executionEntry);
   const positions = [...new Map([
+    ...carried,
     ...evidence.flatMap(e => e.positions),
     ...executions.flatMap(e => [...(e.source.statementPositions ?? []), ...(e.source.openingPosition ? [e.source.openingPosition] : [])]),
   ].map(p => [statementPositionEvidenceKey(p), p])).values()];
+  const positionsByKey = new Map<string, StatementPosition[]>();
+  for (const position of positions) {
+    const key = evidenceKey(position);
+    if (!key) continue;
+    const group = positionsByKey.get(key) ?? [];
+    group.push(position);
+    positionsByKey.set(key, group);
+  }
   const attachedEvents = [...evidence.flatMap(e => e.events), ...executions.flatMap(e => e.source.positionEvents ?? [])];
   const rawEvents = carryGiftAcquisitionEvidence(attachedEvents, attachedEvents);
   const gifts = collectGiftAcquisitionEvidence(rawEvents);
@@ -216,7 +300,7 @@ export function buildTradeEpisodes(
   const ipoCosts = new Map<string, IpoAcquisitionCost>();
   const ipoEvidenceCosts = new Map<string, IpoAcquisitionCost>();
   const ipoCashEvidenceIds = new Set<string>();
-  const actualExecutions = executions.filter(execution => tradeNatureOf(execution) !== "simulation");
+  const actualExecutions = executions.filter(execution => resolvedTradeNatureOf(execution) !== "simulation");
   const executionsForAllocation = (allocation: StatementEvent) => actualExecutions.filter(execution =>
     execution.accountId === allocation.accountId && allocation.symbol !== undefined && allocation.market !== undefined &&
     canonicalInstrumentId(execution.instrument.symbol, execution.instrument.market) === canonicalInstrumentId(allocation.symbol, allocation.market),
@@ -258,7 +342,27 @@ export function buildTradeEpisodes(
   const lastActivity = new Map<string, string>();
   const knownBoundary = new Set<string>();
   const seenExecution = new Set<string>();
-  const transactionExecution = (position: StatementPosition) => executions.filter(execution => statementPositionMatchesExecution(position, execution));
+  let executionLinkIndex: Map<string, Map<string, TradeExecution[]>> | undefined;
+  const transactionExecution = (position: StatementPosition) => {
+    if (position.phase !== "closing" || !position.source.some(fragment => fragment.role === "transaction-position")) return [];
+    if (!executionLinkIndex) {
+      const queriedAccounts = new Set(positions.filter(p => p.phase === "closing" && p.source.some(fragment => fragment.role === "transaction-position")).map(p => p.accountId));
+      executionLinkIndex = new Map();
+      for (const execution of executions) {
+        if (!queriedAccounts.has(execution.accountId)) continue;
+        let account = executionLinkIndex.get(execution.accountId);
+        if (!account) { account = new Map(); executionLinkIndex.set(execution.accountId, account); }
+        const key = canonicalInstrumentId(execution.instrument.symbol, execution.instrument.market);
+        const group = account.get(key) ?? [];
+        group.push(execution);
+        account.set(key, group);
+      }
+    }
+    const account = executionLinkIndex.get(position.accountId);
+    if (!account) return [];
+    const key = canonicalInstrumentId(position.symbol, position.market);
+    return (account.get(key) ?? []).filter(execution => statementPositionMatchesExecution(position, execution));
+  }
   const executionDays = new Map<string, TradeExecution[]>();
   for (const execution of executions) {
     const key = episodeKey(execution);
@@ -267,10 +371,57 @@ export function buildTradeEpisodes(
     group.push(execution);
     executionDays.set(`${key}\u0000${day}`, group);
   }
+  // Preflight can see future conflicts. Schedule one warning per market day
+  // at its first affected fill or balance, leaving earlier closed rounds intact.
+  const orderWarnings = new Map<TradeExecution[], Entry>();
+  const scheduleOrderWarning = (key: string, fills: TradeExecution[], balanceAt?: string) => {
+    let warning = orderWarnings.get(fills);
+    if (!warning) {
+      let at = replayExecutionAt(fills[0]!);
+      for (let i = 1; i < fills.length; i++) {
+        const time = replayExecutionAt(fills[i]!);
+        if (time.localeCompare(at) < 0) at = time;
+      }
+      warning = { at, uncertaintyKey: key };
+      orderWarnings.set(fills, warning);
+      timeline.push(warning);
+    }
+    if (balanceAt && balanceAt.localeCompare(warning.at) < 0) warning.at = balanceAt;
+  };
+  // The confirmed IPO rule places a verified allotment before its sale.
+  // Only an isolated, fully offset pair qualifies. Keep both original times.
+  const standaloneIpoBuys = new Set<TradeExecution>();
+  const matchedIpoBuy = (key: string, fills: TradeExecution[]) => {
+    if (fills.length !== 2) return;
+    const buy = fills.find(row => row.side === "buy" && !executionHasExactTime(row));
+    const sale = fills.find(row => row.side === "sell" && executionHasExactTime(row));
+    if (!buy || !sale || buy.source.positionEffect !== "open-long" || buy.source.displayTimePolicy !== "session-open") return;
+    if (sale.source.positionEffect && sale.source.positionEffect !== "close-long") return;
+    const at = replayExecutionAt(buy);
+    const quantity = new Decimal(buy.quantity);
+    if (!quantity.eq(sale.quantity) || at >= replayExecutionAt(sale)) return;
+    const buyOrder = explicitExecutionSourceOrder(buy);
+    const saleOrder = explicitExecutionSourceOrder(sale);
+    if (buyOrder !== undefined && saleOrder !== undefined && buyOrder >= saleOrder
+      && executionDocumentKey(buy) && executionDocumentKey(buy) === executionDocumentKey(sale)) return;
+    const day = at.slice(0, 10);
+    if (positionsByKey.get(key)?.some(p => p.date === day &&
+      (!isZeroStatementQuantity(p.quantity) || p.source.some(fragment => fragment.role === "transaction-position")))) return;
+    const inventory = events.filter(event => event.quantity !== undefined && day.startsWith(event.date)
+      && evidenceKey(event) === key && !isZeroStatementQuantity(event.quantity));
+    const [allocation] = inventory;
+    if (inventory.length !== 1 || allocation.date !== day || allocation.displayTimePolicy !== "session-open"
+      || !isExecutionBackedIpoAllocation(allocation, [buy]) || !quantity.eq(allocation.quantity!)) return;
+    // Gross amount alone can deduplicate inventory, but cannot identify the
+    // allotment. Require the trade reference or a trusted statement row.
+    if (allocation.amount !== undefined && !isExecutionBackedIpoAllocation({ ...allocation, amount: undefined }, [buy])) return;
+    return buy;
+  };
   // A source fragment without an explicit sourceOrder cannot establish a
   // total order among same-day date-only transactions. A date-only row and a
   // precise row also have unknown relative time; preserve both and fail closed
   // instead of letting a display-day boundary fabricate a direction.
+  const clockConflicts = new Set<TradeExecution>();
   const preflightSameDay = (key: string, sameDayExecutions: TradeExecution[]) => {
     if (sameDayExecutions.length <= 1) return;
     const hasDateOnlyExecution = sameDayExecutions.some(execution => !executionHasExactTime(execution));
@@ -280,10 +431,16 @@ export function buildTradeEpisodes(
     const sourceOrderComparable = documentKeys.size === 1 && !documentKeys.has(undefined) &&
       sourceOrders.every(order => order !== undefined) && !hasDuplicateSourceOrder;
     const mixedPrecision = hasDateOnlyExecution && sameDayExecutions.some(executionHasExactTime);
-    const exactTimeConflict = !hasDateOnlyExecution && sameDayExecutions.some((left, index) =>
-      sameDayExecutions.slice(index + 1).some(right => executionSourceOrderConflictsWithTime(left, right)),
-    );
-    if (mixedPrecision || hasDateOnlyExecution && !sourceOrderComparable || exactTimeConflict) flag(key, "ambiguous-event-order");
+    const exactTimeConflict = !hasDateOnlyExecution && hasExecutionTimeConflict(sameDayExecutions);
+    if (exactTimeConflict) {
+      // Mark each touched lot, including a second lot on the same day.
+      // A later, independently opened lot must not inherit a closed conflict.
+      for (const row of sameDayExecutions) clockConflicts.add(row);
+    } else if (mixedPrecision || hasDateOnlyExecution && !sourceOrderComparable) {
+      const ipoBuy = mixedPrecision && matchedIpoBuy(key, sameDayExecutions);
+      if (ipoBuy) standaloneIpoBuys.add(ipoBuy);
+      else scheduleOrderWarning(key, sameDayExecutions);
+    }
   };
   for (const [groupKey, sameDayExecutions] of executionDays) {
     preflightSameDay(groupKey.split("\u0000", 1)[0]!, sameDayExecutions);
@@ -296,14 +453,23 @@ export function buildTradeEpisodes(
     const sameDayExecutions = executionDays.get(`${key}\u0000${day}`) ?? [];
     if (sameDayExecutions.length <= 1) continue;
     const linked = transactionExecution(position);
-    if (linked.length !== 1) flag(key, "ambiguous-event-order");
+    if (linked.length !== 1) {
+      scheduleOrderWarning(key, sameDayExecutions, statementPositionAt(position));
+    }
   }
+  // Preserve the unique link while all rounds are in scope. A second balance
+  // for the same fill makes that boundary unusable, even if one row says zero.
+  const datedBalances = new Map<TradeExecution, StatementPosition | null>();
   for (const position of positions) {
     const id = statementPositionEvidenceKey(position);
     if (seen.has(id)) continue;
     seen.add(id);
     const linked = transactionExecution(position);
     const ordered = linked.length === 1 && explicitExecutionSourceOrder(linked[0]) !== undefined && executionDocumentKey(linked[0]) !== undefined;
+    if (ordered && linked[0].executedAt.length === 10 && linked[0].executedAt === position.date) {
+      const owner = linked[0];
+      datedBalances.set(owner, datedBalances.has(owner) ? null : position);
+    }
     timeline.push({
       at: statementPositionAt(position),
       position,
@@ -358,7 +524,7 @@ export function buildTradeEpisodes(
       const item = entry.position ?? entry.event!;
       const key = evidenceKey(item);
       if (!key) continue;
-      const template = executions.find(e => episodeKey(e) === key);
+      const template = grouped.get(key)?.[0];
       if (!template) continue; // Inventory-only instruments need an Instrument from the caller before rendering.
       const existing = active.get(key);
       let next = existing?.position ?? new Decimal(0);
@@ -370,7 +536,7 @@ export function buildTradeEpisodes(
       if (entry.position) {
         knownBoundary.add(key);
         next = new Decimal(entry.position.quantity);
-        const covered = [...executions.filter(e => episodeKey(e) === key).flatMap(e => e.source.statementMonth ? [e.source.statementMonth] : []), ...positions.filter(p => evidenceKey(p) === key).map(p => p.date.slice(0, 7)), ...evidence.filter(e => e.accountId === item.accountId && e.month && [...e.positions, ...e.events].some(row => row.accountId === item.accountId && row.market === item.market)).map(e => e.month!)];
+        const covered = [...(grouped.get(key) ?? []).flatMap(e => e.source.statementMonth ? [e.source.statementMonth] : []), ...(positionsByKey.get(key) ?? []).map(p => p.date.slice(0, 7)), ...evidence.filter(e => e.accountId === item.accountId && e.month && [...e.positions, ...e.events].some(row => row.accountId === item.accountId && row.market === item.market)).map(e => e.month!)];
         const coverageGaps = statementCoverageGaps(lastActivity.get(key), entry.position.date, covered);
         if (existing && next.eq(existing.position)) {
           for (const gap of coverageGaps) addCoverageWarning(key, gap, existing.episode);
@@ -427,9 +593,9 @@ export function buildTradeEpisodes(
           && event.displayTimePolicy === "session-open";
         bonusDuplicate = isBonusShare && duplicateBonusKeys.has(bonusShareEvidenceKey(event));
         ambiguous = !ipoHasExplicitReplayOrder && ((event.date.length === 10
-          && executions.some(e => episodeKey(e) === key && (e.source.tradingDate ?? e.source.marketCalendarDate ?? e.executedAt.slice(0, 10)) === event.date))
+          && (grouped.get(key) ?? []).some(e => (e.source.tradingDate ?? e.source.marketCalendarDate ?? e.executedAt.slice(0, 10)) === event.date))
           || (event.date.length === 7
-            && executions.some(e => episodeKey(e) === key && (e.source.tradingDate ?? e.source.marketCalendarDate ?? e.executedAt.slice(0, 10)).startsWith(event.date))));
+            && (grouped.get(key) ?? []).some(e => (e.source.tradingDate ?? e.source.marketCalendarDate ?? e.executedAt.slice(0, 10)).startsWith(event.date))));
         if (bonusDuplicate) flag(key, "duplicate-position-event", existing?.episode);
         if (ambiguous) flag(key, "ambiguous-event-order", existing?.episode);
         if (isGift && gifts.duplicateKeys.includes(giftEventIdentity(event))) flag(key, "duplicate-position-event", existing?.episode);
@@ -517,17 +683,28 @@ export function buildTradeEpisodes(
     const key = episodeKey(execution);
     lastActivity.set(key, execution.source.tradingDate ?? execution.executedAt);
     const existing = active.get(key);
-    if (!existing && !seenExecution.has(key) && !knownBoundary.has(key) && execution.side === "sell" && (execution.source.statementMonth || execution.source.templateId) && execution.source.positionEffect !== "open-short") flag(key, "ambiguous-opening");
+    // Only the chronological walk can establish whether earlier inventory remains.
+    if (existing && standaloneIpoBuys.has(execution)) flag(key, "ambiguous-event-order", existing.episode);
+    if (!existing && execution.side === "sell") {
+      const unprovenStatementOpening = !seenExecution.has(key) && !knownBoundary.has(key)
+        && (execution.source.statementMonth || execution.source.templateId)
+        && execution.source.positionEffect !== "open-short";
+      if (isLiveAShareExecution(execution) || unprovenStatementOpening) flag(key, "ambiguous-opening");
+    }
     seenExecution.add(key);
     if (execution.source.feeStatus === "unknown") flag(key, "unknown-fees", existing?.episode);
     if (execution.source.historyIncomplete?.length) flag(key, "history-incomplete", existing?.episode);
 
+    const target = existing ?? createEpisode(execution, openingOccurrences);
+    if (!existing && issues.has(key)) markEpisode(target.episode, issues.get(key)!);
+    if (clockConflicts.has(execution)) markEpisode(target.episode, ["ambiguous-event-order"]);
+    // Validate the original quantity before a reversal divides a valid fill.
+    const settlement = execution.source.settlement;
+    if (settlement && !new Decimal(execution.quantity).eq(settlement.quantity)) {
+      markEpisode(target.episode, ["settlement-invalid"]);
+    }
     if (!existing) {
-      const created = createEpisode(execution, openingOccurrences);
-      if (issues.has(key)) {
-        const accuracyReasons = reasonsForAccuracy(issues.get(key)!);
-        if (accuracyReasons.length) created.episode.accuracy = { pnl: "unavailable", reasons: accuracyReasons };
-      }
+      const created = target;
       attachPendingEvents(key, created.episode);
       if (created.position.isZero()) continue;
       active.set(key, created);
@@ -541,6 +718,13 @@ export function buildTradeEpisodes(
     const crossesZero =
       !addsExposure && delta.abs().gt(existing.position.abs());
     if (crossesZero) {
+      // Live A-shares are long-only in the supported source contract. A sell
+      // beyond the verifiable long balance is not evidence of a short
+      // opening, so keep both projected legs pending instead of confirming
+      // the close PnL or inventing a short position.
+      if (execution.side === "sell" && isLiveAShareExecution(execution)) {
+        flag(key, "ambiguous-opening", existing.episode);
+      }
       const totalQuantity = delta.abs();
       const closingQuantity = existing.position.abs();
       const reversingQuantity = totalQuantity.minus(closingQuantity);
@@ -573,7 +757,7 @@ export function buildTradeEpisodes(
         reversingExecution,
         openingOccurrences,
       );
-      if (existing.episode.accuracy?.reasons.some(reason => ["ambiguous-event-order", "ambiguous-opening", "history-incomplete", "unknown-fees", "currency-conflict"].includes(reason))) reversed.episode.accuracy = existing.episode.accuracy;
+      if (existing.episode.accuracy?.reasons.some(reason => ["ambiguous-event-order", "ambiguous-opening", "history-incomplete", "unknown-fees", "currency-conflict", "settlement-invalid"].includes(reason))) reversed.episode.accuracy = existing.episode.accuracy;
       active.set(key, reversed);
       continue;
     }
@@ -594,12 +778,33 @@ export function buildTradeEpisodes(
       existing.episode.endedAt = execution.executedAt;
       episodes.push(existing.episode);
       active.delete(key);
-      if (!existing.episode.accuracy?.reasons.includes("ambiguous-event-order")) issues.delete(key);
+      if (!issues.get(key)?.has("ambiguous-event-order")) issues.delete(key);
     }
   }
 
   for (const accumulator of active.values()) {
     episodes.push(accumulator.episode);
+  }
+
+  // A date-only close and a later re-entry both map to day end. Use the
+  // verified source sequence to trim only later transaction balances. Keep
+  // independent statements, uncertain groups and split reversals intact.
+  function balancesAfterClose(episode: TradeEpisode) {
+    const day = episode.endedAt;
+    if (!datedBalances.size || day?.length !== 10 || episode.accuracy || episode.initialPosition) return;
+    const last = episode.executions.at(-1)!;
+    const close = datedBalances.get(last);
+    if (close?.date !== day || !isZeroStatementQuantity(close.quantity)) return;
+    if (episode.executions.some(e => e.executedAt === day && !datedBalances.get(e))) return;
+    const group = executionDays.get(`${indexedKey(last)}\u0000${day}`);
+    if (!group) return;
+    const later = new Set<StatementPosition>();
+    for (const fill of group) {
+      const balance = datedBalances.get(fill);
+      if (!balance || balance.date !== day || executionDocumentKey(fill) !== executionDocumentKey(last)) return;
+      if (fill.source.sourceOrder! > last.source.sourceOrder!) later.add(balance);
+    }
+    return later;
   }
 
   return episodes.filter(e => e.executions.length > 0).map(episode => {
@@ -616,6 +821,7 @@ export function buildTradeEpisodes(
     // on the new short episode would incorrectly seed the previous long again.
     const start = Date.parse(episode.startedAt);
     const end = episode.endedAt ? Date.parse(replayCursorAt(episode.endedAt)) : Infinity;
+    const later = balancesAfterClose(episode);
     return { ...episode, ...(episode.accuracy?.reasons.some(r => r === "ambiguous-event-order" || r === "ambiguous-opening") ? { directionKnown: false as const } : {}), executions: episode.executions.map((execution, index) => {
       const source = { ...execution.source };
       if (index === 0 && episode.initialPosition) source.openingPosition = episode.initialPosition;
@@ -628,7 +834,8 @@ export function buildTradeEpisodes(
         if (at < start || at > end) delete source.openingPosition;
       }
       // Boundaries may follow the last fill, but cannot revive an already closed episode.
-      const statementPositions = positions.filter(p => evidenceKey(p) === episodeKey(execution) && Date.parse(statementPositionAt(p)) >= start && Date.parse(statementPositionAt(p)) <= end);
+      const statementPositions = (positionsByKey.get(indexedKey(execution)) ?? []).filter(p =>
+        !later?.has(p) && Date.parse(statementPositionAt(p)) >= start && Date.parse(statementPositionAt(p)) <= end);
       if (statementPositions.length) source.statementPositions = statementPositions;
       else delete source.statementPositions;
       if (source.positionEvents) {

@@ -22,10 +22,25 @@ export type TradeEpisodeMetrics = {
   holdingMilliseconds: number | null;
 };
 
-export function summarizeTradeEpisode(
-  episode: TradeEpisode,
-  markPrice?: string,
-): TradeEpisodeMetrics {
+type EpisodeAmounts<T> = {
+  status: TradeEpisode["status"];
+  direction: TradeEpisode["direction"];
+  unavailable: boolean;
+  buyCount: number;
+  sellCount: number;
+  boughtQuantity: string;
+  soldQuantity: string;
+  holdingMilliseconds: number | null;
+  signedCashFlow: T;
+  remainingQuantity: T;
+  grossExposure: T;
+  fees: T;
+  reportedRealizedPnl: T;
+};
+
+// Process executions and position evidence once. In particular, neither the
+// remaining inventory nor cash flow can be inferred from the net PnL field.
+function collectEpisodeAmounts(episode: TradeEpisode): EpisodeAmounts<Decimal> {
   let unavailable = Boolean(episode.accuracy) || episode.executions.some(e =>
     e.source.feeStatus === "unknown" ||
     e.source.historyIncomplete?.length ||
@@ -160,8 +175,25 @@ export function summarizeTradeEpisode(
     episode.status === "closed"
       ? signedCashFlow
       : realizedPnl.toDecimalPlaces(8);
+  return {
+    status: episode.status, direction: episode.direction, unavailable,
+    buyCount, sellCount,
+    boughtQuantity: boughtQuantity.toString(),
+    soldQuantity: soldQuantity.toString(),
+    holdingMilliseconds: episode.endedAt && !unavailable
+      ? new Date(episode.endedAt).getTime() - new Date(episode.startedAt).getTime()
+      : null,
+    signedCashFlow, remainingQuantity, grossExposure, fees, reportedRealizedPnl,
+  };
+}
+
+function markEpisodeAmounts(amounts: EpisodeAmounts<Decimal>, markPrice?: string): TradeEpisodeMetrics {
+  const {
+    status, direction, unavailable, buyCount, sellCount, boughtQuantity, soldQuantity,
+    holdingMilliseconds, signedCashFlow, remainingQuantity, grossExposure, fees, reportedRealizedPnl,
+  } = amounts;
   const netPnl =
-    episode.status === "closed"
+    status === "closed"
       ? signedCashFlow.minus(fees)
       : markPrice === undefined || remainingQuantity.isZero()
         ? null
@@ -169,11 +201,11 @@ export function summarizeTradeEpisode(
             .plus(
               remainingQuantity
                 .times(markPrice)
-                .times(episode.direction === "long" ? 1 : -1),
+                .times(direction === "long" ? 1 : -1),
             )
             .minus(fees);
   const unrealizedPnl =
-    episode.status === "closed"
+    status === "closed"
       ? new Decimal(0)
       : netPnl === null
         ? null
@@ -187,17 +219,42 @@ export function summarizeTradeEpisode(
     ...(unavailable ? { pnlAvailable: false as const } : {}),
     buyCount,
     sellCount,
-    boughtQuantity: boughtQuantity.toString(),
-    soldQuantity: soldQuantity.toString(),
+    boughtQuantity,
+    soldQuantity,
     grossExposure: grossExposure.toString(),
     fees: fees.toString(),
     realizedPnl: unavailable ? "0" : reportedRealizedPnl.toString(),
     unrealizedPnl: unavailable ? null : unrealizedPnl?.toString() ?? null,
     netPnl: unavailable ? null : netPnl?.toString() ?? null,
     returnPercent: unavailable ? null : returnPercent?.toString() ?? null,
-    holdingMilliseconds: episode.endedAt && !unavailable
-      ? new Date(episode.endedAt).getTime() -
-        new Date(episode.startedAt).getTime()
-      : null,
+    holdingMilliseconds,
   };
+}
+
+export function summarizeTradeEpisode(
+  episode: TradeEpisode,
+  markPrice?: string,
+): TradeEpisodeMetrics {
+  return markEpisodeAmounts(collectEpisodeAmounts(episode), markPrice);
+}
+
+export type IndexedEpisodeAmounts = EpisodeAmounts<string>;
+
+function mapAmounts<T, U>(amounts: EpisodeAmounts<T>, convert: (value: T) => U): EpisodeAmounts<U> {
+  return {
+    ...amounts,
+    signedCashFlow: convert(amounts.signedCashFlow),
+    remainingQuantity: convert(amounts.remainingQuantity),
+    grossExposure: convert(amounts.grossExposure),
+    fees: convert(amounts.fees),
+    reportedRealizedPnl: convert(amounts.reportedRealizedPnl),
+  };
+}
+
+export function indexEpisodeAmounts(episode: TradeEpisode): IndexedEpisodeAmounts {
+  return mapAmounts(collectEpisodeAmounts(episode), value => value.valueOf());
+}
+
+export function markIndexedAmounts(amounts: IndexedEpisodeAmounts, markPrice?: string): TradeEpisodeMetrics {
+  return markEpisodeAmounts(mapAmounts(amounts, value => new Decimal(value)), markPrice);
 }

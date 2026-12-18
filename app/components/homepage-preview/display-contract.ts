@@ -1,5 +1,12 @@
 import type {ExecutionContentRef} from '../../lib/home/execution-content-ref';
 export const lifetimeCoverageNotice = '累计历史起点尚未获得完整性证明';
+export function catalogIdentity(item: {market: string; code: string; listingExchange?: string}) {
+  const venue = item.listingExchange?.trim();
+  return {
+    venue: venue || '交易所待确认',
+    label: venue ? `${venue}:${item.code} · ${item.market}` : `${item.market}:${item.code} · 交易所待确认`,
+  };
+}
 /** Presentation results, not transaction/valuation inputs. No HTTP or storage policy. */
 export type Market = 'all' | 'CN' | 'HK' | 'US';
 export type Scenario = 'normal' | 'empty' | 'one' | 'five' | 'nine' | 'ten' | 'twenty' | 'fifty-pages' | 'extreme' | 'gaps' | 'unknown' | 'partial';

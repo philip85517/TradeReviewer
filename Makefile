@@ -28,7 +28,7 @@ deploy-down:
 	"$$NATIVE_NODE" "$$NATIVE_CLI" --mode=down --target="$$DEPLOY_ROOT" $(if $(filter 1,$(DRY_RUN)),--dry-run,)
 
 deploy-test:
-	"$$NATIVE_NODE" --test scripts/native-environment.test.mjs scripts/deploy-source.test.mjs scripts/deploy-native-runtime.test.mjs scripts/deploy-native-toolkit.test.mjs scripts/deploy-native.test.mjs scripts/deploy-native-safety.test.mjs
+	"$$NATIVE_NODE" --test scripts/native-environment.test.mjs scripts/deploy-source.test.mjs scripts/deploy-native-runtime.test.mjs scripts/deploy-native-toolkit.test.mjs scripts/deploy-writer.test.mjs scripts/deploy-native.test.mjs scripts/deploy-native-safety.test.mjs
 
 deploy-docker:
 	node "$$DOCKER_CLI" --mode=deploy --source="$$DEPLOY_SOURCE" --target="$$DEPLOY_ROOT" $(if $(filter 1,$(DRY_RUN)),--dry-run,)

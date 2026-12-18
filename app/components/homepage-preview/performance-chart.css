@@ -88,6 +88,7 @@
 .hp-performance-chart__evidence p { margin: 0; }
 .hp-performance-chart__reason, .hp-performance-chart__gap-description { margin: 8px 0 0; color: #a8b6cb; font-size: 12px; line-height: 16px; }
 .hp-performance-chart__gap-description { color: #ffc66d; }
-.hp-performance-chart__pin { display: block; color: #6ca8ff; margin-top: 4px; font-size: 12px; line-height: 16px; }
+.hp-performance-chart__pin { color: #6ca8ff; white-space: nowrap; font-size: 12px; line-height: 16px; }
+.hp-performance-chart__detail .hpm-date-trades { margin-top: 8px; }
 .hp-performance-chart__sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .hp-performance-chart__locator circle { animation: none; } }

@@ -39,7 +39,7 @@ async function createOperationalSandbox() {
   const binDir = join(sandbox, "bin");
 
   await Promise.all([
-    cp(join(root, "deploy", "ops"), join(targetDir, "ops"), { recursive: true }),
+    cp(join(root, "deploy", "ops"), join(targetDir, "ops"), { recursive: true, filter: path => !path.endsWith("/start-native.command") }),
     mkdir(join(targetDir, "config"), { recursive: true }),
     mkdir(join(targetDir, "data"), { recursive: true }),
     mkdir(binDir, { recursive: true }),
@@ -178,7 +178,7 @@ async function createSqliteOperationalSandbox(sqliteHostDir) {
   const databasePath = join(sqliteHostDir ?? join(targetDir, "data", "sqlite"), "tradereview.sqlite");
 
   await Promise.all([
-    cp(join(root, "deploy", "ops"), join(targetDir, "ops"), { recursive: true }),
+    cp(join(root, "deploy", "ops"), join(targetDir, "ops"), { recursive: true, filter: path => !path.endsWith("/start-native.command") }),
     mkdir(join(targetDir, "config"), { recursive: true }),
     mkdir(sqliteHostDir ?? join(targetDir, "data", "sqlite"), { recursive: true }),
     mkdir(join(targetDir, "data", "backups"), { recursive: true }),

@@ -1,10 +1,11 @@
 import Decimal from 'decimal.js';
 import { projectRecallSplitUnits } from './split-valuation';
 import { calculateRecallPlan } from './plans';
-import { replayPositionAtPrice } from '../replay/position-ledger';
-import { executionBoundaryForCursor, orderedRecallExecutions, visibleRecallExecutions } from '../replay/recall-replay';
+import { createOrdinaryPositionLedgerSlot, replayPositionAtPrice } from '../replay/position-ledger';
+import { executionBoundaryForCursor, orderedRecallExecutions, visibleRecallExecutions, NO_REVEALED_EXECUTIONS } from '../replay/recall-replay';
 import { replayExecutionAt, replayCursorAt } from '../import/statement-evidence';
-import { hasSettlementCurrencyMismatch, tradeNatureOf, type TradeEpisode } from '../trades/types';
+import { hasSettlementCurrencyMismatch, type TradeEpisode } from '../trades/types';
+import { resolvedEpisodeTradeNatureOf, resolvedTradeNatureOf } from '../trades/nature-resolution';
 import { TRADINGVIEW_CANONICAL_ACCOUNT_ID, tradingViewEpisodeBusinessScope } from '../trades/tradingview-account-identity';
 import type { RecallDecision, RecallPhase, RecallPlanVersion, RecallRiskBaseline } from './types';
 export type RecallActualMetricKey = 'remainingQuantity' | 'averageEntryPrice' | 'weightedExitPrice' | 'realizedGross' | 'realizedNet' | 'unrealizedGross' | 'remainingEntryFee' | 'totalFees' | 'netPnl' | 'actualR' | 'entryPriceDeviation' | 'quantityDeviation' | 'targetRealization';
@@ -78,7 +79,20 @@ function parseDecimal(value: string | null | undefined, Constructor = Decimal): 
         return null;
     }
 }
-export function calculateRecallActualMetrics(input: RecallActualMetricsInput): RecallActualMetrics {
+type PreparedOwner = { generation: object; episode: TradeEpisode };
+type ActualCore =
+    | { terminal: true; allocations: RecallActualExitAllocation[] }
+    | { terminal: false; allocations: RecallActualExitAllocation[]; staticMetrics: Record<RecallActualMetricKey, RecallActualMetric>; qty: Decimal; cost: Decimal; net: Decimal; feesKnown: boolean; openingIds: string[]; openingSide: 'buy' | 'sell'; closed: boolean };
+type ActualPreparation = {
+    grossSlot: ReturnType<typeof createOrdinaryPositionLedgerSlot>;
+    grossByOriginal: Map<TradeEpisode['executions'][number], TradeEpisode['executions'][number]>;
+    grossBase?: TradeEpisode['executions'];
+    generation: object;
+    early?: { visible: TradeEpisode['executions']; configuration: unknown[]; reason: string };
+    observation?: { ordered: TradeEpisode['executions']; times: number[]; firstIds: Map<string, number> };
+    cached?: { witness: object; configuration: unknown[]; core: ActualCore };
+};
+function calculate(input: RecallActualMetricsInput, getPreparation?: () => ActualPreparation | undefined, getExisting?: () => ActualPreparation | undefined): RecallActualMetrics {
     const { episode, context } = input;
     const Arithmetic = Decimal.clone({ precision: 40 + episode.executions.reduce((sum, e) => sum + [e.quantity, e.price, e.fee, e.source.settlement?.grossAmount, e.source.settlement?.quantity].reduce((n, v) => n + (v?.length ?? 0), 0), 0) });
     const number = (value: string | null | undefined) => parseDecimal(value, Arithmetic);
@@ -93,18 +107,29 @@ export function calculateRecallActualMetrics(input: RecallActualMetricsInput): R
     };
     if (context.phase === 'pre-entry')
         return fail('pre-entry');
-    const ordered = orderedRecallExecutions(episode.executions);
-    const boundary = executionBoundaryForCursor(ordered, context.executionCursor);
+    const observation = getExisting?.()?.observation;
+    const ordered = observation?.ordered ?? orderedRecallExecutions(episode.executions);
+    const boundaryFor = (cursor: string) => {
+        if (!observation) return executionBoundaryForCursor(ordered, cursor);
+        if (cursor === NO_REVEALED_EXECUTIONS) return -1;
+        const byId = observation.firstIds.get(cursor);
+        if (byId !== undefined) return byId;
+        let t: number;
+        try { t = Date.parse(replayCursorAt(cursor)); } catch { return -1; }
+        if (!Number.isFinite(t)) return -1;
+        return observation.times.reduce((last, time, i) => time <= t ? i : last, -1);
+    };
+    const boundary = boundaryFor(context.executionCursor);
     const cutoff = Date.parse(replayCursorAt(context.cursor));
-    const planVersions = input.planVersions.filter(v => Date.parse(replayCursorAt(v.knowledgeCutoff.cursor)) <= cutoff && executionBoundaryForCursor(ordered, v.knowledgeCutoff.executionCursor) <= boundary);
+    const planVersions = input.planVersions.filter(v => Date.parse(replayCursorAt(v.knowledgeCutoff.cursor)) <= cutoff && boundaryFor(v.knowledgeCutoff.executionCursor) <= boundary);
     const riskBaselines = input.riskBaselines.filter(b => planVersions.some(v => v.id === b.planVersionId));
     result.planVersionIds = planVersions.map(v => v.id);
     result.riskBaselineIds = riskBaselines.map(b => b.id);
-    const visible = visibleRecallExecutions(episode.executions, context.executionCursor, context.cursor);
+    const visible = observation ? (boundary < 0 || !Number.isFinite(cutoff) ? [] : ordered.slice(0, boundary + 1).filter((_, i) => observation.times[i] <= cutoff)) : visibleRecallExecutions(episode.executions, context.executionCursor, context.cursor);
     result.executionIds = visible.map(e => e.id);
     if (!visible.length)
         return result;
-    const episodeNature = episode.tradeNature ?? tradeNatureOf(ordered[0]);
+    const episodeNature = resolvedEpisodeTradeNatureOf(episode);
     const visibleBusinessScope = tradingViewEpisodeBusinessScope({
         accountId: episode.accountId,
         tradeNature: episodeNature,
@@ -113,14 +138,14 @@ export function calculateRecallActualMetrics(input: RecallActualMetricsInput): R
     if (episode.accountId === TRADINGVIEW_CANONICAL_ACCOUNT_ID && !visibleBusinessScope)
         return fail('execution-scope-mismatch');
     if (visible.some(e => {
-        if (e.accountId !== episode.accountId || e.instrument.id !== episode.instrument.id || tradeNatureOf(e) !== episodeNature)
+        if (e.accountId !== episode.accountId || e.instrument.id !== episode.instrument.id || resolvedTradeNatureOf(e) !== episodeNature)
             return true;
         if (episodeNature !== 'simulation')
             return false;
         if (visibleBusinessScope) {
             const executionBusinessScope = tradingViewEpisodeBusinessScope({
                 accountId: e.accountId,
-                tradeNature: tradeNatureOf(e),
+                tradeNature: resolvedTradeNatureOf(e),
                 executions: [e],
             });
             return executionBusinessScope?.accountId !== visibleBusinessScope.accountId ||
@@ -134,27 +159,39 @@ export function calculateRecallActualMetrics(input: RecallActualMetricsInput): R
         return fail('unsupported-currency-precision');
     if (visible.some(e => e.instrument.currency.trim().toUpperCase() !== currency || hasSettlementCurrencyMismatch(e)))
         return fail('currency-mismatch');
-    if (episode.directionKnown === false)
-        return fail('unknown-direction');
-    if (visible.some(e => !number(e.quantity)?.gt(0)))
-        return fail('unknown-quantity');
-    if (visible.some(e => !number(e.price)?.gt(0) || e.source.settlement && (!number(e.source.settlement.quantity)?.gt(0) || !number(e.source.settlement.grossAmount)?.gte(0))))
-        return fail('unknown-cost');
+    const preparation = getPreparation?.();
+    if (preparation && !preparation.observation) {
+        const firstIds = new Map<string, number>();
+        ordered.forEach((e, i) => { if (!firstIds.has(e.id)) firstIds.set(e.id, i); });
+        preparation.observation = { ordered, times: ordered.map(e => Date.parse(replayExecutionAt(e))), firstIds };
+    }
+    const earlyConfiguration = [Decimal.precision, Decimal.rounding, Decimal.toExpNeg, Decimal.toExpPos, Decimal.minE, Decimal.maxE, Decimal.modulo, Decimal.crypto];
+    const early = preparation?.early;
+    if (early && early.visible.length === visible.length && early.visible.every((e, i) => e === visible[i]) && early.configuration.every((v, i) => Object.is(v, earlyConfiguration[i]))) return fail(early.reason);
+    const earlyReason = episode.directionKnown === false ? 'unknown-direction' : visible.some(e => !number(e.quantity)?.gt(0)) ? 'unknown-quantity' : visible.some(e => !number(e.price)?.gt(0) || e.source.settlement && (!number(e.source.settlement.quantity)?.gt(0) || !number(e.source.settlement.grossAmount)?.gte(0))) ? 'unknown-cost' : null;
+    if (preparation) preparation.early = earlyReason ? { visible: [...visible], configuration: earlyConfiguration, reason: earlyReason } : undefined;
+    if (earlyReason) return fail(earlyReason);
     // The existing ledger is the evidence authority. Strip only fee incompleteness
     // for its gross-cost check; missing fees must not hide otherwise known gross PnL.
     const splitProjection = projectRecallSplitUnits(visible, context.cursor, input.mark);
     if (splitProjection.reason) return fail(splitProjection.reason);
     const calculationExecutions = splitProjection.executions;
-    const grossExecutions = calculationExecutions.map(e => ({ ...e, fee: '0', source: { ...e.source, feeStatus: 'reported' as const } }));
+    if (preparation && !preparation.grossBase) {
+        const grossBase = episode.executions.map(e => Object.freeze({ ...e, fee: '0', source: Object.freeze({ ...e.source, feeStatus: 'reported' as const }) }));
+        Object.freeze(grossBase);
+        preparation.grossBase = grossBase;
+        preparation.grossByOriginal = new Map(episode.executions.map((e, i) => [e, grossBase[i]]));
+    }
+    const canPrepare = preparation && calculationExecutions.every((e, i) => e === visible[i] && preparation.grossByOriginal.has(e));
+    const grossExecutions = canPrepare ? calculationExecutions.map(e => preparation.grossByOriginal.get(e)!) : calculationExecutions.map(e => ({ ...e, fee: '0', source: { ...e.source, feeStatus: 'reported' as const } }));
     // The canonical shared visibility helper above supplies the exact visible
     // execution prefix while the ledger keeps the independent market cutoff
-    // for ancillary statement evidence.
-    const ledger = replayPositionAtPrice({
-        executions: grossExecutions,
-        markPrice: '0',
-        cursor: context.cursor,
-        visibleExecutionIds: visible.map(e => e.id),
-    });
+    // for ancillary statement evidence. The episode only identifies the
+    // fills behind those balances and never supplies additional inventory.
+    const grossInput = { executions: grossExecutions, episode, markPrice: '0', cursor: context.cursor, visibleExecutionIds: visible.map(e => e.id) };
+    const preparedLedger = canPrepare ? preparation.grossSlot.readPrepared(grossInput, { generation: preparation.generation, executions: preparation.grossBase! }) : undefined;
+    const ledger = preparedLedger ? preparedLedger.snapshot : replayPositionAtPrice(grossInput);
+    if (preparation && !preparedLedger?.foldIdentity) preparation.cached = undefined;
     if (ledger.quantityKnown === false)
         return fail('unknown-quantity');
     const reason = ledger.accuracy?.reasons[0] ?? (ledger.costKnown === false ? 'unknown-cost' : null) ?? (visible.length === ordered.length ? episode.accuracy?.reasons.find(r => r !== 'unknown-fees') : undefined);
@@ -163,6 +200,10 @@ export function calculateRecallActualMetrics(input: RecallActualMetricsInput): R
     // Non-fill inventory requires a fee/cost allocation model beyond execution pools.
     if (episode.initialPosition || episode.positionEvents?.some(e => e.quantity !== undefined))
         return fail('inventory-allocation-unavailable');
+    const configuration = [Decimal.precision, Decimal.rounding, Decimal.toExpNeg, Decimal.toExpPos, Decimal.minE, Decimal.maxE, Decimal.modulo, Decimal.crypto];
+    const witness = preparedLedger?.foldIdentity;
+    const existing = preparation?.cached;
+    const buildCore = (): ActualCore => {
     let qty = new Arithmetic(0), cost = new Arithmetic(0), costPool = new Arithmetic(0), pool = new Arithmetic(0), gross = new Arithmetic(0), net = new Arithmetic(0), fees = new Arithmetic(0), exitQty = new Arithmetic(0), exitAmount = new Arithmetic(0), entryQty = new Arithmetic(0), entryAmount = new Arithmetic(0);
     let feesKnown = true;
     const openingSide = episode.direction === 'long' ? 'buy' : 'sell';
@@ -188,7 +229,7 @@ export function calculateRecallActualMetrics(input: RecallActualMetricsInput): R
             continue;
         }
         if (q.gt(qty))
-            return fail('unknown-cost');
+            return { terminal: true as const, allocations: result.exitAllocations };
         const allocation = q.eq(qty) ? pool : pool.mul(q).div(qty).toDecimalPlaces(MINOR_UNITS[currency], Decimal.ROUND_DOWN);
         pool = pool.minus(allocation);
         const allocatedCost = q.eq(qty) ? costPool : costPool.mul(q).div(qty);
@@ -213,6 +254,15 @@ export function calculateRecallActualMetrics(input: RecallActualMetricsInput): R
     metrics.totalFees = metric(feesKnown ? fees : null, 'unknown-fees');
     const closed = qty.isZero();
     metrics.netPnl = metric(closed && feesKnown ? net : null, closed ? 'unknown-fees' : 'episode-open');
+    return { terminal: false as const, allocations: result.exitAllocations, staticMetrics: { ...metrics }, qty, cost, net, feesKnown, openingIds, openingSide, closed };
+    };
+    const reused = !!(witness && existing?.witness === witness && existing.configuration.every((v, i) => Object.is(v, configuration[i])));
+    const core = reused ? existing!.core : buildCore();
+    if (preparation) preparation.cached = witness ? { witness, configuration, core } : undefined;
+    result.exitAllocations = core.allocations.map((a: RecallActualExitAllocation) => ({ ...a, decisionId: reused ? input.decisions.find(d => d.executionIds.includes(a.executionId))?.id ?? null : a.decisionId, entryFee: { ...a.entryFee }, exitFee: { ...a.exitFee }, grossPnl: { ...a.grossPnl }, netPnl: { ...a.netPnl } }));
+    if (core.terminal) return fail('unknown-cost');
+    Object.assign(metrics, Object.fromEntries(Object.entries(core.staticMetrics).map(([k, v]) => [k, { ...(v as RecallActualMetric) }])));
+    const { qty, cost, net, feesKnown, openingIds, openingSide, closed } = core;
     const mark = input.mark;
     const markPrice = number(splitProjection.markPrice);
     metrics.unrealizedGross = metric(closed ? new Arithmetic(0) : mark?.priceBasis === 'raw' && markPrice?.gt(0) && Date.parse(mark.time) <= cutoff ? (episode.direction === 'long' ? markPrice.minus(cost) : cost.minus(markPrice)).mul(qty) : null, mark?.priceBasis === 'adjusted' ? 'price-basis-mismatch' : 'missing-visible-raw-mark');
@@ -243,7 +293,7 @@ export function calculateRecallActualMetrics(input: RecallActualMetricsInput): R
         const budgetCursor = budget.effectiveKnowledgeCutoff.executionCursor;
         if (budgetCursor !== '__recall_before_first_execution__' && !ordered.some(e => e.id === budgetCursor) && !Number.isFinite(Date.parse(budgetCursor)))
             return false;
-        return secondIndex < 0 || (executionBoundaryForCursor(ordered, budget.effectiveKnowledgeCutoff.executionCursor) < secondIndex && Date.parse(budget.effectiveKnowledgeCutoff.cursor) < Date.parse(replayExecutionAt(ordered[secondIndex])));
+        return secondIndex < 0 || (boundaryFor(budget.effectiveKnowledgeCutoff.executionCursor) < secondIndex && Date.parse(budget.effectiveKnowledgeCutoff.cursor) < Date.parse(replayExecutionAt(ordered[secondIndex])));
     });
     if (baseline) {
         result.denominator = { riskBaselineId: baseline.id, planVersionId: baseline.planVersionId, amount: baseline.amount, currency: baseline.currency, scope: baseline.scope, method: baseline.method };
@@ -269,4 +319,31 @@ export function calculateRecallActualMetrics(input: RecallActualMetricsInput): R
     const reward = plan && comparable ? number(calculateRecallPlan(plan.input).targetReward.value) : null;
     metrics.targetRealization = metric(closed && feesKnown && reward?.gt(0) ? net.div(reward) : null, !closed ? 'episode-open' : !feesKnown ? 'unknown-fees' : 'incomparable-plan', 'ratio');
     return result;
+}
+
+export function calculateRecallActualMetrics(input: RecallActualMetricsInput): RecallActualMetrics {
+    return calculate(input);
+}
+export function createRecallActualMetricsSlot() {
+    let owner: PreparedOwner | undefined;
+    let preparation: ActualPreparation | undefined;
+    const clear = () => { owner = undefined; preparation = undefined; };
+    const frozen = (v: unknown, seen = new WeakSet<object>()): boolean => {
+        if (!v || typeof v !== 'object') return true;
+        if (seen.has(v)) return true;
+        seen.add(v);
+        const p = Object.getPrototypeOf(v);
+        return (Array.isArray(v) || p === Object.prototype || p === null) && Object.isFrozen(v) && Object.values(Object.getOwnPropertyDescriptors(v)).every(d => 'value' in d && frozen(d.value, seen));
+    };
+    return { clear, read(input: RecallActualMetricsInput, next?: PreparedOwner): RecallActualMetrics {
+        if (!next || next.episode !== input.episode) { clear(); return calculateRecallActualMetrics(input); }
+        if (owner?.generation !== next.generation || owner.episode !== next.episode) { clear(); owner = { generation: next.generation, episode: next.episode }; }
+        return calculate(input, () => {
+            if (!Number.isFinite(Date.parse(input.context.cursor))) { preparation = undefined; return undefined; }
+            if (!preparation && frozen(next.episode) && new Set(next.episode.executions).size === next.episode.executions.length) {
+                preparation = { generation: next.generation, grossByOriginal: new Map(), grossSlot: createOrdinaryPositionLedgerSlot() };
+            }
+            return preparation;
+        }, () => preparation);
+    } };
 }

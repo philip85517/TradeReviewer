@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, rm, symlink, readFile, lstat } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, writeFile, rm, symlink, readFile, lstat } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -85,6 +86,58 @@ test("starts, health-checks, and stops a real detached release process", async (
   await runtime.stop(service);
   children.delete(service);
   assert.equal(await runtime.inspect(), null);
+});
+
+test("recognizes the production launcher's separate web and worker groups across controller restarts", async () => {
+  const { root, release, config } = await fixture();
+  const scripts = join(release, "scripts");
+  await mkdir(scripts);
+  for (const name of ["start-local.mjs", "runtime-config.mjs", "runtime-database-identity.mjs"]) {
+    await copyFile(join(import.meta.dirname, name), join(scripts, name));
+  }
+  const database = new DatabaseSync(config.databasePath);
+  try { database.exec("CREATE TABLE launches (name TEXT, role TEXT)"); }
+  finally { database.close(); }
+  for (const name of ["home-worker", "library-worker", "start-production"]) {
+    await writeFile(join(scripts, name + ".mjs"), `
+      import { DatabaseSync } from "node:sqlite";
+      const db = new DatabaseSync(process.env.TRADEREVIEW_DB_PATH, { timeout: 3000 });
+      db.prepare("INSERT INTO launches VALUES (?, ?)").run("${name}", process.env.TRADEREVIEW_DB_ROLE);
+      // Retain the connection while serving, as the production web does.
+      setTimeout(() => { db.close(); process.exit(1); }, 15000);
+      ${name === "start-production" ? 'await import("../server.mjs");' : ""}
+    `);
+  }
+  const options = { targetDir: root, runtimeConfig: config, healthTimeoutMs: 4000,
+    env: { ...process.env, TRADEREVIEW_HOME_WORKER: "1", TRADEREVIEW_LIBRARY_WORKER: "1" } };
+  const runtime = createNativeRuntime(options);
+  const owner = await runtime.start(release);
+  children.add(owner);
+  try {
+    const web = await runtime.waitHealthy(release);
+    assert.notEqual(web.pid, owner.pid);
+    const next = createNativeRuntime(options);
+    const observed = await next.inspect();
+    assert.equal(observed.pid, web.pid);
+    assert.equal(observed.owner.pid, owner.pid);
+    // A controller may start after an operator has repointed runtime.json.
+    // The working directory, program, port and parent are still identical.
+    const other = join(root, "other.sqlite");
+    await writeFile(other, "");
+    const switched = createNativeRuntime({ ...options, runtimeConfig: { ...config, databasePath: other }, healthTimeoutMs: 1200 });
+    assert.equal((await switched.inspect()).owner, undefined);
+    await assert.rejects(switched.waitHealthy(release), /identity or launch ownership/);
+    await next.stop(observed);
+    assert.equal(await next.inspect(), null);
+    const reopened = new DatabaseSync(config.databasePath, { readOnly: true });
+    try {
+      assert.deepEqual(reopened.prepare("SELECT name, role FROM launches ORDER BY name").all().map(row => [row.name, row.role]),
+        ["home-worker", "library-worker", "start-production"].map(name => [name, "deployment"]));
+    } finally { reopened.close(); }
+  } finally {
+    await runtime.stop(owner);
+    children.delete(owner);
+  }
 });
 
 test("does not stop or adopt a foreign listener on the configured port", async () => {
@@ -216,7 +269,7 @@ test("never stops a same-command replacement after a null startup identity", asy
 test("build runs npm ci and npm run build with production runtime environment", async () => {
   const { root, release, config } = await fixture();
   const calls = [];
-  const runtime = createNativeRuntime({ targetDir: root, runtimeConfig: config, commandRunner: async (command, args, options) => {
+  const runtime = createNativeRuntime({ targetDir: root, runtimeConfig: config, env: {...process.env, TRADEREVIEW_DB_ROLE: "test"}, commandRunner: async (command, args, options) => {
     calls.push({ command, args, options });
     return { code: 0, stdout: "", stderr: "" };
   } });
@@ -226,6 +279,7 @@ test("build runs npm ci and npm run build with production runtime environment", 
   assert.equal(calls[0].options.cwd, realpathSync.native(release));
   assert.equal(calls[0].options.env.NODE_ENV, "production");
   assert.equal(calls[0].options.env.TRADEREVIEW_DB_PATH, config.databasePath);
+  assert.equal(calls[0].options.env.TRADEREVIEW_DB_ROLE, "deployment");
   assert.equal(calls[0].options.env.TRADEREVIEW_RUNTIME_CONFIG, undefined);
 });
 

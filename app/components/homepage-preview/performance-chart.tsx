@@ -154,6 +154,7 @@ function DateDetail({ selection, reportCurrency, pinned, id, detailRef, onMouseE
     data-pinned={pinned} data-state={entry.state} aria-live="polite" onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
     <header className="hp-performance-chart__detail-heading">
       <span>{entry.point.businessDate} {reportCurrency || "币种未知"}</span>
+      {pinned && <span className="hp-performance-chart__pin">已固定</span>}
       {reasons.length > 0 && <button type="button" className="hp-performance-chart__info" aria-label={`${entry.point.businessDate} 数据说明`}
         aria-expanded={reasonOpen} aria-describedby={reasonOpen ? `${id}-reason` : undefined} title={explanation}
         onFocus={() => setReasonOpen(true)} onBlur={() => setReasonOpen(false)}
@@ -161,7 +162,6 @@ function DateDetail({ selection, reportCurrency, pinned, id, detailRef, onMouseE
         <Info size={16} aria-hidden="true" />
       </button>}
     </header>
-    {pinned && <span className="hp-performance-chart__pin">已固定</span>}
     {gapDescription && <p className="hp-performance-chart__gap-description">{gapDescription.label} · {gapDescription.range} · 金额未知时显示 —</p>}
     <dl className="hp-performance-chart__fields">
       {amounts.map(field => {
@@ -217,7 +217,8 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
   const suppressed = useRef<string | null>(null);
   const [size, setSize] = useState({ width: 1020, height: 320 });
   const [chosen, setSelection] = useState<Selection | null>(null);
-  const [visible, setVisible] = useState(false);
+  const [detailState, setDetailState] = useState<boolean | "pending">(false);
+  const visible = detailState === true;
   const [pinned, setPinned] = useState(false);
   const detailId = useId();
   const unavailable = !series || Boolean(unavailableReason);
@@ -272,13 +273,27 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
       const anchorX = x(selection.entry.index);
       const anchorY = selection.entry.amount === null ? plot.top + plot.height / 2 : y(selection.entry.amount);
       const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
-      const minLeft = Math.max(12, 12 - rootBounds.left);
-      const maxLeft = Math.max(minLeft, Math.min(size.width - detailBounds.width - 12, viewportWidth - rootBounds.left - detailBounds.width - 12));
+      // Reserve both axis gutters whenever the card fits. A card can miss the
+      // curve entirely and still hide the selected amount or date.
+      const leftEdge = Math.max(12, 12 - rootBounds.left);
+      const maxLeft = Math.max(leftEdge, Math.min(size.width - detailBounds.width - 12, viewportWidth - rootBounds.left - detailBounds.width - 12));
+      const minLeft = maxLeft >= plot.left + 4 ? Math.max(leftEdge, plot.left + 4) : leftEdge;
       const chartTop = Math.max(12, 12 - rootBounds.top);
       const chartBottom = Math.min(size.height - 12, window.innerHeight - rootBounds.top - 12);
       const fitsChart = detailBounds.height <= chartBottom - chartTop;
+      const plotBottom = Math.min(chartBottom, plot.top + plot.height);
+      const fitsAboveDates = detailBounds.height <= plotBottom - chartTop;
+      // The pointer can remain on a sliver of the plot while the user operates
+      // another panel by keyboard. Keep a passive hover out of that panel.
+      const focus = document.activeElement;
+      const passive = !pinned && selection.source === "mouse" && focus && focus !== document.body && !root.contains(focus);
+      if (passive && !fitsAboveDates && (rootBounds.top < 0 || rootBounds.bottom > window.innerHeight)) {
+        detail.style.visibility = "hidden";
+        return;
+      }
+      detail.style.removeProperty("visibility");
       const minTop = fitsChart ? chartTop : 12 - rootBounds.top;
-      const bottom = fitsChart ? chartBottom : window.innerHeight - rootBounds.top - 12;
+      const bottom = fitsAboveDates ? plotBottom : fitsChart ? chartBottom : window.innerHeight - rootBounds.top - 12;
       const maxTop = Math.max(minTop, bottom - detailBounds.height);
       const clamp = (left: number, top: number): Rect => ({ left: Math.max(minLeft, Math.min(left, maxLeft)), top: Math.max(minTop, Math.min(top, maxTop)), width: detailBounds.width, height: detailBounds.height });
       const candidates = [clamp(anchorX + 12, anchorY + 12), clamp(anchorX - detailBounds.width - 12, anchorY + 12),
@@ -288,23 +303,42 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
       for (let column = 0; column <= 4; column++) for (let row = 0; row <= 4; row++) {
         candidates.push(clamp(minLeft + (maxLeft - minLeft) * column / 4, minTop + (maxTop - minTop) * row / 4));
       }
+      const coversAnchor = (rect: Rect) => anchorX >= rect.left - 6 && anchorX <= rect.left + rect.width + 6
+        && anchorY >= rect.top - 6 && anchorY <= rect.top + rect.height + 6;
+      const heading = Array.from(root.querySelectorAll(".hp-performance-chart__heading > *"), node => node.getBoundingClientRect());
+      const clearsText = (rect: Rect) => !heading.some(box => box.left - rootBounds.left < rect.left + rect.width + 4
+        && box.right - rootBounds.left > rect.left - 4 && box.bottom - rootBounds.top > rect.top - 4
+        && box.top - rootBounds.top < rect.top + rect.height + 4);
+      // Convert each Decimal once per placement, not once per candidate.
+      const lines = space.segments.map(segment => segment.map(entry => ({ x: x(entry.index), y: y(entry.amount!) })));
       const obstruction = (rect: Rect) => {
-        let collisions = 0;
-        for (const segment of space.segments) {
-          for (let index = 1; index < segment.length; index++) {
-            const a = segment[index - 1], b = segment[index];
-            if (crossesRect({ x: x(a.index), y: y(a.amount!) }, { x: x(b.index), y: y(b.amount!) }, rect)) collisions++;
+        const pad = { left: rect.left - 4, top: rect.top - 4, width: rect.width + 8, height: rect.height + 8 };
+        return lines.some(line => line.some((point, index) => {
+          const prev = line[index - 1] ?? point;
+          return point.x >= pad.left && prev.x <= pad.left + pad.width && crossesRect(prev, point, pad);
+        }));
+      };
+      const clear = candidates.filter(rect => rect.left + rect.width <= size.width - 12
+        && rect.left + rect.width <= viewportWidth - rootBounds.left - 12
+        && rect.top + rect.height <= bottom && !coversAnchor(rect) && clearsText(rect));
+      const fitting = clear.filter(rect => !obstruction(rect));
+      // A narrow gap above a trough or below a peak can fall between columns.
+      // If even the edges are full, let the floating card extend above the
+      // plot within the viewport instead of covering the main series.
+      if (!fitting.length) {
+        const topLimit = Math.min(minTop, Math.max(12 - rootBounds.top, -detailBounds.height));
+        for (let top = minTop; top >= topLimit && !fitting.length; top -= 8) {
+          for (let i = 0; i <= 40; i++) {
+            const left = minLeft + (maxLeft - minLeft) * i / 40;
+            for (const row of top === minTop ? [minTop, maxTop] : [top]) {
+              const rect = { left, top: row, width: detailBounds.width, height: detailBounds.height };
+              if (!coversAnchor(rect) && clearsText(rect) && !obstruction(rect)) fitting.push(rect);
+            }
           }
         }
-        const coversAnchor = anchorX >= rect.left - 6 && anchorX <= rect.left + rect.width + 6
-          && anchorY >= rect.top - 6 && anchorY <= rect.top + rect.height + 6;
-        return coversAnchor || collisions > 0;
-      };
-      const fitting = candidates.filter(rect => rect.left + rect.width <= size.width - 12
-        && rect.left + rect.width <= viewportWidth - rootBounds.left - 12
-        && rect.top + rect.height <= bottom && !obstruction(rect));
+      }
       const distance = (rect: Rect) => Math.hypot(rect.left + rect.width / 2 - anchorX, rect.top + rect.height / 2 - anchorY);
-      const position = (fitting.length ? fitting : candidates).reduce((best, candidate) => distance(candidate) < distance(best) ? candidate : best);
+      const position = (fitting.length ? fitting : clear.length ? clear : candidates).reduce((best, candidate) => distance(candidate) < distance(best) ? candidate : best);
       // Overlay only: selection never changes the following module's geometry.
       detail.dataset.placement = "floating";
       detail.style.position = "absolute";
@@ -316,7 +350,13 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     observer?.observe(detail);
     window.addEventListener("resize", place); window.addEventListener("scroll", place, true);
-    return () => { observer?.disconnect(); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+    document.addEventListener("focusin", place);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      document.removeEventListener("focusin", place);
+    };
   });
 
   const activate = (next: Selection, immediate: boolean, trigger: HTMLElement | SVGElement | null) => {
@@ -325,11 +365,11 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
     if (suppressed.current !== next.entry.point.key) suppressed.current = null;
     triggerRef.current = trigger;
     setSelection(next);
-    if (suppressed.current === next.entry.point.key) { setVisible(false); return; }
-    if (immediate) setVisible(true);
+    if (suppressed.current === next.entry.point.key) { setDetailState(false); return; }
+    if (immediate) setDetailState(true);
     else {
-      setVisible(false);
-      showTimer.current = setTimeout(() => { showTimer.current = null; setVisible(true); }, 300);
+      setDetailState("pending");
+      showTimer.current = setTimeout(() => { showTimer.current = null; setDetailState(true); }, 300);
     }
   };
   const leave = (entry: DateEntry) => {
@@ -340,18 +380,18 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
     hideTimer.current = setTimeout(() => {
       hideTimer.current = null;
       if (hasReadingFocus()) return;
-      setVisible(false); setSelection(null);
+      setDetailState(false); setSelection(null);
     }, 100);
   };
   const pin = (next: Selection, trigger: HTMLElement | SVGElement | null) => {
     clearTimers(); suppressed.current = null; triggerRef.current = trigger;
-    setSelection(next); setVisible(true); setPinned(true);
+    setSelection(next); setDetailState(true); setPinned(true);
   };
   const keyboard = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape" && selection) {
       event.preventDefault(); event.stopPropagation(); clearTimers();
       suppressed.current = selection.entry.point.key;
-      setVisible(false); setPinned(false);
+      setDetailState(false); setPinned(false);
       triggerRef.current?.focus({ preventScroll: true });
       return;
     }
@@ -372,15 +412,46 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
     const entry = valid[next];
     if (suppressed.current !== entry.point.key) suppressed.current = null;
     triggerRef.current = graphRef.current;
-    setSelection({ entry, source: "keyboard" }); setVisible(suppressed.current !== entry.point.key);
+    setSelection({ entry, source: "keyboard" }); setDetailState(suppressed.current !== entry.point.key);
   };
-  const marker = selection && selection.entry.amount !== null ? selection.entry : null;
+  const marker = detailState !== false && selection && selection.entry.amount !== null ? selection.entry : null;
+  // Measure SVG user units after layout so anchors, signs and font widths are
+  // reflected in the collision test. Never move the plot or its grid lines.
+  useLayoutEffect(() => {
+    const graph = graphRef.current;
+    const locator = graph?.querySelector<SVGGElement>(".hp-performance-chart__locator");
+    if (!graph || !locator?.getBBox) return;
+    const plates = Array.from(locator.querySelectorAll("rect"), plate => {
+      const label = plate.nextElementSibling as SVGTextElement;
+      const box = label.getBBox();
+      const centered = label.getAttribute("text-anchor") === "middle";
+      const width = Math.max(centered ? 80 : 68, box.width + 8);
+      const idealLeft = centered ? box.x + (box.width - width) / 2 : box.x + box.width + 4 - width;
+      const left = Math.max(4, Math.min(idealLeft, size.width - width - 4));
+      const shift = Math.max(left + 4 - box.x, Math.min(0, left + width - 4 - box.x - box.width));
+      return { plate, label, left, width, shift, top: plate.y.baseVal.value, height: plate.height.baseVal.value };
+    });
+    const hidden = Array.from(graph.querySelectorAll<SVGTextElement>("text[data-axis-tick]")).filter(tick => {
+      const box = tick.getBBox();
+      return plates.some(({ left, width, top, height }) => box.x < left + width && box.x + box.width > left
+        && box.y < top + height && box.y + box.height > top);
+    });
+    for (const { plate, label, left, width, shift } of plates) {
+      plate.setAttribute("x", String(left));
+      plate.setAttribute("width", String(width));
+      label.setAttribute("transform", `translate(${shift} 0)`);
+    }
+    for (const tick of hidden) tick.style.visibility = "hidden";
+    return () => {
+      for (const tick of hidden) tick.style.removeProperty("visibility");
+    };
+  });
   const future = gaps.find(gap => gap.first.state === "future");
   return <section className="hp-performance-chart" ref={rootRef} aria-label="当前表现日曲线" onKeyDown={keyboard} onFocusCapture={clearHideTimer}
     onBlur={event => {
       if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
       suppressed.current = null;
-      if (!pinned) { clearTimers(); setVisible(false); setSelection(null); }
+      if (!pinned) { clearTimers(); setDetailState(false); setSelection(null); }
     }}>
     <div className="hp-performance-chart__stage" data-testid="hp-chart-stage" style={{ height: size.height }}>
     <header className="hp-performance-chart__heading"><h3>期间净盈亏</h3><span>{reportCurrency || "币种未知"}</span></header>
@@ -396,7 +467,7 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
       onBlur={event => {
         if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget)) return;
         suppressed.current = null;
-        if (!pinned) { clearTimers(); setVisible(false); setSelection(null); }
+        if (!pinned) { clearTimers(); setDetailState(false); setSelection(null); }
       }}>
       <svg width="100%" height="100%" viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden="true" focusable="false">
         {future && <g><rect data-testid="hp-chart-future-region" className="hp-performance-chart__future" x={space.boundary(future.first.index, false)} y={plot.top}
@@ -406,11 +477,11 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
         </g>}
         {space.ticks.map(value => <g key={value.toFixed()}>
           <line className={value.isZero() ? "hp-performance-chart__zero" : "hp-performance-chart__grid"} x1={plot.left} x2={plot.left + plot.width} y1={y(value)} y2={y(value)} />
-          <text data-testid="hp-chart-money-tick" x={plot.left - 12} y={y(value) + 4} textAnchor="end">{formatAmount(value.toFixed(), false, true)}</text>
+          <text data-axis-tick="" data-testid="hp-chart-money-tick" x={plot.left - 12} y={y(value) + 4} textAnchor="end">{formatAmount(value.toFixed(), false, true)}</text>
         </g>)}
         {space.dateIndexes.map(index => <g key={entries[index].point.key}>
           <line className="hp-performance-chart__grid" x1={x(index)} x2={x(index)} y1={plot.top} y2={plot.top + plot.height} />
-          <text x={x(index)} y={plot.top + plot.height + 24} textAnchor={index === 0 ? "start" : index === entries.length - 1 ? "end" : "middle"}>{entries[index].point.businessDate.slice(5)}</text>
+          <text data-axis-tick="" x={x(index)} y={plot.top + plot.height + 24} textAnchor={index === 0 ? "start" : index === entries.length - 1 ? "end" : "middle"}>{entries[index].point.businessDate.slice(5)}</text>
         </g>)}
         {space.segments.map(segment => <path key={segment[0].point.key} data-testid="hp-chart-segment" className="hp-performance-chart__line"
           d={segment.map((entry, index) => `${index ? "L" : "M"}${x(entry.index)},${y(entry.amount!)}`).join(" ")} />)}
@@ -419,9 +490,9 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
         {marker && <g key={marker.point.key} className="hp-performance-chart__locator">
           <line x1={x(marker.index)} x2={x(marker.index)} y1={plot.top} y2={plot.top + plot.height} />
           <line x1={plot.left} x2={plot.left + plot.width} y1={y(marker.amount!)} y2={y(marker.amount!)} />
-          <rect x={Math.max(4, plot.left - 72)} y={y(marker.amount!) - 10} width="68" height="20" />
+          <rect y={y(marker.amount!) - 10} height="20" />
           <text x={plot.left - 8} y={y(marker.amount!) + 4} textAnchor="end">{formatAmount(marker.amount!.toFixed(), true, true)}</text>
-          <rect x={Math.min(size.width - 88, Math.max(8, x(marker.index) - 40))} y={plot.top + plot.height + 8} width="80" height="20" />
+          <rect y={plot.top + plot.height + 8} height="20" />
           <text x={Math.min(size.width - 48, Math.max(48, x(marker.index)))} y={plot.top + plot.height + 22} textAnchor="middle">{marker.point.businessDate}</text>
           <circle data-testid="hp-chart-marker" cx={x(marker.index)} cy={y(marker.amount!)} r="3" />
         </g>}
@@ -443,7 +514,7 @@ function ChartContent({ series, reportCurrency, pointStatus, unavailableReason, 
           onFocus={event => activate({ entry: gap.first, gap, source: "keyboard" }, true, event.currentTarget)}
           onBlur={event => {
             if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget)) return;
-            suppressed.current = null; if (!pinned) { clearTimers(); setVisible(false); setSelection(null); }
+            suppressed.current = null; if (!pinned) { clearTimers(); setDetailState(false); setSelection(null); }
           }}
           onMouseEnter={event => activate({ entry: gap.first, gap, source: "mouse" }, false, event.currentTarget)} onMouseLeave={() => leave(gap.first)}
           onClick={event => { event.currentTarget.focus({ preventScroll: true }); pin({ entry: gap.first, gap, source: "mouse" }, event.currentTarget); }}

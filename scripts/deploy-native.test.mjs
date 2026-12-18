@@ -3,23 +3,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, test, afterEach } from "node:test";
 import { nativeStatus, parseArgs, runNativeDeployment } from "./deploy-native.mjs";
 import { acquireDeploymentLock } from "./deploy.mjs";
+import { prepareWriterFixture } from "./deploy-native-fixture.mjs";
+
+const scratch = new Set();
+afterEach(async () => {
+  for (const dir of scratch) await rm(dir, { recursive: true, force: true });
+  scratch.clear();
+});
 
 async function targetFixture() {
-  const root = await mkdtemp(join(tmpdir(), "tradereview-native-cli-"));
+  const root = realpathSync.native(await mkdtemp(join(tmpdir(), "tradereview-native-cli-")));
+  scratch.add(root);
   const targetDir = join(root, "target");
   const sourceDir = join(root, "source");
   await mkdir(join(targetDir, "config"), { recursive: true });
   await mkdir(join(targetDir, "app", "releases"), { recursive: true });
   await mkdir(join(sourceDir, ".git"), { recursive: true });
-  await writeFile(join(targetDir, "config", "runtime.json"), JSON.stringify({
-    databasePath: join(root, "database.sqlite"),
-    hostname: "127.0.0.1",
-    port: 4321,
-  }));
-  await writeFile(join(root, "database.sqlite"), "sqlite sentinel");
+  await prepareWriterFixture(root, targetDir);
   await writeFile(join(sourceDir, "package.json"), JSON.stringify({ version: "1.2.3" }));
   return { root, targetDir, sourceDir };
 }
@@ -165,14 +168,19 @@ describe("native deployment CLI", () => {
     const physicalReleases = realpathSync.native(releases);
     for (const id of ["current", "previous"]) {
       await mkdir(join(releases, id), { recursive: true });
-      await writeFile(join(releases, id, "release.json"), JSON.stringify({ accepted: true, fullcommit: "a".repeat(40), previousRelease: id === "current" ? "previous" : null }));
+      await writeFile(join(releases, id, "release.json"), JSON.stringify({ schema: 1, accepted: true, fullcommit: "a".repeat(40), previousRelease: id === "current" ? "previous" : null }));
     }
     await symlink(join("releases", "current"), join(fixture.targetDir, "app", "current"));
     const calls = [];
     let inspections = 0;
     const candidate = { pid: 12, cwd: join(physicalReleases, "previous"), startTime: "candidate", command: "candidate" };
     const runtime = {
-      inspect: async () => { inspections += 1; return inspections === 1 ? { pid: 11, cwd: join(physicalReleases, "current"), startTime: "old", command: "old" } : { pid: 99, cwd: join(fixture.root, "foreign"), startTime: "foreign", command: "foreign" }; },
+      inspect: async () => {
+        inspections += 1;
+        if (inspections === 1) return { pid: 11, cwd: join(physicalReleases, "current"), startTime: "old", command: "old" };
+        if (inspections === 2) return null;
+        return { pid: 99, cwd: join(fixture.root, "foreign"), startTime: "foreign", command: "foreign" };
+      },
       stop: async (service) => { calls.push(["stop", service]); },
       start: async (release) => { calls.push(["start", release]); return candidate; },
       waitHealthy: async (release) => { calls.push(["health", release]); if (release.endsWith("previous")) throw new Error("candidate unhealthy"); return {}; },
@@ -180,6 +188,7 @@ describe("native deployment CLI", () => {
     await assert.rejects(runNativeDeployment({ mode: "rollback", targetDir: fixture.targetDir }, { runtimeFactory: () => runtime }), /candidate unhealthy/);
     assert.equal(calls.filter(([kind]) => kind === "stop").length, 2);
     assert.equal(calls.find(([kind, value]) => kind === "stop" && value === candidate)?.[1], candidate);
-    assert.equal(inspections, 1);
+    assert.equal(inspections, 3);
+    assert.deepEqual(calls.filter(([kind]) => kind === "start"), [["start", candidate.cwd]]);
   });
 });

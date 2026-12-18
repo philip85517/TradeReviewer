@@ -21,6 +21,7 @@ function setup(){const dir=mkdtempSync(join(tmpdir(),'full-home-')),path=join(di
 it('real isolated confirmation/build/stage/publication/read paths preserve partial close, closed search/details, unknowns and old releases',async()=>{
  const {dir,path,db}=setup();try{
  db.exec("INSERT INTO instruments(id,symbol,name,market,currency)VALUES('US:X','X','Partial','US','USD'),('US:Y','Y','Closed','US','USD'),('US:Z','Z','Unconfirmed','US','USD')");
+ db.prepare("UPDATE instruments SET metadata_json=? WHERE id='US:Y'").run(JSON.stringify({exchange:{code:'NYSE',source:'fixture',resolvedAt:'2026-01-01T00:00:00Z'}}));
  const add=(id:string,i:string,side:string,q:string,p:string,day:string)=>db.prepare('INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,trade_nature,evidence_json)VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,i,'A',side,day+'T15:00:00Z',q,p,'0','live',JSON.stringify({source:{platform:'fixture'},accountLabel:'A'}));
  add('xb','US:X','buy','10','10','2026-01-02');add('xs','US:X','sell','4','15','2026-01-05');
  add('yb','US:Y','buy','2','20','2026-01-02');add('ys','US:Y','sell','2','25','2026-01-05');
@@ -57,6 +58,8 @@ it('real isolated confirmation/build/stage/publication/read paths preserve parti
  const evidenceResponse=await homeHttp(db,'evidence',new Request('http://localhost/api/home/evidence?version='+encodeURIComponent(JSON.stringify(first.release))+'&key='+encodeURIComponent(JSON.stringify(view.history.coverage.sourceRefsKey))));expect(evidenceResponse.status).toBe(200);expect(await evidenceResponse.json()).toMatchObject({releaseId:first.release});
  expect((await homeHttp(db,'evidence',new Request('http://localhost/api/home/evidence?version='+encodeURIComponent(JSON.stringify(first.release))+'&key='+encodeURIComponent(JSON.stringify('unknown'))))).status).toBe(404);
  expect((await homeHttp(db,'evidence',new Request('http://localhost/api/home/evidence?version='+encodeURIComponent(JSON.stringify('expired'))+'&key='+encodeURIComponent(JSON.stringify(view.history.coverage.sourceRefsKey))))).status).toBe(410);
+ expect(store.search(first.release,'nyse').items).toMatchObject([{instrumentId:'US:Y',exchange:'US',listingExchange:'NYSE'}]);
+ expect(store.search(first.release,'Partial').items[0]).not.toHaveProperty('listingExchange');
  const found=store.search(first.release,'Closed');expect(found.items).toHaveLength(1);expect(found.items[0].open).toBe(false);expect(store.detail(first.release,{kind:'position',id:found.items[0].id,accountScope:['A'],sourceContext:'search'}).trades).toHaveLength(2);
  const open=structuredClone(r);open.selection.globalOpenOnly=true;const openView=store.read(open,first.release);expect(openView.accountIdsByMarket).toEqual(view.accountIdsByMarket);expect(openView.history.coverage.confirmedClosedCount).toBe(1);expect(openView.core.holdings.total).toBe(1);
  const holdingTarget={kind:'position' as const,id:openView.core.holdings.rows[0].id,accountScope:['A'],sourceContext:'holdings'};

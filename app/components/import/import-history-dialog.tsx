@@ -56,7 +56,7 @@ export function ImportHistoryDialog({ entries, onClose }: Props) {
             aria-label="关闭导入记录"
             onClick={onClose}
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </header>
         {entries.length === 0 ? (

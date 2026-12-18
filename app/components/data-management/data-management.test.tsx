@@ -9,6 +9,7 @@ import {
   type GlobalMarketRefreshState,
 } from "../global-market-refresh";
 import { DataManagement } from "./data-management";
+import { CashBaselinePanel } from "./cash-baseline-panel";
 
 afterEach(cleanup);
 
@@ -113,12 +114,39 @@ describe("DataManagement", () => {
     expect(tabs[1]).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowRight}");
     expect(tabs[2]).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("设置");
     await user.keyboard("{Home}");
     expect(tabs[0]).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("数据");
     await user.keyboard("{End}");
     expect(tabs[2]).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
     expect(tabs[1]).toHaveFocus();
+  });
+
+  it("labels the settings header and keeps the embedded cash editor under one heading", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    renderPage({
+      unifiedHeader: true,
+      cashSlot: <CashBaselinePanel embedded state={{ version: 1, records: [] }} accounts={[{ id: "a", label: "账户 A" }]} nature="live" simulationRunId={null} onSave={onSave} />,
+    });
+    await user.click(screen.getByRole("tab", { name: "账户与计价" }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("设置");
+    expect(screen.getByLabelText("设置页面头部")).toBeVisible();
+    expect(screen.getByRole("tabpanel", { name: "账户与计价" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "现金基准" })).toBeVisible();
+    expect(screen.getByText(/不等于参考分配资本/)).toBeVisible();
+    const balance = screen.getByRole("spinbutton", { name: "余额" });
+    await user.type(balance, "35");
+    await user.click(screen.getByRole("tab", { name: "数据健康" }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("数据");
+    expect(screen.getByLabelText("数据页面头部")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "账户与计价" }));
+    expect(balance).toHaveValue(35);
+    await user.click(screen.getByRole("button", { name: "重置草稿" }));
+    expect(balance).toHaveValue(null);
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("keeps one quality heading when the injected quality panel provides its own details heading", async () => {

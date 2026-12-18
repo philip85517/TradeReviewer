@@ -1,7 +1,7 @@
 import { projectRecallSplitUnits } from './split-valuation';
 import { replayPositionAtPrice } from '../replay/position-ledger';
 import { describe, expect, it } from 'vitest';
-import { calculateRecallActualMetrics, type RecallActualMetricsInput } from './actual-metrics';
+import { calculateRecallActualMetrics, createRecallActualMetricsSlot, type RecallActualMetricsInput } from './actual-metrics';
 import type { TradeEpisode } from '../trades/types';
 import { NO_REVEALED_EXECUTIONS, nextRecallDecisionState, type RecallReplayCursor } from '../replay/recall-replay';
 import type { Candle } from '../market/types';
@@ -44,55 +44,97 @@ function setCanonicalTradingViewScope(f: RecallActualMetricsInput) {
 }
 
 describe('actual metrics', () => {
+    it('reprojects an owned core with current mark, source and decisions', () => {
+        const f = fixture();
+        const freeze = (value: unknown): void => { if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(freeze); Object.freeze(value); } };
+        freeze(f.episode);
+        const slot = createRecallActualMetricsSlot();
+        const owner = { generation: {}, episode: f.episode };
+        expect(slot.read(f, owner)).toEqual(calculateRecallActualMetrics(f));
+        f.decisions[1].id = 'changed';
+        f.source.computedAt = 'later';
+        f.mark = { price: '75', time: '2026-01-04', priceBasis: 'raw' };
+        expect(slot.read(f, owner)).toEqual(calculateRecallActualMetrics(f));
+        const replacement = fixture();
+        replacement.episode.executions[0].price = '40';
+        freeze(replacement.episode);
+        owner.generation = {};
+        owner.episode = replacement.episode;
+        expect(slot.read(replacement, owner)).toEqual(calculateRecallActualMetrics(replacement));
+    });
+    it('preserves partial fee remainders while revaluing owned fills', () => {
+        const f = fixture();
+        const template = f.episode.executions[0];
+        f.episode.executions = [
+            ['a', 'buy', '3', '10'], ['b', 'sell', '1', '11'], ['c', 'sell', '1', '11'], ['d', 'sell', '1', '12'],
+        ].map(([id, side, quantity, price], i) => ({ ...template, id, side: side as 'buy' | 'sell', quantity, price, fee: '0.01', executedAt: `2026-01-0${i + 1}T10:00:00Z`, source: { ...template.source, row: i } }));
+        f.decisions = []; f.planVersions = []; f.riskBaselines = [];
+        const freeze = (v: unknown): void => { if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.values(v).forEach(freeze); Object.freeze(v); } };
+        freeze(f.episode);
+        const owner = { generation: {}, episode: f.episode };
+        const slot = createRecallActualMetricsSlot();
+        f.context = { phase: 'holding', cursor: '2026-01-03T12:00:00Z', executionCursor: 'c' };
+        f.mark = { price: '13', time: f.context.cursor, priceBasis: 'raw' };
+        const current = slot.read(f, owner);
+        expect(current.exitAllocations.map(x => x.entryFee.value)).toEqual(['0', '0']);
+        expect(current.metrics.unrealizedGross.value).toBe('3');
+        f.mark.price = '14';
+        expect(slot.read(f, owner).metrics.unrealizedGross.value).toBe('4');
+        f.context = { phase: 'post-review', cursor: '2026-01-04T12:00:00Z', executionCursor: 'd' };
+        const closed = slot.read(f, owner);
+        expect(closed.exitAllocations.map(x => x.entryFee.value)).toEqual(['0', '0', '0.01']);
+        expect(closed.metrics.realizedNet.value).toBe('3.96');
+        expect(closed).toEqual(calculateRecallActualMetrics(f));
+    });
     it('projects verified SNDK split units at the visible cutoff without rewriting source facts', () => {
         const f = fixture();
-        const instrument = { id: 'US:SNDK', symbol: 'SNDK', name: 'SNDK', market: 'US', currency: 'USD' };
-        const entry = { ...f.episode.executions[0], instrument, executedAt: '2026-08-17T14:43:25Z', quantity: '1', price: '1363', fee: '1' };
+        const instrument = { id: 'US:SNDK', symbol: 'SNDK', name: 'Synthetic Alpha', market: 'US', currency: 'USD' };
+        const entry = { ...f.episode.executions[0], instrument, executedAt: '2026-05-07T14:30:00Z', quantity: '2', price: '24', fee: '1' };
         f.episode = { ...f.episode, instrument, direction: 'long', status: 'open', executions: [entry] };
         f.planVersions = []; f.riskBaselines = [];
         f.context = { phase: 'post-review', cursor: '2026-11-20T21:00:00Z', executionCursor: entry.id };
-        f.mark = { price: '79.24', time: '2026-11-20T21:00:00Z', priceBasis: 'raw' };
+        f.mark = { price: '4', time: '2026-11-20T21:00:00Z', priceBasis: 'raw' };
         const original = JSON.stringify(f.episode);
         const after = calculateRecallActualMetrics(f);
-        expect(after.metrics.remainingQuantity.value).toBe('8');
-        expect(after.metrics.averageEntryPrice.value).toBe('170.375');
-        expect(after.metrics.unrealizedGross.value).toBe('-729.08');
+        expect(after.metrics.remainingQuantity.value).toBe('16');
+        expect(after.metrics.averageEntryPrice.value).toBe('3');
+        expect(after.metrics.unrealizedGross.value).toBe('16');
         expect(after.metrics.remainingEntryFee.value).toBe('1');
-        f.mark = { price: '755.16', time: '2026-11-19T21:00:00Z', priceBasis: 'raw' };
-        expect(calculateRecallActualMetrics(f).metrics.unrealizedGross.value).toBe('-607.84');
-        f.context.cursor = '2026-11-19T21:00:00Z';
+        f.mark = { price: '30', time: '2026-11-19T20:00:00Z', priceBasis: 'raw' };
+        expect(calculateRecallActualMetrics(f).metrics.unrealizedGross.value).toBe('12');
+        f.context.cursor = '2026-11-19T20:00:00Z';
         const before = calculateRecallActualMetrics(f);
-        expect(before.metrics.remainingQuantity.value).toBe('1');
-        expect(before.metrics.averageEntryPrice.value).toBe('1363');
-        expect(before.metrics.unrealizedGross.value).toBe('-607.84');
+        expect(before.metrics.remainingQuantity.value).toBe('2');
+        expect(before.metrics.averageEntryPrice.value).toBe('24');
+        expect(before.metrics.unrealizedGross.value).toBe('12');
         expect(JSON.stringify(f.episode)).toBe(original);
     });
     it('keeps SNDK statement-backed footer and actual gross units consistent across the split', () => {
         const f = fixture();
-        const instrument = { id: 'US:SNDK', symbol: 'SNDK', name: 'SNDK', market: 'US', currency: 'USD' };
-        const position = { accountId: 'a', market: 'US', symbol: 'SNDK', phase: 'closing' as const, date: '2026-08-31', quantity: '1', cost: '1364', source: [] };
-        const buy = { ...f.episode.executions[0], instrument, executedAt: '2026-08-12T18:14:39Z', quantity: '2', price: '1363', fee: '2', source: { platform: 'tiger', row: 1, statementPositions: [position] } };
-        const sell = { ...buy, id: 'exit', side: 'sell' as const, executedAt: '2026-08-17T14:43:25Z', quantity: '1', price: '1789.63', fee: '2.03' };
+        const instrument = { id: 'US:SNDK', symbol: 'SNDK', name: 'Synthetic Alpha', market: 'US', currency: 'USD' };
+        const position = { accountId: 'a', market: 'US', symbol: 'SNDK', phase: 'closing' as const, date: '2026-05-13', quantity: '1', cost: '24', source: [] };
+        const buy = { ...f.episode.executions[0], instrument, executedAt: '2026-05-05T14:15:00Z', quantity: '2', price: '24', fee: '2', source: { platform: 'tiger', row: 1, statementPositions: [position] } };
+        const sell = { ...buy, id: 'exit', side: 'sell' as const, executedAt: '2026-05-12T14:30:00Z', quantity: '1', price: '32', fee: '2.03' };
         f.episode = { ...f.episode, instrument, direction: 'long', status: 'open', executions: [buy, sell] };
         f.planVersions = []; f.riskBaselines = [];
         f.context = { phase: 'post-review', cursor: '2026-11-20T21:00:00Z', executionCursor: sell.id };
-        f.mark = { price: '79.24', time: '2026-11-20T21:00:00Z', priceBasis: 'raw' };
+        f.mark = { price: '4.25', time: '2026-11-20T21:00:00Z', priceBasis: 'raw' };
         const original = JSON.stringify(f.episode);
         const projected = projectRecallSplitUnits(f.episode.executions, f.context.cursor, f.mark);
         const footer = replayPositionAtPrice({ executions: projected.executions, markPrice: projected.markPrice!, cursor: f.context.cursor, visibleExecutionIds: [buy.id, sell.id] });
         expect(footer.quantity).toBe('8');
-        expect(footer.averageCost).toBe('170.375');
-        expect(footer.unrealizedPnl).toBe('-729.08');
+        expect(footer.averageCost).toBe('3');
+        expect(footer.unrealizedPnl).toBe('10');
         expect(projected.notes.join(' ')).toContain('拆股推算');
         const actual = calculateRecallActualMetrics(f);
         expect(actual.metrics.remainingQuantity.value).toBe('8');
-        expect(actual.metrics.averageEntryPrice.value).toBe('170.375');
-        expect(actual.metrics.unrealizedGross.value).toBe('-729.08');
-        expect(actual.metrics.realizedNet.value).toBe('423.6');
+        expect(actual.metrics.averageEntryPrice.value).toBe('3');
+        expect(actual.metrics.unrealizedGross.value).toBe('10');
+        expect(actual.metrics.realizedNet.value).toBe('4.97');
         expect(actual.exitAllocations[0].quantity).toBe('1');
         expect(JSON.stringify(f.episode)).toBe(original);
         // A post-action sale is already in current units and must not be scaled twice.
-        const laterSale = { ...sell, id: 'post-split-exit', executedAt: '2026-11-20T16:00:00Z', quantity: '4', price: '80', fee: '0' };
+        const laterSale = { ...sell, id: 'post-split-exit', executedAt: '2026-11-20T16:00:00Z', quantity: '4', price: '5', fee: '0' };
         const mixed = projectRecallSplitUnits([buy, sell, laterSale], f.context.cursor, f.mark);
         expect(mixed.executions.map(e => e.quantity)).toEqual(['16', '8', '4']);
         expect(replayPositionAtPrice({ executions: mixed.executions, markPrice: mixed.markPrice!, cursor: f.context.cursor }).quantity).toBe('4');
@@ -100,9 +142,9 @@ describe('actual metrics', () => {
         const closed = projectRecallSplitUnits([buy, { ...sell, quantity: '2' }], f.context.cursor, f.mark);
         expect(closed.executions.map(e => e.quantity)).toEqual(['2', '2']);
         expect(closed.notes).toEqual([]);
-        const anchored = { ...buy, source: { ...buy.source, openingPosition: { ...position, phase: 'opening' as const, date: '2026-08-01' } } };
+        const anchored = { ...buy, source: { ...buy.source, openingPosition: { ...position, phase: 'opening' as const, date: '2026-05-04' } } };
         expect(projectRecallSplitUnits([anchored, sell], f.context.cursor, f.mark).reason).toBe('corporate-action-reconciliation-required');
-        const futureAnchor = { ...anchored, source: { ...anchored.source, openingPosition: { ...anchored.source.openingPosition, date: '2026-12-01' } } };
+        const futureAnchor = { ...anchored, source: { ...anchored.source, openingPosition: { ...anchored.source.openingPosition, date: '2026-11-23' } } };
         expect(projectRecallSplitUnits([futureAnchor, sell], f.context.cursor, f.mark).reason).toBeNull();
 
     });
@@ -177,6 +219,34 @@ describe('actual metrics', () => {
         expect(calculateRecallActualMetrics(f).metrics.actualR.value).toBe('1.69');
     });
     it('conserves exact golden partial fees and frozen R', () => { const r = calculateRecallActualMetrics(fixture()); expect(r.metrics.netPnl.value).toBe('6760'); expect(r.metrics.actualR.value).toBe('1.69'); expect(r.metrics.weightedExitPrice.value).toBe('62.8'); expect(r.exitAllocations.map(x => [x.entryFee.value, x.netPnl.value])).toEqual([['12', '4776'], ['8', '1984']]); });
+    it('does not apply the final same-day balance to a partial exit or a rewind', () => {
+        const f = fixture();
+        const [entry, partial, final] = f.episode.executions;
+        final.executedAt = partial.executedAt;
+        [partial, final].forEach((execution, i) => {
+            execution.source = { ...execution.source, fileFingerprint: 'doc', page: 1, row: i + 2, sourceOrder: i + 2, timePrecision: 'date-only' };
+        });
+        entry.source.statementPositions = ['400', '0'].map((quantity, i) => ({
+            documentId: 'test:doc', accountId: entry.accountId, market: entry.instrument.market, symbol: entry.instrument.symbol,
+            phase: 'closing', date: '2026-01-02', quantity, source: [{ page: 1, row: i + 2, role: 'transaction-position' }],
+        }));
+        f.mark = { price: '64', time: partial.executedAt, priceBasis: 'raw' };
+        const freeze = (v: unknown): void => { if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.values(v).forEach(freeze); Object.freeze(v); } };
+        freeze(f.episode);
+        const owner = { generation: {}, episode: f.episode };
+        const slot = createRecallActualMetricsSlot();
+        for (const fill of [partial, final, partial]) {
+            f.context = { phase: 'holding', cursor: '2026-01-02T23:59:59.999Z', executionCursor: fill.id };
+            const actual = slot.read(f, owner);
+            expect(actual).toEqual(calculateRecallActualMetrics(f));
+            expect(actual.metrics.remainingQuantity.value).toBe(fill === partial ? '400' : '0');
+            if (fill === partial) {
+                expect(actual.executionIds).toEqual(['entry', 'exit-a']);
+                expect(actual.metrics.unrealizedGross.value).toBe('3200');
+                expect(actual.metrics.remainingEntryFee.value).toBe('8');
+            }
+        }
+    });
     it('does not reveal later fills from complete captured payload', () => { const f = fixture(); f.context = { phase: 'holding', cursor: '2026-01-02T12:00:00Z', executionCursor: 'exit-a' }; f.mark = { price: '64', time: '2026-01-02T11:00:00Z', priceBasis: 'raw' }; const r = calculateRecallActualMetrics(f); expect(r.executionIds).toEqual(['entry', 'exit-a']); expect(r.metrics.remainingQuantity.value).toBe('400'); expect(r.metrics.unrealizedGross.value).toBe('3200'); expect(r.metrics.remainingEntryFee.value).toBe('8'); expect(r.metrics.actualR.value).toBeNull(); });
     it('keeps a date-only execution hidden at market close until its knowledge boundary', () => {
         const f = fixture();

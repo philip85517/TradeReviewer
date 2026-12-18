@@ -1,0 +1,20 @@
+import { expect, it, vi } from "vitest";
+import type { TradeExecution } from "../trades/types";
+import { createEpisodeIdentityProcessor } from "../reviews/episode-identity-processor";
+import { prepareTradeRevisionDelta } from "./prepare-trade-revision-delta";
+import { buildTradeEpisodes } from "../trades/episodes";
+vi.mock("../trades/episodes", () => ({ buildTradeEpisodes: vi.fn(() => []) }));
+it("sends complete prepared values through the actual worker processor", () => {
+ const fill = (id:string): TradeExecution => ({id,accountId:"a",accountLabel:"a",instrument:{id:"US:A",symbol:"A",name:"A",market:"US",currency:"USD"},side:"buy",executedAt:"2025-01-02T10:00:00Z",quantity:"1",price:"10",fee:"0",source:{platform:"demo",row:1}});
+ const before = [fill("a"), fill("b")];
+ const rawAfter = [{...before[0], fee:"11"}, before[1]];
+ const result = {revision:{id:"r",instrumentId:"US:A",accountId:"a",reason:"test",recordedAt:"now",changes:[]},upserts:[rawAfter[0]],removedIds:[]};
+ const history = [{id:"h",fileName:"",sourceLabel:"",importedAt:"2025-01-01",tradeCount:0,instrumentCount:0,excludedInstrumentCount:0,excludedRecordCount:0,duplicateTradeCount:0,unresolvedInstrumentCount:0,monthly:{documentId:"doc",templateIds:[],accountId:"a",month:"2025-01",positions:[{accountId:"a",market:"US",symbol:"A",phase:"opening" as const,date:"2025-01-01",quantity:"8",source:[]}],events:[],reviewRequired:false}}];
+ const {after,delta} = prepareTradeRevisionDelta(before,rawAfter,result,history);
+ const processor = createEpisodeIdentityProcessor();
+ processor({kind:"reset",requestId:1,session:"s",rows:before});
+ expect(processor({kind:"update",requestId:2,session:"s",baseVersion:0,nextVersion:1,delta,selectedId:"chosen"}).error).toBeUndefined();
+ expect(buildTradeEpisodes).toHaveBeenCalledWith(after);
+ expect(delta.upserts).toHaveLength(2);
+ expect(after[1].source.openingPosition?.quantity).toBe("8");
+});

@@ -47,11 +47,14 @@ export function FullHistoryPanel({ request, range, onRangeChange, history, today
   const globalKnownCount = history.coverage.knownCount ?? history.coverage.knownNetCount;
   const globalKnownWins = history.coverage.knownWins ?? history.buckets.reduce((n,b)=>n+(b.coverage.knownWins??b.knownWins),0);
   const snapshot = {state:future?'future':!history.coverage.universeComplete?'source-missing':history.coverage.closedCount===0?'empty':'ready',stats:{net:future?null:number(history.net.value),closed:future?null:(history.coverage.closedCount??history.coverage.confirmedClosedCount),wins:future?null:globalKnownWins,fees:future?null:number(history.fees.value)}};
-  let hasRealization=false;
-  const points:FullHistoryPoint[] = history.buckets.map(b=>{
+  const firstRealized = history.buckets.findIndex(b =>
+    b.key <= today.slice(0,b.granularity==='month'?7:4) &&
+    b.net.value !== null && !b.net.reasons.includes('no-closed-transactions')
+  );
+  const points:FullHistoryPoint[] = history.buckets.map((b, index)=>{
     const isFuture=b.key>today.slice(0,b.granularity==='month'?7:4), closed=b.coverage.closedCount;
     const net=number(b.net.value), cumulative=number(b.cumulativeNet.value);
-    if(!isFuture&&net!==null&&!b.net.reasons.includes('no-closed-transactions'))hasRealization=true;
+    const hasRealization = firstRealized >= 0 && index >= firstRealized;
     const monetary=metric==='net'||metric==='cumulative';
     const amount=metric==='cumulative'?cumulative:net;
     const state=isFuture?'future':monetary?(b.net.reasons.includes('no-closed-transactions')&&(metric==='net'||!hasRealization)?'empty':amount===null?'source-missing':'value'):closed===0?'empty':'value';
@@ -62,6 +65,13 @@ export function FullHistoryPanel({ request, range, onRangeChange, history, today
   const currentYear=Number(today.slice(0,4)),years=Array.from({length:currentYear-firstYear+2},(_,i)=>firstYear+i);
   const monthly = range.fromYear === range.toYear;
   const unit = metric === 'win' ? '%' : metric === 'rounds' ? '回合' : 'CNY';
+  const confirmedNetValue=number(history.confirmedNet.value);
+  const knownNetCount=history.coverage.knownNetCount;
+  const identifiedClosedCount=history.coverage.confirmedClosedCount;
+  const showConfirmedNetSubtotal = !future && snapshot.stats.net===null && confirmedNetValue!==null &&
+    knownNetCount>0 && (history.coverage.unknownNetCount>0 || !history.coverage.universeComplete);
+  const netDisplay = <strong title={`${historyAmount(snapshot.stats.net, true)} CNY`}>{historyAmount(snapshot.stats.net, true, true)}</strong>;
+  const confirmedNetTooltip=showConfirmedNetSubtotal?`已知小计 ${historyAmount(confirmedNetValue,true)} CNY，已识别的 ${identifiedClosedCount} 笔中有 ${knownNetCount} 笔净额可核对`:undefined;
   const title = titleFor(metric, monthly);
   const choose = () => { if (!open) { setDraft(range); setKind(range.scope === 'all' ? 'all' : monthly ? 'single' : 'range'); } setOpen(!open); };
   const apply = (next: HistoryRange) => {
@@ -115,7 +125,10 @@ export function FullHistoryPanel({ request, range, onRangeChange, history, today
       </div>}
     </div></div>
     <div className="hp-history-metrics" aria-label="历史已平仓统计">
-      <div className="hp-history-card"><span>已平仓净盈亏</span><strong title={`${historyAmount(snapshot.stats.net, true)} CNY`}>{historyAmount(snapshot.stats.net, true, true)}</strong></div>
+      <div className={showConfirmedNetSubtotal?'hp-history-card hp-history-win':'hp-history-card'}>
+        <span>已平仓净盈亏</span>
+        {showConfirmedNetSubtotal ? <div>{netDisplay}<small title={confirmedNetTooltip}>已知小计 {historyAmount(confirmedNetValue, true, true)}（{knownNetCount}/{identifiedClosedCount}）</small></div> : netDisplay}
+      </div>
       <div className="hp-history-card"><span title="按交易表中的实际平仓记录统计，一条记录计一回合">已平仓回合</span><strong>{snapshot.stats.closed === null ? '—' : snapshot.stats.closed.toLocaleString('en-US')}</strong></div>
       <div className="hp-history-card hp-history-win" data-testid="history-win"><span>{!future&&(!!history.coverage.unknownNetCount||!history.coverage.universeComplete)?'已知净额胜率':'范围胜率'}</span><div><strong>{future?'—':(!!history.coverage.unknownNetCount||!history.coverage.universeComplete)?(history.confirmedWinRate===null?'—':`${history.confirmedWinRate}%`):(history.winRate===null?'—':`${history.winRate}%`)}</strong><small>{snapshot.stats.wins ?? '—'} / {(!!history.coverage.unknownNetCount||!history.coverage.universeComplete)?(globalKnownCount ?? '—'):(snapshot.stats.closed ?? '—')} <span>{!future&&(!!history.coverage.unknownNetCount||!history.coverage.universeComplete)?'已知净额交易':'盈利交易'}</span></small></div></div>
       <div className="hp-history-card"><span>费用（已扣除）</span><strong title={`${historyAmount(snapshot.stats.fees)} CNY`}>{historyAmount(snapshot.stats.fees, false, true)}</strong></div>

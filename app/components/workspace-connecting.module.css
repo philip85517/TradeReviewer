@@ -1,0 +1,120 @@
+/* Match the live library from the title to the first six 48px row slots.
+   The foreground shares their grid area without displacing the header. */
+.frame:global(.trade-review-app) {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-rows: 64px 58px 64px 86px 40px repeat(6, 48px) 1fr;
+  overflow: auto;
+  background: radial-gradient(circle at 84% -15%, #102035, transparent 32%), #0d141e;
+}
+
+.frame > [aria-hidden] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-inline: 24px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.frame > [aria-hidden] i {
+  display: block;
+  height: 12px;
+  width: 72px;
+  border-radius: 4px;
+  background: #213044;
+}
+
+.frame > .rail {
+  grid-area: 1 / 1 / -1;
+  flex-direction: column;
+  gap: 40px;
+  padding-top: 20px;
+  margin: 0;
+  background: #0e1622;
+  border-right: 1px solid var(--line);
+}
+
+.frame .rail i { width: 24px; height: 24px; }
+.frame .rail i:first-child { height: 18px; background: #314762; }
+.frame > :is(.title, .scope) {
+  margin: 0;
+  padding-inline: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.frame .title i { height: 24px; background: #314157; }
+.frame > .scope { gap: 8px; }
+.frame .scope i { height: 16px; width: 86px; }
+.frame .scope i:nth-child(-n+3) { height: 36px; width: 112px; }
+.frame .scope i:nth-child(2) { width: 180px; }
+.frame .scope i:last-child { width: 220px; height: 36px; margin-left: auto; }
+
+.frame > .tools { align-items: end; }
+.frame .tools i { height: 36px; width: 110px; position: relative; }
+.frame .tools i:nth-child(-n+3)::before {
+  content: "";
+  position: absolute;
+  top: -17px;
+  width: 36px;
+  height: 9px;
+  border-radius: 3px;
+  background: #213044;
+}
+.frame .tools i:nth-child(2) { width: 220px; }
+.frame .tools i:nth-child(3) { width: 160px; }
+.frame .tools i:nth-child(4) { width: 174px; }
+.frame .tools i:nth-child(5) { width: 79px; }
+.frame .tools i:last-child { width: 116px; margin-left: auto; }
+/* Table starts at 215px and its first data row at 312px. */
+.frame > :is(.header, .pagination, .row) {
+  padding-inline: 30px;
+  border-inline: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.frame > .pagination {
+  margin-top: 29px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+}
+.frame .pagination i:nth-child(2) { width: 320px; height: 32px; }
+.frame .pagination i:last-child { width: 196px; margin-left: auto; }
+.frame > :is(.header, .row) {
+  display: grid;
+  grid-template-columns: 232fr 180fr 172fr 86fr 138fr 169fr 120fr 170fr;
+}
+.frame :is(.header, .row) i { width: 60%; height: 10px; }
+.frame :is(.header, .row) i:nth-child(n+5):nth-child(-n+7) { justify-self: end; }
+.frame > .row:nth-last-child(7) { grid-area: 6 / 2; }
+.frame > .row:nth-last-child(6) { grid-area: 7 / 2; }
+.frame > .row:nth-last-child(5) { grid-area: 8 / 2; }
+.frame > .row:nth-last-child(4) { grid-area: 9 / 2; }
+.frame > .row:nth-last-child(3) { grid-area: 10 / 2; }
+.frame > .row:nth-last-child(2) { grid-area: 11 / 2; border-radius: 0 0 10px 10px; }
+
+.foreground {
+  grid-area: 6 / 2 / 12;
+  z-index: 1;
+  display: grid;
+  place-items: safe center;
+  padding: 12px 32px;
+  overflow-wrap: anywhere;
+}
+
+.foreground > :global(.review-workspace-loading) {
+  width: min(100%, 480px);
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+  gap: 8px;
+  text-align: center;
+}
+.foreground strong { color: var(--text); font-size: 16px; }
+@media (max-width: 759px) {
+  .frame:global(.trade-review-app) { grid-template-columns: 0 minmax(0, 1fr); }
+  .foreground { padding-inline: 12px; }
+}

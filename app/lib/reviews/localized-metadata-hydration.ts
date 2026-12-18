@@ -74,12 +74,45 @@ export function chunkLocalizedMetadataLookups(
   return chunks;
 }
 
+/** Merge display fields into the current inventory; never replace identity or facts. */
+export function mergeLocalizedMetadata(current: StoredInstrument[], refreshed: StoredInstrument[]): StoredInstrument[] {
+  const byId = new Map(refreshed.map(row => [row.id, row]));
+  return current.map(row => {
+    const incoming = byId.get(row.id);
+    if (!incoming || incoming.market !== row.market) return row;
+    const existingName = row.localizedName ?? row.metadata?.localizedName;
+    const nextName = incoming.localizedName ?? incoming.metadata?.localizedName;
+    const localizedName = existingName && (!nextName || existingName.resolvedAt >= nextName.resolvedAt) ? existingName : nextName;
+    const existingAttempt = row.metadata?.localizedNameLookup;
+    const nextAttempt = incoming.metadata?.localizedNameLookup;
+    const attempt = existingAttempt && (!nextAttempt || existingAttempt.checkedAt >= nextAttempt.checkedAt) ? existingAttempt : nextAttempt;
+    const metadata = row.metadata ?? incoming.metadata;
+    return { ...row, localizedName, metadata: metadata ? { ...metadata, localizedName, localizedNameLookup: attempt } : undefined };
+  });
+}
+
+export type LocalizedMetadataHydrationOutcome = "resolved" | "unresolved";
+
+/** Transient display feedback; metadata identities and persisted facts stay separate. */
+export function mergeLocalizedMetadataFailures(
+  current: ReadonlySet<string>,
+  outcomes: ReadonlyMap<string, LocalizedMetadataHydrationOutcome>,
+): ReadonlySet<string> {
+  const next = new Set(current);
+  for (const [id, outcome] of outcomes) {
+    if (outcome === "resolved") next.delete(id);
+    else next.add(id);
+  }
+  return next;
+}
+
 type HydrationRunOptions = {
   repository: InstrumentMetadataRepository;
   fetcher?: typeof fetch;
   signal: AbortSignal;
-  reload: () => Promise<StoredInstrument[]>;
+  reload: (ids: string[]) => Promise<StoredInstrument[]>;
   onProgress: (instruments: StoredInstrument[]) => void;
+  onSettled?: (outcomes: ReadonlyMap<string, LocalizedMetadataHydrationOutcome>) => void;
   resolver?: (
     lookups: InstrumentLookup[],
     options: {
@@ -89,6 +122,7 @@ type HydrationRunOptions = {
       concurrency: number;
       forceRefresh: true;
       localizedNameLookup: true;
+      onItemSettled?: (instrumentId: string) => void | Promise<void>;
     },
   ) => Promise<ResolveBatchResult>;
 };
@@ -175,14 +209,49 @@ export class LocalizedMetadataHydrationQueue {
         this.queue.delete(id);
         this.attempted.add(id);
       }
+      const notified = new Set<string>();
+      const byId = new Map(batch.map(lookup => [canonicalInstrumentId(lookup.symbol, lookup.market), lookup]));
+      const publish = (completed: InstrumentLookup[], refreshed: StoredInstrument[]) => {
+        options.onProgress(refreshed);
+        const refreshedById = new Map(refreshed.map(row => [row.id, row]));
+        options.onSettled?.(new Map(completed.map(({ symbol, market }) => {
+          const id = canonicalInstrumentId(symbol, market);
+          const row = refreshedById.get(id);
+          const displayRow = row && row.market === market ? {
+            ...row,
+            localizedName: row.localizedName ?? row.metadata?.localizedName,
+          } : undefined;
+          // HTTP success can still have no Chinese name, or reload an old row.
+          const outcome: LocalizedMetadataHydrationOutcome = displayRow && instrumentPresentation(displayRow).hasChineseName
+            ? "resolved"
+            : "unresolved";
+          return [id, outcome];
+        })));
+      };
       try {
         const result = await resolver(batch, {
           repository: options.repository,
           fetcher,
           signal: options.signal,
-          concurrency: 3,
+          // Limit optional hydration traffic so foreground reads have more browser connection capacity.
+          concurrency: 1,
           forceRefresh: true,
           localizedNameLookup: true,
+          onItemSettled: async instrumentId => {
+            const lookup = byId.get(instrumentId);
+            if (!lookup || notified.has(instrumentId) || options.signal.aborted) return;
+            notified.add(instrumentId);
+            let refreshed: StoredInstrument[];
+            try {
+              refreshed = await options.reload([instrumentId]);
+            } catch {
+              if (!options.signal.aborted) {
+                options.onSettled?.(new Map([[instrumentId, "unresolved"]]));
+              }
+              return;
+            }
+            if (!options.signal.aborted) publish([lookup], refreshed);
+          },
         });
         await result.backgroundRefresh;
         // Space completed batches too: slow requests must not bunch up with
@@ -201,13 +270,26 @@ export class LocalizedMetadataHydrationQueue {
             this.queue.set(id, lookup);
           }
         }
-        options.onProgress(await options.reload());
+        // Legacy injected resolvers may ignore the optional per-item hook.
+        const remaining = batch.filter(({ symbol, market }) => !notified.has(canonicalInstrumentId(symbol, market)));
+        if (remaining.length > 0) {
+          const refreshed = await options.reload(remaining.map(({ symbol, market }) => canonicalInstrumentId(symbol, market)));
+          if (options.signal.aborted) {
+            this.requeue(batch);
+            return;
+          }
+          publish(remaining, refreshed);
+        }
       } catch {
         this.nextBatchAt = Date.now() + BATCH_INTERVAL_MS;
         if (options.signal.aborted) {
           this.requeue(batch);
           return;
         }
+        options.onSettled?.(new Map(batch.map(({ symbol, market }) => [
+          canonicalInstrumentId(symbol, market),
+          "unresolved" as const,
+        ])));
         // A failed lookup is considered attempted; it must not retry forever.
       }
     }

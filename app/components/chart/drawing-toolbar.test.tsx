@@ -48,3 +48,17 @@ it("keeps the compact priority tools out of the More menu while retaining every 
   expect(more?.parentElement?.querySelectorAll('button[aria-label="锁定全部图形"]')).toHaveLength(1);
   expect(more?.parentElement?.querySelectorAll('button[aria-label="清空绘图"]')).toHaveLength(1);
 });
+
+
+it("offers the plan-price action in More and returns keyboard focus", async () => {
+  const action = vi.fn(); const user = userEvent.setup();
+  const props = { compact: true, activeTool: "cursor" as const, canUndo: false, canRedo: false, allLocked: false, onToolChange: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn(), onClear: vi.fn(), onToggleLock: vi.fn() };
+  const { rerender } = render(<DrawingToolbar {...props} onFitPlanPrices={action} />);
+  const summary = screen.getByText("更多绘图工具").closest("summary")!;
+  summary.focus(); await user.keyboard("{Enter}");
+  const button = screen.getByRole("button", { name: "显示计划价格" });
+  expect(button.closest("details")).toBe(summary.closest("details"));
+  button.focus(); await user.keyboard("{Enter}");
+  expect(action).toHaveBeenCalledOnce(); expect(summary.closest("details")).not.toHaveAttribute("open"); expect(summary).toHaveFocus();
+  rerender(<DrawingToolbar {...props} />); await user.click(summary); expect(screen.queryByRole("button", {name:"显示计划价格"})).toBeNull();
+});

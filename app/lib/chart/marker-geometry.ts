@@ -89,3 +89,50 @@ export function markerDisplayGeometry(input: {
   const y = input.anchorY + (input.position === "aboveBar" ? -10 : 10) + (input.offsetY ?? 0);
   return { x, y, radius };
 }
+
+export type MarkerCandlePane = {
+  candles: readonly { high?: number; low?: number }[];
+  indexAt: (x: number) => number | null;
+  xAt: (index: number) => number | null;
+  barSpacing: number;
+  bottom: number;
+};
+
+/** Check just the logical slots under the label, diamond and leader, including
+ * partial candles at either edge. Whitespace slots have no price extent. */
+export function clearMarkerCandles(
+  pane: MarkerCandlePane,
+  priceToY: (price: number) => number | null,
+  geometry: MarkerDisplayGeometry,
+  anchorX: number,
+  anchorY: number,
+  textEdge: number,
+  position: "aboveBar" | "belowBar",
+) {
+  const { x, y, radius } = geometry;
+  const left = Math.min(x - radius, textEdge);
+  const right = Math.max(x + radius, textEdge);
+  const start = pane.indexAt(Math.min(left, anchorX));
+  const end = pane.indexAt(Math.max(right, anchorX));
+  if (start === null || end === null) return y;
+  const halfBar = Math.max(0.5, pane.barSpacing / 2);
+  let conflict = false;
+  let safeY = y;
+  for (let i = Math.max(0, Math.floor(start) - 1); i <= Math.min(pane.candles.length - 1, Math.ceil(end) + 1); i++) {
+    const { high, low } = pane.candles[i];
+    if (high === undefined || low === undefined) continue;
+    const cx = pane.xAt(i);
+    if (cx === null || cx + halfBar < Math.min(left, anchorX) || cx - halfBar > Math.max(right, anchorX)) continue;
+    const top = priceToY(high);
+    const bottom = priceToY(low);
+    if (top === null || bottom === null) continue;
+    if (cx + halfBar >= left && cx - halfBar <= right && top <= y + 8 && bottom >= y - 8) conflict = true;
+    if (cx > Math.min(anchorX, x) && cx < Math.max(anchorX, x)) {
+      const lineY = anchorY + (y - anchorY) * (cx - anchorX) / (x - anchorX);
+      if (top <= lineY && bottom >= lineY) conflict = true;
+    }
+    // 16px label box plus 4px air beyond the most distant wick.
+    safeY = position === "belowBar" ? Math.max(safeY, bottom + 12) : Math.min(safeY, top - 12);
+  }
+  return conflict && safeY >= 10 && safeY <= pane.bottom - 10 ? safeY : y;
+}

@@ -55,6 +55,7 @@ type Props = {
   onRedo: () => void;
   onClear: () => void;
   onToggleLock: () => void;
+  onFitPlanPrices?: () => void;
 };
 
 export function DrawingToolbar({
@@ -68,6 +69,7 @@ export function DrawingToolbar({
   onRedo,
   onClear,
   onToggleLock,
+  onFitPlanPrices,
 }: Props) {
   const moreRef = useRef<HTMLDetailsElement>(null);
   const compactPrimary: DrawingTool[] = [
@@ -98,7 +100,13 @@ export function DrawingToolbar({
       {(compact ? compactPrimary.map(value => tools.find(tool => tool.value === value)!) : tools.slice(0, 3)).map(renderTool)}
       <details className="drawing-more" ref={moreRef} onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
         <summary title="更多绘图工具"><Ellipsis size={19} /><span className="sr-only">更多绘图工具</span></summary>
-        <div className="drawing-more-tools">{(compact ? tools.filter(tool => !compactPrimary.includes(tool.value)) : tools.slice(3)).map(renderTool)}</div>
+        <div className="drawing-more-tools">
+          {onFitPlanPrices && <button type="button" aria-label="显示计划价格" title="显示计划价格" style={{ width: 44, height: 44 }} onClick={() => {
+            onFitPlanPrices();
+            if (moreRef.current) { moreRef.current.open = false; moreRef.current.querySelector("summary")?.focus(); }
+          }}><MoveVertical size={19} /></button>}
+          {(compact ? tools.filter(tool => !compactPrimary.includes(tool.value)) : tools.slice(3)).map(renderTool)}
+        </div>
       </details>
       <div className="drawing-divider" />
       <button

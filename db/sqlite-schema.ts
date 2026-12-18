@@ -1,4 +1,9 @@
-import { LIBRARY_SCOPE_INDEX_SCHEMA } from "./library-scope-schema";
+import { LIVE_INDEX_HOLDING_QUOTE_SCHEMA } from "./live-index-holding-quote-schema";
+import { LIVE_MARKET_BADGE_SCHEMA } from "./live-market-badge-schema";
+import { LIVE_INDEX_SCHEMA } from "./live-index-schema";
+import { RECALL_EVIDENCE_SCHEMA } from "../app/lib/recall/evidence-schema";
+import { LIBRARY_PROJECTION_SCHEMA } from "./library-projection-schema";
+import { LEGACY_LIBRARY_SCOPE_INDEX_SCHEMA, LIBRARY_SCOPE_INDEX_SCHEMA } from "./library-scope-schema";
 import { HOME_BUSINESS_PAIRING_SCHEMA } from "./home-business-pairing-schema";
 import { HOME_METRIC_OBJECT_SCHEMA, HOME_SCHEMA, HOME_REFRESH_SCHEMA, HOME_SOURCE_TRIGGERS, HOME_QUOTE_TRIGGER_FIX, HOME_SOURCE_JOBS_SCHEMA, HOME_SOURCE_CHANGE_V2 } from "./home-schema";
 import { createHash } from "node:crypto";
@@ -448,5 +453,124 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
   `),
   migration(20, "capture-home-source-facts-and-corrections", HOME_SOURCE_CHANGE_V2),
   migration(21, "persist-home-business-pairing-confirmations", HOME_BUSINESS_PAIRING_SCHEMA),
-  migration(22, "cover-library-account-directory", LIBRARY_SCOPE_INDEX_SCHEMA),
+  // Keep v22's SQL/checksum stable; v30 replaces only this derived index.
+  migration(22, "cover-library-account-directory", LEGACY_LIBRARY_SCOPE_INDEX_SCHEMA),
+  migration(23, "durable-library-practice-projection", LIBRARY_PROJECTION_SCHEMA),
+  migration(24, "durable-recall-evidence-summary", RECALL_EVIDENCE_SCHEMA),
+  migration(25, "manual-live-trade-index", LIVE_INDEX_SCHEMA),
+  migration(26, "live-market-badge", LIVE_MARKET_BADGE_SCHEMA),
+  migration(27, "live-index-holding-quote", LIVE_INDEX_HOLDING_QUOTE_SCHEMA),
+  migration(28, "invalidate-date-only-transaction-balances", `
+    -- Revisions already write the effective rows to executions and import_batches.
+    -- A balance for a date-only fill can be carried by another fill or its monthly report.
+    WITH positions(p) AS (
+      SELECT j.value FROM executions e, json_each(e.evidence_json,'$.source.statementPositions') j
+      WHERE j.type='object'
+      UNION ALL
+      SELECT evidence_json -> '$.source.openingPosition' FROM executions
+      WHERE json_type(evidence_json,'$.source.openingPosition')='object'
+      UNION ALL
+      SELECT j.value FROM import_batches b, json_each(b.reconciliation_json,'$.monthly.positions') j
+      WHERE j.type='object'
+    )
+    UPDATE recall_evidence_head SET facts_version=facts_version+1
+    WHERE id=1 AND EXISTS (
+      SELECT 1 FROM positions
+      WHERE p ->> 'phase'='closing'
+        AND (p ->> 'accountId', p ->> 'date', upper(p ->> 'market'),
+             CASE WHEN upper(p ->> 'market')='HK' THEN ltrim(trim(p ->> 'symbol'),'0')
+                  ELSE upper(trim(p ->> 'symbol')) END) IN (
+          SELECT coalesce(e.account,''), e.executed_at, upper(i.market),
+                 CASE WHEN upper(i.market)='HK' THEN ltrim(trim(i.symbol),'0')
+                      ELSE upper(trim(i.symbol)) END
+          FROM executions e JOIN instruments i ON i.id=e.instrument_id
+          WHERE length(e.executed_at)=10
+        )
+        AND EXISTS (
+          SELECT 1 FROM json_each(p,'$.source') f
+          WHERE f.type='object' AND f.value ->> 'role'='transaction-position'
+        )
+    );
+  `),
+  migration(29, "invalidate-library-practice-pairing-compatibility", `
+    -- Pairing now prefers source.sourceTradeId and rejects malformed legacy IDs.
+    -- Only invalidate existing projection buckets; raw executions stay untouched.
+    UPDATE library_projection_versions AS p
+    SET version=version+1, dirty=1
+    WHERE EXISTS (
+      SELECT 1 FROM executions e
+      WHERE e.trade_nature='simulation'
+        AND e.simulation_run_id=p.run_id
+        AND json_quote(e.account) IS p.account
+        AND e.instrument_id=p.instrument_id
+        AND CASE WHEN json_valid(e.evidence_json) THEN
+          (
+            json_type(e.evidence_json,'$.source.sourceTradeId') IS NOT NULL
+            OR (
+              json_type(e.evidence_json,'$.source.simulationTradeId') IS NOT NULL
+              AND (
+                json_type(e.evidence_json,'$.source.simulationTradeId') <> 'text'
+                OR json_extract(e.evidence_json,'$.source.simulationTradeId') = ''
+                OR json_extract(e.evidence_json,'$.source.simulationTradeId') GLOB '*[^0-9]*'
+              )
+            )
+          )
+        ELSE 0 END
+    );
+  `),
+  migration(30, "cover-library-account-directory-with-source-evidence", `
+    DROP INDEX IF EXISTS executions_library_account_directory;
+    ${LIBRARY_SCOPE_INDEX_SCHEMA}
+    -- The directory is derived from raw provenance.  Invalidate its consumers
+    -- without rewriting executions or any earlier migration's bytes.
+    UPDATE recall_evidence_head
+    SET facts_version=facts_version+1
+    WHERE id=1;
+  `),
+  migration(31, "expire-round-evidence-before-order-conflicts", `
+    -- The episode digest includes direction and accuracy. Retire pre-fix
+    -- tokens once, without rewriting executions or retained review evidence.
+    UPDATE recall_evidence_head
+    SET facts_version=facts_version+1
+    WHERE id=1 AND EXISTS (
+      SELECT 1 FROM recall_evidence_scopes
+      WHERE version=recall_evidence_head.facts_version
+    );
+  `),
+  migration(32, "expire-round-evidence-at-flat-boundaries", `
+    -- Invalidate only published facts. A prior pending version already
+    -- requires a rebuild, including when upgrading directly from v30.
+    UPDATE recall_evidence_head
+    SET facts_version=facts_version+1
+    WHERE id=1 AND EXISTS (
+      SELECT 1 FROM recall_evidence_scopes
+      WHERE version=recall_evidence_head.facts_version
+    );
+  `),
+  migration(33, "expire-round-evidence-for-verified-ipo-order", `
+    -- An execution-backed allotment can restore direction and net P&L.
+    -- Only retire a current publication. Pending facts already rebuild.
+    UPDATE recall_evidence_head
+    SET facts_version=facts_version+1
+    WHERE id=1 AND EXISTS (
+      SELECT 1 FROM recall_evidence_scopes
+      WHERE version=recall_evidence_head.facts_version
+    );
+  `),
+  migration(34, "invalidate-library-practice-time-precision", `
+    -- Rebuild only scopes with date-only fills. Do not rewrite the original
+    -- execution timestamps used for pairing, version hashes and replay.
+    UPDATE library_projection_versions AS p
+    SET version=version+1, dirty=1
+    WHERE EXISTS (
+      SELECT 1 FROM executions e
+      WHERE e.trade_nature='simulation'
+        AND e.simulation_run_id=p.run_id
+        AND json_quote(e.account) IS p.account
+        AND e.instrument_id=p.instrument_id
+        AND CASE WHEN json_valid(e.evidence_json) THEN
+          json_extract(e.evidence_json,'$.source.timePrecision')='date-only'
+        ELSE 0 END
+    );
+  `),
 ];

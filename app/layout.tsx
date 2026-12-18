@@ -10,9 +10,17 @@ export async function generateMetadata(): Promise<Metadata> {
     requestHeaders.get("x-forwarded-host") ??
     requestHeaders.get("host") ??
     "localhost:3000";
+  const hostname = new URL(`http://${host}`).hostname;
+  const rawHostname = host.split(":")[0];
+  const ipv4Parts = rawHostname.split(".");
+  const isIpv4Loopback =
+    ipv4Parts.length === 4 &&
+    ipv4Parts[0] === "127" &&
+    ipv4Parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+  const isLoopback = hostname === "localhost" || hostname === "[::1]" || isIpv4Loopback;
   const protocol =
     requestHeaders.get("x-forwarded-proto") ??
-    (host.startsWith("localhost") ? "http" : "https");
+    (isLoopback ? "http" : "https");
   const metadataBase = new URL(`${protocol}://${host}`);
   const title = "TradeReview — 历史交易复盘";
   const description =

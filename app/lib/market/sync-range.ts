@@ -103,7 +103,7 @@ function shiftIsoDate(timestamp: string, days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function latestCompletedSession(
+export function latestCompletedSession(
   market: SupportedMarket,
   now: Date,
 ) {

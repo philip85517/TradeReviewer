@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, join, parse, resolve, sep } from "node:path";
 
 export const DEFAULT_PORT = 3022;
@@ -20,6 +19,12 @@ function validateDatabasePath(value, label) {
   return resolve(value);
 }
 
+function validateRole(value) {
+  if (value === undefined) return "unknown";
+  if (!["test", "deployment", "unknown"].includes(value)) fail("database role must be test, deployment, or unknown");
+  return value;
+}
+
 function validatePort(value) {
   if (!Number.isInteger(value) || value < 1 || value > 65535) fail("port must be an integer between 1 and 65535");
   return value;
@@ -38,7 +43,6 @@ function validateHostname(value) {
 export function resolveRuntimeConfig(options = {}) {
   const env = options.env ?? process.env;
   const cwd = options.cwd ?? process.cwd();
-  const nodeEnv = options.nodeEnv ?? env.NODE_ENV ?? process.env.NODE_ENV;
   const read = options.readFile ?? ((path) => readFileSync(path, "utf8"));
   const exists = options.exists ?? existsSync;
   const explicitDatabasePath = env.TRADEREVIEW_DB_PATH?.trim();
@@ -46,17 +50,17 @@ export function resolveRuntimeConfig(options = {}) {
     return {
       databasePath: validateDatabasePath(explicitDatabasePath, "TRADEREVIEW_DB_PATH"),
       databasePathSource: "environment",
+      databaseRole: validateRole(env.TRADEREVIEW_DB_ROLE),
       port: DEFAULT_PORT,
       hostname: DEFAULT_HOSTNAME,
       configPath: undefined,
     };
   }
 
+  if (env.TRADEREVIEW_DB_ROLE !== undefined) fail("TRADEREVIEW_DB_ROLE requires TRADEREVIEW_DB_PATH");
+
   const explicitConfigPath = env.TRADEREVIEW_RUNTIME_CONFIG?.trim();
-  const defaultConfigPath = join(options.homeDir ?? env.HOME ?? homedir(), ".config", "tradereview", "runtime.json");
-  const projectConfigPath = join(cwd, "conf", "runtime.json");
-  const configPath = explicitConfigPath
-    || (nodeEnv === "test" ? undefined : (exists(projectConfigPath) ? projectConfigPath : defaultConfigPath));
+  const configPath = explicitConfigPath ? resolve(cwd, explicitConfigPath) : join(cwd, "conf", "debug-runtime.json");
   let parsed;
   if (configPath && (explicitConfigPath || exists(configPath))) {
     let text;
@@ -73,11 +77,16 @@ export function resolveRuntimeConfig(options = {}) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) fail(`${configPath} must contain a JSON object`);
   }
 
-  if (parsed) {
+  if (parsed && !explicitConfigPath) {
+    const expected = { role: "test", databasePath: ".data/tradereview-test.sqlite", hostname: "127.0.0.1", port: 3333, initializationSource: "runtime.json" };
+    if (Object.keys(parsed).length !== Object.keys(expected).length || Object.keys(expected).some(key => parsed[key] !== expected[key])) fail(`invalid debug runtime config: ${configPath}`);
+  }
+  if (parsed && explicitConfigPath) {
     const databasePath = validateDatabasePath(parsed.databasePath, configPath);
     return {
       databasePath,
       databasePathSource: "config",
+      databaseRole: validateRole(parsed.role),
       port: parsed.port === undefined ? DEFAULT_PORT : validatePort(parsed.port),
       hostname: parsed.hostname === undefined ? DEFAULT_HOSTNAME : validateHostname(parsed.hostname),
       configPath,
@@ -85,9 +94,10 @@ export function resolveRuntimeConfig(options = {}) {
   }
 
   return {
-    databasePath: nodeEnv === "production" ? DEFAULT_PRODUCTION_DATABASE_PATH : resolve(cwd, ".data", "tradereview.sqlite"),
-    databasePathSource: "fallback",
-    port: DEFAULT_PORT,
+    databasePath: resolve(cwd, ".data", "tradereview-test.sqlite"),
+    databasePathSource: "worktree",
+    databaseRole: "test",
+    port: 3333,
     hostname: DEFAULT_HOSTNAME,
     configPath: undefined,
   };

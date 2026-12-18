@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DemoReplayFrame } from "../lib/demo/replay-frame";
@@ -64,7 +64,10 @@ function bootstrap(): StorageBootstrap {
 
 function storageClient(): SqliteHttpClient {
   const value = bootstrap();
+  const unexpectedEvidenceRead = async () => { throw new Error("Account recovery must not load replay evidence"); };
   return {
+    getRecallEvidence: unexpectedEvidenceRead,
+    retryRecallEvidence: unexpectedEvidenceRead,
     getStatus: async () => ({ schemaVersion: value.schemaVersion, migration: value.migration, counts: {} }),
     getBootstrap: async () => value,
     migrate: async () => value.migration!,
@@ -151,8 +154,13 @@ describe("TradeReviewWorkspace alias recovery", () => {
   });
 
   it("keeps the old preference on alias failure and retries without treating failure as an empty alias response", async () => {
+    const client = storageClient();
+    const migrate = vi.spyOn(client, "migrate");
+    const merge = vi.spyOn(client, "mergeExecutions");
+    let finish!: (value: TradingViewAccountMigrationAlias[]) => void;
     const loader = vi.fn()
       .mockRejectedValueOnce(new Error("alias service offline"))
+      .mockImplementationOnce(() => new Promise(done => { finish = done; }))
       .mockResolvedValueOnce(aliases());
     const oldPreference = JSON.stringify({ nature: "simulation", accountIds: ["tv-old"], reportCurrency: "original", simulationRunId: "source-run-1" });
     window.localStorage.setItem(sharedScopeStorageKey(), oldPreference);
@@ -160,7 +168,7 @@ describe("TradeReviewWorkspace alias recovery", () => {
     render(<TradeReviewWorkspace
       initialFrame={frame}
       showDemo={false}
-      storageClient={storageClient()}
+      storageClient={client}
       legacyStateExporter={async () => null}
       activeAliasLoader={loader}
     />);
@@ -169,7 +177,57 @@ describe("TradeReviewWorkspace alias recovery", () => {
     expect(alert).toHaveTextContent("alias service offline");
     expect(window.localStorage.getItem(sharedScopeStorageKey())).toBe(oldPreference);
     expect(window.localStorage.getItem(sharedScopeV2StorageKey())).toBeNull();
-    await screen.findByRole("button", { name: "重试账户范围恢复" });
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重试账户范围恢复" }));
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "重试账户范围恢复" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "取消重试" }));
+    expect(loader.mock.calls[1][0].aborted).toBe(true);
+    await act(async () => { finish(aliases()); });
+    expect(screen.getByRole("alert")).toHaveTextContent("alias service offline");
+    expect(window.localStorage.getItem(sharedScopeV2StorageKey())).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "重试账户范围恢复" }));
+    expect(await screen.findByRole("combobox", { name: "账户范围" })).toHaveValue("tradingview:simulation:default");
+    expect(screen.getByRole("combobox", { name: "报告计价" })).toHaveValue("original");
+    expect(JSON.parse(window.localStorage.getItem(sharedScopeV2StorageKey())!)).toEqual({
+      nature: "simulation", accountIds: ["tradingview:simulation:default"], reportCurrency: "original", simulationRunId: null,
+    });
+    expect(window.localStorage.getItem(sharedScopeStorageKey())).toBe(oldPreference);
+    expect(loader).toHaveBeenCalledTimes(3);
+    expect(migrate).not.toHaveBeenCalled();
+    expect(merge).not.toHaveBeenCalled();
+  });
+
+  it("never substitutes the bare /trades live defaults for a retired account while its mapping is missing", async () => {
+    const originalUrl = window.location.href;
+    const originalState = window.history.state;
+    const previous = JSON.stringify({ nature: "simulation", accountIds: ["tv-old"], reportCurrency: "original", simulationRunId: "source-run-1" });
+    const loader = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(aliases());
+    window.localStorage.setItem(sharedScopeV2StorageKey(), previous);
+    window.history.replaceState(null, "", "/trades");
+    try {
+      render(<TradeReviewWorkspace
+        initialFrame={frame}
+        showDemo={false}
+        formalSimulationEntry
+        homeLibraryEntry={{ market: "all", accounts: [], from: null, to: null, reportCurrency: "CNY" }}
+        storageClient={storageClient()}
+        legacyStateExporter={async () => null}
+        activeAliasLoader={loader}
+      />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("未找到原账户");
+      expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+      expect(window.localStorage.getItem(sharedScopeV2StorageKey())).toBe(previous);
+
+      fireEvent.click(screen.getByRole("button", { name: "重试账户范围恢复" }));
+      expect(await screen.findByLabelText("共享账户")).toHaveValue(canonicalExecution.accountId);
+      expect(screen.getByLabelText("交易性质")).toHaveValue("simulation");
+      expect(screen.getByLabelText("报告计价")).toHaveValue("original");
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      window.history.replaceState(originalState, "", originalUrl);
+    }
   });
 
   it("passes a committed migration callback that reloads SQLite and active aliases", async () => {
@@ -187,16 +245,18 @@ describe("TradeReviewWorkspace alias recovery", () => {
       activeAliasLoader={loader}
     />);
 
-    await waitFor(() => expect(getBootstrap).toHaveBeenCalledOnce());
-    await screen.getByText("读取只读预览", { selector: "button" }).click();
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+    expect(getBootstrap).toHaveBeenCalledOnce();
+    fireEvent.click(await screen.findByRole("button", { name: "读取只读预览" }));
     await waitFor(() => expect(screen.getByText("1 条成交")).toBeInTheDocument());
-    await screen.getByText("查看提交守卫", { selector: "button" }).click();
-    await screen.getByText("确认提交归并", { selector: "button" }).click();
+    fireEvent.click(screen.getByRole("button", { name: "查看提交守卫" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认提交归并" }));
     await waitFor(() => {
       expect(getBootstrap).toHaveBeenCalledTimes(2);
       expect(loader).toHaveBeenCalledTimes(2);
     });
-    expect(screen.getByText("归并已提交，页面数据已重新读取")).toBeInTheDocument();
+    expect(migrationClient.commit).toHaveBeenCalledOnce();
+    expect(await screen.findByText("归并已提交，页面数据已重新读取")).toBeInTheDocument();
   });
 
   it("keeps SQLite hydration available when private browser storage throws", async () => {

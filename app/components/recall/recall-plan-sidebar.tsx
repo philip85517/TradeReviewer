@@ -15,6 +15,7 @@ type Props = {
     hidden?: boolean;
     input: RecallPlanInput | null;
     phase: RecallPhase;
+    entryVerb?: "买入" | "卖出" | "入场";
     readOnly: boolean;
     compactReadOnly?: boolean;
     retained?: boolean;
@@ -266,7 +267,7 @@ export function RecallPlanFields({ input, onChange }: {
       {sizing.exceedsCapital && <p role="alert">计划超过参考资金；未自动截断。</p>}
     </div>);
 }
-export function RecallPlanSidebar({ input, phase, readOnly, compactReadOnly = false, onChange, onClose, error, knownQuantity, hasSeenFuture, retained, missingReason, children, primaryContent, secondaryContent, hidden }: Props) {
+export function RecallPlanSidebar({ input, phase, entryVerb = "入场", readOnly, compactReadOnly = false, onChange, onClose, error, knownQuantity, hasSeenFuture, retained, missingReason, children, primaryContent, secondaryContent, hidden }: Props) {
     const calculation = input ? calculateRecallPlan(input) : null;
     const compact = compactReadOnly && readOnly && input;
     const [fullPlanOpen, setFullPlanOpen] = useState(false);
@@ -277,7 +278,7 @@ export function RecallPlanSidebar({ input, phase, readOnly, compactReadOnly = fa
             }
         }}>
       <header>
-        <h2>{phase === "pre-entry" ? "买入前计划" : "原计划"}</h2>
+        <h2>{phase === "pre-entry" ? `${entryVerb}前计划` : "原计划"}</h2>
         <button type="button" aria-label="关闭计划侧栏" onClick={onClose}><X size={18}/></button>
       </header>
       <p className="recall-plan-source">
@@ -306,7 +307,7 @@ export function RecallPlanSidebar({ input, phase, readOnly, compactReadOnly = fa
       {secondaryContent && <div className="recall-plan-secondary-content">{secondaryContent}</div>}
       {children === undefined && primaryContent === undefined && phase === "post-review" && <section><h3>执行评价</h3><p>尚未记录执行评价。</p></section>}
       {retained && input && <p>原计划已冻结；后续调整需另建修订。</p>}
-      {readOnly && input && !retained && <p>未留存草稿；返回买入前判断继续编辑。</p>}
+      {readOnly && input && !retained && <p>未留存草稿；返回{entryVerb}前判断继续编辑。</p>}
       {input?.priceBasis === "raw" && (input.entry || input.initialStop || input.targets[0]?.price) && <p>计划价格超出当前视野时，可使用图上的“显示计划价格”按钮查看；计划数值仍保留在此栏。</p>}
       {input && input.priceBasis !== "raw" && <p>价格口径尚未与原始行情匹配，计划线暂不显示。</p>}
     </aside>);

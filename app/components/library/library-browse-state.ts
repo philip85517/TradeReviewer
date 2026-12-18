@@ -26,7 +26,8 @@ import type { LibraryFxSnapshot } from "../../lib/reviews/library-performance";
 import type {
   TradeLibraryEntry,
 } from "../../lib/trades/library";
-import type { TradeNature } from "../../lib/trades/types";
+import { executionIdentity, sourceExecutionsForEpisodes } from "../../lib/trades/episode-sources";
+import type { TradeEpisode, TradeExecution, TradeNature } from "../../lib/trades/types";
 
 export type TradeLibraryBrowseMode = "queue" | "stocks";
 export type TradeLibraryReviewStatus = "pending" | "completed" | "all";
@@ -39,6 +40,13 @@ export type TradeLibraryFilterValue = "all" | string;
  */
 export type TradeLibraryBrowseState = {
   mode: TradeLibraryBrowseMode;
+  /** The formal live list and grouped view share episode filters, not pagination. */
+  showFills?: boolean;
+  fillPage?: number;
+  fillDescending?: boolean;
+  fillRange?: { from: string; to: string };
+  expandedFill?: { id: string; instrumentId: string };
+  statistics?: import("../../lib/library-statistics").StatisticsSelection;
   selectedInstrumentId: string | null;
   selectedEpisodeId: string | null;
   expandedStockIds: string[];
@@ -459,7 +467,20 @@ export function aggregateTradeLibraryStocks(
 
   return [...grouped.values()].map(({ template, rows: groupRows }) => {
     const items = groupRows.map(row => row.item);
-    const executions = items.flatMap(item => item.episode.executions);
+    // Index each entry once even when it contains many matching rounds.
+    const byEntry = new Map<TradeLibraryEntry, TradeEpisode[]>();
+    for (const { entry, item } of groupRows) {
+      const episodes = byEntry.get(entry) ?? [];
+      episodes.push(item.episode);
+      byEntry.set(entry, episodes);
+    }
+    const originals = new Map<string, TradeExecution>();
+    for (const [entry, episodes] of byEntry) {
+      for (const execution of sourceExecutionsForEpisodes(entry.executions, episodes)) {
+        originals.set(executionIdentity(execution), execution);
+      }
+    }
+    const executions = [...originals.values()];
     const natures = new Set(groupRows.map(tradeNatureForReviewRow));
     const simulationRuns = new Set(items.map(item => item.episode.simulationRunId ?? template.simulationRunId).filter((value): value is string => Boolean(value)));
     const comparablePerformance = natures.size === 1 && simulationRuns.size <= 1;
@@ -526,6 +547,10 @@ export function resetTradeLibraryBrowseState(
 ): TradeLibraryBrowseState {
   return {
     ...state,
+    fillRange: undefined,
+    fillDescending: undefined,
+    fillPage: 1,
+    expandedFill: undefined,
     query: "",
     market: "all",
     account: "all",

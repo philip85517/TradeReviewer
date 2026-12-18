@@ -1,8 +1,7 @@
-import Decimal from "decimal.js";
+import { readPersistedState } from "./persisted-state";
 
 import {
   BOC_FX_SOURCE_URL,
-  emptyFxState,
   FX_SETTINGS_KEY,
   FX_BASE_CURRENCY,
   FX_SOURCE,
@@ -37,62 +36,6 @@ export type FxService = {
 const SHANGHAI_TIME_ZONE = "Asia/Shanghai";
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_ATTEMPTS = 2;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function validDateOrNull(value: unknown): string | null | undefined {
-  if (value === null) return null;
-  if (typeof value !== "string" || !value.trim() || !Number.isFinite(Date.parse(value))) return undefined;
-  return value;
-}
-
-function readPersistedState(value: unknown): FxState {
-  if (!isRecord(value)) return emptyFxState();
-  const id = typeof value.id === "string" && value.id.trim() ? value.id : undefined;
-  const publishedAt = validDateOrNull(value.publishedAt);
-  const fetchedAt = validDateOrNull(value.fetchedAt);
-  const lastAttemptDay = value.lastAttemptDay === null
-    ? null
-    : typeof value.lastAttemptDay === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(value.lastAttemptDay)
-      ? value.lastAttemptDay
-      : undefined;
-  const status = value.status === "complete" || value.status === "partial" || value.status === "missing"
-    ? value.status
-    : undefined;
-  if (!id || publishedAt === undefined || fetchedAt === undefined || lastAttemptDay === undefined || !status) return emptyFxState();
-  if (value.baseCurrency !== FX_BASE_CURRENCY || value.source !== FX_SOURCE) return emptyFxState();
-  if (!isRecord(value.rates) || !isRecord(value.publishedAtByCurrency)) return emptyFxState();
-  const rates: Record<string, string> = {};
-  for (const [currency, rate] of Object.entries(value.rates)) {
-    if (typeof rate !== "string" || !rate.trim()) return emptyFxState();
-    try {
-      const parsed = new Decimal(rate);
-      if (!parsed.isFinite() || parsed.lte(0)) return emptyFxState();
-    } catch {
-      return emptyFxState();
-    }
-    rates[currency] = rate;
-  }
-  const publishedAtByCurrency: Record<string, string> = {};
-  for (const [currency, timestamp] of Object.entries(value.publishedAtByCurrency)) {
-    if (typeof timestamp !== "string" || !Number.isFinite(Date.parse(timestamp))) return emptyFxState();
-    publishedAtByCurrency[currency] = timestamp;
-  }
-  return {
-    id,
-    baseCurrency: FX_BASE_CURRENCY,
-    source: FX_SOURCE,
-    publishedAt,
-    publishedAtByCurrency,
-    fetchedAt,
-    rates,
-    lastAttemptDay,
-    status,
-    error: value.error === null ? null : typeof value.error === "string" ? value.error : null,
-  };
-}
 
 function storedState(store: FxSettingsStore): FxState {
   return readPersistedState(store.getSettings()[FX_SETTINGS_KEY]);

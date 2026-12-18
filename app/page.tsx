@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-import { TradeReviewWorkspace } from "./components/trade-review-workspace";
-import { getDemoReplayFrame } from "./lib/demo/server-replay-provider";
 import { StrategyPrototype } from "./components/strategy-prototype/strategy-prototype";
 import { CreationPrototype } from "./components/strategy-prototype/creation-prototype";
 
@@ -29,10 +28,16 @@ export default async function Home({
     return <CreationPrototype />;
   }
 
-  return (
-    <TradeReviewWorkspace
-      initialFrame={getDemoReplayFrame()}
-      showDemo={false}
-    />
-  );
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined) query.append(key, item);
+      }
+    } else if (value !== undefined) {
+      query.set(key, value);
+    }
+  }
+
+  redirect(query.toString() ? `/home?${query.toString()}` : "/home");
 }

@@ -142,26 +142,60 @@ export function executionSourceInstanceId(execution: TradeExecution) {
   return executionSourceIdentity(execution).id;
 }
 
-export function compareExecutions(
-  left: TradeExecution,
-  right: TradeExecution,
-) {
-  const isCalendarDate = (value: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-    try { Temporal.PlainDate.from(value); return true; } catch { return false; }
+function isCalendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  try { Temporal.PlainDate.from(value); return true; } catch { return false; }
+}
+
+type SortEntry = { execution: TradeExecution; calendarDate: boolean; key?: ReturnType<typeof executionOrderKey> };
+function sortEntry(execution: TradeExecution): SortEntry {
+  return { execution, calendarDate: isCalendarDate(execution.executedAt) };
+}
+
+export function compareExecutions(left: TradeExecution, right: TradeExecution) {
+  return compareExecutionEntries(sortEntry(left), sortEntry(right), parseInstant);
+}
+
+export function sortExecutions(executions: TradeExecution[]) {
+  return sortWithParser(executions, parseInstant);
+}
+
+type InstantParser = (value: string) => bigint;
+const parseInstant: InstantParser = (value) => Temporal.Instant.from(value).epochNanoseconds;
+
+function sortWithParser(executions: TradeExecution[], parser: InstantParser) {
+  return executions.map(sortEntry).sort((left, right) => compareExecutionEntries(left, right, parser)).map(({ execution }) => execution);
+}
+
+export function createCachedExecutionSorter() {
+  const cache = new Map<string, bigint>();
+  const parser: InstantParser = (value) => {
+    if (typeof value !== "string" || value.length > 128) return parseInstant(value);
+    const cached = cache.get(value);
+    if (cached !== undefined) return cached;
+    const parsed = parseInstant(value);
+    if (cache.size === 32768) cache.delete(cache.keys().next().value!);
+    cache.set(value, parsed);
+    return parsed;
   };
+  return { sort: (executions: TradeExecution[]) => sortWithParser(executions, parser), clear: () => cache.clear() };
+}
+
+function compareExecutionEntries(leftEntry: SortEntry, rightEntry: SortEntry, parser: InstantParser) {
+  const left = leftEntry.execution;
+  const right = rightEntry.execution;
   // Date-only evidence belongs in its calendar day, not after every timestamp
   // in the library. This ordering does not manufacture an execution instant.
-  if (isCalendarDate(left.executedAt) || isCalendarDate(right.executedAt)) {
+  if (leftEntry.calendarDate || rightEntry.calendarDate) {
     const day = (execution: TradeExecution) => execution.executedAt.slice(0, 10);
     const difference = day(left).localeCompare(day(right));
     if (difference) return difference;
-    const precisionOrder = Number(isCalendarDate(right.executedAt)) - Number(isCalendarDate(left.executedAt));
+    const precisionOrder = Number(rightEntry.calendarDate) - Number(leftEntry.calendarDate);
     if (precisionOrder) return precisionOrder;
     return (left.source.sourceOrder ?? left.source.row) - (right.source.sourceOrder ?? right.source.row) || left.id.localeCompare(right.id);
   }
-  const leftKey = executionOrderKey(left);
-  const rightKey = executionOrderKey(right);
+  const leftKey = leftEntry.key ??= executionOrderKey(left, parser);
+  const rightKey = rightEntry.key ??= executionOrderKey(right, parser);
   const categoryDifference = leftKey.timeCategory - rightKey.timeCategory;
   let timeDifference = 0;
   if (leftKey.timeCategory === 0 && rightKey.timeCategory === 0) {
@@ -182,13 +216,13 @@ export function compareExecutions(
   );
 }
 
-function executionOrderKey(execution: TradeExecution) {
+function executionOrderKey(execution: TradeExecution, parser: InstantParser) {
   const executedAt =
     typeof execution.executedAt === "string" ? execution.executedAt : "";
   let timeCategory: 0 | 1 = 0;
   let timeValue: bigint | string;
   try {
-    timeValue = Temporal.Instant.from(executedAt).epochNanoseconds;
+    timeValue = parser(executedAt);
   } catch {
     timeCategory = 1;
     timeValue = executedAt;

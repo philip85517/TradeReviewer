@@ -18,8 +18,14 @@ export PATH="${node_executable:A:h}:$PATH"
 [[ -d "$release_root" ]] || { print -u2 "native release is missing: $release_root"; exit 1; }
 [[ -f "$runtime_config" && ! -L "$runtime_config" ]] || { print -u2 "runtime config is missing or unsafe: $runtime_config"; exit 1; }
 
-cd "$release_root"
+cd -P "$release_root"
 export NODE_ENV=production
 export TRADEREVIEW_RUNTIME_CONFIG="$runtime_config"
-unset TRADEREVIEW_DB_PATH TRADEREVIEW_PORT PORT HOST HOSTNAME
+unset TRADEREVIEW_DB_PATH TRADEREVIEW_DB_ROLE TRADEREVIEW_PORT PORT HOST HOSTNAME
+"$node_executable" --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const root = process.argv[1];
+  const { verifyNativeShortcut } = await import(pathToFileURL(root + "/ops/deploy-native.mjs"));
+  await verifyNativeShortcut(root, process.cwd());
+' "$target_root"
 exec "$node_executable" "$npm_cli" run start

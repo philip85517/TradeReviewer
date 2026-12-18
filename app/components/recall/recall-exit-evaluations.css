@@ -23,3 +23,57 @@
 .recall-exit-evaluations option { color: var(--text, #e7edf6); background: var(--surface, #111b29); }
 .recall-exit-evaluations :is(input, select, textarea, button, summary):focus-visible { outline: 2px solid var(--blue, #2f80ed); outline-offset: 2px; }
 .recall-exit-evaluations :is(input, select, textarea, button):disabled { opacity: 1; color: var(--muted, #8291a6); -webkit-text-fill-color: var(--muted, #8291a6); background: var(--surface, #111b29); cursor: default; }
+
+/* Native collapsed selects are single-line. Keep that control as the only hit
+   and focus target, and let its visible label size the entire field. */
+.recall-exit-picker { position: relative; min-width: 0; }
+.recall-exit-picker select { position: absolute; inset: 0; height: 100%; scroll-margin-block: 6px; opacity: 0; cursor: pointer; }
+.recall-exit-picker > span,
+.recall-exit-picker option {
+  font-size: 14px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.recall-exit-picker > span {
+  display: block;
+  pointer-events: none;
+  padding: 7px 26px 7px 8px;
+  border: 1px solid var(--line, #243145);
+  border-radius: 6px;
+  color: var(--text, #e7edf6);
+  background: var(--surface, #111b29);
+}
+.recall-exit-picker > span::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  top: calc(50% - 5px);
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.recall-exit-picker select:hover + span { border-color: #3b5374; }
+.recall-exit-picker select:focus-visible + span { outline: 2px solid var(--blue, #2f80ed); outline-offset: -2px; }
+.recall-exit-picker select:open + span { border-color: var(--blue, #2f80ed); }
+@supports (appearance: base-select) {
+  .recall-exit-picker select,
+  .recall-exit-picker select::picker(select) { appearance: base-select; }
+  .recall-exit-picker select::picker(select) {
+    width: anchor-size(width);
+    padding: 3px;
+    border: 1px solid var(--line, #243145);
+    border-radius: 6px;
+    background: var(--surface, #111b29);
+  }
+  .recall-exit-picker option { padding: 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+  .recall-exit-picker option:hover { border-color: #3b5374; }
+  .recall-exit-picker option:checked {
+    border-color: var(--blue, #2f80ed);
+    background: color-mix(in srgb, var(--blue, #2f80ed) 18%, var(--surface, #111b29));
+  }
+  .recall-exit-picker option:focus-visible { outline: 2px solid var(--blue, #2f80ed); outline-offset: -2px; }
+}

@@ -7,13 +7,13 @@ import type {DatabaseSync} from 'node:sqlite';
 import {FULL_MODULES,FULL_SCHEMA,type FullManifestV1,type FullAllocation} from './full-contracts';
 import {fullCanonical,fullHash,type FullBuild,type FullModules} from './full-projection';
 import {HOME_FULL_SCHEMA} from '../../../db/home-full-schema';
-import {HOME_POLICY} from './contracts';
+import {HOME_CATALOG_VERSION,HOME_POLICY} from './contracts';
 const persistedJsonHash=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex');
 export function stageFull(db:DatabaseSync,full:FullBuild){
  db.exec(HOME_FULL_SCHEMA);
  const {manifest,modules}=full;
  manifest.scopeRefs=db.prepare('SELECT scope_id,scope_version FROM home_release_scope WHERE release_id=? ORDER BY scope_id').all(manifest.releaseId).map(r=>({id:String(r.scope_id),version:String(r.scope_version)}));
- manifest.versions={native:HOME_POLICY,closeRound:'visible-close-round-v2-canonical-fifo',allocation:'source-partition-metrics-v6',effectiveReview:'effective-completion-v1',catalog:'catalog-v1',query:'full-home-query-v1'};
+ manifest.versions={native:HOME_POLICY,closeRound:'visible-close-round-v3-flat-net-order',allocation:'source-partition-metrics-v6',effectiveReview:'effective-completion-v1',catalog:HOME_CATALOG_VERSION,query:'full-home-query-v1'};
  manifest.marketCutoffs=Object.assign({},...db.prepare('SELECT metadata_json FROM home_scope_result s JOIN home_release_scope r USING(scope_version) WHERE r.release_id=?').all(manifest.releaseId).map(r=>JSON.parse(String(r.metadata_json)).marketCutoffs??{}));
  if(manifest.schema!==FULL_SCHEMA||!manifest.moduleComplete)throw new Error('invalid full manifest');
  for(const key of FULL_MODULES){const ref=manifest.modules[key],rows=modules[key];if(!ref?.complete||!Array.isArray(rows)||rows.length!==ref.count||fullHash(rows)!==ref.hash)throw new Error('incomplete full module '+key);}

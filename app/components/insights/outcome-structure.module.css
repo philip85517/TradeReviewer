@@ -18,12 +18,17 @@
   position: relative;
 }
 
+.zeroLine + .histogram {
+  padding-top: 20px;
+}
+
 .zeroLine {
   position: absolute;
   z-index: 1;
   top: 0;
-  bottom: 0;
-  width: 0;
+  right: 0;
+  height: 15px;
+  container-type: inline-size;
   border-left: 2px dashed #f0c674;
   pointer-events: none;
 }
@@ -36,6 +41,15 @@
   color: #f0c674;
   background: #0e1c2a;
   font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+@container (width < 32px) {
+  .zeroLine span {
+    left: auto;
+    right: calc(100% + 6px);
+  }
 }
 
 .header {
@@ -158,6 +172,104 @@
   width: 100%;
   min-height: 170px;
   overflow: visible;
+}
+
+.emptyPlot {
+  margin-block: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+@media (min-width: 1160px) {
+  .marketGroup .oddsPlot {
+    display: grid;
+    grid-template-columns: 340px minmax(0, 1fr);
+    column-gap: 20px;
+    align-items: center;
+    padding: 12px 16px;
+  }
+
+  .marketGroup .oddsPlot svg {
+    grid-area: 1 / 1 / 5 / 2;
+    width: 300px;
+    height: 300px;
+    margin: 20px;
+  }
+
+  /* The 100 × 100 viewBox scales 3×. The 20px inset keeps edge points clickable. */
+  .marketGroup .oddsPoint { r: 6px; }
+}
+
+@media (min-width: 1060px) {
+  .marketGroup details :is(summary, button) {
+    min-height: 36px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  .marketGroup details summary {
+    padding-block: 8px;
+    line-height: 20px;
+    border-radius: 6px;
+  }
+
+  .marketGroup > details > summary {
+    margin-block: 6px;
+  }
+
+  .marketGroup details :is(summary, button):hover {
+    box-shadow: 0 0 0 1px #75b5ff;
+  }
+
+  .marketGroup details :is(summary, button):active {
+    box-shadow: 0 0 0 2px #75b5ff;
+  }
+
+  .marketGroup > details table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .marketGroup > details caption {
+    padding-block: 6px;
+    color: var(--muted);
+    text-align: left;
+  }
+
+  .marketGroup > details :is(th, td) {
+    padding: 6px 12px;
+    border-bottom: 1px solid #23374d;
+    text-align: left;
+    vertical-align: middle;
+  }
+
+  .marketGroup > details :is(th, td):not(:last-child) {
+    width: 1%;
+    white-space: nowrap;
+  }
+
+  .marketGroup > details :is(th, td):is(:nth-child(2), :nth-child(3)) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Leave room for the 2px focus ring and its 3px offset on every side. */
+  .marketGroup > details td > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .marketGroup > details > button {
+    max-width: calc(100% - 8px);
+    margin: 6px 8px 6px 0;
+  }
+
+  .marketGroup section details button + button {
+    margin-top: 8px;
+  }
 }
 
 .oddsPlotGrid {

@@ -42,18 +42,20 @@ function SideSummary({ label, side }: { label: string; side: OutcomeDiagnosticSi
 }
 
 function EpisodeLinks({
+  diagnosticId,
   kind,
   episodeIds,
   factsByEpisode,
   onOpenEpisode,
 }: {
+  diagnosticId: string;
   kind: "证据" | "反例";
   episodeIds: string[];
   factsByEpisode: Map<string, InsightEpisodeFact>;
   onOpenEpisode: Props["onOpenEpisode"];
 }) {
   return (
-    <details>
+    <details data-insight-section={JSON.stringify([diagnosticId, kind])}>
       <summary>{kind === "证据" ? "支持证据" : "反例"}（{episodeIds.length}）</summary>
       <div style={{ paddingTop: 6 }}>
         {episodeIds.map((episodeId) => {
@@ -64,6 +66,7 @@ function EpisodeLinks({
               key={episodeId}
               type="button"
               aria-label={`查看${kind} ${fact.instrumentName} ${fact.instrumentSymbol}`}
+              data-insight-target={fact.episodeId}
               onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
               style={{ display: "flex", width: "100%", justifyContent: "space-between", padding: "6px 0", border: 0, borderTop: "1px solid #23374d", color: "#c9d8e9", background: "transparent", cursor: "pointer", textAlign: "left" }}
             >
@@ -105,8 +108,8 @@ function DiagnosticCard({
       </p>
       <p style={{ margin: "6px 0", color: "#8fa5bd", fontSize: 11 }}>计算 v{diagnostic.calculationVersion} · 口径：费用后收益率 · 尾部方法：最差/最佳 20% 按绝对收益率取整</p>
       <div style={{ display: "grid", gap: 5, marginTop: 10 }}>
-        <EpisodeLinks kind="证据" episodeIds={diagnostic.evidenceEpisodeIds} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
-        <EpisodeLinks kind="反例" episodeIds={diagnostic.counterexampleEpisodeIds} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
+        <EpisodeLinks diagnosticId={diagnostic.id} kind="证据" episodeIds={diagnostic.evidenceEpisodeIds} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
+        <EpisodeLinks diagnosticId={diagnostic.id} kind="反例" episodeIds={diagnostic.counterexampleEpisodeIds} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
       </div>
     </article>
   );

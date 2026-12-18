@@ -1,22 +1,27 @@
+import { putMarketBadge, readMarketBadges } from "./live-market-badges";
+import { liveBody, liveIndexRevision, matchingLiveDetail, matchingLiveDirectory, matchingLiveResult, readHoldingQuotes, readLiveFillPage } from "./live-index-store";
+import type { LiveDetail } from "../trades/live-directory";
+import { buildRecallEvidenceEpisodes } from '../recall/evidence-episodes';
+import { RecallEvidenceIndex } from '../recall/evidence-index';
 import { carryGiftAcquisitionEvidence } from "../trades/gift-acquisition-evidence";
 import "server-only";
 
 import Decimal from "decimal.js";
 import { Temporal } from "@js-temporal/polyfill";
-import { canonicalRecord, type TradeRevision, type TradeRevisionRequest, type TradeRevisionResult } from "./trade-revisions";
-import { createHash } from "node:crypto";
+import { canonicalRecord, type TradeRevision, type TradeRevisionRequest, type TradeRevisionResult, type TradeRevisionDeltaResult } from "./trade-revisions";
+import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-import { LIBRARY_ACCOUNT_DIRECTORY_SQL } from "../../../db/library-scope-schema";
 import { SQLITE_MIGRATIONS } from "../../../db/sqlite-schema";
 import { withSqliteTransaction } from "../../../db/sqlite";
 import { normalizeDrawing, validateDrawing } from "../chart/drawings";
-import { applyMonthlyHistoryEvidence, selectMonthlyEvidenceHistory } from "../import/statement-evidence";
-import { compareExecutions, reconcileExecutions } from "../import/execution-reconciliation";
+import { belongsToMonthlyDocument } from "../import/statement-identity";
+import { compareExecutions, executionCandidateKey, reconcileExecutions, sortExecutions } from "../import/execution-reconciliation";
 import type { TagSuggestionRecord } from "../insights/types";
 import { createEmptyEpisodeReviewRecord } from "../reviews/review-metrics";
 import type { CoverageSegment, DailyCandleRecord, IntervalCoverageSegment, MarketCandleRecord, NativeMarketInterval } from "../market/contracts";
 import { summarizeRecallDocument } from "../recall/summary";
+import { listRecallReviewSummaries } from "../recall/server-repository";
 import { validateRecallDocument } from "../recall/document";
 import type { RecallDocument } from "../recall/types";
 import type { EpisodeReviewRecord } from "../reviews/types";
@@ -25,7 +30,7 @@ import {
   reviewSummarySettingKey,
   type ReviewSummaryNote,
 } from "../reviews/review-summary";
-import { tradeNatureOf, type Instrument, type TradeExecution } from "../trades/types";
+import { tradeNatureOf, type TradeExecution } from "../trades/types";
 import type { ChartSettings } from "./chart-settings";
 import { validReviewExtensions } from "../reviews/review-metrics";
 import type { ImportHistoryEntry } from "./import-history";
@@ -33,22 +38,28 @@ import { isMonthlyEvidenceScope, isMonthlyStatement } from "../import/monthly-st
 import { canonicalInstrumentId, instrumentDisplayName } from "../instruments/display-name";
 import {
   validateResolvedInstrument,
+  mergeExchange,
+  validateExchange,
+  validateLocalizedNameLookup,
   validateLocalizedInstrumentName,
   type LocalizedInstrumentName,
   type ResolvedInstrument,
 } from "../instruments/metadata-contracts";
 import type { MarketDataJob } from "./market-data-jobs";
 import type { EpisodeReviewState } from "./review-storage";
+import { readLibraryAccountDirectory } from "./library-account-directory";
 import { buildTradeEpisodes } from "../trades/episodes";
 import { bridgeRecallCompletions, type RecallCompletionProjection } from "./recall-completion-bridge";
 import type {
   BrowserStatePayload,
   CoverageRecord,
   ExecutionMergeReport,
+  MergeTradeDataInput,
   MigrationReport,
   ProviderSymbolRecord,
   SqliteStatus,
   StorageBootstrap,
+  LiveDirectoryBootstrap,
   LibraryScope,
   LibraryScopeBootstrap,
   StoredInstrument,
@@ -141,6 +152,16 @@ function storedMetadata(value: unknown): ResolvedInstrument | undefined {
   } catch {
     return undefined;
   }
+}
+
+function storedLookup(value: unknown): ResolvedInstrument["localizedNameLookup"] {
+  try { return validateLocalizedNameLookup(value); } catch { return undefined; }
+}
+
+function storedExchange(value: unknown): ResolvedInstrument["exchange"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  try { return validateExchange((value as Record<string, unknown>).exchange); }
+  catch { return undefined; }
 }
 
 function asString(value: unknown, field: string) {
@@ -288,7 +309,7 @@ type AccountCorrection = {
 };
 
 type StoredExecutionEvidence = Record<string, unknown> & {
-  accountCorrection: AccountCorrection;
+  accountCorrection?: AccountCorrection;
 };
 
 function validateAccountCorrection(value: unknown): AccountCorrection {
@@ -432,6 +453,75 @@ function canCarryAccountCorrection(
   );
 }
 
+function replacementConflict(): never {
+  throw new Error("Execution replacement identity conflict");
+}
+
+// A preview holds the compared rows, not the entire account. Instrument names
+// may be resolved in the meantime and are not part of the original fill.
+function importSnapshot(execution: TradeExecution) {
+  const { id, symbol, market, currency } = execution.instrument;
+  return canonicalRecord({ ...execution, instrument: { id, symbol, market, currency } });
+}
+
+function continueExecution(previous: TradeExecution, next: TradeExecution, monthly: boolean): TradeExecution {
+  const before = previous.source;
+  const after = next.source;
+  const reviewedClock = sameReviewedPrintedExecution(previous, next);
+  if (previous.accountId !== next.accountId ||
+      previous.instrument.market !== next.instrument.market ||
+      previous.instrument.symbol !== next.instrument.symbol ||
+      previous.instrument.currency !== next.instrument.currency ||
+      tradeNatureOf(previous) !== tradeNatureOf(next) ||
+      (!reviewedClock && executionCorrectionIdentity(previous) !== executionCorrectionIdentity(next))) {
+    replacementConflict();
+  }
+  // A filename may be supplied later. Renaming it requires the same document.
+  if (before.fileName && after.fileName && before.fileName !== after.fileName &&
+      (!before.fileFingerprint || before.fileFingerprint !== after.fileFingerprint)) replacementConflict();
+  for (const key of [
+    "platform", "fileFingerprint", "statementRowFingerprint", "sheet", "page", "row",
+    "sourceOrder", "statementMonth", "simulationRunId", "simulationRole", "sourceTimestampText",
+    "settlementDate", "grossAmount", "cashChange", "reportedPrice", "settlement", "executionGroup", "fragments",
+  ] as const) {
+    if (before[key] !== undefined && after[key] !== undefined &&
+        canonicalRecord(before[key]) !== canonicalRecord(after[key])) replacementConflict();
+  }
+  const oldTrade = before.sourceTradeId ?? before.simulationTradeId;
+  const newTrade = after.sourceTradeId ?? after.simulationTradeId;
+  if (oldTrade && newTrade && oldTrade !== newTrade) replacementConflict();
+  if (before.feeStatus === "reported" && after.feeStatus && after.feeStatus !== "reported") replacementConflict();
+  if (previous.fee !== next.fee) {
+    let oldFee: Decimal, newFee: Decimal;
+    try {
+      oldFee = new Decimal(previous.fee);
+      newFee = new Decimal(next.fee);
+    } catch { return replacementConflict(); }
+    const feeUpgrade = oldFee.isZero() && before.feeStatus !== "reported" &&
+      (after.feeStatus === "reported" || (!before.feeStatus && !after.feeStatus));
+    if (!newFee.isFinite() || (!oldFee.eq(newFee) && !feeUpgrade)) replacementConflict();
+  }
+
+  const source = { ...before };
+  // The monthly overlay is authoritative for removals as well as additions.
+  if (monthly) {
+    delete source.openingPosition;
+    delete source.statementPositions;
+    delete source.positionEvents;
+    delete source.historyIncomplete;
+  }
+  if (reviewedClock) {
+    delete source.sourceTimezone;
+    delete source.timeCandidates;
+    delete source.timeInferenceReason;
+    delete source.timeConfidence;
+  }
+  Object.assign(source, after);
+  if (before.fileName) source.fileName = before.fileName;
+  if (before.batchId) source.batchId = before.batchId;
+  return { ...next, source, accountLabel: next.accountLabel || previous.accountLabel };
+}
+
 function validateInstrument(value: unknown): asserts value is StoredInstrument {
   const instrument = asRecord(value, "instrument");
   assertStringFields(
@@ -451,6 +541,7 @@ function validateInstrument(value: unknown): asserts value is StoredInstrument {
     if (metadata.localizedName !== undefined) {
       validateLocalizedInstrumentName(metadata.localizedName);
     }
+    validateExchange(metadata.exchange);
     assertJsonSafe(metadata, "instrument metadata");
   }
 }
@@ -866,13 +957,30 @@ function mapInstrumentRow(row: Row): StoredInstrument {
   };
 }
 
+function mapExecutionInstrument(row: Row): TradeExecution["instrument"] {
+  const { metadata: _metadata, ...instrument } = mapInstrumentRow(row);
+  return instrument;
+}
+
 function mapExecutionRow(row: Row): TradeExecution {
+  return readExecutionRow(row);
+}
+
+function readExecutionRow(row: Row, evidenceById?: Map<string, StoredExecutionEvidence>): TradeExecution {
   const evidence = row.evidence_json
-    ? parseJson<{ source: TradeExecution["source"]; accountLabel: string }>(
+    ? parseJson<StoredExecutionEvidence & { source: TradeExecution["source"]; accountLabel: string }>(
       row.evidence_json,
       "execution evidence",
     )
     : undefined;
+  if (evidenceById && evidence !== undefined) {
+    asRecord(evidence, "execution evidence");
+    if (evidence.accountCorrection !== undefined &&
+        validateAccountCorrection(evidence.accountCorrection).canonicalAccountId !== row.account) {
+      throw new Error("Invalid stored account correction");
+    }
+    evidenceById.set(asString(row.id, "execution id"), evidence);
+  }
   const source: TradeExecution["source"] = evidence?.source ?? {
     platform: "unknown",
     row: 0,
@@ -883,7 +991,7 @@ function mapExecutionRow(row: Row): TradeExecution {
   if (typeof row.simulation_run_id === "string" && source.simulationRunId === undefined) {
     source.simulationRunId = row.simulation_run_id;
   }
-  const storedInstrument = mapInstrumentRow({
+  const instrument = mapExecutionInstrument({
     id: row.instrument_id,
     symbol: row.symbol,
     name: row.name,
@@ -892,7 +1000,6 @@ function mapExecutionRow(row: Row): TradeExecution {
     metadata_json: row.metadata_json,
     localized_name_json: row.localized_name_json,
   });
-  const { metadata: _metadata, ...instrument } = storedInstrument;
   return {
     id: asString(row.id, "execution id"),
     source,
@@ -1045,19 +1152,115 @@ export class SqliteStore {
     return { schemaVersion: SQLITE_MIGRATIONS.at(-1)?.version ?? 0, migration: this.getLatestMigration(), counts };
   }
 
-  getBootstrap(): StorageBootstrap {
+  private pageFields(bridge?: ReadonlyMap<string, string>) {
     return {
       schemaVersion: SQLITE_MIGRATIONS.at(-1)?.version ?? 0,
       migration: this.getLatestMigration(),
-      executions: this.getExecutions(),
-      importHistory: this.getImportHistory(),
       instruments: this.getInstruments(),
-      reviews: this.getReviews(),
+      reviews: this.getReviews(bridge),
       reviewStates: this.getReviewStates(),
       tagSuggestions: this.getTagSuggestions(),
       marketDataJobs: this.getMarketDataJobs(),
       settings: this.getSettings(),
     };
+  }
+
+  private bootstrapFields(bridge?: ReadonlyMap<string, string>) {
+    return {
+      recallEvidenceTokens: new RecallEvidenceIndex(this.database).tokens(),
+      ...this.pageFields(bridge),
+    };
+  }
+
+  /** The directory and detail share the workspace's live quotes, FX and market
+   * status. Bind only identity, reviews and saved drafts to the publication. */
+  private directorySnapshot() {
+    const revision = liveIndexRevision(this.database);
+    const row = matchingLiveDirectory(this.database, revision);
+    if (!row) return null;
+    const fields = {
+      instruments: this.getInstruments(),
+      reviews: this.getReviews(new Map<string, string>(JSON.parse(row.bridge))),
+      recallSummaries: listRecallReviewSummaries(this.database),
+    };
+    const liveDirectoryRevision = createHash("sha256").update(row.digest)
+      .update(JSON.stringify(fields)).digest("hex");
+    return { row, fields, liveDirectoryRevision };
+  }
+
+  getLiveDirectory(): LiveDirectoryBootstrap | null {
+    return new RecallEvidenceIndex(this.database).capture(() => {
+      const snapshot = this.directorySnapshot();
+      if (!snapshot) return null;
+      const { row, fields, liveDirectoryRevision } = snapshot;
+      const fillPage = readLiveFillPage(row.body, 1);
+      if (!fillPage) return null;
+      // Directory badges use status only. Never write these summaries back to
+      // storage. Management and retry paths always load the full bootstrap.
+      const marketDataJobs = readMarketBadges(this.database);
+      return { ...fields, liveIndexRevision: row.revision, liveDirectoryRevision,
+        ...readHoldingQuotes(this.database, { seal: row.digest }),
+        schemaVersion: SQLITE_MIGRATIONS.at(-1)?.version ?? 0,
+        migration: this.getLatestMigration(),
+        reviewStates: this.getReviewStates(),
+        tagSuggestions: this.getTagSuggestions(),
+        marketDataJobs,
+        settings: this.getSettings(),
+        liveDirectory: { ...JSON.parse(row.body.slice(0, row.body.indexOf("\n"))), fillPage } };
+    }).facts;
+  }
+
+  getLiveFillPage(page: number, revision: string) {
+    return new RecallEvidenceIndex(this.database).capture(() => {
+      const snapshot = this.directorySnapshot();
+      if (!snapshot || snapshot.liveDirectoryRevision !== revision) return null;
+      return readLiveFillPage(snapshot.row.body, page);
+    }).facts;
+  }
+
+  matchesLiveDirectoryRevision(revision: string): boolean {
+    return new RecallEvidenceIndex(this.database).capture(() =>
+      this.directorySnapshot()?.liveDirectoryRevision === revision
+    ).facts;
+  }
+
+  getLiveDetail(instrumentId: string, revision: string): LiveDetail | null {
+    return new RecallEvidenceIndex(this.database).capture(() => {
+      const snapshot = this.directorySnapshot();
+      if (!snapshot || snapshot.liveDirectoryRevision !== revision) return null;
+      const body = matchingLiveDetail(this.database, snapshot.row, instrumentId);
+      return body === null ? null : JSON.parse(body) as LiveDetail;
+    }).facts;
+  }
+
+  getBootstrap(): StorageBootstrap {
+    return new RecallEvidenceIndex(this.database).capture(() => ({
+      executions: this.getExecutions(),
+      importHistory: this.getImportHistory(),
+      ...this.bootstrapFields(),
+    })).facts;
+  }
+
+  /** The integrity-checked fragment was serialized and validated by our own worker.
+   * Skip parsing and encoding all executions on each HTTP hit. */
+  getBootstrapJson(effective = false): string {
+    return new RecallEvidenceIndex(this.database).capture(() => {
+      let liveIndexRevisionValue: string | undefined;
+      let cached;
+      try {
+        liveIndexRevisionValue = liveIndexRevision(this.database);
+        const row = matchingLiveResult(this.database, liveIndexRevisionValue);
+        if (row) cached = {
+          bridge: JSON.parse(row.bridge), body: liveBody(row.body, effective),
+          holdingQuoteRevision: readHoldingQuotes(this.database, { revision: row.revision })?.holdingQuoteRevision,
+        };
+      } catch { /* A missing/broken index never hides the authoritative source. */ }
+      const version = { liveIndexRevision: liveIndexRevisionValue };
+      if (!cached) return JSON.stringify({ ...this.getBootstrap(), ...version });
+      const fields = this.bootstrapFields(new Map<string, string>(cached.bridge));
+      return JSON.stringify({ ...fields, ...version, holdingQuoteRevision: cached.holdingQuoteRevision })
+        .slice(0, -1) + "," + cached.body.slice(1);
+    }).facts;
   }
 
   /** Complete single-account/security source history in one SQLite read snapshot. */
@@ -1104,18 +1307,18 @@ export class SqliteStore {
       // Read both current effective IDs and original IDs, preserving existing
       // drafts and legacy reviews without broadening into other securities.
       const episodes = buildTradeEpisodes(executions);
-      const effectiveExecutions = applyMonthlyHistoryEvidence(
-        executions, selectMonthlyEvidenceHistory(importHistory),
-      ).filter(execution => execution.accountId === scope.accountId && execution.instrument.id === scope.instrumentId);
-      const scopedEpisodeIds = [...new Set([
-        ...episodes.map(episode => episode.id),
-        ...buildTradeEpisodes(effectiveExecutions).map(episode => episode.id),
-      ])];
+      const globalEvidence = buildRecallEvidenceEpisodes({
+        executions: this.getExecutions().filter(e => e.source.platform !== "demo"),
+        importHistory: this.getImportHistory(),
+      });
+      const effectiveExecutions = globalEvidence.effectiveExecutions.filter(e => e.accountId === scope.accountId && e.instrument.id === scope.instrumentId);
+      const evidenceEpisodes = globalEvidence.episodes.filter(e => e.accountId === scope.accountId && e.instrument.id === scope.instrumentId);
+      const scopedEpisodeIds = [...new Set([...episodes.map(e => e.id), ...evidenceEpisodes.map(e => e.id)])];
       const episodeIds = JSON.stringify(scopedEpisodeIds);
       const legacy = this.getLegacyReviews(scopedEpisodeIds);
       const recallRows = this.database.prepare("select episode_id,draft_json,updated_at from recall_documents where episode_id in (select value from json_each(?)) order by updated_at desc,episode_id").all(episodeIds) as Row[];
       const completions = this.getFormalRecallCompletions(scopedEpisodeIds);
-      const reviews = bridgeRecallCompletions(legacy, completions, new Map(episodes.map(e => [e.id, e.instrument.id])));
+      const reviews = bridgeRecallCompletions(legacy, completions, new Map([...episodes, ...evidenceEpisodes].map(e => [e.id, e.instrument.id])));
       const reviewStates = (this.database.prepare("select episode_id,cursor_json,drawings_json from reviews where episode_id in (select value from json_each(?)) and cursor_json is not null order by episode_id").all(episodeIds) as Row[]).map(mapReviewStateRow);
       const tagSuggestions = (this.database.prepare("select evidence_json from tag_suggestions where episode_id in (select value from json_each(?)) order by id").all(episodeIds) as Row[]).map(row => parseJson<TagSuggestionRecord>(row.evidence_json, "tag suggestion"));
       const marketDataJobs = (this.database.prepare("select progress_json from market_data_jobs where instrument_id=? order by id").all(scope.instrumentId) as Row[]).map(row => parseJson<MarketDataJob>(row.progress_json, "market data job"));
@@ -1126,34 +1329,22 @@ export class SqliteStore {
           document.updatedAt = row.updated_at;
         return summarizeRecallDocument(document);
       });
-      // Only small identity/nature columns cross this directory boundary; no
-      // execution bodies or review documents are loaded for other securities.
-      const directoryRows = this.database.prepare(LIBRARY_ACCOUNT_DIRECTORY_SQL).all() as Row[];
-      const directory = new Map<string, LibraryScopeBootstrap['accountDirectory'][number]>();
-      for (const row of directoryRows) {
-        const id = String(row.id), nature = row.nature === 'live' || row.nature === 'simulation' ? row.nature : 'unknown';
-        const value = directory.get(id) ?? {
-          id, label: String(row.label) || "未命名账户", natures: []
-        };
-        if (!value.natures.includes(nature))
-          value.natures.push(nature);
-        directory.set(id, value);
-      }
-      if (!directory.has(scope.accountId))
-        directory.set(scope.accountId, {
-          id: scope.accountId, label: scope.accountId, natures: ['unknown']
-        });
-      const accountDirectory = [...directory.values()].sort((a, b) => a.id.localeCompare(b.id));
+      // Only compact identity/source columns cross this directory boundary;
+      // verified IPO contracts alone trigger a bounded row-evidence lookup.
+      const accountDirectory = readLibraryAccountDirectory(this.database);
+      if (!accountDirectory.some(entry => entry.id === scope.accountId))
+        accountDirectory.push({ id: scope.accountId, label: scope.accountId, natures: ['unknown'] });
+      accountDirectory.sort((a, b) => a.id.localeCompare(b.id));
       const accountAliases = (this.database.prepare(`select a.operation_id,a.alias_kind,a.old_id,a.new_id from tradingview_account_migration_aliases a join tradingview_account_migration_operations o on o.operation_id=a.operation_id where a.alias_kind='account' and o.operation_kind='commit' and o.status='committed' order by a.operation_id,a.old_id`).all() as Row[]).map(row => ({
         operationId: String(row.operation_id), kind: 'account' as const, oldId: String(row.old_id), newId: String(row.new_id)
       }));
       const bootstrap: StorageBootstrap = {
-        schemaVersion: SQLITE_MIGRATIONS.at(-1)?.version ?? 0, migration: this.getLatestMigration(), executions, importHistory, instruments, reviews, reviewStates, tagSuggestions, marketDataJobs, settings: this.getSettings()
+        schemaVersion: SQLITE_MIGRATIONS.at(-1)?.version ?? 0, migration: this.getLatestMigration(), executions, importHistory, instruments, reviews, reviewStates, tagSuggestions, marketDataJobs, settings: this.getSettings(), recallEvidenceTokens: [new RecallEvidenceIndex(this.database).token({ account: scope.accountId, instrument: scope.instrumentId })]
       };
       const payload = {
         scope: {
           accountId: scope.accountId, instrumentId: scope.instrumentId
-        }, bootstrap, accountDirectory, accountAliases, recallSummaries
+        }, bootstrap, effectiveExecutions, evidenceEpisodes, accountDirectory, accountAliases, recallSummaries
       };
       const result = {
         ...payload, revision: createHash('sha256').update(canonicalRecord(payload)).digest('hex')
@@ -1192,41 +1383,38 @@ export class SqliteStore {
     });
     const instrumentId = canonicalInstrumentId(normalized.symbol, normalized.market);
     withSqliteTransaction(this.database, () => {
-      const existingRow = this.database
-        .prepare("select id, symbol, name, market, currency, metadata_json, localized_name_json from instruments where id = ?")
-        .get(instrumentId) as Row | undefined;
-      const existing = existingRow ? mapInstrumentRow(existingRow) : undefined;
-      const existingMetadata = storedMetadata(existing?.metadata);
-      const newestMetadata = newestByResolvedAt([existingMetadata, normalized]) ?? normalized;
-      const localizedNameLookup = [existingMetadata?.localizedNameLookup, normalized.localizedNameLookup]
-        .filter(attempt => attempt?.source === newestMetadata.source)
-        .sort((a, b) => Date.parse(a!.checkedAt) - Date.parse(b!.checkedAt)).at(-1);
-      const effectiveLocalizedName =
-        newestByResolvedAt<LocalizedInstrumentName>([
-          storedLocalizedName(existing?.localizedName),
-          storedLocalizedName(existingMetadata?.localizedName),
-          normalized.localizedName,
-        ]);
       this.putInstrument({
-        ...existing,
         id: instrumentId,
         market: normalized.market,
         symbol: normalized.symbol,
-        name: existing?.name ?? normalized.name,
-        currency: existing?.currency ?? marketCurrency(normalized.market),
-        ...(effectiveLocalizedName ? { localizedName: effectiveLocalizedName } : {}),
-        metadata: {
-          ...newestMetadata,
-          ...(localizedNameLookup ? { localizedNameLookup } : {}),
-          ...(effectiveLocalizedName ? { localizedName: effectiveLocalizedName } : {}),
-        },
-      });
+        name: normalized.name,
+        currency: marketCurrency(normalized.market),
+        metadata: normalized,
+      }, "metadata");
     });
   }
 
+  getRecallEvidenceFacts() {
+    if (this.database.isTransaction) throw new Error("Evidence facts require an independent read transaction");
+    return new RecallEvidenceIndex(this.database).capture(() => ({ executions: this.getExecutions().filter(e => e.source.platform !== "demo"), importHistory: this.getImportHistory() }));
+  }
+
+  /** The instrument projection used by execution reads, once per traded instrument. */
+  getExecutionInstruments(): TradeExecution["instrument"][] {
+    const rows = this.database.prepare(`
+      select id, symbol, name, market, currency, metadata_json, localized_name_json
+      from instruments where id in (select instrument_id from executions) order by id
+    `).all() as Row[];
+    return rows.map(mapExecutionInstrument);
+  }
+
   getExecutions(): TradeExecution[] {
+    return this.readExecutions();
+  }
+
+  private readExecutions(evidenceById?: Map<string, StoredExecutionEvidence>): TradeExecution[] {
     const rows = this.database.prepare("select e.*, i.symbol, i.name, i.market, i.currency, i.metadata_json, i.localized_name_json from executions e join instruments i on i.id = e.instrument_id").all() as Row[];
-    return rows.map(mapExecutionRow).sort(compareExecutions);
+    return sortExecutions(rows.map(row => readExecutionRow(row, evidenceById)));
   }
 
   getImportHistory(): ImportHistoryEntry[] {
@@ -1270,11 +1458,11 @@ export class SqliteStore {
     });
   }
 
-  getReviews(): EpisodeReviewRecord[] {
+  getReviews(bridge?: ReadonlyMap<string, string>): EpisodeReviewRecord[] {
     const legacy = this.getLegacyReviews();
     const completions = this.getFormalRecallCompletions();
     if (completions.length === 0) return legacy;
-    const instrumentIdsByEpisode = new Map(
+    const instrumentIdsByEpisode = bridge ?? new Map(
       buildTradeEpisodes(this.getExecutions()).map((episode) => [episode.id, episode.instrument.id] as const),
     );
     return bridgeRecallCompletions(legacy, completions, instrumentIdsByEpisode);
@@ -1359,10 +1547,13 @@ export class SqliteStore {
     return [...byTimestamp.values()].sort((left, right) => left.timestamp.localeCompare(right.timestamp));
   }
 
-  getIntervalCoverage(): NormalizedIntervalCoverageRecord[] {
+  getIntervalCoverage(instrumentId?: string, interval?: MarketCandleRecord["interval"]): NormalizedIntervalCoverageRecord[] {
+    const clauses = [instrumentId !== undefined ? "instrument_id = ?" : "", interval !== undefined ? "interval = ?" : ""].filter(Boolean);
+    const values = [instrumentId, interval].filter((value): value is string => value !== undefined);
+    const where = clauses.length ? `where ${clauses.join(" and ")}` : "";
     const rows = this.database
-      .prepare("select * from interval_coverage order by instrument_id, interval")
-      .all() as Row[];
+      .prepare(`select * from interval_coverage ${where} order by instrument_id, interval`)
+      .all(...values) as Row[];
     return rows.flatMap(mapIntervalCoverageRow);
   }
 
@@ -1384,31 +1575,19 @@ export class SqliteStore {
     return withSqliteTransaction(this.database, () => this.mergeExecutionsInTransaction(incoming));
   }
 
-  mergeTradeData(input: {
-    instruments?: StoredInstrument[];
-    executions: TradeExecution[];
-    importHistory?: ImportHistoryEntry[];
-    replaceExecutionIds?: string[];
-  }): ExecutionMergeReport {
+  mergeTradeData(input: MergeTradeDataInput): ExecutionMergeReport {
     if (!input || !Array.isArray(input.executions)
       || (input.instruments !== undefined && !Array.isArray(input.instruments))
       || (input.importHistory !== undefined && !Array.isArray(input.importHistory))) {
       throw new Error("Invalid trade merge");
     }
     input.instruments?.forEach(validateInstrument);
-    input.executions.forEach(validateExecution);
     input.importHistory?.forEach(validateImportHistory);
     if (input.replaceExecutionIds !== undefined && (!Array.isArray(input.replaceExecutionIds) || input.replaceExecutionIds.some((id) => typeof id !== "string" || !id))) throw new Error("Invalid execution replacements");
+    if (input.expectedReplacements !== undefined && !Array.isArray(input.expectedReplacements)) throw new Error("Invalid replacement snapshot");
+    input.expectedReplacements?.forEach(validateExecution);
     return withSqliteTransaction(this.database, () => {
-      for (const instrument of input.instruments ?? []) this.putInstrument(instrument);
-      const current = this.getExecutions();
-      const replacementEvidence = this.prepareExplicitReplacementEvidence(
-        current,
-        input.executions,
-        input.replaceExecutionIds ?? [],
-      );
-      for (const id of input.replaceExecutionIds ?? []) this.database.prepare("delete from executions where id = ?").run(id);
-      const result = this.mergeExecutionsInTransaction(input.executions, replacementEvidence);
+      const result = this.mergeExecutionsInTransaction(input.executions, input);
       for (const entry of input.importHistory ?? []) this.putImportHistory(entry);
       return result;
     });
@@ -1419,6 +1598,20 @@ export class SqliteStore {
   }
 
   reviseTrades(value: unknown): TradeRevisionResult {
+    return this.reviseTradesWith(value, (revision) => ({ executions: this.getExecutions(), revision }));
+  }
+
+  reviseTradesDelta(value: unknown): TradeRevisionDeltaResult {
+    return this.reviseTradesWith(value, (revision, ids) => {
+      const select = "select e.*, i.symbol, i.name, i.market, i.currency, i.metadata_json, i.localized_name_json from executions e join instruments i on i.id = e.instrument_id";
+      const rows = this.database.prepare(`${select} where e.id in (select value from json_each(?))`).all(JSON.stringify([...ids])) as Row[];
+      const upserts = sortExecutions(rows.map(mapExecutionRow));
+      const found = new Set(upserts.map((execution) => execution.id));
+      return { revision, upserts, removedIds: [...ids].filter((id) => !found.has(id)) };
+    });
+  }
+
+  private reviseTradesWith<T>(value: unknown, build: (revision: TradeRevision, ids: Set<string>) => T): T {
     const input = value as TradeRevisionRequest;
     if (!input || typeof input !== "object" || typeof input.id !== "string" || !input.id || input.id.length > 200 || typeof input.instrumentId !== "string" || !input.instrumentId || typeof input.accountId !== "string" || !input.accountId || typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 2000 || !Array.isArray(input.changes) || input.changes.length === 0 || input.changes.length > 500) throw new Error("Invalid trade revision");
     json(input, "trade revision");
@@ -1452,22 +1645,28 @@ export class SqliteStore {
       const existing = this.database.prepare("select request_json, revision_json from trade_revisions where id = ?").get(input.id) as Row | undefined;
       if (existing) {
         if (existing.request_json !== requestJson) throw new Error("Trade revision conflict");
-        return { executions: this.getExecutions(), revision: parseJson<TradeRevision>(existing.revision_json, "revision") };
+        return build(parseJson<TradeRevision>(existing.revision_json, "revision"), ids);
       }
-      const current = new Map(this.getExecutions().map((execution) => [execution.id, execution]));
-      const currentEvidence = this.protectedExecutionEvidence([...current.values()]);
-      const instrument = this.getInstruments().find(instrument => instrument.id === input.instrumentId);
+      const executionSelect = "select e.*, i.symbol, i.name, i.market, i.currency, i.metadata_json, i.localized_name_json from executions e join instruments i on i.id = e.instrument_id";
+      const targetRows = this.database.prepare(`${executionSelect} where e.id in (select value from json_each(?))`).all(JSON.stringify([...ids])) as Row[];
+      const createdAt = new Map(targetRows.map(row => [String(row.id), String(row.created_at)]));
+      const currentEvidence = new Map<string, StoredExecutionEvidence>();
+      const current = new Map(targetRows.map(row => {
+        const execution = readExecutionRow(row, currentEvidence);
+        return [execution.id, execution];
+      }));
+      const instrument = this.getInstrumentMetadata([input.instrumentId])[0];
       if (!instrument) throw new Error("Invalid trade instrument");
       for (const change of input.changes) {
         if (change.after && (["symbol", "market", "currency"] as const).some(key => change.after!.instrument[key] !== instrument[key])) throw new Error("Invalid trade instrument");
       }
       if (input.expectedScope !== undefined) {
         if (!Array.isArray(input.expectedScope)) throw new Error("Invalid scope snapshot");
-        const actual = [...current.values()].filter(e => e.instrument.id === input.instrumentId && e.accountId === input.accountId);
+        const actual = (this.database.prepare(`${executionSelect} where e.instrument_id = ? and e.account = ?`).all(input.instrumentId, input.accountId) as Row[]).map(mapExecutionRow);
         const ordered = (records: TradeExecution[]) => records.slice().sort((a,b)=>a.id.localeCompare(b.id));
         if (canonicalRecord(ordered(actual).map(withoutLocalizedInstrumentName)) !== canonicalRecord(ordered(input.expectedScope).map(withoutLocalizedInstrumentName))) throw new Error("Trade revision conflict");
       }
-      if (![...current.values()].some((execution) => execution.instrument.id === input.instrumentId && execution.accountId === input.accountId) && !this.getTradeRevisions(input.instrumentId).some((revision) => revision.accountId === input.accountId)) throw new Error("Invalid trade account");
+      if (!this.database.prepare("select 1 from executions where instrument_id = ? and account = ? limit 1").get(input.instrumentId, input.accountId) && !this.getTradeRevisions(input.instrumentId).some((revision) => revision.accountId === input.accountId)) throw new Error("Invalid trade account");
       for (const change of input.changes) {
         const id = (change.before ?? change.after)!.id;
         const original = current.get(id);
@@ -1483,12 +1682,13 @@ export class SqliteStore {
           this.writeExecution(
             executionForRevisionWrite(change.after, currentExecution),
             currentExecution ? currentEvidence.get(currentExecution.id) : undefined,
+            currentExecution ? createdAt.get(currentExecution.id) : undefined,
           );
         }
       }
       if (input.importHistory) this.putImportHistory(input.importHistory);
       this.database.prepare("insert into trade_revisions(id, instrument_id, account_id, request_json, revision_json, recorded_at) values (?, ?, ?, ?, ?, ?)").run(input.id, input.instrumentId, input.accountId, requestJson, json(revision, "trade revision"), revision.recordedAt);
-      return { executions: this.getExecutions(), revision };
+      return build(revision, ids);
     });
   }
 
@@ -1723,12 +1923,52 @@ export class SqliteStore {
     return Boolean(this.database.prepare("select 1 from instruments where id = ?").get(id));
   }
 
-  private putInstrument(instrument: StoredInstrument): boolean {
+  private putInstrument(
+    instrument: StoredInstrument,
+    origin: "trades" | "metadata" | "execution" = "trades",
+  ): void {
     validateInstrument(instrument);
-    const localizedName = instrument.localizedName
-      ? validateLocalizedInstrumentName(instrument.localizedName)
-      : undefined;
-    const existed = this.hasInstrument(instrument.id);
+    let { name, currency, metadata, localizedName } = instrument;
+    if (metadata || localizedName) {
+      const row = this.database
+        .prepare("select id, symbol, name, market, currency, metadata_json, localized_name_json from instruments where id = ?")
+        .get(instrument.id) as Row | undefined;
+      const existing = row ? mapInstrumentRow(row) : undefined;
+      const previous = existing?.metadata;
+      const current = storedMetadata(previous);
+      const keepCurrent = current && newestByResolvedAt([current, storedMetadata(metadata)]) === current;
+
+      // A metadata refresh must not rename the original instrument from a trade.
+      if (existing && (origin === "metadata" || keepCurrent)) {
+        name = existing.name;
+        currency = existing.currency;
+      }
+
+      // Each layer has its own clock. Both name projections must agree on readback.
+      localizedName = newestByResolvedAt([
+        storedLocalizedName(existing?.localizedName),
+        storedLocalizedName(previous?.localizedName),
+        storedLocalizedName(localizedName),
+        storedLocalizedName(metadata?.localizedName),
+      ]);
+      const base = keepCurrent ? previous : metadata ?? previous;
+      if (base) {
+        const exchange = mergeExchange(storedExchange(previous), validateExchange(metadata?.exchange));
+        const priorLookup = storedLookup(previous?.localizedNameLookup);
+        const nextLookup = storedLookup(metadata?.localizedNameLookup);
+        let lookup = priorLookup?.source === base.source ? priorLookup : undefined;
+        if (nextLookup?.source === base.source && (!lookup || Date.parse(nextLookup.checkedAt) >= Date.parse(lookup.checkedAt))) {
+          lookup = nextLookup;
+        }
+        metadata = { ...base, exchange, localizedName, localizedNameLookup: lookup };
+        if (!exchange) delete metadata.exchange;
+        if (!localizedName) delete metadata.localizedName;
+        if (!lookup) delete metadata.localizedNameLookup;
+      }
+    }
+    // A bare execution may create an instrument, but must not overwrite resolved
+    // data saved earlier in this import. An explicit name-only update is valid.
+    const referenceOnly = origin === "execution" && !metadata && !localizedName;
     this.database.prepare(`
       insert into instruments (id, symbol, name, market, currency, metadata_json, localized_name_json, updated_at)
       values (?, ?, ?, ?, ?, ?, ?, current_timestamp)
@@ -1740,131 +1980,73 @@ export class SqliteStore {
         metadata_json = coalesce(excluded.metadata_json, instruments.metadata_json),
         localized_name_json = coalesce(excluded.localized_name_json, instruments.localized_name_json),
         updated_at = excluded.updated_at
+      where instruments.metadata_json is null or ? = 0
     `).run(
       instrument.id,
       instrument.symbol,
-      instrument.name,
+      name,
       instrument.market,
-      instrument.currency,
-      instrument.metadata ? json(instrument.metadata, "instrument metadata") : null,
+      currency,
+      metadata ? json(metadata, "instrument metadata") : null,
       localizedName
         ? json(localizedName, "localized instrument name")
         : null,
+      Number(referenceOnly),
     );
-    return !existed;
-  }
-
-  private ensureInstrument(instrument: Instrument): void {
-    this.putInstrument(instrument);
   }
 
   private ensureInstrumentId(id: string): void {
     if (!this.hasInstrument(id)) throw new Error(`Unknown instrument: ${id}`);
   }
 
-  private storedExecutionEvidenceById(
-    ids: readonly string[],
-  ): Map<string, StoredExecutionEvidence> {
-    const uniqueIds = [...new Set(ids)];
-    if (uniqueIds.length === 0) return new Map();
-    const evidenceById = new Map<string, StoredExecutionEvidence>();
-    for (let start = 0; start < uniqueIds.length; start += 500) {
-      const batch = uniqueIds.slice(start, start + 500);
-      const placeholders = batch.map(() => "?").join(", ");
-      const rows = this.database
-        .prepare(`select id, evidence_json from executions where id in (${placeholders})`)
-        .all(...batch) as Row[];
-      for (const row of rows) {
-        if (typeof row.id !== "string" || typeof row.evidence_json !== "string") continue;
-        const evidence = asRecord(
-          parseJson<unknown>(row.evidence_json, "execution evidence"),
-          "execution evidence",
-        );
-        if (evidence.accountCorrection === undefined) continue;
-        const accountCorrection = validateAccountCorrection(evidence.accountCorrection);
-        evidenceById.set(row.id, { ...evidence, accountCorrection } as StoredExecutionEvidence);
-      }
-    }
-    return evidenceById;
-  }
-
-  private protectedExecutionEvidence(
-    executions: readonly TradeExecution[],
-  ): Map<string, StoredExecutionEvidence> {
-    const evidenceById = this.storedExecutionEvidenceById(
-      executions.map((execution) => execution.id),
-    );
-    const protectedEvidence = new Map<string, StoredExecutionEvidence>();
-    for (const execution of executions) {
-      const evidence = evidenceById.get(execution.id);
-      if (!evidence) continue;
-      if (evidence.accountCorrection.canonicalAccountId !== execution.accountId) {
-        throw new Error("Invalid stored account correction");
-      }
-      protectedEvidence.set(execution.id, evidence);
-    }
-    return protectedEvidence;
-  }
-
-  private prepareExplicitReplacementEvidence(
-    current: readonly TradeExecution[],
-    incoming: readonly TradeExecution[],
-    replacementIds: readonly string[],
-  ): Map<string, StoredExecutionEvidence> {
-    const currentById = new Map(current.map((execution) => [execution.id, execution]));
-    const protectedEvidence = this.protectedExecutionEvidence(
-      current.filter((execution) => replacementIds.includes(execution.id)),
-    );
-    const replacementEvidence = new Map<string, StoredExecutionEvidence>();
-    for (const [id, evidence] of protectedEvidence) {
-      const existing = currentById.get(id)!;
-      const matches = incoming.filter((candidate) =>
-        canCarryAccountCorrection(existing, candidate, evidence.accountCorrection),
-      );
-      if (matches.length !== 1) {
-        throw new Error("Account correction replacement identity conflict");
-      }
-      const [match] = matches;
-      if (replacementEvidence.has(match.id)) {
-        throw new Error("Account correction replacement identity conflict");
-      }
-      replacementEvidence.set(match.id, evidence);
-    }
-    return replacementEvidence;
-  }
-
   private mergeExecutionsInTransaction(
     incoming: readonly TradeExecution[],
-    initialPreservedEvidence: ReadonlyMap<string, StoredExecutionEvidence> = new Map(),
+    options: Omit<MergeTradeDataInput, "executions"> = {},
   ): ExecutionMergeReport {
     incoming.forEach(validateExecution);
-    const current=this.getExecutions();
-    const currentById = new Map(current.map((execution) => [execution.id, execution]));
-    const currentEvidence = this.protectedExecutionEvidence(current);
-    const preservedEvidence = new Map(initialPreservedEvidence);
-    const preparedIncoming = incoming.map((execution) => {
-      const evidence = preservedEvidence.get(execution.id);
-      if (evidence) {
-        return {
-          ...execution,
-          accountId: evidence.accountCorrection.canonicalAccountId,
-        };
+    const evidenceById = new Map<string, StoredExecutionEvidence>();
+    const original = this.readExecutions(evidenceById);
+    const originalById = new Map(original.map(row => [row.id, row]));
+    const explicit = new Set(options.replaceExecutionIds);
+    if (options.expectedReplacements) {
+      const pending = new Set(explicit);
+      for (const expected of options.expectedReplacements) {
+        const stored = originalById.get(expected.id);
+        if (!pending.delete(expected.id) || !stored || importSnapshot(stored) !== importSnapshot(expected)) replacementConflict();
       }
-      const existing = currentById.get(execution.id);
-      const existingEvidence = existing ? currentEvidence.get(existing.id) : undefined;
-      if (existing && existingEvidence) {
-        if (canCarryAccountCorrection(existing, execution, existingEvidence.accountCorrection)) {
-          preservedEvidence.set(execution.id, existingEvidence);
-          return {
-            ...execution,
-            accountId: existingEvidence.accountCorrection.canonicalAccountId,
-          };
-        }
-        if (execution.accountId === existingEvidence.accountCorrection.canonicalAccountId) {
-          throw new Error("Account correction identity conflict");
-        }
+      if (pending.size) replacementConflict();
+    }
+    // Exclude decided rows from reconciliation, but keep the originals in
+    // SQLite until every retained, replaced and removed id has been checked.
+    const current = original.filter(row => !explicit.has(row.id));
+    const transferred = new Map<string, StoredExecutionEvidence>();
+    const preserveCorrection = (id: string, candidates: readonly TradeExecution[]) => {
+      const existing = originalById.get(id);
+      if (!existing) replacementConflict();
+      const evidence = evidenceById.get(id);
+      const correction = evidence?.accountCorrection;
+      if (!correction) return;
+      const matches = candidates.filter(row => canCarryAccountCorrection(existing, row, correction));
+      if (matches.length !== 1 || (matches[0].id !== id && originalById.has(matches[0].id)) ||
+          (transferred.has(matches[0].id) && transferred.get(matches[0].id) !== evidence)) {
+        throw new Error("Account correction replacement identity conflict");
       }
-      return execution;
+      transferred.set(matches[0].id, evidence);
+    };
+    for (const id of explicit) preserveCorrection(id, incoming);
+    const incomingById = new Map<string, TradeExecution>();
+    const preparedIncoming = incoming.map(row => {
+      const existing = originalById.get(row.id);
+      const prior = incomingById.get(row.id);
+      if (prior && (explicit.has(row.id) || importSnapshot(prior) !== importSnapshot(row))) replacementConflict();
+      incomingById.set(row.id, row);
+      const correction = (transferred.get(row.id) ?? evidenceById.get(row.id))?.accountCorrection;
+      if (!correction) return row;
+      if (existing && !canCarryAccountCorrection(existing, row, correction)) {
+        throw new Error(row.accountId === correction.canonicalAccountId
+          ? "Account correction identity conflict" : "Account correction replacement identity conflict");
+      }
+      return { ...row, accountId: correction.canonicalAccountId };
     });
     const simulationContexts=new Map<string,string>();
     for(const execution of [...current,...preparedIncoming]) {
@@ -1879,50 +2061,71 @@ export class SqliteStore {
       simulationContexts.set(fingerprint,execution.instrument.id);
     }
     const reconciliation = reconcileExecutions(current, preparedIncoming);
-    const acceptedIncoming = reconciliation.acceptedIncoming.map((execution) => {
-      const evidence = preservedEvidence.get(execution.id);
-      if (!evidence) return execution;
-      return {
-        ...execution,
-        accountId: evidence.accountCorrection.canonicalAccountId,
-      };
+    const monthly = options.importHistory?.flatMap(entry => entry.monthly ? [entry.monthly] : []) ?? [];
+    const acceptedIncoming = reconciliation.acceptedIncoming.map(row => {
+      const previous = originalById.get(row.id);
+      return previous ? continueExecution(previous, row, monthly.length > 0) : row;
     });
-    for (const id of reconciliation.automaticReplacementIds) {
-      this.database.prepare("delete from executions where id = ?").run(id);
+    const acceptedIds = new Set(acceptedIncoming.map(row => row.id));
+    for (const id of reconciliation.automaticReplacementIds) preserveCorrection(id, acceptedIncoming);
+    for (const id of transferred.keys()) {
+      if (!acceptedIds.has(id)) throw new Error("Account correction replacement identity conflict");
     }
-    for (const id of reconciliation.automaticReplacementIds) {
-      const existing = currentById.get(id);
-      const evidence = currentEvidence.get(id);
-      if (!existing || !evidence) continue;
-      const matches = acceptedIncoming.filter((candidate) =>
-        canCarryAccountCorrection(existing, candidate, evidence.accountCorrection),
-      );
-      if (matches.length !== 1) {
-        throw new Error("Account correction replacement identity conflict");
+    const removals = new Set([...explicit, ...reconciliation.automaticReplacementIds]);
+    for (const id of acceptedIds) removals.delete(id);
+    if (removals.size) {
+      const scope = (row: TradeExecution) => canonicalRecord([row.accountId, tradeNatureOf(row), executionCandidateKey(row)]);
+      const replacements = new Set(acceptedIncoming.map(scope));
+      for (const id of removals) {
+        const existing = originalById.get(id)!;
+        const withdrawn = monthly.some(document =>
+          belongsToMonthlyDocument(existing, document) && document.accountId === existing.accountId);
+        if (incomingById.has(id) || (!withdrawn && !replacements.has(scope(existing)))) replacementConflict();
+        this.retireImportedExecution(existing, options.importHistory ?? []);
       }
-      const [match] = matches;
-      if (preservedEvidence.has(match.id) && preservedEvidence.get(match.id) !== evidence) {
-        throw new Error("Account correction replacement identity conflict");
-      }
-      preservedEvidence.set(match.id, evidence);
     }
-    for (const execution of acceptedIncoming) {
-      const evidence = preservedEvidence.get(execution.id);
-      this.writeExecution(execution, evidence);
+    for (const instrument of options.instruments ?? []) this.putInstrument(instrument);
+    for (const row of acceptedIncoming) {
+      const previous = originalById.get(row.id);
+      if (previous && importSnapshot(previous) === importSnapshot(row)) continue;
+      this.writeExecution(row, transferred.get(row.id) ?? evidenceById.get(row.id));
     }
     return {
-      inserted: acceptedIncoming.length,
+      inserted: acceptedIncoming.filter(row => !originalById.has(row.id)).length,
       duplicate: reconciliation.duplicates.length,
       conflict: reconciliation.conflicts.length,
     };
   }
 
+  // The new fill must not inherit the old creation time or source. Keep the
+  // retired fill available to the existing, account-scoped revision reader.
+  private retireImportedExecution(before: TradeExecution, history: ImportHistoryEntry[]): void {
+    const original = this.database.prepare("delete from executions where id = ? returning *").get(before.id);
+    if (!original) replacementConflict();
+    const revision: TradeRevision = {
+      id: "import-replacement:" + randomUUID(),
+      instrumentId: before.instrument.id,
+      accountId: before.accountId,
+      reason: "导入替换，原成交已移出当前记录",
+      changes: [{ before, after: null }],
+      recordedAt: new Date().toISOString(),
+    };
+    // Raw audit fields stay private to storage, outside the public revision.
+    const request = { kind: "import-replacement", batchIds: history.map(entry => entry.id), original };
+    this.database.prepare(`
+      insert into trade_revisions(id, instrument_id, account_id, request_json, revision_json, recorded_at)
+      values (?, ?, ?, ?, ?, ?)
+    `).run(revision.id, revision.instrumentId, revision.accountId, json(request, "import replacement"),
+      json(revision, "trade revision"), revision.recordedAt);
+  }
+
   private writeExecution(
     execution: TradeExecution,
     preservedEvidence?: StoredExecutionEvidence,
+    preservedCreatedAt?: string,
   ): void {
-    const persistedAccountId = preservedEvidence?.accountCorrection.canonicalAccountId ?? execution.accountId;
-    this.ensureInstrument(execution.instrument);
+    const persistedAccountId = preservedEvidence?.accountCorrection?.canonicalAccountId ?? execution.accountId;
+    this.putInstrument(execution.instrument, "execution");
     const batchId = execution.source.batchId;
     if (batchId) {
       const importBatch = {
@@ -1953,8 +2156,8 @@ export class SqliteStore {
       insert into executions (
         id, import_batch_id, instrument_id, account, side, executed_at,
         quantity, price, fee, currency, trade_nature, simulation_run_id,
-        evidence_json, updated_at
-      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, current_timestamp)
+        evidence_json, created_at, updated_at
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, current_timestamp), current_timestamp)
       on conflict(id) do update set
         import_batch_id = excluded.import_batch_id,
         instrument_id = excluded.instrument_id,
@@ -1983,6 +2186,7 @@ export class SqliteStore {
       execution.source.tradeNature ?? null,
       execution.source.simulationRunId ?? null,
       evidence,
+      preservedCreatedAt ?? null,
     );
   }
 
@@ -2099,6 +2303,7 @@ export class SqliteStore {
   private putMarketDataJobRecord(job: MarketDataJob): void {
     validateJob(job);
     this.ensureInstrumentId(job.instrumentId);
+    const progress = json(job, "market data job");
     this.database.prepare(`
       insert into market_data_jobs (id, instrument_id, provider, status, progress_json, error_json)
       values (?, ?, ?, ?, ?, ?)
@@ -2112,9 +2317,10 @@ export class SqliteStore {
       job.instrumentId,
       "browser",
       job.status,
-      json(job, "market data job"),
+      progress,
       job.error ? json(job.error, "market data job error") : null,
     );
+    putMarketBadge(this.database, job.instrumentId, progress);
   }
 
   private putDailyCandle(candle: DailyCandleRecord): void {

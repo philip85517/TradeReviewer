@@ -6,11 +6,12 @@ import {exactDecimalOperation} from "../home/exact-decimal-operations";
 import {
   hasSettlementCurrencyMismatch, executionFeeCurrency,
   tradeNatureOf,
+  type TradeEpisode,
   type TradeExecution,
 } from "../trades/types";
 import type { MonthlyStatement, StatementPosition, StatementEvent } from "../import/monthly-statement";
 import { canonicalInstrumentId } from "../instruments/display-name";
-import { executionHasExactTime, executionSourceOrderConflictsWithTime, statementPositionEvidenceKey, statementPositionMatchesExecution, explicitExecutionSourceOrder, executionDocumentKey, isExecutionBackedIpoAllocation, replayCursorAt, replayExecutionAt, statementPositionAt, statementEventAt, withCashInventoryPositions } from "../import/statement-evidence";
+import { executionHasExactTime, hasExecutionTimeConflict, statementPositionEvidenceKey, statementPositionMatchesExecution, explicitExecutionSourceOrder, executionDocumentKey, isExecutionBackedIpoAllocation, replayCursorAt, replayExecutionAt, statementPositionAt, statementEventAt, withCashInventoryPositions } from "../import/statement-evidence";
 import { bonusShareEvidenceKey, collectBonusShareEvidence, isBonusShareEvidence } from "../trades/bonus-share-evidence";
 import { resolveIpoAcquisitionCost } from "../trades/ipo-cost";
 
@@ -128,7 +129,7 @@ export type NativePositionFacts = {
   reasons: string[]; closedCount: number;
   /** Monotonic prefixes isolate old missing contributions from later periods. */
   knownRealized: string; realizedMissing: number; feesMissing: number;
-  realizedContributions: Record<string, {currency:string;amount:string|null}>;
+  realizedContributions: Record<string, {currency:string;amount:string|null;flatNet?:string;blockedReason?:'ambiguous-execution-order'|'settlement-invalid'}>;
   closedFeeContributions: Record<string, {currency:string;amount:string|null}>;
   closedFeesByCurrency: Record<string,string>;
   realizedByCurrency: Record<string,string>; openFeesByCurrency: Record<string,string> | null;
@@ -136,8 +137,10 @@ export type NativePositionFacts = {
   /** Published only for a fully proven overlapping IPO/ordinary long episode. */
   sourceFifo?: SourceFifoFacts;
 };
-export function replayPositionAtPrice(input: {
+type PositionLedgerInput = {
   executions: TradeExecution[];
+  /** Full episode for matching statement rows to IDs only. Never folded into the visible inventory. */
+  episode?: Pick<TradeEpisode, "executions" | "directionKnown">;
   /** Native reporting uses market-local evidence boundaries and explicit short evidence. */
   nativeFacts?: (facts: NativePositionFacts) => void;
   certifyOrdinaryLongGross?: true;
@@ -152,7 +155,64 @@ export function replayPositionAtPrice(input: {
   /** Explicit identity for statement-only inventory; used only when no executions exist. */
   inventoryIdentity?: { accountId: string; symbol: string; market: string; currency?:string };
   evidence?: (Pick<MonthlyStatement, "positions" | "events"> & Partial<MonthlyStatement>)[];
-}): PositionLedgerSnapshot {
+};
+
+function positionsAtExecutionCutoff(
+  positions: StatementPosition[],
+  input: PositionLedgerInput,
+  visibleIds: ReadonlySet<string>,
+): StatementPosition[] {
+  const transactionBalance = (position: StatementPosition) => position.phase === "closing" &&
+    position.source.some(fragment => fragment.role === "transaction-position");
+  if (!positions.some(transactionBalance)) return positions;
+  const episode = input.episode;
+  const executions = episode?.executions ?? input.executions;
+
+  // Statements can be attached to every fill. Index the episode once, then
+  // verify document, account and instrument with the same matcher as ordering.
+  const byRow = new Map<string, TradeExecution[]>();
+  const addRow = (execution: TradeExecution, page: number, row: number) => {
+    const key = `${page}:${row}`;
+    const candidates = byRow.get(key);
+    if (candidates) candidates.push(execution);
+    else byRow.set(key, [execution]);
+  };
+  for (const execution of executions) {
+    const { source } = execution;
+    if (!source.fileFingerprint || tradeNatureOf(execution) === "simulation") continue;
+    if (source.page !== undefined) addRow(execution, source.page, source.row);
+    for (const fragment of source.fragments ?? []) addRow(execution, fragment.page, fragment.row);
+  }
+  // A same-day re-entry can also carry the previous episode's rows. Only
+  // trust an explicit prior flat balance and complete same-day row ownership.
+  const opening = episode && episode.directionKnown !== false ? executions[0]?.source.openingPosition : undefined;
+  const flat = opening?.documentId && transactionBalance(opening) && isZero(opening.quantity) &&
+    opening.date === replayExecutionAt(executions[0]).slice(0, 10) &&
+    !executions.some(e => statementPositionMatchesExecution(opening, e)) ? opening : undefined;
+  const covered = new Set<TradeExecution>();
+  const outside = new Set<StatementPosition>();
+  const retained = positions.filter(position => {
+    if (!transactionBalance(position)) return true;
+    const owners = new Set<TradeExecution>();
+    for (const { page, row } of position.source) {
+      for (const execution of byRow.get(`${page}:${row}`) ?? []) {
+        if (statementPositionMatchesExecution(position, execution)) owners.add(execution);
+      }
+    }
+    if (flat && position.date === flat.date && position.documentId === flat.documentId && position.accountId === flat.accountId &&
+        canonicalInstrumentId(position.symbol, position.market) === canonicalInstrumentId(flat.symbol, flat.market)) {
+      if (!owners.size) outside.add(position);
+      if (owners.size === 1) owners.forEach(execution => covered.add(execution));
+    }
+    return !owners.size || [...owners].some(execution => visibleIds.has(execution.id));
+  });
+  // Otherwise unlinked rows can still establish a real inventory gap.
+  return flat && executions.every(e => covered.has(e) || replayExecutionAt(e).slice(0, 10) !== flat.date)
+    ? retained.filter(position => !outside.has(position))
+    : retained;
+}
+
+function preparePositionLedger(input: PositionLedgerInput, omitNativeFeeDetails = false) {
   // Never mutate the process-wide Decimal configuration used by legacy consumers.
   const D = input.nativeFacts ? Decimal.clone({ precision: 48 }) : Decimal;
   const certify = !!input.nativeFacts && input.certifyOrdinaryLongGross === true;
@@ -176,8 +236,17 @@ export function replayPositionAtPrice(input: {
   const closedFeeContributions: NativePositionFacts['closedFeeContributions'] = {};
   const closedFeesByCurrency: Record<string,string> = {};
   const feePools: Record<string,Decimal> = {};
+  // Full-close check for an uninterrupted single-currency execution history.
+  // Preserve exact cash before averaging. A non-trade basis or an unknown fee
+  // disqualifies the prefix; never use a cash total to fill missing evidence.
+  let nativeCash: Decimal | null = input.nativeFacts && !certify && !omitNativeFeeDetails ? new D(0) : null;
   const recordRealized = (key: string, value: Decimal | null, currency=quoteCurrency, closedFee: Decimal | null=null) => {
     realizedContributions[`${key}:${currency}`] = {currency,amount:value?.toFixed()??null};
+    if (value === null) {
+      const reason = reasons.has('ambiguous-execution-order') ? 'ambiguous-execution-order'
+        : reasons.has('settlement-invalid') ? 'settlement-invalid' : undefined;
+      if (reason) realizedContributions[`${key}:${currency}`].blockedReason = reason;
+    }
     closedFeeContributions[`${key}:${currency}`] = {currency,amount:closedFee?.toFixed()??null};
     if (closedFee!==null) closedFeesByCurrency[currency]=new D(closedFeesByCurrency[currency]??0).plus(closedFee).toFixed();
     if (value === null) realizedMissing++;
@@ -219,6 +288,7 @@ export function replayPositionAtPrice(input: {
     return;
   };
   const allocateFees = (key: string, side: 'buy' | 'sell', size: Decimal, fee: Decimal | null, price?: Decimal, feeCurrency=quoteCurrency) => {
+    if (omitNativeFeeDetails) return;
     const closes = side === 'sell' ? quantity.gt(0) : quantity.lt(0);
     const closed = closes ? D.min(quantity.abs(), size) : new D(0);
     if (closed.gt(0)) { closedCount++; if(splitEstimates.size)realizedValuationCount++; for(const note of splitEstimates)realizedValuationNotes.add(note); }
@@ -231,7 +301,11 @@ export function replayPositionAtPrice(input: {
         for(const [currency,pool]of Object.entries(feePools))allocated[currency]=pool.mul(closed).div(quantity.abs());
         allocated[feeCurrency]=(allocated[feeCurrency]??new D(0)).plus(fee.mul(closed).div(size));
         for(const [currency,closedFee]of Object.entries(allocated)){
-          recordRealized(key,(currency===quoteCurrency?gross:new D(0)).minus(closedFee),currency,closedFee);
+          if (nativeCash && currency === quoteCurrency && size.eq(quantity.abs())) {
+            // Only the last close absorbs the repeating average-cost remainder.
+            recordRealized(key, nativeCash.minus(knownRealized), currency, closedFee);
+            realizedContributions[`${key}:${currency}`].flatNet = nativeCash.toFixed();
+          } else recordRealized(key,(currency===quoteCurrency?gross:new D(0)).minus(closedFee),currency,closedFee);
         }
       } else recordRealized(key, null);
     } else if (quantityUncertain || pendingTransfers.size) recordRealized(key, null);
@@ -296,10 +370,14 @@ export function replayPositionAtPrice(input: {
   }
   const seen = new Set<string>();
   const evidence = input.inventoryIdentity && input.evidence ? withCashInventoryPositions(input.evidence, input.inventoryIdentity, input.executions) : input.evidence ?? [];
-  const allPositions = [
+  const visibleExecutionIds = input.visibleExecutionIds ? new Set(input.visibleExecutionIds) : undefined;
+  const attachedPositions = [
     ...evidence.flatMap(e => e.positions),
     ...input.executions.flatMap(e => [...(e.source.statementPositions ?? []), ...(e.source.openingPosition ? [e.source.openingPosition] : [])]),
   ];
+  const allPositions = attachedPositions.length && visibleExecutionIds && !input.nativeFacts
+    ? positionsAtExecutionCutoff(attachedPositions, input, visibleExecutionIds)
+    : attachedPositions;
   for (const position of allPositions) {
     if (!matches(position)) continue;
     const key = statementPositionEvidenceKey(position);
@@ -325,6 +403,7 @@ export function replayPositionAtPrice(input: {
     const at=nativeMonthAt(evidence.month,identity.market);if(at)timeline.push({at,incomplete:evidence.documentId});
   }
   const ambiguousAt=new Set<string>();
+  const clockConflicts=new Set<TradeExecution>();
   {
     const groups=new Map<string,TradeExecution[]>();
     for(const execution of input.executions){
@@ -334,7 +413,15 @@ export function replayPositionAtPrice(input: {
       const day=nativeExecutionDay(execution),rows=groups.get(day)??[];rows.push(execution);groups.set(day,rows);
     }
     for(const [day,rows]of groups){
-      if(rows.length<2||rows.every(executionHasExactTime))continue;
+      if(rows.length<2)continue;
+      if(rows.every(executionHasExactTime)){
+        if (input.nativeFacts && hasExecutionTimeConflict(rows)){
+          // Quantities still add up. The conflicting cost sequence must not
+          // invalidate an already closed lot or publish a later guessed net.
+          for (const row of rows) clockConflicts.add(row);
+        }
+        continue;
+      }
       const documents=new Set(rows.map(executionDocumentKey)),orders=rows.map(explicitExecutionSourceOrder);
       // Exact instants and unknown intraday instants cannot safely share a cost
       // sequence: source order alone must not move a date-only fill into the past.
@@ -371,7 +458,6 @@ export function replayPositionAtPrice(input: {
   const cursor = input.cursor ? replayCursorAt(input.cursor) : timeline.at(-1)?.at;
   const cursorTime = cursor ? Date.parse(cursor) : Number.POSITIVE_INFINITY;
   const visibleAt = (at: string) => Date.parse(at) <= cursorTime;
-  const visibleExecutionIds = input.visibleExecutionIds ? new Set(input.visibleExecutionIds) : undefined;
   const selectedExecution = (execution: TradeExecution) => visibleExecutionIds
     ? visibleExecutionIds.has(execution.id)
     : visibleAt(getExecutionAt(execution));
@@ -450,6 +536,7 @@ export function replayPositionAtPrice(input: {
     if (entry.execution && visibleExecutionIds && !visibleExecutionIds.has(entry.execution.id)) continue;
     if (cursor && Date.parse(entry.at) > Date.parse(cursor)
       && !(entry.execution && visibleExecutionIds?.has(entry.execution.id))) continue;
+    if (nativeCash && !entry.execution && (!entry.position || hasVerifiedSplit || !quantity.eq(entry.position.quantity))) nativeCash = null;
     if(entry.split){
       const split=entry.split;
       if(appliedSplits.has(split.instrumentId))continue;
@@ -461,8 +548,9 @@ export function replayPositionAtPrice(input: {
       splitEstimates.add(`拆股推算：${split.instrumentId.split(':')[1]} 按 1 拆 ${split.ratio} 换算持仓及成本，暂估，待账户凭证确认`);
       continue;
     }
-    if(entry.ambiguousOrder){
-      reasons.add('ambiguous-execution-order');quantityUncertain=true;
+    if (entry.ambiguousOrder) {
+      reasons.add('ambiguous-execution-order');
+      quantityUncertain=true;
       recordRealized(`ambiguous-order:${entry.at}`,null);hasHistory=true;continue;
     }
     if(entry.incomplete){
@@ -687,6 +775,7 @@ export function replayPositionAtPrice(input: {
       continue;
     }
     const execution = entry.execution!;
+    if (clockConflicts.has(execution)) reasons.add('ambiguous-execution-order');
     const executionErrors = input.nativeFacts ? input.nativeErrors?.get(execution.id) ?? [] : [];
     for (const reason of executionErrors) reasons.add(reason);
     if (executionErrors.includes('quantity-invalid')) quantityUncertain = true;
@@ -771,7 +860,19 @@ export function replayPositionAtPrice(input: {
         quantityUncertain=true;reasons.add('execution-direction-unavailable');
       }
     }
-    allocateFees(`execution:${execution.id}`, execution.side, size, execution.source.feeStatus === 'unknown' || executionErrors.some(r=>r.includes('fee')) ? null : new D(execution.fee || 0), price, input.nativeFacts ? executionFeeCurrency(execution) : quoteCurrency);
+    const fee = execution.source.feeStatus === 'unknown' || executionErrors.some(r=>r.includes('fee')) ? null : new D(execution.fee || 0);
+    const feeCurrency = input.nativeFacts ? executionFeeCurrency(execution) : quoteCurrency;
+    if (nativeCash) {
+      if (!fee || feeCurrency !== quoteCurrency || execution.instrument.currency !== quoteCurrency ||
+          settlement && (settlement.currency !== quoteCurrency || !size.eq(settlement.quantity)) || 'homeFeeBasis' in execution.source ||
+          quantityUncertain || reasons.size || realizedMissing || fifoActivated || executionErrors.length) {
+        nativeCash = null;
+      } else {
+        const gross = settlement ? new D(settlement.grossAmount) : price.mul(size);
+        nativeCash = (execution.side === 'sell' ? nativeCash.plus(gross) : nativeCash.minus(gross)).minus(fee);
+      }
+    }
+    allocateFees(`execution:${execution.id}`, execution.side, size, fee, price, feeCurrency);
     fees = fees.plus(execution.fee || 0);
 
     if (execution.side === "buy") {
@@ -900,7 +1001,9 @@ export function replayPositionAtPrice(input: {
     const remainingCash=fifoLots.reduce((sum,lot)=>sum.plus(lot.cashCost.mul(lot.remaining).div(lot.quantity)),new D(0));
     if (fifoActivated && quantity.gt(0)) averageCost=remainingCash.div(quantity);
   }
-  const markPrice = new D(input.markPrice);
+  const boundaries = [...ambiguousAt].map(value => Date.parse(value));
+  return { boundaries, value(mark: string, input: PositionLedgerInput): PositionLedgerSnapshot {
+  const markPrice = new D(mark);
   const unrealizedPnl = quantity.isPositive()
     ? markPrice.minus(averageCost).mul(quantity)
     : averageCost.minus(markPrice).mul(quantity.abs());
@@ -932,7 +1035,7 @@ export function replayPositionAtPrice(input: {
   }
   return {
     ...(reasons.size ? { costKnown: false as const, accuracy: { pnl: "unavailable" as const, reasons: [...reasons] } } : {}),
-    ...(warnings.length ? { warnings } : {}),
+    ...(warnings.length ? { warnings: warnings.map(warning => ({ ...warning })) } : {}),
     ...(quantityUncertain || pendingTransfers.size ? { quantityKnown: false as const } : {}),
     quantity: quantityUncertain || pendingTransfers.size ? "0" : decimalString(quantity),
     averageCost: reasons.size ? "0" : decimalString(averageCost),
@@ -943,4 +1046,136 @@ export function replayPositionAtPrice(input: {
     grossCapitalDeployed: decimalString(grossCapitalDeployed),
     returnPercent: reasons.size ? "0" : decimalString(returnPercent),
   };
+  } };
+}
+
+/** Fresh entry point retains the original fold and error behavior. */
+export function replayPositionAtPrice(input: PositionLedgerInput): PositionLedgerSnapshot {
+  return preparePositionLedger(input).value(input.markPrice, input);
+}
+
+export function createOrdinaryPositionLedgerSlot() {
+  type Owner = { generation: object; executions: readonly TradeExecution[] };
+  let generation: object | undefined;
+  let base: readonly TradeExecution[] | undefined;
+  let members = new Set<TradeExecution>();
+  let qualified = false;
+  let cached: { executions: TradeExecution[]; selection: boolean[]; configuration: unknown[]; boundaries: number[]; signature: number; prepared: ReturnType<typeof preparePositionLedger>; foldIdentity: object; fastInput?: PositionLedgerInput } | undefined;
+  const clear = () => { generation = undefined; base = undefined; members = new Set(); qualified = false; cached = undefined; };
+  const isDeepFrozen = (value: unknown, seen: WeakSet<object>): boolean => {
+    if (!value || typeof value !== "object") return true;
+    if (seen.has(value)) return true;
+    seen.add(value);
+    const prototype = Object.getPrototypeOf(value);
+    if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return false;
+    return Object.isFrozen(value) && Object.values(value).every(item => isDeepFrozen(item, seen));
+  };
+  const config = () => [Decimal.precision, Decimal.rounding, Decimal.toExpNeg, Decimal.toExpPos, Decimal.minE, Decimal.maxE, Decimal.modulo, Decimal.crypto];
+  // This is only used for the frozen publication owner. Accessor-backed or
+  // nonstandard records retain the original fold, including fee allocation.
+  const ownDataTree = (value: unknown, seen: WeakSet<object>): boolean => {
+    if (value === null || typeof value !== "object") return typeof value !== "function";
+    if (seen.has(value)) return true;
+    seen.add(value);
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null && prototype !== Array.prototype) return false;
+    for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(value))) {
+      if (!("value" in descriptor) || !ownDataTree(descriptor.value, seen)) return false;
+    }
+    return true;
+  };
+  const eligibleFeeDetails = (executions: readonly TradeExecution[]) => {
+    if (executions.length > 1_000_000 || !ownDataTree(executions, new WeakSet())) return false;
+    let totalQuantity = 0, totalFees = 0;
+    for (const execution of executions) {
+      if (!execution || !["id", "instrument", "source", "side", "quantity", "price", "fee"].every(key => Object.hasOwn(execution, key)) ||
+          !execution.instrument || !Object.hasOwn(execution.instrument, "currency") ||
+          typeof execution.id !== "string" || typeof execution.instrument.currency !== "string" ||
+          !/^[A-Z]{3}$/.test(execution.instrument.currency) || !execution.source ||
+          !["buy", "sell"].includes(execution.side) || execution.source.settlement ||
+          execution.source.feeStatus === "unknown" || typeof execution.quantity !== "string" ||
+          !/^\d{1,7}$/.test(execution.quantity) || typeof execution.price !== "string" ||
+          !/^\d{1,7}(?:\.\d{1,4})?$/.test(execution.price) || typeof execution.fee !== "string" ||
+          !/^\d{1,4}$/.test(execution.fee)) return false;
+      const quantity = Number(execution.quantity), price = Number(execution.price), fee = Number(execution.fee);
+      if (quantity <= 0 || quantity > 1_000_000 || price > 1_000_000 || fee > 1000) return false;
+      totalQuantity += quantity;
+      totalFees += fee;
+      if (totalQuantity > 1e12 || totalFees > 1e9) return false;
+    }
+    return true;
+  };
+  const dataArray = (value: unknown): boolean => {
+    if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return false;
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    if (!Object.values(descriptors).every(descriptor => "value" in descriptor)) return false;
+    for (let index = 0; index < value.length; index++) if (!descriptors[index]) return false;
+    return true;
+  };
+  const dataInput = (input: PositionLedgerInput): boolean => {
+    if (Object.getPrototypeOf(input) !== Object.prototype) return false;
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    return Object.values(descriptors).every(descriptor => "value" in descriptor) &&
+      dataArray(descriptors.executions?.value) && dataArray(descriptors.visibleExecutionIds?.value);
+  };
+  const signature = (boundaries: number[], cursor: number) => {
+    let lo = 0, hi = boundaries.length;
+    while (lo < hi) { const mid = lo + Math.floor((hi - lo) / 2); if (boundaries[mid] <= cursor) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  const readPrepared = (input: PositionLedgerInput, owner?: Owner): { snapshot: PositionLedgerSnapshot; foldIdentity?: object } => {
+      if (!owner) { clear(); return { snapshot: replayPositionAtPrice(input) }; }
+      let emptyDataInput = false;
+      try {
+        const executionsDescriptor = Object.getOwnPropertyDescriptor(input, "executions");
+        emptyDataInput = !!(executionsDescriptor && "value" in executionsDescriptor && Array.isArray(executionsDescriptor.value) &&
+          executionsDescriptor.value.length === 0 && Object.getPrototypeOf(executionsDescriptor.value) === Array.prototype &&
+          Object.getPrototypeOf(input) === Object.prototype &&
+          Object.values(Object.getOwnPropertyDescriptors(input)).every(descriptor => "value" in descriptor));
+      } catch { /* Preserve the original path for reflection-sensitive inputs. */ }
+      if (emptyDataInput) {
+        return { snapshot: replayPositionAtPrice(input) };
+      }
+      if (generation !== owner.generation || base !== owner.executions) {
+        clear(); generation = owner.generation; base = owner.executions;
+        qualified = isDeepFrozen(base, new WeakSet());
+        if (qualified) members = new Set(base);
+      }
+      if (!qualified || !input.cursor || !Number.isFinite(Date.parse(input.cursor)) || !input.visibleExecutionIds ||
+          input.nativeFacts || input.certifyOrdinaryLongGross || input.nativeErrors || input.nativeSplits || input.inventoryIdentity || input.evidence ||
+          input.executions.some(execution => !members.has(execution) || execution.source.openingPosition ||
+            execution.source.statementPositions?.length || execution.source.positionEvents?.length)) {
+        cached = undefined;
+        return { snapshot: replayPositionAtPrice(input) };
+      }
+      const cursor = Date.parse(replayCursorAt(input.cursor));
+      if (!Number.isFinite(cursor)) { cached = undefined; return { snapshot: replayPositionAtPrice(input) }; }
+      const ids = new Set(input.visibleExecutionIds);
+      const selection = input.executions.map(execution => ids.has(execution.id));
+      const configuration = config();
+      if (cached && cached.executions.length === input.executions.length &&
+          cached.executions.every((execution, index) => execution === input.executions[index] && cached!.selection[index] === selection[index]) &&
+          cached.configuration.every((value, index) => Object.is(value, configuration[index])) &&
+          cached.signature === signature(cached.boundaries, cursor)) {
+        const descriptors = cached.fastInput && Object.getOwnPropertyDescriptors(input);
+        const needsFull = descriptors && (Object.getPrototypeOf(input) !== Object.prototype ||
+          Object.values(descriptors).some(descriptor => !("value" in descriptor)) || !!descriptors.nativeFacts?.value);
+        if (needsFull) {
+          cached.prepared = preparePositionLedger(cached.fastInput!);
+          cached.fastInput = undefined;
+        }
+        return { snapshot: cached.prepared.value(input.markPrice, input), foldIdentity: cached.foldIdentity };
+      }
+      cached = undefined;
+      const defaultConfiguration = [20, 4, -7, 21, -9e15, 9e15, 1, false];
+      const omitFeeDetails = dataInput(input) && eligibleFeeDetails(input.executions) &&
+        configuration.every((value, index) => Object.is(value, defaultConfiguration[index]));
+      const fastInput = omitFeeDetails ? { ...input, executions: [...input.executions], visibleExecutionIds: [...input.visibleExecutionIds] } : undefined;
+      const prepared = preparePositionLedger(input, omitFeeDetails);
+      const boundaries = [...new Set(prepared.boundaries)].sort((a, b) => a - b);
+      if (boundaries.every(Number.isFinite)) cached = { executions: [...input.executions], selection, configuration, boundaries, signature: signature(boundaries, cursor), prepared, foldIdentity: {}, fastInput };
+      else cached = undefined;
+      return { snapshot: prepared.value(input.markPrice, input), foldIdentity: cached?.foldIdentity };
+  };
+  return { clear, readPrepared, read(input: PositionLedgerInput, owner?: Owner): PositionLedgerSnapshot { return readPrepared(input, owner).snapshot; } };
 }

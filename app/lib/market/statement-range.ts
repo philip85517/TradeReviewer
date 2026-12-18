@@ -3,7 +3,7 @@ import { buildTradeEpisodes } from "../trades/episodes";
 import type { InstrumentTradeSummary } from "../trades/instruments";
 
 /** Coverage follows inventory evidence too, without relabelling it as a trade. */
-export function statementReplayBounds(summary: InstrumentTradeSummary) {
+export function statementReplayBounds(summary: InstrumentTradeSummary, openHint?: boolean) {
   const dates = [summary.firstTradeAt, summary.lastTradeAt];
   for (const execution of summary.executions) {
     for (const evidence of [...(execution.source.statementPositions ?? []), ...(execution.source.positionEvents ?? []), ...(execution.source.openingPosition ? [execution.source.openingPosition] : [])]) {
@@ -14,5 +14,5 @@ export function statementReplayBounds(summary: InstrumentTradeSummary) {
     }
   }
   dates.sort();
-  return { firstAt: dates[0], lastAt: dates.at(-1)!, open: buildTradeEpisodes(summary.executions).some(episode => episode.status === "open") };
+  return { firstAt: dates[0], lastAt: dates.at(-1)!, open: openHint ?? buildTradeEpisodes(summary.executions).some(episode => episode.status === "open") };
 }

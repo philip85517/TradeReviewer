@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LibraryScope, LibraryScopeBootstrap, StorageBootstrap } from "../../lib/storage/sqlite-contracts";
 
 type Client = {
-  getBootstrap: () => Promise<StorageBootstrap>;
+  getBootstrap: (signal?: AbortSignal) => Promise<StorageBootstrap>;
   getLibraryScope?: (request: LibraryScope, signal?: AbortSignal) => Promise<LibraryScopeBootstrap>;
 };
 type Entry = { accounts: string[]; instrumentId?: string; returnTo?: string; notice?: string };
@@ -21,7 +21,7 @@ export function libraryScopeRequest(entry: Entry | undefined): LibraryScope | nu
 /** Only complete bootstrap application resolves an upgrade; a failed read keeps
  * the scoped page mounted. The workspace aborts each superseded read before it
  * can apply data. Scoped revisions are never compared with full revisions. */
-export function useLibraryDataScope(client: Client, entry: Entry | undefined) {
+export function useLibraryDataScope(client: Client, entry: Entry | undefined, onReadStart?: () => void) {
   const [request] = useState(() => client.getLibraryScope ? libraryScopeRequest(entry) : null);
   const [phase, setPhase] = useState<Phase>(request ? "loading" : "full");
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +34,7 @@ export function useLibraryDataScope(client: Client, entry: Entry | undefined) {
 
   const read = useCallback(async (signal: AbortSignal) => {
     if (fullRequested.current || !request || !client.getLibraryScope) {
-      const bootstrap = await client.getBootstrap();
+      const bootstrap = await client.getBootstrap(signal);
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       context.current = null;
       return bootstrap;
@@ -48,7 +48,7 @@ export function useLibraryDataScope(client: Client, entry: Entry | undefined) {
       // transient failures stay retryable at this same scoped entry.
       if (!(error instanceof Error) || !("status" in error) || error.status !== 400) throw error;
       fullRequested.current = true;
-      const bootstrap = await client.getBootstrap();
+      const bootstrap = await client.getBootstrap(signal);
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       context.current = null;
       return bootstrap;
@@ -81,6 +81,7 @@ export function useLibraryDataScope(client: Client, entry: Entry | undefined) {
   const ensureFull = useCallback(() => {
     if (!context.current && applied.current && fullRequested.current) return Promise.resolve();
     if (pending.current) return pending.current.promise;
+    onReadStart?.();
     let resolve!: () => void;
     let reject!: (error: Error) => void;
     const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
@@ -90,7 +91,7 @@ export function useLibraryDataScope(client: Client, entry: Entry | undefined) {
     setPhase("upgrading");
     setReloadKey(value => value + 1);
     return promise;
-  }, []);
+  }, [onReadStart]);
   useEffect(() => () => {
     pending.current?.reject(new DOMException("Cancelled", "AbortError"));
     pending.current = null;

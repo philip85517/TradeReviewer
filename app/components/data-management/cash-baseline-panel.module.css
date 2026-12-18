@@ -2,7 +2,7 @@
 .panel header { display: flex; justify-content: space-between; gap: 12px; }
 .panel h2 { margin: 4px 0; font-size: 18px; }
 .panel p { margin: 0; color: var(--dashboard-muted, #69727f); font-size: 12px; line-height: 1.5; }
-.form { min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(120px, 1fr)) minmax(240px, 1.4fr) minmax(120px, 1fr) minmax(220px, 1.4fr); gap: 10px; align-items: end; }
+.form { min-width: 0; display: grid; grid-template-columns: minmax(180px, 1fr) minmax(84px, 1fr) minmax(110px, 1fr) minmax(240px, 1.4fr) minmax(110px, 1fr) minmax(220px, 1.4fr); gap: 10px; align-items: end; }
 .form > label, .formActions { min-width: 0; }
 .form label { display: grid; min-width: 0; gap: 5px; font-size: 13px; }
 .form input, .form select { box-sizing: border-box; width: 100%; min-width: 0; }
@@ -26,6 +26,9 @@
 .history ul { display: grid; gap: 8px; margin: 8px 0 0; padding-left: 18px; }
 .history li { display: grid; gap: 3px; font-size: 12px; }
 .history li span { color: var(--dashboard-muted, #69727f); line-height: 1.45; }
+@media (min-width: 1101px) and (max-width: 1159px) {
+  .form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 800px) {
   .form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .form > label:nth-child(4) { grid-column: 1 / -1; }

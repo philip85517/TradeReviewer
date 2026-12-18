@@ -298,6 +298,18 @@ describe("phase metadata", () => {
     expect(() => validateRecallDocument(document)).toThrow();
   });
 
+  it("accepts only valid inactive period windows in a working context", () => {
+    const document = phasedDocument();
+    const holding = document.working.phaseContexts!.holding!;
+    const view = holding.viewport!;
+    holding.otherTimeframeViews = { "1W": view };
+    expect(() => validateRecallDocument(document)).not.toThrow();
+    for (const views of [{ "1D": view }, { unknown: view }, { "1W": { ...view, barSpacing: NaN } }]) {
+      Object.assign(holding, { otherTimeframeViews: views });
+      expect(() => validateRecallDocument(document)).toThrow();
+    }
+  });
+
   it("validates snapshot and drawing future evidence without fabricating legacy evidence", () => {
     const document = phasedDocument();
     const retained = retainRecallSnapshot(document, { ...snapshot("phase", "two"), phase: "holding", hasSeenFuture: false });

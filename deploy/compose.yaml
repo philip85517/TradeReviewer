@@ -13,6 +13,7 @@ services:
     environment:
       HOSTNAME: 0.0.0.0
       PORT: 3000
+      TRADEREVIEW_DB_ROLE: deployment
       TRADEREVIEW_DB_PATH: /var/lib/tradereview/tradereview.sqlite
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3022}:3000"

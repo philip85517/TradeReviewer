@@ -19,6 +19,19 @@ import { SqliteStore } from "./sqlite-store";
 
 const directories: string[] = [];
 
+it("orders executions through both store read paths", () => {
+  const store = createStore();
+  const entries = [
+    { ...execution, id: "later", executedAt: "2026-01-02T00:00:00.000000001Z", source: { ...execution.source, row: 3 } },
+    { ...execution, id: "first", executedAt: "2026-01-02T08:00:00+08:00", source: { ...execution.source, row: 1 } },
+    { ...execution, id: "invalid", executedAt: "invalid", source: { ...execution.source, row: 4 } },
+  ];
+  store.mergeExecutions(entries);
+  const ids = (items: readonly { id: string }[]) => items.map(item => item.id);
+  expect(ids(store.getExecutions())).toEqual(["first", "later", "invalid"]);
+  expect(ids(store.getBootstrap().executions)).toEqual(["first", "later", "invalid"]);
+});
+
 it("persists focused answers and rule evidence, and rejects malformed extensions", () => {
   const store = createStore();
   store.mergeExecutions([execution]);
@@ -163,6 +176,7 @@ describe("SqliteStore", () => {
     };
     const corrected = { ...execution, accountId: correction.canonicalAccountId };
     store.mergeExecutions([corrected]);
+    const originalCreatedAt = "2025-12-01T00:00:00.000Z";
     databaseFor(store).prepare("update executions set evidence_json = ? where id = ?").run(
       JSON.stringify({
         source: corrected.source,
@@ -172,12 +186,13 @@ describe("SqliteStore", () => {
       }),
       corrected.id,
     );
+    databaseFor(store).prepare("update executions set created_at = ? where id = ?").run(originalCreatedAt, corrected.id);
 
     const reimport = {
       ...execution,
       source: { ...execution.source, inputKind: "statement" as const, feeStatus: "reported" as const },
     };
-    expect(store.mergeExecutions([reimport])).toEqual({ inserted: 1, duplicate: 1, conflict: 0 });
+    expect(store.mergeExecutions([reimport])).toEqual({ inserted: 0, duplicate: 1, conflict: 0 });
     expect(store.getExecutions()[0]).toMatchObject({
       id: execution.id,
       accountId: correction.canonicalAccountId,
@@ -191,6 +206,7 @@ describe("SqliteStore", () => {
         importAudit: { sourceVersion: "original-parser" },
       }),
     });
+    expect(databaseFor(store).prepare("select created_at from executions where id = ?").get(execution.id)).toEqual({ created_at: originalCreatedAt });
     expect(store.mergeExecutions([reimport])).toEqual({ inserted: 0, duplicate: 1, conflict: 0 });
     expect(databaseFor(store).prepare("select evidence_json from executions where id = ?").get(execution.id)).toEqual({
       evidence_json: JSON.stringify({
@@ -199,6 +215,71 @@ describe("SqliteStore", () => {
         accountCorrection: correction,
         importAudit: { sourceVersion: "original-parser" },
       }),
+    });
+  });
+
+  it("does not count an explicit same-id filename completion as a new execution", () => {
+    const store = createStore();
+    const sourceWithoutFilename = { platform: execution.source.platform, row: execution.source.row };
+    const original = { ...execution, source: sourceWithoutFilename };
+    store.mergeExecutions([original]);
+    const originalCreatedAt = "2025-11-01T00:00:00.000Z";
+    const originalEvidence = {
+      source: original.source,
+      accountLabel: original.accountLabel,
+      importAudit: { sourceVersion: "original-parser", batch: "original-batch" },
+      reviewAudit: { checkedBy: "reviewer", checkedAt: "2025-11-02T00:00:00.000Z" },
+    };
+    databaseFor(store).prepare("update executions set created_at = ?, evidence_json = ? where id = ?").run(
+      originalCreatedAt,
+      JSON.stringify(originalEvidence),
+      original.id,
+    );
+
+    const completed = { ...original, source: { ...original.source, fileName: "statement.csv" } };
+    expect(store.mergeTradeData({ executions: [completed], replaceExecutionIds: [original.id] })).toEqual({
+      inserted: 0,
+      duplicate: 0,
+      conflict: 0,
+    });
+    expect(store.getExecutions()).toHaveLength(1);
+    expect(store.getExecutions()[0]).toMatchObject({ id: original.id, source: completed.source });
+    expect(databaseFor(store).prepare("select created_at, evidence_json from executions where id = ?").get(original.id)).toEqual({
+      created_at: originalCreatedAt,
+      evidence_json: JSON.stringify({ ...originalEvidence, source: completed.source }),
+    });
+  });
+
+  it("keeps creation time and audit evidence when an automatic same-id fee upgrade wins", () => {
+    const store = createStore();
+    const original = {
+      ...execution,
+      fee: "0",
+      source: { ...execution.source, feeStatus: "unknown" as const },
+    };
+    store.mergeExecutions([original]);
+    const originalCreatedAt = "2025-10-01T00:00:00.000Z";
+    const originalEvidence = {
+      source: original.source,
+      accountLabel: original.accountLabel,
+      importAudit: { sourceVersion: "original-parser" },
+    };
+    databaseFor(store).prepare("update executions set created_at = ?, evidence_json = ? where id = ?").run(
+      originalCreatedAt,
+      JSON.stringify(originalEvidence),
+      original.id,
+    );
+
+    const upgraded = {
+      ...original,
+      fee: "0.01",
+      source: { ...original.source, feeStatus: "reported" as const },
+    };
+    expect(store.mergeExecutions([upgraded])).toEqual({ inserted: 0, duplicate: 1, conflict: 0 });
+    expect(store.getExecutions()[0]).toMatchObject({ id: original.id, fee: upgraded.fee, source: upgraded.source });
+    expect(databaseFor(store).prepare("select created_at, evidence_json from executions where id = ?").get(original.id)).toEqual({
+      created_at: originalCreatedAt,
+      evidence_json: JSON.stringify({ ...originalEvidence, source: upgraded.source }),
     });
   });
 
@@ -280,7 +361,9 @@ describe("SqliteStore", () => {
       accountCorrection: correction,
       importAudit: { sourceVersion: "original-parser" },
     };
-    databaseFor(store).prepare("update executions set evidence_json = ? where id = ?").run(
+    const oldCreatedAt = "2025-08-01T00:00:00.000Z";
+    databaseFor(store).prepare("update executions set created_at = ?, evidence_json = ? where id = ?").run(
+      oldCreatedAt,
       JSON.stringify(oldEvidence),
       oldExecution.id,
     );
@@ -308,6 +391,8 @@ describe("SqliteStore", () => {
         accountLabel: replacement.accountLabel,
       }),
     });
+    const replacementCreatedAt = databaseFor(store).prepare("select created_at from executions where id = ?").get(replacement.id) as { created_at: string };
+    expect(replacementCreatedAt.created_at).not.toBe(oldCreatedAt);
   });
 
   it("fails closed instead of inheriting a correction across different documents with the same trade values", () => {
@@ -808,7 +893,9 @@ describe("SqliteStore", () => {
   it("rejects stale-client CSV security conflicts against persisted and incoming records", async () => {
     const store=createStore();
     const a=await parseBrokerStatement(fileFor());
-    const b=await parseBrokerStatement(fileFor(csv,'回放交易_SSE_600869.csv'));
+    const b=await parseBrokerStatement(fileFor(csv,'演示回放_SSE_123457_2099-01-15.csv'));
+    expect(a.records).toHaveLength(2);
+    expect(b.records).toHaveLength(2);
     store.mergeExecutions(a.records);
     expect(()=>store.mergeExecutions(b.records)).toThrow(/simulation.*context/i);
     expect(store.getExecutions()).toEqual(a.records);
@@ -841,7 +928,7 @@ describe("SqliteStore", () => {
   });
   it("roundtrips the legacy TradingView simulationTradeId and report evidence", () => {
     const legacy=parseTradingViewCsv({
-      fileName: "回放交易_SSE_600330.csv",
+      fileName: "演示回放_SSE_123456.csv",
       bytes: new TextEncoder().encode(csv),
       fileFingerprint: "legacy-fingerprint",
     });
@@ -918,7 +1005,7 @@ describe("SqliteStore", () => {
     };
     const history = {
       id: "tradingview:run-a",
-      fileName: "回放交易_SSE_600330_2026-09-03.csv",
+      fileName: "演示回放_SSE_123456_2099-01-15.csv",
       sourceLabel: "TradingView · 模拟盘",
       importedAt: "2026-09-09T00:00:00.000Z",
       tradeCount: 2,
@@ -1173,6 +1260,79 @@ describe("SqliteStore", () => {
     });
   });
 
+  it("merges exchange independently and rejects equal-time conflicts", () => {
+    const store = createStore();
+    const base = { market: "US" as const, symbol: "AAPL", name: "Apple Inc.", assetType: "stock" as const, source: "nasdaq" as const, confidence: "official" as const, resolvedAt: "2026-01-01T00:00:00.000Z" };
+    const exchange = { code: "NASDAQ", source: "provider", resolvedAt: "2026-02-01T00:00:00.000Z" };
+    store.putInstrumentMetadata({ ...base, exchange });
+    store.putInstrumentMetadata({ ...base, resolvedAt: "2026-03-01T00:00:00.000Z" });
+    store.putInstrumentMetadata({ ...base, exchange: { ...exchange, code: "OLD", resolvedAt: "2026-01-01T00:00:00.000Z" } });
+    expect(store.getInstrumentMetadata(["US:AAPL"])[0]?.metadata?.exchange).toEqual(exchange);
+    const newer = { ...exchange, code: "NEW", resolvedAt: "2026-04-01T00:00:00.000Z" };
+    store.putInstrumentMetadata({ ...base, exchange: newer });
+    expect(store.getInstrumentMetadata(["US:AAPL"])[0]?.metadata?.exchange).toEqual(newer);
+    expect(() => store.putInstrumentMetadata({ ...base, exchange: { ...newer, code: "CONFLICT" } })).toThrow();
+    expect(store.getInstrumentMetadata(["US:AAPL"])[0]?.metadata?.exchange).toEqual(newer);
+  });
+
+  it("rejects invalid exchange on a duplicate execution without changing stored data", () => {
+    const store = createStore();
+    store.mergeExecutions([execution]);
+    const before = store.getExecutions();
+    const metadata = { market: execution.instrument.market, symbol: execution.instrument.symbol, name: execution.instrument.name, assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-01-01T00:00:00.000Z", exchange: null };
+    const duplicate = { ...execution, instrument: { ...execution.instrument, metadata } } as unknown as typeof execution;
+    expect(() => store.mergeExecutions([duplicate])).toThrow(/Invalid/);
+    expect(store.getExecutions()).toEqual(before);
+  });
+
+  it("validates generic exchange on insert and preserves legacy observations on refresh", () => {
+    const store = createStore();
+    const base = { market: "US" as const, symbol: "AAPL", name: "Apple Inc.", assetType: "stock" as const, source: "nasdaq" as const, confidence: "official" as const, resolvedAt: "2026-01-01T00:00:00.000Z" };
+    const instrument = { id: "US:AAPL", market: "US", symbol: "AAPL", name: "Apple Inc.", currency: "USD" };
+    const exchange = { code: "NASDAQ", source: "legacy", resolvedAt: "2026-02-01T00:00:00.000Z" };
+    const invalid = { ...base, exchange: null } as unknown as typeof base;
+    expect(() => store.mergeTradeData({ executions: [], instruments: [{ ...instrument, metadata: invalid }] })).toThrow(/Invalid/);
+    expect(store.getInstrumentMetadata([instrument.id])).toEqual([]);
+    const legacy = { ...base, source: "legacy-provider", exchange } as unknown as typeof base;
+    store.mergeTradeData({ executions: [], instruments: [{ ...instrument, metadata: legacy }] });
+    expect(() => store.mergeTradeData({ executions: [], instruments: [{ ...instrument, metadata: invalid }] })).toThrow(/Invalid/);
+    expect(store.getInstrumentMetadata([instrument.id])[0]?.metadata?.exchange).toEqual(exchange);
+    store.putInstrumentMetadata({ ...base, resolvedAt: "2026-03-01T00:00:00.000Z" });
+    expect(store.getInstrumentMetadata([instrument.id])[0]?.metadata?.exchange).toEqual(exchange);
+  });
+
+  it("preserves valid localized layers from a legacy envelope and ignores malformed lookup", () => {
+    const store = createStore();
+    const base = { market: "US" as const, symbol: "AAPL", name: "Apple Inc.", assetType: "stock" as const, source: "nasdaq" as const, confidence: "official" as const, resolvedAt: "2026-01-01T00:00:00.000Z" };
+    const localizedName = { name: "苹果公司", locale: "zh-CN" as const, source: "tencent", resolvedAt: "2026-02-01T00:00:00.000Z" };
+    const localizedNameLookup = { checkedAt: "2026-02-02T00:00:00.000Z", source: "nasdaq" as const };
+    const instrument = { id: "US:AAPL", market: "US", symbol: "AAPL", name: "Apple Inc.", currency: "USD" };
+    const legacy = { ...base, assetType: "legacy", localizedName, localizedNameLookup } as unknown as typeof base;
+    store.mergeTradeData({ executions: [], instruments: [{ ...instrument, metadata: legacy }] });
+    const malformed = { ...base, localizedNameLookup: { ...localizedNameLookup, checkedAt: "bad" } };
+    store.mergeTradeData({ executions: [], instruments: [{ ...instrument, metadata: malformed }] });
+    expect(store.getInstrumentMetadata([instrument.id])[0]).toMatchObject({ localizedName, metadata: { localizedName, localizedNameLookup } });
+  });
+
+  it("preserves localized layers across generic refresh", () => {
+    const store = createStore();
+    const base = { market: "US" as const, symbol: "AAPL", name: "Apple Inc.", assetType: "stock" as const, source: "nasdaq" as const, confidence: "official" as const, resolvedAt: "2026-01-01T00:00:00.000Z" };
+    const localizedName = { name: "苹果公司", locale: "zh-CN" as const, source: "tencent", resolvedAt: "2026-02-01T00:00:00.000Z" };
+    const localizedNameLookup = { checkedAt: "2026-02-02T00:00:00.000Z", source: "nasdaq" as const };
+    store.putInstrumentMetadata({ ...base, localizedName, localizedNameLookup });
+    store.mergeTradeData({ executions: [], instruments: [{ id: "US:AAPL", market: "US", symbol: "AAPL", name: "Apple Inc.", currency: "USD", metadata: base }] });
+    expect(store.getInstrumentMetadata(["US:AAPL"])[0]).toMatchObject({ localizedName, metadata: { localizedName, localizedNameLookup } });
+  });
+
+  it("preserves exchange when generic instrument upsert omits it", () => {
+    const store = createStore();
+    const metadata = { market: "US" as const, symbol: "AAPL", name: "Apple Inc.", assetType: "stock" as const, source: "nasdaq" as const, confidence: "official" as const, resolvedAt: "2026-01-01T00:00:00.000Z" };
+    const exchange = { code: "NASDAQ", source: "provider", resolvedAt: "2026-02-01T00:00:00.000Z" };
+    store.putInstrumentMetadata({ ...metadata, exchange });
+    store.mergeTradeData({ executions: [], instruments: [{ id: "US:AAPL", market: "US", symbol: "AAPL", name: "Apple Inc.", currency: "USD", metadata }] });
+    expect(store.getInstrumentMetadata(["US:AAPL"])[0]?.metadata?.exchange).toEqual(exchange);
+  });
+
   it("keeps newer main metadata and localized overlay when a late record carries stale layers", () => {
     const store = createStore();
     const newer = {
@@ -1233,6 +1393,63 @@ describe("SqliteStore", () => {
     expect(store.getInstrumentMetadata(["US:AAPL"])[0]?.metadata?.resolvedAt).toBe(newer.resolvedAt);
   });
 
+  it("keeps newer metadata and localized layers when a stale generic instrument arrives", () => {
+    const store = createStore();
+    const newerLocalized = {
+      name: "苹果新名称",
+      locale: "zh-CN" as const,
+      source: "tencent",
+      resolvedAt: "2026-05-05T10:00:00.000Z",
+    };
+    const newer = {
+      market: "US" as const,
+      symbol: "AAPL",
+      name: "Current Equity",
+      localizedName: newerLocalized,
+      assetType: "stock" as const,
+      source: "nasdaq" as const,
+      confidence: "official" as const,
+      resolvedAt: "2026-05-05T09:00:00.000Z",
+      localizedNameLookup: { checkedAt: "2026-05-05T10:00:00.000Z", source: "nasdaq" as const },
+    };
+    store.putInstrumentMetadata(newer);
+
+    const staleLocalized = { ...newerLocalized, name: "苹果旧名称", resolvedAt: "2026-04-05T10:00:00.000Z" };
+    const stale = {
+      id: "US:AAPL", symbol: "AAPL", name: "Earlier Equity", market: "US", currency: "USD",
+      localizedName: staleLocalized,
+      metadata: {
+        ...newer, name: "Earlier Equity", source: "sec" as const, resolvedAt: "2026-04-01T09:00:00.000Z",
+        localizedName: staleLocalized, localizedNameLookup: { source: "sec" as const, checkedAt: "2026-05-05T11:00:00.000Z" },
+      },
+    };
+    const staleExecution = {
+      ...execution,
+      id: "stale-generic-instrument-execution",
+      instrument: { id: stale.id, symbol: stale.symbol, name: stale.name, market: stale.market, currency: stale.currency },
+    };
+    store.mergeTradeData({ executions: [staleExecution], instruments: [stale] });
+    expect(store.getInstrumentMetadata([stale.id])[0]).toMatchObject({
+      name: newer.name, localizedName: newerLocalized, metadata: newer,
+    });
+    expect(store.getExecutions()[0]?.instrument.name).toBe(newer.name);
+
+    const latest = { ...newerLocalized, name: "苹果更名", resolvedAt: "2026-05-06T10:00:00.000Z" };
+    store.mergeTradeData({
+      executions: [],
+      instruments: [{ ...stale, metadata: { ...stale.metadata, localizedName: latest } }],
+    });
+    expect(store.getInstrumentMetadata([stale.id])[0]).toMatchObject({
+      name: newer.name, localizedName: latest, metadata: { ...newer, localizedName: latest },
+    });
+
+    store.mergeTradeData({
+      executions: [],
+      instruments: [{ id: stale.id, symbol: stale.symbol, name: "Explicit Rename", market: stale.market, currency: stale.currency }],
+    });
+    expect(store.getInstrumentMetadata([stale.id])[0]?.name).toBe("Explicit Rename");
+  });
+
   it("preserves an incoming screenshot replacement when the old conflicting id is removed atomically", () => {
     const store = createStore();
     const existing = { ...execution, id: "existing-conflict" };
@@ -1242,6 +1459,39 @@ describe("SqliteStore", () => {
     expect(store.mergeTradeData({ executions: [incoming], replaceExecutionIds: [existing.id] })).toEqual({ inserted: 1, duplicate: 0, conflict: 0 });
     expect(store.getExecutions().map((item) => item.id)).toEqual([incoming.id]);
     expect(store.getExecutions()[0]?.price).toBe("999");
+    const history = store.getTradeRevisions(existing.instrument.id);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      accountId: existing.accountId,
+      changes: [{ before: existing, after: null }],
+    });
+    expect(store.mergeTradeData({ executions: [incoming] }).inserted).toBe(0);
+    expect(store.getTradeRevisions(existing.instrument.id)).toEqual(history);
+  });
+
+  it("rejects ambiguous, cross-account, or cross-source explicit replacements atomically", () => {
+    const store = createStore();
+    store.mergeExecutions([execution]);
+    const before = snapshotAllTables(store);
+    const other = { ...execution, id: "other", price: "999" };
+    const cases = [
+      [{ ...execution, accountId: "other-account" }],
+      [{ ...other, accountId: "other-account" }],
+      [{ ...execution, source: { ...execution.source, fileName: "other.csv" } }],
+      [execution, { ...execution, price: "102" }],
+      [{ ...execution, price: "102" }],
+    ];
+    for (const executions of cases) {
+      expect(() => store.mergeTradeData({ executions, replaceExecutionIds: [execution.id] }))
+        .toThrow("Execution replacement identity conflict");
+      expect(snapshotAllTables(store)).toEqual(before);
+    }
+    expect(() => store.mergeTradeData({
+      executions: [other],
+      replaceExecutionIds: [execution.id],
+      expectedReplacements: [{ ...execution, fee: "2" }],
+    })).toThrow("Execution replacement identity conflict");
+    expect(snapshotAllTables(store)).toEqual(before);
   });
 
   it("retains both monthly conflict rows after an explicit keep-both replacement", () => {
@@ -1249,8 +1499,16 @@ describe("SqliteStore", () => {
     const existing = { ...execution, id: "monthly-old", source: { ...execution.source, fileFingerprint: "old", statementMonth: "2026-01" } };
     const incoming = { ...existing, id: "monthly-new", price: "999", source: { ...existing.source, fileFingerprint: "new" } };
     store.mergeExecutions([existing]);
-    expect(store.mergeTradeData({ executions: [existing, incoming], replaceExecutionIds: [existing.id] })).toEqual({ inserted: 2, duplicate: 0, conflict: 0 });
+    const existingCreatedAt = "2025-09-01T00:00:00.000Z";
+    databaseFor(store).prepare("update executions set created_at = ? where id = ?").run(existingCreatedAt, existing.id);
+    expect(store.mergeTradeData({ executions: [existing, incoming], replaceExecutionIds: [existing.id] })).toEqual({ inserted: 1, duplicate: 0, conflict: 0 });
     expect(store.getExecutions().map(e => e.id).sort()).toEqual(["monthly-new", "monthly-old"]);
+    expect(store.getTradeRevisions(existing.instrument.id)).toEqual([]);
+    const rows = databaseFor(store).prepare("select id, created_at from executions order by id").all();
+    expect(rows).toEqual([
+      { id: "monthly-new", created_at: expect.not.stringMatching(existingCreatedAt) },
+      { id: "monthly-old", created_at: existingCreatedAt },
+    ]);
   });
 
   it("persists date-only monthly evidence without inventing a midnight instant", () => {

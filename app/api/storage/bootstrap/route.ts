@@ -10,9 +10,11 @@ function json(body: unknown, status = 200) {
   });
 }
 
-export async function GET() {
+export async function GET(request?: Request) {
   try {
-    return json(getSqliteStore(openSqliteDatabase()).getBootstrap());
+    return new Response(getSqliteStore(openSqliteDatabase()).getBootstrapJson(request ? new URL(request.url).searchParams.get("live") === "effective" : false), {
+      headers: { "Cache-Control": "no-store", "Content-Type": "application/json" },
+    });
   } catch {
     return json(
       { error: { code: "database-unavailable", message: "Storage database is unavailable" } },

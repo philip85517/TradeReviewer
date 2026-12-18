@@ -59,11 +59,12 @@ export function recallExecutionKnowledgeAt(execution: TradeExecution) {
 
 /** Canonical Recall order: knowledge time first, episode/source order on ties. */
 export function orderedRecallExecutions(executions: readonly TradeExecution[]) {
+  if (executions.length < 2) return [...executions];
   return executions
-    .map((execution, index) => ({ execution, index }))
+    .map((execution, index) => ({ execution, index, knowledgeTime: executionKnowledgeTime(execution) }))
     .sort((left, right) => {
-      const leftTime = executionKnowledgeTime(left.execution);
-      const rightTime = executionKnowledgeTime(right.execution);
+      const leftTime = left.knowledgeTime;
+      const rightTime = right.knowledgeTime;
       if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
         return leftTime - rightTime;
       }
@@ -220,6 +221,21 @@ function firstExecution(decision: RecallDecision, executions: TradeExecution[]) 
   return order.find(({ execution }) => ids.has(execution.id));
 }
 
+function firstExecutionsById(ordered: Array<{ execution: TradeExecution; index: number }>) {
+  const first = new Map<string, { execution: TradeExecution; index: number }>();
+  for (const item of ordered) if (!first.has(item.execution.id)) first.set(item.execution.id, item);
+  return first;
+}
+
+function firstDecisionExecution(decision: RecallDecision, firstById: Map<string, { execution: TradeExecution; index: number }>) {
+  let first: { execution: TradeExecution; index: number } | undefined;
+  for (const id of decision.executionIds) {
+    const candidate = firstById.get(id);
+    if (candidate && (!first || candidate.index < first.index)) first = candidate;
+  }
+  return first;
+}
+
 /**
  * Project market data onto what was knowable at a replay cursor. A persisted
  * cursor can fall inside a bar (for example after an imported execution), so
@@ -296,9 +312,10 @@ export function nextRecallDecisionState({
   current,
 }: RecallReplayInput & { current: RecallReplayCursor }): RecallReplayCursor {
   const ordered = orderedRecallExecutions(executions).map((execution, index) => ({ execution, index }));
+  const firstById = firstExecutionsById(ordered);
   const currentIndex = visibleExecutionBoundaryForCursor(executions, current.executionCursor, current.cursor);
   const nextDecision = decisions
-    .map((decision) => ({ decision, first: firstExecution(decision, executions) }))
+    .map((decision) => ({ decision, first: firstDecisionExecution(decision, firstById) }))
     .filter((item): item is { decision: RecallDecision; first: { execution: TradeExecution; index: number } } => Boolean(item.first))
     .filter((item) => item.first.index > currentIndex)
     .sort((left, right) => left.first.index - right.first.index)
@@ -324,6 +341,7 @@ export function previousRecallDecisionState({
   current,
 }: RecallReplayInput & { current: RecallReplayCursor }): RecallReplayCursor {
   const ordered = orderedRecallExecutions(executions).map((execution, index) => ({ execution, index }));
+  const firstById = firstExecutionsById(ordered);
   const visibleBoundary = visibleExecutionBoundaryForCursor(executions, current.executionCursor, current.cursor);
   const persistedBoundary = executionBoundaryForCursor(
     ordered.map(({ execution }) => execution),
@@ -335,7 +353,7 @@ export function previousRecallDecisionState({
       ? persistedBoundary
       : visibleBoundary;
   const previousDecision = decisions
-    .map((decision) => ({ decision, first: firstExecution(decision, executions) }))
+    .map((decision) => ({ decision, first: firstDecisionExecution(decision, firstById) }))
     .filter((item): item is { decision: RecallDecision; first: { execution: TradeExecution; index: number } } => Boolean(item.first))
     .filter((item) => item.first.index < currentIndex)
     .sort((left, right) => right.first.index - left.first.index)
@@ -352,6 +370,48 @@ export function previousRecallDecisionState({
     currentCandle,
     marketCursor,
   );
+}
+
+function firstExecutionRanks(executions: TradeExecution[]): Map<string, number> {
+  const ranks = new Map<string, number>();
+  executions.forEach((execution, index) => {
+    if (!ranks.has(execution.id)) ranks.set(execution.id, index);
+  });
+  return ranks;
+}
+
+/** Drawings follow the chart cursor even when no bars or fills are visible. */
+export function recallCursorBeforeFirstBar(first: Candle, cursor: string): string {
+  const before = new Date(Date.parse(first.time) - 1);
+  // An invalid or out-of-range time cannot establish a safe earlier instant.
+  return before.getTime() < Date.parse(cursor) ? before.toISOString() : cursor;
+}
+
+function rewindBeforeFirstBar(current: RecallReplayCursor): RecallReplayCursor {
+  const cursor = recallCursorBeforeFirstBar(current.revealedCandles[0], current.cursor);
+  return result([], [], cursor, NO_REVEALED_EXECUTIONS);
+}
+
+// Reopen state may carry an execution-aligned currentCandle; the chart's
+// actual rewind target is the second-last revealed bar in the current source.
+function rewindTarget(
+  current: RecallReplayCursor,
+  ordered: Candle[],
+  ordinals?: ReadonlyMap<string, number>,
+) {
+  const savedTarget = current.revealedCandles.at(-2);
+  if (!savedTarget || current.revealedCandleCursor === null) return undefined;
+  const index = ordinals
+    ? ordinals.get(savedTarget.time)
+    : ordered.findIndex((bar) => bar.time === savedTarget.time);
+  if (index === undefined || index < 0) return undefined;
+  const candle = ordered[index];
+  const knowledge = candleKnowledgeAt(candle);
+  const knowledgeTime = Date.parse(knowledge);
+  const cursorTime = Date.parse(current.cursor);
+  const marketTime = current.revealedCandleCursor === undefined ? cursorTime : Date.parse(current.revealedCandleCursor);
+  if (!(knowledgeTime <= cursorTime && knowledgeTime <= marketTime)) return undefined;
+  return { candle, index, knowledge };
 }
 
 export function revealRecallBar({
@@ -382,10 +442,11 @@ export function revealRecallBar({
     return mappedIndex >= 0 && mappedIndex <= nextIndex && mappedCandle !== undefined &&
       executionKnowledgeTime(execution) <= Date.parse(candleKnowledgeAt(mappedCandle));
   });
+  const ranks = firstExecutionRanks(orderedExecutionsList);
   const revealed = [...new Map([...throughBar, ...throughMappedBar].map((execution) => [execution.id, execution])).values()]
     .sort((left, right) => {
-      const l = orderedExecutionsList.findIndex((execution) => execution.id === left.id);
-      const r = orderedExecutionsList.findIndex((execution) => execution.id === right.id);
+      const l = ranks.get(left.id) ?? -1;
+      const r = ranks.get(right.id) ?? -1;
       return l - r;
     });
   const last = revealed.at(-1);
@@ -410,19 +471,16 @@ export function rewindRecallBar({
   executions,
   current,
 }: Pick<RecallReplayInput, "candles" | "executions"> & { current: RecallReplayCursor }): RecallReplayCursor {
+  const revealedCount = current.revealedCandles.length;
+  if (revealedCount === 0) return current;
+  if (revealedCount === 1) return rewindBeforeFirstBar(current);
   const ordered = sortedCandles(candles);
-  const currentIndex = current.currentCandle
-    ? ordered.findIndex((candle) => candle.time === current.currentCandle?.time)
-    : ordered.findLastIndex((candle) => Date.parse(candleKnowledgeAt(candle)) <= Date.parse(current.cursor));
-  const previousCandle = currentIndex > 0 ? ordered[currentIndex - 1] : undefined;
-  if (!previousCandle) {
-    return result(candles, executions, current.cursor, NO_REVEALED_EXECUTIONS, "replay", undefined, undefined);
-  }
+  const target = rewindTarget(current, ordered);
+  if (!target) return current;
+  const { candle: previousCandle, index: previousIndex, knowledge: previousKnowledge } = target;
 
   const orderedExecutionsList = orderedRecallExecutions(executions);
   const mappings = mappedCandleMap(candles, executions);
-  const previousIndex = currentIndex - 1;
-  const previousKnowledge = candleKnowledgeAt(previousCandle);
   const throughKnowledge = visibleRecallExecutions(executions, previousKnowledge, previousKnowledge);
   const throughMappedBar = orderedExecutionsList.filter((execution) => {
     const mapped = mappings.get(execution.id);
@@ -436,10 +494,11 @@ export function rewindRecallBar({
     if (!mapped) return true;
     return ordered.findIndex((candle) => candle.time === mapped) <= previousIndex;
   });
+  const ranks = firstExecutionRanks(orderedExecutionsList);
   const revealed = [...new Map([...throughKnowledgeBeforeNextBar, ...throughMappedBar].map((execution) => [execution.id, execution])).values()]
     .sort((left, right) => {
-      const l = orderedExecutionsList.findIndex((execution) => execution.id === left.id);
-      const r = orderedExecutionsList.findIndex((execution) => execution.id === right.id);
+      const l = ranks.get(left.id) ?? -1;
+      const r = ranks.get(right.id) ?? -1;
       return l - r;
     });
 
@@ -486,4 +545,260 @@ export function recallExecutionCandleIndex(
         : -1,
     ]),
   );
+}
+
+/** Prepared for a single observation sequence over stable input records. */
+export function prepareRecallReplaySource(candles: Candle[], executions: TradeExecution[]) {
+  let candleState: { ordered: Candle[]; ordinals: Map<string, number> } | undefined;
+  let executionState: { ordered: TradeExecution[]; first: Map<string, { execution: TradeExecution; index: number }>; ranks: Map<string, number> } | undefined;
+  let mappingState: Map<string, string> | undefined;
+  let mappedLastRanks: number[] | null | undefined;
+  let indexedKnowledge: number[] | undefined;
+  const getCandles = () => {
+    if (!candleState) {
+      const ordered = sortedCandles(candles);
+      const ordinals = new Map<string, number>();
+      ordered.forEach((candle, index) => { if (!ordinals.has(candle.time)) ordinals.set(candle.time, index); });
+      candleState = { ordered, ordinals };
+    }
+    return candleState;
+  };
+  const getExecutions = () => {
+    if (!executionState) {
+      const ordered = orderedRecallExecutions(executions);
+      executionState = { ordered, first: firstExecutionsById(ordered.map((execution, index) => ({ execution, index }))), ranks: firstExecutionRanks(ordered) };
+    }
+    return executionState;
+  };
+  const getMappings = () => mappingState ??= mappedCandleMap(candles, executions);
+  const mappedIndex = (id: string) => {
+    const mapped = getMappings().get(id);
+    return mapped ? getCandles().ordinals.get(mapped) ?? -1 : -1;
+  };
+  const boundary = (cursor: string) => {
+    if (cursor === NO_REVEALED_EXECUTIONS) return -1;
+    const { ordered, first } = getExecutions();
+    const byId = first.get(cursor);
+    if (byId) return byId.index;
+    const cutoff = replayCursorTime(cursor);
+    if (!Number.isFinite(cutoff)) return -1;
+    return ordered.reduce((last, execution, index) => executionKnowledgeTime(execution) <= cutoff ? index : last, -1);
+  };
+  const visible = (executionCursor: string, cursor: string) => {
+    const { ordered } = getExecutions();
+    const last = boundary(executionCursor);
+    if (last < 0) return [];
+    const cutoff = replayCursorTime(cursor);
+    return !Number.isFinite(cutoff) ? [] : ordered.slice(0, last + 1).filter((execution) => executionKnowledgeTime(execution) <= cutoff);
+  };
+  const visibleForBar = (executionCursor: string, cursor: string) => {
+    if (!indexedKnowledge) return visible(executionCursor, cursor);
+    if (executionCursor === NO_REVEALED_EXECUTIONS) return [];
+    const { ordered, first } = getExecutions();
+    const lastAt = (cutoff: number) => {
+      if (!Number.isFinite(cutoff)) return -1;
+      let low = 0;
+      let high = indexedKnowledge!.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        const time = indexedKnowledge![middle];
+        if (Number.isFinite(time) && time <= cutoff) low = middle + 1;
+        else high = middle;
+      }
+      return low - 1;
+    };
+    const byId = first.get(executionCursor);
+    const boundaryIndex = byId ? byId.index : lastAt(replayCursorTime(executionCursor));
+    if (boundaryIndex < 0) return [];
+    const last = Math.min(boundaryIndex, lastAt(replayCursorTime(cursor)));
+    return last < 0 ? [] : ordered.slice(0, last + 1);
+  };
+  const visibleBoundary = (current: RecallReplayCursor) => {
+    const { ordered } = getExecutions();
+    const last = boundary(current.executionCursor);
+    if (last < 0) return -1;
+    const cutoff = replayCursorTime(current.cursor);
+    if (!Number.isFinite(cutoff)) return -1;
+    return ordered.slice(0, last + 1).findLastIndex((execution) => executionKnowledgeTime(execution) <= cutoff);
+  };
+  const project = (cursor: string, executionCursor: string, currentCandle?: Candle, marketCursor?: string, barIndexReady = false): RecallReplayCursor => {
+    const cutoff = marketCursor ? Date.parse(marketCursor) : NaN;
+    const revealedCandles = Number.isFinite(cutoff) ? getCandles().ordered.filter((candle) => {
+      const knowledge = Date.parse(candleKnowledgeAt(candle));
+      return Date.parse(candle.time) <= cutoff && Number.isFinite(knowledge) && knowledge <= cutoff;
+    }) : [];
+    return { cursor, executionCursor, mode: "replay", revealedCandleCursor: marketCursor ?? null,
+      currentCandle: completedCandleAtCursor(currentCandle, marketCursor), revealedCandles,
+      revealedExecutions: barIndexReady ? visibleForBar(executionCursor, cursor) : visible(executionCursor, cursor) };
+  };
+  const decisionTarget = (decisions: RecallDecision[], current: RecallReplayCursor, direction: 1 | -1) => {
+    const { ordered, first } = getExecutions();
+    const visibleIndex = visibleBoundary(current);
+    const persistedBoundary = direction === -1 ? boundary(current.executionCursor) : -1;
+    const currentIndex = direction === 1 ? visibleIndex : current.executionCursor === NO_REVEALED_EXECUTIONS
+      ? ordered.length : visibleIndex < 0 ? persistedBoundary : visibleIndex;
+    let target: { execution: TradeExecution; index: number } | undefined;
+    for (const decision of decisions) {
+      const candidate = firstDecisionExecution(decision, first);
+      if (!candidate || (direction === 1 ? candidate.index <= currentIndex : candidate.index >= currentIndex)) continue;
+      if (!target || (direction === 1 ? candidate.index < target.index : candidate.index > target.index)) target = candidate;
+    }
+    return target;
+  };
+  const decisionState = (execution: TradeExecution) => {
+    const currentCandle = mapRecallExecutionToCandle(execution, candles);
+    return { currentCandle, marketCursor: recallMarketCursorForExecution(execution, currentCandle),
+      cursor: latestCursor(currentCandle ? candleKnowledgeAt(currentCandle) : undefined, replayExecutionAt(execution)),
+      executionCursor: execution.id };
+  };
+  const applyDecision = (execution: TradeExecution) => {
+    const state = decisionState(execution);
+    return project(state.cursor, state.executionCursor, state.currentCandle, state.marketCursor);
+  };
+  const stepDecision = (decisions: RecallDecision[], current: RecallReplayCursor, direction: 1 | -1) => {
+    const target = decisionTarget(decisions, current, direction);
+    return target ? applyDecision(target.execution) : current;
+  };
+  const union = (knowledge: TradeExecution[], barIndex: number) => {
+    const { ordered: orderedExecutions, ranks } = getExecutions();
+    const { ordered } = getCandles();
+    const mapped = orderedExecutions.filter((execution) => {
+      const i = mappedIndex(execution.id);
+      return i >= 0 && i <= barIndex && executionKnowledgeTime(execution) <= Date.parse(candleKnowledgeAt(ordered[i]));
+    });
+    return [...new Map([...knowledge, ...mapped].map((execution) => [execution.id, execution])).values()]
+      .sort((a, b) => (ranks.get(a.id) ?? -1) - (ranks.get(b.id) ?? -1));
+  };
+  // Only frozen ordinary execution records with ordinary candle time fields can
+  // be evaluated ahead of their bar. Accessors and mutable executions retain the
+  // original per-call evaluation order and exception timing.
+  const mappedPrefix = () => {
+    if (mappedLastRanks !== undefined) return mappedLastRanks;
+    const { ordered: fills, ranks } = getExecutions();
+    const { ordered: bars } = getCandles();
+    const dataFields = (object: object, fields: string[]) =>
+      Object.getPrototypeOf(object) === Object.prototype && fields.every((field) => {
+        const descriptor = Object.getOwnPropertyDescriptor(object, field);
+        return !descriptor || "value" in descriptor;
+      });
+    if (fills.length < 2 || !Object.isFrozen(executions) ||
+      !fills.every((execution) => Object.isFrozen(execution) &&
+        dataFields(execution, ["id", "executedAt", "source"]) &&
+        typeof execution.id === "string" && typeof execution.executedAt === "string" &&
+        execution.source && Object.isFrozen(execution.source) &&
+        dataFields(execution.source, ["timePrecision", "displayTimePolicy", "positionEffect", "marketCalendarDate", "tradingDate", "sourceTimestampText", "sourceTimezone"]) &&
+        [execution.source.timePrecision, execution.source.displayTimePolicy, execution.source.positionEffect,
+          execution.source.marketCalendarDate, execution.source.tradingDate, execution.source.sourceTimestampText,
+          execution.source.sourceTimezone].every((value) => value == null || typeof value === "string")) ||
+      !bars.every((bar) => dataFields(bar, ["time", "knowledgeAt"]) && typeof bar.time === "string" &&
+        (bar.knowledgeAt == null || typeof bar.knowledgeAt === "string"))) {
+      mappedLastRanks = null;
+      return null;
+    }
+    const prefix = Array<number>(bars.length).fill(-1);
+    const knowledgeTimes: number[] = [];
+    for (const execution of fills) {
+      const time = executionKnowledgeTime(execution);
+      knowledgeTimes.push(time);
+      const i = mappedIndex(execution.id);
+      if (i >= 0 && time <= Date.parse(candleKnowledgeAt(bars[i]))) {
+        prefix[i] = Math.max(prefix[i], ranks.get(execution.id) ?? -1);
+      }
+    }
+    for (let i = 1; i < prefix.length; i++) prefix[i] = Math.max(prefix[i], prefix[i - 1]);
+    indexedKnowledge = knowledgeTimes;
+    mappedLastRanks = prefix;
+    return prefix;
+  };
+  return {
+    revealBar(current: RecallReplayCursor) {
+      const { ordered, ordinals: candleOrdinals } = getCandles();
+      const last = current.revealedCandles.at(-1);
+      const index = last ? candleOrdinals.get(last.time) ?? -1 : -1;
+      const next = ordered[index + 1];
+      if (!next) return current;
+      getExecutions();
+      getMappings();
+      const knowledge = candleKnowledgeAt(next);
+      const throughKnowledge = visibleForBar(knowledge, knowledge);
+      const barIndex = candleOrdinals.get(next.time) ?? -1;
+      const prefix = mappedPrefix();
+      let lastId: string | undefined;
+      if (prefix) {
+        const { ordered: fills, ranks } = getExecutions();
+        let lastRank = barIndex >= 0 ? prefix[barIndex] : -1;
+        for (const execution of throughKnowledge) lastRank = Math.max(lastRank, ranks.get(execution.id) ?? -1);
+        lastId = fills[lastRank]?.id;
+      } else {
+        lastId = union(throughKnowledge, barIndex).at(-1)?.id;
+      }
+      return project(knowledge, lastId ?? current.executionCursor, next, knowledge, true);
+    },
+    rewindBar(current: RecallReplayCursor) {
+      const revealedCount = current.revealedCandles.length;
+      if (revealedCount === 0) return current;
+      if (revealedCount === 1) return rewindBeforeFirstBar(current);
+      const { ordered, ordinals } = getCandles();
+      const target = rewindTarget(current, ordered, ordinals);
+      if (!target) return current;
+      const { candle: previous, index, knowledge } = target;
+      getExecutions();
+      const mappings = getMappings();
+      const through = visible(knowledge, knowledge).filter((execution) => !mappings.get(execution.id) || mappedIndex(execution.id) <= index);
+      const last = union(through, index).at(-1);
+      return project(knowledge, last?.id ?? NO_REVEALED_EXECUTIONS, previous, knowledge);
+    },
+    revealDecision(decisions: RecallDecision[], decisionId: string) {
+      const decision = decisions.find((candidate) => candidate.id === decisionId);
+      if (!decision) throw new Error(`未知复盘决策 ${decisionId}`);
+      const target = firstDecisionExecution(decision, getExecutions().first);
+      if (!target) throw new Error(`决策 ${decisionId} 没有对应成交`);
+      return applyDecision(target.execution);
+    },
+    nextDecision: (decisions: RecallDecision[], current: RecallReplayCursor) => stepDecision(decisions, current, 1),
+    previousDecision: (decisions: RecallDecision[], current: RecallReplayCursor) => stepDecision(decisions, current, -1),
+    hasNextDecision(decisions: RecallDecision[], current: RecallReplayCursor) {
+      const target = decisionTarget(decisions, current, 1);
+      if (!target) return false;
+      const state = decisionState(target.execution);
+      return state.cursor !== current.cursor || state.executionCursor !== current.executionCursor;
+    },
+    executionCandleIndex() { getCandles(); getMappings(); return new Map(executions.map((execution) => [execution.id, mappedIndex(execution.id)])); },
+  };
+}
+
+/** One owner retains only its current source; mutable records are observed on every use. */
+export function createRecallReplaySourceSlot() {
+  type Snapshot = { candle: Candle; values: unknown[]; dates: string[] | undefined };
+  let executionIdentity: TradeExecution[] | undefined;
+  let eligible = false;
+  let candleIdentity: Candle[] | undefined;
+  let snapshots: Snapshot[] = [];
+  let source: ReturnType<typeof prepareRecallReplaySource> | undefined;
+  const clear = () => { executionIdentity = undefined; eligible = false; candleIdentity = undefined; snapshots = []; source = undefined; };
+  return {
+    clear,
+    observe(candles: Candle[], executions: TradeExecution[]) {
+      if (executions !== executionIdentity) {
+        executionIdentity = executions;
+        eligible = Object.isFrozen(executions) && executions.every(execution =>
+          Object.isFrozen(execution) && Object.isFrozen(execution.source) && Object.isFrozen(execution.instrument));
+        source = undefined;
+      }
+      if (!eligible) { source = undefined; candleIdentity = undefined; snapshots = []; return prepareRecallReplaySource(candles, executions); }
+      const values = (candle: Candle) => [candle.time, candle.knowledgeAt, candle.open, candle.high, candle.low, candle.close, candle.volume];
+      const unchanged = source && candles === candleIdentity && candles.length === snapshots.length && candles.every((candle, index) => {
+        const snapshot = snapshots[index];
+        const current = values(candle);
+        const dates = candle.tradingDates;
+        return candle === snapshot.candle && current.every((value, i) => Object.is(value, snapshot.values[i])) &&
+          (dates === undefined ? snapshot.dates === undefined : snapshot.dates !== undefined && dates.length === snapshot.dates.length && dates.every((date, i) => date === snapshot.dates![i]));
+      });
+      if (unchanged) return source!;
+      candleIdentity = candles;
+      snapshots = candles.map(candle => ({ candle, values: values(candle), dates: candle.tradingDates === undefined ? undefined : [...candle.tradingDates] }));
+      source = prepareRecallReplaySource(candles, executions);
+      return source;
+    },
+  };
 }

@@ -1,18 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 
-import type { FxState } from "./room-contracts";
+import { latestLibraryFx, readLibraryFx, type LibraryFx } from "./persisted-state";
+import { fxStatusForRates, type FxState } from "./room-contracts";
 
 export type UseFxRatesOptions = {
   enabled?: boolean;
+  shouldTransitionInitialGet?: () => boolean;
 };
 
-export type UseFxRatesResult = {
+type Rates = {
+  libraryFx: LibraryFx | null;
+  apiSnapshot: LibraryFx["snapshot"];
   state: FxState | null;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
+};
+
+export type UseFxRatesResult = Rates & {
+  acceptLibraryFx: (value: unknown) => void;
   refresh: () => Promise<void>;
 };
 
@@ -32,6 +40,31 @@ function isFxState(value: unknown): value is FxState {
     (value.error === null || typeof value.error === "string") &&
     isRecord(value.rates) &&
     isRecord(value.publishedAtByCurrency);
+}
+
+function sameFields(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) {
+  return Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every(key => Object.hasOwn(b, key) && a[key] === b[key]);
+}
+
+function matchesApi(value: unknown, api: FxState) {
+  return isFxState(value) && value.id === api.id && value.baseCurrency === api.baseCurrency &&
+    value.source === api.source && value.status === api.status && value.fetchedAt === api.fetchedAt &&
+    value.publishedAt === api.publishedAt && value.lastAttemptDay === api.lastAttemptDay &&
+    value.error === api.error && sameFields(value.rates, api.rates) &&
+    sameFields(value.publishedAtByCurrency, api.publishedAtByCurrency);
+}
+
+function mergeApi(current: LibraryFx | null, incoming: LibraryFx) {
+  const previous = current?.snapshot;
+  const next = incoming.snapshot;
+  // latestLibraryFx keeps its first quote on ties. Prefer the API on a
+  // conflict, but retain the library reference for equivalent quotes.
+  if (current && previous && next && current.fetchedAt === incoming.fetchedAt &&
+      (previous.id !== next.id || previous.asOf !== next.asOf || !sameFields(previous.rates, next.rates))) {
+    return latestLibraryFx(incoming, current);
+  }
+  return latestLibraryFx(current, incoming);
 }
 
 function errorMessage(error: unknown): string {
@@ -61,70 +94,99 @@ async function fetchFxState(method: "GET" | "POST", signal: AbortSignal): Promis
   return body;
 }
 
-export function useFxRates({ enabled = true }: UseFxRatesOptions = {}): UseFxRatesResult {
-  const [state, setState] = useState<FxState | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export function useFxRates({ enabled = true, shouldTransitionInitialGet }: UseFxRatesOptions = {}): UseFxRatesResult {
+  const [rates, setRates] = useState<Rates>({
+    state: null, libraryFx: null, apiSnapshot: null, loading: enabled, refreshing: false, error: null,
+  });
+  // Only the first enabled mount already has its GET loading state. Enqueuing
+  // a no-op here can replay a later directory transition and rebuild its rates.
+  const initialLoading = useRef(enabled);
+  // Capture the entry once. Later navigation must not restart the request.
+  const initialGetPolicy = useRef(enabled ? shouldTransitionInitialGet : undefined);
   const requestRef = useRef<AbortController | null>(null);
 
-  const loadInitialState = useCallback(() => {
-    const controller = new AbortController();
-    requestRef.current = controller;
-    setLoading(true);
-    setError(null);
-    void fetchFxState("GET", controller.signal)
-      .then((next) => {
-        if (!controller.signal.aborted) setState(next);
-      })
-      .catch((caught) => {
-        if (!controller.signal.aborted) setError(errorMessage(caught));
-      })
-      .finally(() => {
-        if (requestRef.current === controller) {
-          requestRef.current = null;
-          setLoading(false);
-        }
-      });
-  }, []);
-
-  useEffect(() => {
-    if (!enabled) return undefined;
-    let active = true;
-    queueMicrotask(() => {
-      if (active) loadInitialState();
+  // Bootstrap provides an estimate for the live library only. The dashboard
+  // and the data panel continue to receive just the API response.
+  const acceptLibraryFx = useCallback((value: unknown) => {
+    setRates(current => {
+      if (current.apiSnapshot && current.apiSnapshot === current.libraryFx?.snapshot &&
+          current.state && matchesApi(value, current.state)) return current;
+      const incoming = value == null ? null : readLibraryFx(value);
+      const libraryFx = incoming && latestLibraryFx(current.libraryFx, incoming);
+      return libraryFx === current.libraryFx ? current : { ...current, libraryFx };
     });
-    return () => {
-      active = false;
-      requestRef.current?.abort();
-      requestRef.current = null;
-      setLoading(false);
-      setRefreshing(false);
-    };
-  }, [enabled, loadInitialState]);
-
-  useEffect(() => () => {
-    requestRef.current?.abort();
-    requestRef.current = null;
   }, []);
 
-  const refresh = useCallback(async () => {
-    const controller = new AbortController();
-    requestRef.current?.abort();
-    requestRef.current = controller;
-    setLoading(false);
-    setRefreshing(true);
-    setError(null);
+  const request = useCallback(async (method: "GET" | "POST", controller: AbortController) => {
+    const loading = method === "GET";
+    const transition = loading && initialGetPolicy.current?.();
+    initialGetPolicy.current = undefined;
+    const publish = (update: (current: Rates) => Rates) => {
+      if (transition) startTransition(() => setRates(update));
+      else setRates(update);
+    };
+    if (!loading || !initialLoading.current) {
+      setRates(current => current.loading === loading && current.refreshing === !loading && !current.error
+        ? current : { ...current, loading, refreshing: !loading, error: null });
+    }
     try {
-      const next = await fetchFxState("POST", controller.signal);
-      if (!controller.signal.aborted) setState(next);
+      const state = await fetchFxState(method, controller.signal);
+      if (requestRef.current !== controller) return;
+      publish(current => {
+        const saved = current.libraryFx;
+        if (loading && saved?.snapshot && matchesApi(state, saved.quote)) {
+          return { ...current, state, apiSnapshot: saved.snapshot, loading: false, refreshing: false, error: null };
+        }
+        const incoming = readLibraryFx(state);
+        // A malformed response must not reach consumers that convert state directly.
+        // For partial/missing, distinguish valid non-quotes from the parser's empty fallback.
+        const valid = state.status === "complete"
+          ? Boolean(incoming.snapshot)
+          : fxStatusForRates(state.rates) === state.status && matchesApi(state, incoming.quote);
+        if (!valid) {
+          return { ...current, loading: false, refreshing: false, error: "汇率状态格式无效" };
+        }
+        return {
+          state, apiSnapshot: incoming.snapshot, libraryFx: mergeApi(saved, incoming),
+          loading: false, refreshing: false, error: null,
+        };
+      });
     } catch (caught) {
-      if (!controller.signal.aborted) setError(errorMessage(caught));
+      if (requestRef.current !== controller) return;
+      const error = errorMessage(caught);
+      publish(current => ({ ...current, loading: false, refreshing: false, error }));
     } finally {
       if (requestRef.current === controller) requestRef.current = null;
-      if (requestRef.current === null) setRefreshing(false);
     }
   }, []);
 
-  return { state, loading, refreshing, error, refresh };
+  useEffect(() => {
+    if (!enabled) return;
+    // Reserve the GET before queuing it so a manual POST can supersede it
+    // even before the first fetch, including during StrictMode remounts.
+    if (!requestRef.current) {
+      const controller = new AbortController();
+      requestRef.current = controller;
+      queueMicrotask(() => {
+        if (requestRef.current === controller) void request("GET", controller);
+      });
+    }
+    return () => {
+      initialLoading.current = false;
+      requestRef.current?.abort();
+      requestRef.current = null;
+      setRates(current => current.loading || current.refreshing
+        ? { ...current, loading: false, refreshing: false } : current);
+    };
+  }, [enabled, request]);
+
+  const refresh = useCallback(async () => {
+    if (!enabled) return;
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
+    await request("POST", controller);
+  }, [enabled, request]);
+
+  return { ...rates, acceptLibraryFx, refresh };
 }

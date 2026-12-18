@@ -1,6 +1,35 @@
 .panel {
+  --dashboard-line: #29394e;
+  --dashboard-muted: #a6b6cb;
+  --dashboard-ink: #e4ecf6;
+  --dashboard-card-elevated: transparent;
   display: grid;
+  align-content: start;
   gap: 16px;
+  color: var(--dashboard-ink);
+}
+
+/* Leave the next actionable section in place during local reads and retries. */
+@media (min-width: 1100px) {
+  .liveReport { min-block-size: 620px; }
+}
+
+.pendingRows {
+  display: grid;
+  color: var(--dashboard-muted);
+  font-size: 13px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+}
+.pendingRows span { display: flex; min-height: 48px; padding: 0 12px; align-items: center; }
+.pendingRows span + span { border-top: 1px solid var(--dashboard-line); }
+.pendingRows span::after {
+  content: "";
+  margin-left: auto;
+  width: 70%;
+  height: 8px;
+  border-radius: 4px;
+  background: #1c2b40;
 }
 
 .heading,
@@ -21,7 +50,7 @@
 .dimensionHeading h3 { font-size: 14px; }
 
 .heading p,
-.impact,
+.panel > p,
 .meta,
 .issues {
   margin: 0;
@@ -30,16 +59,10 @@
   line-height: 1.5;
 }
 
-.eyebrow {
-  color: var(--dashboard-muted, #69727f);
-  font-size: 12px;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
 .status {
   display: inline-flex;
   align-items: center;
+  min-height: 24px;
   border-radius: 999px;
   padding: 4px 8px;
   color: #bdd9fa;
@@ -59,15 +82,20 @@
 
 .tableWrap { overflow-x: auto; border: 1px solid var(--dashboard-line, #d9dee5); border-radius: 8px; }
 .coverageTable { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 13px; }
-.coverageTable th, .coverageTable td { padding: 9px 10px; border-bottom: 1px solid var(--dashboard-line, #d9dee5); text-align: left; vertical-align: top; }
-.coverageTable thead th { color: var(--dashboard-muted, #69727f); font-size: 12px; font-weight: 600; }
+.coverageTable th, .coverageTable td { padding: 9px 10px; border-bottom: 1px solid var(--dashboard-line, #d9dee5); text-align: left; vertical-align: middle; }
+.coverageTable tbody tr { height: 48px; }
+.coverageTable thead th { height: 40px; color: var(--dashboard-muted, #69727f); font-size: 12px; font-weight: 600; }
 .coverageTable tbody th { font-weight: 600; white-space: nowrap; }
-.coverageTable small { display: block; margin-top: 3px; color: var(--dashboard-muted, #69727f); }
+.coverageTable td:not(:nth-child(3)) { white-space: nowrap; }
+.coverageTable td:nth-child(3) { line-height: 1.6; }
+.coverageTable tr:last-child td, .coverageTable tr:last-child th { border-bottom: none; }
+.coverageTable small { display: inline-block; font-size: 13px; margin-left: 8px; color: var(--dashboard-muted, #69727f); }
 .technical { border-top: 1px dashed var(--dashboard-line, #d9dee5); padding-top: 6px; }
-.technical summary { padding: 3px 0; font-size: 12px; }
+.technical summary { padding: 7px 0; font-size: 14px; line-height: 22px; color: #a9cfff; }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .dimension {
+  min-width: 0;
   display: grid;
   gap: 9px;
   border: 1px solid var(--dashboard-line, #d9dee5);
@@ -101,17 +129,25 @@
 .action,
 .issueAction {
   justify-self: start;
+  min-height: 36px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   border: 1px solid #8ba9b9;
   border-radius: 7px;
   padding: 5px 9px;
   color: #91c4ff;
   background: transparent;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
 }
 
+.readError { display: flex; gap: 16px; align-items: center; color: #ffaaa7; margin-bottom: 12px; }
+.technical summary:hover,
 .action:hover,
 .issueAction:hover { background: #223550; }
+.technical summary:focus-visible,
+.action:focus-visible,
+.issueAction:focus-visible { outline: 2px solid #68a8ff; outline-offset: 1px; }
 
 .action:disabled,
 .issueAction:disabled {
@@ -135,8 +171,10 @@
 
 .issues {
   display: grid;
+  max-height: 320px;
+  overflow: auto;
   gap: 7px;
-  padding: 0;
+  padding: 4px;
   list-style: none;
 }
 
@@ -151,6 +189,7 @@
   gap: 2px;
   min-width: 0;
 }
+.issues li > button, .issues li > .retryControl { flex-shrink: 0; max-width: 48%; }
 
 .issues strong { color: var(--dashboard-ink, #17212b); font-size: 13px; }
 .issues span,

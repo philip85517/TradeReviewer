@@ -498,6 +498,18 @@ export function executionSourceOrderConflictsWithTime(left: TradeExecution, righ
   return timeOrder !== 0 && Math.sign(timeOrder) !== Math.sign(leftOrder - rightOrder);
 }
 
+// The caller groups one account and instrument by day. A row number is
+// not time evidence, and independent documents do not order each other.
+export function hasExecutionTimeConflict(rows: readonly TradeExecution[]): boolean {
+  for (let i = 0; i < rows.length; i++) {
+    if (explicitExecutionSourceOrder(rows[i]) === undefined) continue;
+    for (let j = i + 1; j < rows.length; j++) {
+      if (executionSourceOrderConflictsWithTime(rows[i], rows[j])) return true;
+    }
+  }
+  return false;
+}
+
 /** Reattach persisted monthly inventory to fills, including months containing no executions.
  * A preceding closing snapshot remains a closing boundary; its price is never promoted to cost.
  * Each supplied document is authoritative, including empty evidence arrays. Documents absent
@@ -552,7 +564,7 @@ export function applyMonthlyHistoryEvidence(executions: TradeExecution[], monthl
     const day=execution.source.tradingDate??execution.source.marketCalendarDate??execution.executedAt.slice(0,10);
     const daily=dayIndex.get(day)??[];daily.push(execution);dayIndex.set(day,daily);
   }
-  type EvidenceContext = {applicableMonthly:MonthlyStatement[];documents:Set<string>;scopedDocuments:Set<string>;positions:StatementPosition[];events:StatementEvent[]};
+  type EvidenceContext = {applicableMonthly:MonthlyStatement[];documents:Set<string>;scopedDocuments:Set<string>;positions:StatementPosition[];events:StatementEvent[];incompleteDocumentIds:string[]};
   const contexts=new Map<string,EvidenceContext>();
   return executions.map(execution => {
     const matches = (item: { accountId: string; market?: string; symbol?: string }) => item.accountId === execution.accountId && item.market === execution.instrument.market && item.symbol !== undefined && symbolKey(item.symbol, item.market) === symbolKey(execution.instrument.symbol, execution.instrument.market);
@@ -576,14 +588,20 @@ export function applyMonthlyHistoryEvidence(executions: TradeExecution[], monthl
     const events = applicableMonthly.flatMap(m => [...(indexed.get(m)!.events.get(identityKey)??[]),...indexed.get(m)!.unassigned.filter(e=>compatibleUnassignedFee(e,execution))]
       .filter(event => !(m.evidenceScope === undefined && scopedDocuments.has(m.documentId) && matches(event)))
       .map(e => ({ ...e, documentId: e.documentId ?? m.documentId })));
-    context={applicableMonthly,documents,scopedDocuments,positions,events};contexts.set(contextKey,context);
+    const incompleteDocumentIds = applicableMonthly.filter(m =>
+      !(m.evidenceScope === undefined && scopedDocuments.has(m.documentId)) &&
+      (!m.accountId || m.accountId === execution.accountId) &&
+      (m.historyIncomplete || m.incompleteInstruments?.some(i => i.market === execution.instrument.market && symbolKey(i.symbol, i.market) === symbolKey(execution.instrument.symbol, execution.instrument.market))),
+    ).map(m => m.documentId);
+    context={applicableMonthly,documents,scopedDocuments,positions,events,incompleteDocumentIds};contexts.set(contextKey,context);
     }
-    const {applicableMonthly,documents,scopedDocuments,positions,events}=context;
+    const {documents,positions,events,incompleteDocumentIds}=context;
     const isSimulation = execution.source.tradeNature === "simulation" || execution.source.tradingNature === "simulated";
     const day = execution.source.tradingDate ?? execution.source.marketCalendarDate ?? execution.executedAt.slice(0, 10);
     const retainedPosition = execution.source.openingPosition && !superseded(execution.source.openingPosition, documents) ? [execution.source.openingPosition] : [];
     const statementPositions = [...new Map([...positions.filter(matches), ...(execution.source.statementPositions ?? []).filter(p => !superseded(p, documents)), ...retainedPosition].filter(matches).map(p => [statementPositionEvidenceKey(p), p])).values()];
     const transactionExecutions = (position: StatementPosition) => (executionIndex.get(JSON.stringify([position.accountId,canonicalInstrumentId(position.symbol,position.market)]))??[]).filter(candidate => statementPositionMatchesExecution(position, candidate));
+    let scopedDay: TradeExecution[] | undefined;
     const precedesExecution = (position: StatementPosition) => {
       if (position.phase === "opening") return position.date <= day;
       if (position.date < day) return true;
@@ -607,7 +625,14 @@ export function applyMonthlyHistoryEvidence(executions: TradeExecution[], monthl
         );
         return !hasSourceOrderConflict;
       }
-      const sameDayExecutions = dayIndex.get(day)??[];
+      // Only the history of this account and instrument can establish the
+      // previous balance for a plain calendar date. Other statements may
+      // reuse the same sequence numbers. Keep timestamp ordering unchanged.
+      const daily = dayIndex.get(day) ?? [];
+      const sameDayExecutions = execution.executedAt === day
+        ? (scopedDay ??= daily.filter(({ accountId, instrument }) =>
+            matches({ accountId, market: instrument.market, symbol: instrument.symbol })))
+        : daily;
       const documentKeys = new Set(sameDayExecutions.map(executionDocumentKey));
       const sourceOrders = sameDayExecutions.map(explicitExecutionSourceOrder);
       const sourceOrderComparable = documentKeys.size === 1 && !documentKeys.has(undefined) &&
@@ -645,12 +670,7 @@ export function applyMonthlyHistoryEvidence(executions: TradeExecution[], monthl
     // A later no-trade month can invalidate an earlier still-held position.
     // Conservatively withhold certification for that instrument's history until
     // corrected; do not silently lose the flag just because no later fill exists.
-    const affectedDocuments = applicableMonthly.filter(m =>
-      !(m.evidenceScope === undefined && scopedDocuments.has(m.documentId)) &&
-      (!m.accountId || m.accountId === execution.accountId) &&
-      (m.historyIncomplete || m.incompleteInstruments?.some(i => i.market === execution.instrument.market && symbolKey(i.symbol, i.market) === symbolKey(execution.instrument.symbol, execution.instrument.market))),
-    );
-    const historyIncomplete = [...new Set([...(source.historyIncomplete ?? []).filter(id => !documents.has(id)), ...affectedDocuments.map(m => m.documentId)])];
+    const historyIncomplete = [...new Set([...(source.historyIncomplete ?? []).filter(id => !documents.has(id)), ...incompleteDocumentIds])];
     delete source.historyIncomplete;
     if (historyIncomplete.length) source.historyIncomplete = historyIncomplete;
     return { ...execution, source };

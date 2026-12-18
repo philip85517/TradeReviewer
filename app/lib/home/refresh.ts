@@ -1,6 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {HomeSourceJobs} from './source-jobs';
-import {HOME_FINANCIAL_PARTITION_VERSION,HOME_POLICY,HOME_PREPARED_SUBTOTAL_VERSION} from './contracts';
+import {HOME_CATALOG_VERSION,HOME_FINANCIAL_PARTITION_VERSION,HOME_POLICY,HOME_PREPARED_SUBTOTAL_VERSION} from './contracts';
 
 export type RefreshStatus = {
  sourcePending?:number;sourceFailed?:number;
@@ -32,9 +32,13 @@ export class HomeRefresh {
   const job=this.db.prepare('SELECT * FROM home_refresh WHERE singleton=1').get()!;
   // Upgrade the persisted entry result without invalidating reusable native
   // projections. The previous publication stays readable during the rebuild.
-  const fullMissing=this.requireFull&&!!head&&!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='home_full_release'").get()&&!this.db.prepare('SELECT 1 FROM home_full_release WHERE release_id=?').get(String(head.release_id));
+  // Rebuild once even when the source sequence has not changed. Until
+  // publication, searches and details must use the previous catalog together.
+  const upgradeCatalog=this.requireFull&&!!head&&!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='home_full_release'").get()&&
+   !this.db.prepare(`SELECT 1 FROM home_full_release WHERE release_id=? AND
+    CASE WHEN json_valid(manifest_json) THEN json_extract(manifest_json,'$.versions.catalog') END=?`).get(String(head.release_id),HOME_CATALOG_VERSION);
   const upgradeFinance=this.requireFull&&!!head&&head.financial_version!==HOME_FINANCIAL_PARTITION_VERSION;
-  const stale=!!head&&(fullMissing||upgradeFinance||head.policy_version!==HOME_POLICY||head.prepared_type!=='object'||head.prepared_version!==HOME_PREPARED_SUBTOTAL_VERSION);
+  const stale=!!head&&(upgradeCatalog||upgradeFinance||head.policy_version!==HOME_POLICY||head.prepared_type!=='object'||head.prepared_version!==HOME_PREPARED_SUBTOTAL_VERSION);
   const pendingSequence=Math.max(sequence,Number(pending.seq??0));
   const needs=!head||pendingSequence>sequence||stale;
   const since=pending.since?String(pending.since):job.started_at?String(job.started_at):null;

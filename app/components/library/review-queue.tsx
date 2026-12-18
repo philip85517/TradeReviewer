@@ -1,6 +1,8 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
+import { episodePositionLabel } from "./episode-position";
+import { displayMoneyValue, formatLibraryMoney, libraryMoneyClass } from "./library-money";
 
 import { formatMarketTradingDate } from "../../lib/market/trading-date";
 import { instrumentPresentation } from "../../lib/instruments/instrument-presentation";
@@ -65,13 +67,7 @@ const OPTIONAL_COLUMNS: ReadonlyArray<{ id: OptionalColumn; label: string }> = [
 const DEFAULT_COLUMNS: Record<OptionalColumn, boolean> = { fees: false, return: true, source: true, account: true };
 
 function money(value: string | null, currency: string) {
-  if (value === null) return "待核对";
-  return new Intl.NumberFormat("zh-CN", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 2,
-    signDisplay: "always",
-  }).format(Number(value));
+  return value === null ? "待核对" : formatLibraryMoney(value, currency);
 }
 
 function amount(value: string | null, currency: string) {
@@ -80,7 +76,7 @@ function amount(value: string | null, currency: string) {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
-  }).format(Number(value));
+  }).format(displayMoneyValue(Number(value)));
 }
 
 function percent(value: string | null) {
@@ -94,15 +90,17 @@ function performanceUnavailableText(reason: string | null, currency: RoomTargetC
   return "绩效暂不可用";
 }
 
-function rawPerformanceText(performance: LibraryPerformanceSummary): string {
+function rawPerformanceAmounts(performance: LibraryPerformanceSummary) {
   if (performance.rawCurrencyGroups.length === 0) return "暂无可信原币样本";
-  return performance.rawCurrencyGroups
-    .map(group => `${group.currency} ${group.netPnl === null ? "不可用" : money(group.netPnl, group.currency)}`)
-    .join("；");
+  return performance.rawCurrencyGroups.map((group, index) => (
+    <Fragment key={group.key}>
+      {index > 0 && "；"}
+      <span className="review-queue-amount">{group.currency} {group.netPnl === null ? "不可用" : money(group.netPnl, group.currency)}</span>
+    </Fragment>
+  ));
 }
 
-function holding(value: number | null, open: boolean) {
-  if (open) return "持仓中";
+function holding(value: number | null) {
   if (value === null || !Number.isFinite(value)) return "时长待核对";
   const minutes = Math.round(value / 60_000);
   if (minutes < 60) return `持仓 ${minutes} 分钟`;
@@ -267,6 +265,12 @@ export function ReviewQueue({ entries, rows: suppliedRows, pendingRows: supplied
     return changeSort(activeSort === "return-high" ? "return-low" : "return-high");
   };
   const performanceSortDisabled = Boolean(performanceSortAvailability && !performanceSortAvailability.allowed);
+  const returnSort = (
+    <button type="button" data-library-focus={visibleColumns.return ? undefined : "queue-sort-hidden-return"} aria-label={`按加权收益率排序（${sortDirection("return")}）`} disabled={performanceSortDisabled} title={performanceSortDisabled ? performanceSortAvailability?.reason ?? undefined : undefined} onClick={() => toggleSort("return")}>
+      <span>{visibleColumns.return ? "加权收益率" : "加权收益率排序（列已隐藏）"}</span>
+      <small aria-hidden="true">{sortDirection("return") === "降序" ? "↓" : sortDirection("return") === "升序" ? "↑" : "↕"}</small>
+    </button>
+  );
   const selectedRows = rows.filter(row => selectedIds.has(row.item.episode.id));
   const toggleSelected = (id: string) => setSelectedIds(current => {
     const next = new Set(current);
@@ -337,12 +341,13 @@ export function ReviewQueue({ entries, rows: suppliedRows, pendingRows: supplied
       {!compact && <QueueSummary rows={rows} year={filter.year} performanceSummary={performanceSummary} reportCurrency={reportCurrency} />}
       <div className="review-queue-batch-toolbar" aria-label="批量复盘操作">
         <span>已选 {selectedRows.length} 个回合</span>
-        <button type="button" onClick={() => setSelectedIds(new Set())} disabled={selectedIds.size === 0}>取消选择</button>
-        <button type="button" className="primary-action" onClick={openSelected} disabled={selectedRows.length === 0}>加入本次复盘队列</button>
+        <button type="button" data-library-focus="queue-clear-selection" onClick={() => setSelectedIds(new Set())} disabled={selectedIds.size === 0}>取消选择</button>
+        <button type="button" data-library-focus="queue-open-selected" className="primary-action" onClick={openSelected} disabled={selectedRows.length === 0}>加入本次复盘队列</button>
+        {!visibleColumns.return && returnSort}
         <details open={columnsOpen} onToggle={event => setColumnsOpen(event.currentTarget.open)}>
           <summary>列设置</summary>
           <div role="group" aria-label="复盘队列列设置">
-            {OPTIONAL_COLUMNS.map(({ id, label }) => <label key={id}><input type="checkbox" checked={visibleColumns[id]} onChange={event => setVisibleColumns(current => ({ ...current, [id]: event.target.checked }))} />{label}</label>)}
+            {OPTIONAL_COLUMNS.map(({ id, label }) => <label key={id}><input type="checkbox" data-library-focus={`queue-column:${id}`} checked={visibleColumns[id]} onChange={event => setVisibleColumns(current => ({ ...current, [id]: event.target.checked }))} />{label}</label>)}
           </div>
         </details>
       </div>
@@ -354,11 +359,10 @@ export function ReviewQueue({ entries, rows: suppliedRows, pendingRows: supplied
           </button></span>
           <span role="columnheader" className="review-queue-head-result">
             <button type="button" aria-label={`按 ${reportCurrency === "original" ? "原币" : reportCurrency} 净盈亏排序（${sortDirection("pnl")}）`} disabled={performanceSortDisabled} title={performanceSortDisabled ? performanceSortAvailability?.reason ?? undefined : undefined} onClick={() => toggleSort("pnl")}>
-              {reportCurrency === "original" ? "原币" : reportCurrency} 净盈亏 <small aria-hidden="true">{sortDirection("pnl") === "降序" ? "↓" : sortDirection("pnl") === "升序" ? "↑" : "↕"}</small>
+              <span>{reportCurrency === "original" ? "原币" : reportCurrency} 净盈亏</span>
+              <small aria-hidden="true">{sortDirection("pnl") === "降序" ? "↓" : sortDirection("pnl") === "升序" ? "↑" : "↕"}</small>
             </button>
-            <button type="button" aria-label={`按加权收益率排序（${sortDirection("return")}）`} disabled={performanceSortDisabled} title={performanceSortDisabled ? performanceSortAvailability?.reason ?? undefined : undefined} onClick={() => toggleSort("return")}>
-              加权收益率 <small aria-hidden="true">{sortDirection("return") === "降序" ? "↓" : sortDirection("return") === "升序" ? "↑" : "↕"}</small>
-            </button>
+            {visibleColumns.return && returnSort}
           </span>
           <span role="columnheader">复盘状态</span>
         </div>
@@ -378,16 +382,23 @@ export function ReviewQueue({ entries, rows: suppliedRows, pendingRows: supplied
           const rawGroup = performance?.rawCurrencyGroups.find(group => group.currency === entry.instrument.currency);
           const originalPnl = rawGroup?.netPnl;
           const originalReturn = rawGroup?.weightedReturn;
-          const pnl = item.episode.status === "open"
-            ? "持仓中 · 最终盈亏未定"
-            : reportCurrency === "original" && originalPnl !== null && originalPnl !== undefined ? money(originalPnl, entry.instrument.currency) : converted ? money(converted.netPnl, converted.currency) : performance
+          const useOriginal = reportCurrency === "original" && originalPnl != null;
+          const displayedPnl = useOriginal ? originalPnl : converted ? converted.netPnl :
+            !performance && trusted ? item.metrics.netPnl : null;
+          const displayedCurrency = !useOriginal && converted ? converted.currency : entry.instrument.currency;
+          const open = item.episode.status === "open";
+          const positionLabel = episodePositionLabel(item.episode);
+          const pnl = open
+            ? `${positionLabel} · 最终盈亏未定`
+            : displayedPnl !== null ? money(displayedPnl, displayedCurrency) : performance
               ? performanceUnavailableText(target?.reason ?? performance.cny.reason, reportCurrency === "HKD" ? "HKD" : "CNY")
-              : trusted ? money(item.metrics.netPnl, entry.instrument.currency) : "盈亏待核对";
-          const resultClass = !trusted || (reportCurrency !== "original" && Boolean(performance) && !converted)
-            ? "neutral"
-            : Number(item.metrics.netPnl) > 0
-              ? "positive"
-              : Number(item.metrics.netPnl) < 0 ? "negative" : "neutral";
+              : "盈亏待核对";
+          const trustedReturn = trusted ? item.metrics.returnPercent : null;
+          const returnLabel = open ? "未定"
+            : reportCurrency === "original" ? percent(originalReturn ?? trustedReturn)
+            : performance && !converted ? "不可用"
+            : percent(converted ? converted.weightedReturn : trustedReturn);
+          const resultClass = trusted ? libraryMoneyClass(displayedPnl) ?? "neutral" : "neutral";
           const coverageWarning = coverageWarningDetails(item.episode.warnings);
           const sourceLabel = dashboardRowMarketSourceLabel({ entry, item });
           const openingDate = tradeEpisodeOpeningTradingDate(item.episode);
@@ -399,14 +410,34 @@ export function ReviewQueue({ entries, rows: suppliedRows, pendingRows: supplied
           return <Fragment key={item.episode.id}>
             {showCurrencyGroups && previousCurrency !== entry.instrument.currency && <h3 className="review-queue-currency-heading">{entry.instrument.currency} · 金额排序分组</h3>}
             <div className="review-queue-row-shell">
-            <div role="button" tabIndex={0} className="review-queue-row" onClick={() => onOpen(row, queueIds)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(row, queueIds); } }} aria-label={accessibleName}>
-              <input type="checkbox" aria-label={`选择复盘回合 ${presentation.primaryName} ${formattedOpeningDate}`} checked={selectedIds.has(item.episode.id)} onClick={event => event.stopPropagation()} onChange={() => toggleSelected(item.episode.id)} />
+            <div role="button" tabIndex={0} className="review-queue-row" data-library-focus={`queue-round:${item.episode.id}`} onClick={() => onOpen(row, queueIds)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(row, queueIds); } }} aria-label={accessibleName}>
+              <input type="checkbox" data-library-focus={`queue-select:${item.episode.id}`} aria-label={`选择复盘回合 ${presentation.primaryName} ${formattedOpeningDate}`} checked={selectedIds.has(item.episode.id)} onClick={event => event.stopPropagation()} onChange={() => toggleSelected(item.episode.id)} />
               <span className="review-queue-identity"><strong title={presentation.originalName}>{presentation.primaryName}</strong><small>{presentation.secondaryName}{presentation.hasChineseName ? "" : " · 中文名未补全"}</small>{visibleColumns.account && <small data-column="account">账户 · {accountDisplayLabel}</small>}</span>
-              <span className="review-queue-window"><strong>{formattedOpeningDate}—{formattedClosingDate ?? "持仓中"}</strong><small>{reviewQueueMarketLabel(entry.instrument.market)}{visibleColumns.source && sourceLabel && <> · {sourceLabel}</>} · {item.metrics.buyCount + item.metrics.sellCount} 笔成交{visibleColumns.source && brokerTags.length > 0 && <span className="review-queue-broker-tags" aria-label="来源券商">{brokerTags.map(tag => <span key={tag.id}>{tag.label}</span>)}</span>}</small></span>
-              <span className={`review-queue-result ${resultClass}`}><strong>{pnl}</strong>{visibleColumns.return && <small data-column="return">{item.episode.status === "open" ? "最终盈亏未定 · 持仓中" : reportCurrency === "original" ? `${percent(originalReturn ?? (trusted ? item.metrics.returnPercent : null))} · ${entry.instrument.currency} · ${holding(item.metrics.holdingMilliseconds, false)}` : performance && !converted ? `${performanceUnavailableText(target?.reason ?? performance.cny.reason, reportCurrency === "HKD" ? "HKD" : "CNY")} · ${holding(item.metrics.holdingMilliseconds, false)}` : `${percent(converted ? converted.weightedReturn : trusted ? item.metrics.returnPercent : null)}${converted ? ` · ${converted.currency}` : ""} · ${holding(item.metrics.holdingMilliseconds, false)}`}{coverageWarning && <> {" · "}<span title={coverageWarning.title} aria-label={coverageWarning.ariaLabel}>账单缺月，持仓边界一致</span></>}</small>}</span>
+              <span className="review-queue-window"><strong>{formattedOpeningDate}—{formattedClosingDate ?? positionLabel}</strong><small>{reviewQueueMarketLabel(entry.instrument.market)}{visibleColumns.source && sourceLabel && <> · {sourceLabel}</>} · {item.metrics.buyCount + item.metrics.sellCount} 笔成交{visibleColumns.source && brokerTags.length > 0 && <span className="review-queue-broker-tags" aria-label="来源券商">{brokerTags.map(tag => <span key={tag.id}>{tag.label}</span>)}</span>}</small></span>
+              <span className={`review-queue-result ${resultClass}`}>
+                <strong>{pnl}</strong>
+                {visibleColumns.return && <small data-column="return" className={returnLabel.length > 14 ? "review-queue-long-return" : undefined}>{returnLabel}</small>}
+                <small className="review-queue-result-context">
+                  {displayedCurrency} · {open ? positionLabel : holding(item.metrics.holdingMilliseconds)}
+                  {coverageWarning && <> · <span title={coverageWarning.title} aria-label={coverageWarning.ariaLabel}>账单缺月，持仓边界一致</span></>}
+                </small>
+              </span>
               <span className="review-queue-status"><strong>{reviewLabel(item)}</strong><small>{state === "completed" ? "结论已保存" : state === "deferred" ? item.review?.review.deferredReason : "可开始复盘"}</small></span>
             </div>
-            <details className="review-queue-full-name"><summary>查看完整原名</summary><p>原名：{presentation.originalName}</p><small>账户：{accountDisplayLabel}</small>{visibleColumns.fees && <small>已知费用：{item.metrics.fees ?? "不可用"}</small>}{performance && <><small>原币净盈亏：{rawPerformanceText(performance)}</small><small>{reportCurrency === "HKD" ? "HKD" : "CNY"}折算：{converted ? money(converted.netPnl, converted.currency) : performanceUnavailableText(target?.reason ?? performance.cny.reason, reportCurrency === "HKD" ? "HKD" : "CNY")}</small></>}</details>
+            <details className="review-queue-full-name">
+              <summary data-library-focus={`queue-round-name:${item.episode.id}`}>查看完整原名</summary>
+              <div className="review-queue-details">
+                <p>原名：{presentation.originalName}</p>
+                <small>账户：{accountDisplayLabel}</small>
+                {visibleColumns.fees && <small>已知费用：<span className="review-queue-amount">{item.metrics.fees ?? "不可用"}</span></small>}
+                {performance && <>
+                  <small>原币净盈亏：{rawPerformanceAmounts(performance)}</small>
+                  <small>{reportCurrency === "HKD" ? "HKD" : "CNY"}折算：{converted
+                    ? <span className="review-queue-amount">{money(converted.netPnl, converted.currency)}</span>
+                    : performanceUnavailableText(target?.reason ?? performance.cny.reason, reportCurrency === "HKD" ? "HKD" : "CNY")}</small>
+                </>}
+              </div>
+            </details>
             </div>
           </Fragment>;
         })}

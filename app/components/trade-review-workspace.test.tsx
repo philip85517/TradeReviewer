@@ -1,3 +1,8 @@
+import * as legacyChart from "./review/review-chart-workspace";
+import * as replayEngine from "../lib/replay/replay-engine";
+import * as pathMetrics from "../lib/replay/position-path-metrics";
+import * as importedReplayHelpers from "../lib/replay/imported-replay";
+import { applyTradeRevisionDelta } from "../lib/storage/apply-trade-revision-delta";
 import "fake-indexeddb/auto";
 
 import {
@@ -46,6 +51,8 @@ import { loadImportHistory } from "../lib/storage/import-history";
 import { IndexedDbMarketDataRepository } from "../lib/storage/indexeddb-market-data-repository";
 import { saveReviewState } from "../lib/storage/review-storage";
 import { buildTradeEpisodes } from "../lib/trades/episodes";
+import * as livePairBinding from "../lib/trades/live-pair-binding";
+import { prepareLivePairIndex } from "../lib/trades/live-pair-index";
 import type { TradeExecution } from "../lib/trades/types";
 import type { CashBaselineHistoryRecord, CashBaselineStorageState } from "../lib/cash/cash-baseline-contracts";
 import type { CashBaselineRecord, CashSummary } from "../lib/cash/cash-model";
@@ -59,7 +66,28 @@ import {
 } from "./trade-review-workspace";
 import { createLegacySqliteClient } from "./test-support/legacy-sqlite-client";
 
+Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+
 const mockSqliteClient = vi.hoisted(() => ({ current: undefined as unknown }));
+const metadataRefreshMock = vi.hoisted(() => vi.fn());
+vi.mock("../lib/instruments/resolve-service", async importOriginal => {
+ const actual = await importOriginal<typeof import("../lib/instruments/resolve-service")>();
+ return { ...actual, refreshInstrumentMetadata: (...args: Parameters<typeof actual.refreshInstrumentMetadata>) => metadataRefreshMock.getMockImplementation() ? metadataRefreshMock(...args) : actual.refreshInstrumentMetadata(...args) };
+});
+const mockDeltaFailure = vi.hoisted(() => ({ enabled: false }));
+vi.mock("../lib/storage/apply-trade-revision-delta", async importOriginal => {
+ const actual = await importOriginal<typeof import("../lib/storage/apply-trade-revision-delta")>();
+ return { ...actual, createTradeRevisionDeltaApplier: () => {
+   const delegate = actual.createTradeRevisionDeltaApplier();
+   return { ...delegate, apply: (...args: Parameters<typeof delegate.apply>) => {
+     if (mockDeltaFailure.enabled) throw new Error("delta failure");
+     return delegate.apply(...args);
+   }};
+ }};
+});
+const mockIdentity = vi.hoisted(() => ({ prepare: vi.fn().mockResolvedValue(undefined), verify: vi.fn().mockResolvedValue(true), dispose: vi.fn() }));
+vi.mock("../lib/reviews/episode-identity-verifier", () => ({ createEpisodeIdentityVerifier: () => mockIdentity }));
+
 
 const mockRecallRepository = vi.hoisted(() => ({
   documents: new Map<string, unknown>(),
@@ -312,7 +340,7 @@ function availabilityExecution(input: {
 }): TradeExecution {
   return {
     id: input.id,
-    source: { platform: "futu", row: input.row },
+    source: { platform: "futu", row: input.row, tradeNature: "live" },
     accountId: "acct",
     accountLabel: "富途",
     instrument: availabilityInstrument,
@@ -631,6 +659,8 @@ function screenshotDependencies(
   };
 }
 
+const testRevisionAliases = async () => [];
+
 describe("TradeReviewWorkspace", () => {
   afterEach(() => {
     cleanup();
@@ -650,14 +680,17 @@ describe("TradeReviewWorkspace", () => {
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => nextFrame,
-      }),
+      vi.fn(async (input) => String(input) === "/api/storage/tradingview-account-migration/aliases"
+        ? Response.json({ aliases: [] })
+        : {
+            ok: true,
+            json: async () => nextFrame,
+          }),
     );
     mockDispatcher.mockReset();
     mockEnrichment.mockReset();
     mockMarketDataSync.mockReset();
+    metadataRefreshMock.mockReset();
     mockBuildIntradaySyncRanges.mockReset();
     mockBuildCachedTagSuggestions.mockReset();
     mockSqliteClient.current = createLegacySqliteClient();
@@ -666,14 +699,25 @@ describe("TradeReviewWorkspace", () => {
   it("uses one shared primary navigation and reuses it from the narrow-screen menu", async () => {
     const user = userEvent.setup();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
-
-    const sidebar = await screen.findByRole("complementary", { name: "主导航" });
+    // History carries the room snapshot. Without it the rail navigates to /home
+    // in another document, which jsdom cannot load.
+    const roomView = render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([])} />);
+    const room = await screen.findByRole("region", { name: "我的交易室" });
+    await user.click(within(room).getByRole("button", { name: "进入交易库" }));
+    await screen.findByRole("region", { name: "交易库" });
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    expect(within(sidebar).getByRole("button", { name: "交易库" })).toHaveAttribute("aria-current", "page");
     await user.click(within(sidebar).getByRole("button", { name: "我的交易室" }));
     await waitFor(() =>
       expect(within(sidebar).getByRole("button", { name: "我的交易室" })).toHaveAttribute("aria-current", "page"),
     );
+    expect(await screen.findByRole("region", { name: "我的交易室" })).toBeInTheDocument();
+    expect(sidebar.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(sidebar).toHaveClass("app-sidebar");
+    roomView.unmount();
+    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    const demoSidebar = await screen.findByRole("complementary", { name: "主导航" });
+    expect(demoSidebar).toHaveClass("app-sidebar");
     expect(screen.getByRole("banner", { name: "页面顶栏" })).toBeInTheDocument();
 
     const menuButton = screen.getByRole("button", { name: "导航" });
@@ -686,19 +730,19 @@ describe("TradeReviewWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "关闭导航" }));
     expect(menuButton).toHaveAttribute("aria-expanded", "false");
     await user.click(menuButton);
-    within(sidebar).getByRole("button", { name: "分析" }).focus();
+    within(demoSidebar).getByRole("button", { name: "分析" }).focus();
     await user.keyboard("{Escape}");
     expect(menuButton).toHaveAttribute("aria-expanded", "false");
     expect(document.activeElement).toBe(menuButton);
     await user.click(menuButton);
-    await user.click(within(sidebar).getByRole("button", { name: "分析" }));
-    expect(within(sidebar).getByRole("button", { name: "分析" })).toHaveAttribute("aria-current", "page");
+    await user.click(within(demoSidebar).getByRole("button", { name: "分析" }));
+    expect(within(demoSidebar).getByRole("button", { name: "分析" })).toHaveAttribute("aria-current", "page");
     expect(menuButton).toHaveAttribute("aria-expanded", "false");
   });
 
   it("mounts one active-page search and utility set", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([])} />);
 
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
     await user.click(within(navigation).getByRole("button", { name: "交易库" }));
@@ -708,30 +752,80 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getAllByRole("button", { name: "打开待处理事项", hidden: true })).toHaveLength(1);
   });
 
+  it("returns a representative review to the selected market, filter and expanded evidence", async () => {
+    const user = userEvent.setup();
+    const storageClient = productionStorageClient([
+      availabilityExecution({ id: "win-buy", row: 1, side: "buy", executedAt: "2026-09-08T14:30:00Z" }),
+      availabilityExecution({ id: "win-sell", row: 2, side: "sell", executedAt: "2026-09-09T14:30:00Z" }),
+      availabilityExecution({ id: "loss-buy", row: 3, side: "buy", executedAt: "2026-09-10T14:30:00Z" }),
+      { ...availabilityExecution({ id: "loss-sell", row: 4, side: "sell", executedAt: "2026-09-11T14:30:00Z" }), price: "9" },
+    ]);
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} initialView="insights" />);
+
+    const navigation = await screen.findByRole("navigation", { name: "主导航" });
+    const analysis = within(navigation).getByRole("button", { name: "分析" });
+    await user.click(await screen.findByRole("tab", { name: "模式分析" }));
+    const insights = () => within(screen.getByRole("region", { name: "模式洞察" }));
+    await user.selectOptions(insights().getByLabelText("总结日期范围"), "custom");
+    fireEvent.change(insights().getByLabelText("开始日期"), { target: { value: "2026-09-08" } });
+    fireEvent.change(insights().getByLabelText("结束日期"), { target: { value: "2026-09-11" } });
+    await user.click(screen.getByRole("tab", { name: "市场" }));
+    const market = () => within(screen.getByRole("article", { name: "美股收益结构" }));
+    await user.click(market().getByText("收益桶明细"));
+    const point = () => market().getByRole("button", { name: /非持平胜率.*2 个回合/ });
+    await user.click(point());
+
+    const back = await screen.findByRole("button", { name: "返回分析" });
+    expect(screen.getByRole("heading", { name: /小鹏汽车/, level: 1 })).toBeInTheDocument();
+    expect.soft(within(navigation).queryByRole("button", { current: "page" })).toBe(analysis);
+    await user.click(back);
+    expect(await screen.findByRole("tab", { name: "模式分析" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "市场" })).toHaveAttribute("aria-selected", "true");
+    expect(insights().getByLabelText("开始日期")).toHaveValue("2026-09-08");
+    expect(insights().getByLabelText("结束日期")).toHaveValue("2026-09-11");
+    expect(market().getByText("收益桶明细").closest("details")).toHaveAttribute("open");
+    await waitFor(() => expect(point()).toHaveFocus());
+  });
+
   it("returns notification reviews to their real analysis and data sources", async () => {
     const user = userEvent.setup();
-    saveImportedExecutions([
+    const storageClient = productionStorageClient([
       availabilityExecution({ id: "notification-buy", row: 1, side: "buy", executedAt: "2026-09-10T14:30:00.000Z" }),
       availabilityExecution({ id: "notification-sell", row: 2, side: "sell", executedAt: "2026-09-11T14:30:00.000Z" }),
     ]);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} />);
 
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
     await user.click(within(navigation).getByRole("button", { name: "分析" }));
     await screen.findByRole("heading", { name: "分析", level: 1 });
-    await user.click(screen.getByRole("button", { name: "打开待处理事项" }));
-    await user.click(screen.getByRole("button", { name: /已平仓待复盘/ }));
-    expect(await screen.findByRole("button", { name: "返回分析" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "返回分析" }));
+    await user.click(screen.getByLabelText("打开待处理事项", { selector: "button" }));
+    await user.click(within(screen.getByRole("dialog", { name: "待处理事项" })).getByRole("button", { name: /已平仓待复盘/ }));
+    const backToAnalysis = await screen.findByText("返回分析", { selector: "button" });
+    expect(backToAnalysis).toHaveAccessibleName("返回分析");
+    expect(within(navigation).getByRole("button", { current: "page" })).toHaveAccessibleName("分析");
+    await user.click(backToAnalysis);
     expect(await screen.findByRole("heading", { name: "分析", level: 1 })).toBeInTheDocument();
+    expect(screen.getByLabelText("打开待处理事项", { selector: "button" })).toHaveFocus();
 
     await user.click(within(navigation).getByRole("button", { name: "数据" }));
     await screen.findByRole("heading", { name: "数据", level: 1 });
-    await user.click(screen.getByRole("button", { name: "打开待处理事项" }));
-    await user.click(screen.getByRole("button", { name: /已平仓待复盘/ }));
-    expect(await screen.findByRole("button", { name: "返回数据" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "返回数据" }));
+    await user.click(screen.getByLabelText("打开待处理事项", { selector: "button" }));
+    await user.click(within(screen.getByRole("dialog", { name: "待处理事项" })).getByRole("button", { name: /已平仓待复盘/ }));
+    expect(await screen.findByText("返回数据", { selector: "button" })).toHaveAccessibleName("返回数据");
+    expect(within(navigation).getByRole("button", { current: "page" })).toHaveAccessibleName("数据");
+    mockRecallRepository.saveError = new Error("review save unavailable");
+    await user.click(await screen.findByLabelText("展开复盘导航，切换到标准布局", { selector: "button" }));
+    await user.click(within(screen.getByLabelText("回合与决策导航")).getByRole("button", { name: /全局总结/ }));
+    await user.click(within(screen.getByRole("complementary", { name: "主导航" })).getByRole("button", { name: "设置" }));
+    expect(await screen.findByText("复盘草稿保存失败 · 未收到服务端确认")).toBeInTheDocument();
+    expect(screen.queryByText("review save unavailable")).not.toBeInTheDocument();
+    expect(within(navigation).getByRole("button", { current: "page" })).toHaveAccessibleName("数据");
+    mockRecallRepository.saveError = undefined;
+    await user.click(screen.getByLabelText("重试保存复盘草稿", { selector: "button" }));
+    expect(await screen.findByText("已保存")).toBeInTheDocument();
+    await user.click(screen.getByText("返回数据", { selector: "button" }));
     expect(await screen.findByRole("heading", { name: "数据", level: 1 })).toBeInTheDocument();
+    expect(screen.getByLabelText("打开待处理事项", { selector: "button" })).toHaveFocus();
   });
 
   it("loads the FX snapshot when the production workspace opens on the dashboard", async () => {
@@ -751,6 +845,9 @@ describe("TradeReviewWorkspace", () => {
       error: null,
     } as const;
     vi.mocked(fetch).mockImplementation(async (input) => {
+      if (String(input) === "/api/storage/tradingview-account-migration/aliases") {
+        return Response.json({ aliases: [] });
+      }
       if (String(input) === "/api/trading-room/fx") {
         return Response.json(fxState);
       }
@@ -847,14 +944,14 @@ describe("TradeReviewWorkspace", () => {
     expect(accountIdForQualityCheck("US:MSFT", executions, "fixture-secondary")).toBe("fixture-secondary");
   });
 
-  async function renderGoldReplay(priorDates: string[] = [], storedCursor?: string, entryTime = "2026-06-26T02:22:37Z", hourly = false, storageClient: SqliteHttpClient = createLegacySqliteClient(), openViaQueue = false, expectLegacyReviewControls = false) {
-    const instrument = { id: "HK:6228", symbol: "6228", name: "自由黄金-DRS", market: "HK", currency: "HKD" };
-    const execution: TradeExecution = { id: "gold-sale", instrument, accountId: "test", accountLabel: "测试账户", source: { platform: "tiger", row: 1 }, executedAt: entryTime, side: "sell", quantity: "200", price: "26.380", fee: "0" };
+  async function renderGoldReplay(priorDates: string[] = [], storedCursor?: string, entryTime = "2026-06-26T02:22:15Z", hourly = false, storageClient: SqliteHttpClient = createLegacySqliteClient(), openViaQueue = false, expectLegacyReviewControls = false) {
+    const instrument = { id: "HK:9870", symbol: "9870", name: "示例金-甲", market: "HK", currency: "HKD" };
+    const execution: TradeExecution = { id: "gold-sale", instrument, accountId: "test", accountLabel: "测试账户", source: { platform: "tiger", row: 1, tradeNature: "live" }, executedAt: entryTime, side: "sell", quantity: "700", price: "25.375", fee: "0" };
     saveImportedExecutions([execution]);
     if (storedCursor) saveReviewState(buildTradeEpisodes([execution])[0].id, {version:2,episodeId:buildTradeEpisodes([execution])[0].id,replayCursor:storedCursor,timeframe:"1D",activePanelTab:"stats",drawings:[]});
     const repository = new IndexedDbMarketDataRepository();
-    await repository.commitSyncResult({ instrumentId: instrument.id, candles: [...priorDates,"2026-06-26"].map(tradingDate => ({ instrumentId:instrument.id,tradingDate,open:"26",high:"27",low:"25",close:"26.5",volume:"1000",currency:"HKD",provider:"tencent" as const,providerSymbol:"hk06228",adjustmentMode:"raw" as const,fetchedAt:"2026-09-06T00:00:00Z" })), coverage: [], providerSymbol: { provider:"tencent",symbol:"hk06228" } });
-    if (hourly) await repository.commitIntervalSyncResult({instrumentId:instrument.id,interval:"1h",candles:[{instrumentId:instrument.id,interval:"1h",timestamp:"2026-06-26T01:30:00Z",knowledgeAt:"2026-06-26T02:30:00Z",open:"26",high:"27",low:"25",close:"26.5",volume:"1000",currency:"HKD",provider:"tencent",providerSymbol:"hk06228",adjustmentMode:"raw",fetchedAt:"2026-09-06T00:00:00Z"}],coverage:[],providerSymbol:{provider:"tencent",symbol:"hk06228"}});
+    await repository.commitSyncResult({ instrumentId: instrument.id, candles: [...priorDates,"2026-06-26"].map(tradingDate => ({ instrumentId:instrument.id,tradingDate,open:"26",high:"27",low:"25",close:"26.5",volume:"1000",currency:"HKD",provider:"tencent" as const,providerSymbol:"hk09870",adjustmentMode:"raw" as const,fetchedAt:"2026-09-06T00:00:00Z" })), coverage: [], providerSymbol: { provider:"tencent",symbol:"hk09870" } });
+    if (hourly) await repository.commitIntervalSyncResult({instrumentId:instrument.id,interval:"1h",candles:[{instrumentId:instrument.id,interval:"1h",timestamp:"2026-06-26T01:30:00Z",knowledgeAt:"2026-06-26T02:30:00Z",open:"26",high:"27",low:"25",close:"26.5",volume:"1000",currency:"HKD",provider:"tencent",providerSymbol:"hk09870",adjustmentMode:"raw",fetchedAt:"2026-09-06T00:00:00Z"}],coverage:[],providerSymbol:{provider:"tencent",symbol:"hk09870"}});
     render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient}/>);
     if (openViaQueue) {
       const user = userEvent.setup();
@@ -862,7 +959,7 @@ describe("TradeReviewWorkspace", () => {
       await user.click(within(navigation).getByRole("button", { name: "交易库" }));
       const library = await screen.findByRole("region", { name: "交易库" });
       await user.click(within(library).getByRole("tab", { name: "按回合浏览" }));
-      await user.click(within(library).getByRole("button", { name: /复盘自由黄金-DRS/ }));
+      await user.click(within(library).getByRole("button", { name: /复盘示例金-甲/ }));
     } else {
       await enterImportedReviewFromDashboard();
     }
@@ -880,8 +977,77 @@ describe("TradeReviewWorkspace", () => {
     expect(summary).toHaveAttribute("aria-expanded", "true");
   }
 
+  it("keeps the demo chart snapshot and path metrics for two fills", async () => {
+    const chart = vi.spyOn(legacyChart, "ReviewChartWorkspace");
+    const snapshot = vi.spyOn(replayEngine, "createReplaySnapshot");
+    const metrics = vi.spyOn(pathMetrics, "calculatePositionPathMetrics");
+    const fills = [
+      { ...availabilityExecution({ id: "demo-buy", row: 1, side: "buy", executedAt: "2025-01-02T14:00:00.000Z" }), quantity: "2", price: "10", fee: "0" },
+      { ...availabilityExecution({ id: "demo-sell", row: 2, side: "sell", executedAt: "2025-01-02T14:15:00.000Z" }), quantity: "1", price: "11", fee: "0" },
+    ];
+    try {
+      render(<TradeReviewWorkspace initialFrame={{ ...initialFrame, executions: fills }} />);
+      await screen.findByTestId("replay-cursor");
+      const result = snapshot.mock.results.find(r => r.value?.executions?.length === 2)?.value;
+      expect(result.position.quantity).toBe("1");
+      expect(result.position.realizedPnl).toBe("1");
+      const path = metrics.mock.results.find(r => r.value?.current?.quantity === "1")?.value;
+      expect(path.current.realizedPnl).toBe("1");
+      const model = chart.mock.calls.at(-1)?.[0].model;
+      expect(model?.position.quantity).toBe("1");
+      expect(model?.position.realizedPnl).toBe("1");
+      expect(model?.pathMetrics.current.quantity).toBe("1");
+      expect(model?.pathMetrics.current.realizedPnl).toBe("1");
+    } finally { chart.mockRestore(); snapshot.mockRestore(); metrics.mockRestore(); }
+  });
+
+  it("restores the demo chart model after selecting imported Recall and returning", async () => {
+    const chart = vi.spyOn(legacyChart, "ReviewChartWorkspace");
+    const fills = [
+      { ...availabilityExecution({ id: "demo-buy", row: 1, side: "buy", executedAt: "2025-01-02T14:00:00.000Z" }), quantity: "2", price: "10", fee: "0" },
+      { ...availabilityExecution({ id: "demo-sell", row: 2, side: "sell", executedAt: "2025-01-02T14:15:00.000Z" }), quantity: "1", price: "11", fee: "0" },
+    ];
+    const imported = { ...availabilityExecution({ id: "switch-fill", row: 1, side: "buy", executedAt: "2025-01-02T14:00:00.000Z" }), instrument: { id: "US:SWITCH", symbol: "SWITCH", name: "切换测试", market: "US" as const, currency: "USD" } };
+    saveImportedExecutions([imported]);
+    try {
+      render(<TradeReviewWorkspace initialFrame={{ ...initialFrame, executions: fills }} storageClient={createLegacySqliteClient()} />);
+      await userEvent.click(await screen.findByRole("button", { name: "切换股票" }));
+      const dialog = await screen.findByRole("dialog", { name: "选择复盘股票" });
+      await waitFor(() => expect(dialog.querySelector(".stock-card-select")).not.toBeNull());
+      await userEvent.click(dialog.querySelector<HTMLButtonElement>(".stock-card-select")!);
+      await screen.findByRole("region", { name: "导入交易回忆复盘工作区" });
+      await userEvent.click(screen.getByRole("button", { name: "打开股票列表" }));
+      const returnDialog = await screen.findByRole("dialog", { name: "选择复盘股票" });
+      await userEvent.click(within(returnDialog).getByRole("button", { name: /演示交易/ }));
+      await screen.findByTestId("replay-cursor");
+      const model = chart.mock.calls.at(-1)?.[0].model;
+      expect(model?.source).toBe("demo");
+      expect(model?.position.quantity).toBe("1");
+      expect(model?.position.realizedPnl).toBe("1");
+      expect(model?.pathMetrics.current.quantity).toBe("1");
+      expect(model?.pathMetrics.current.realizedPnl).toBe("1");
+    } finally { chart.mockRestore(); }
+  });
+
+  it("does not calculate the parent legacy chart after opening imported Recall", async () => {
+    const realSnapshot = replayEngine.createReplaySnapshot;
+    const realMetrics = pathMetrics.calculatePositionPathMetrics;
+    const snapshot = vi.spyOn(replayEngine, "createReplaySnapshot");
+    const metrics = vi.spyOn(pathMetrics, "calculatePositionPathMetrics");
+    const parentSnapshots: Parameters<typeof realSnapshot>[0][] = [];
+    const parentMetrics: Parameters<typeof realMetrics>[0][] = [];
+    snapshot.mockImplementation(input => { if (new Error().stack?.includes("TradeReviewWorkspace")) parentSnapshots.push(input); return realSnapshot(input); });
+    metrics.mockImplementation(input => { if (new Error().stack?.includes("TradeReviewWorkspace")) parentMetrics.push(input); return realMetrics(input); });
+    try {
+      await renderGoldReplay();
+      expect(screen.getByRole("region", { name: "导入交易回忆复盘工作区" })).toBeInTheDocument();
+      expect(parentSnapshots.filter(input => input.executions.some(e => e.id === "gold-sale"))).toHaveLength(0);
+      expect(parentMetrics.filter(input => input.executions.some(e => e.id === "gold-sale"))).toHaveLength(0);
+    } finally { snapshot.mockRestore(); metrics.mockRestore(); }
+  });
+
   it("keeps imported review actions in the Recall frame without a duplicate page header", async () => {
-    await renderGoldReplay([], undefined, "2026-06-26T02:22:37Z", false, createLegacySqliteClient(), false, false);
+    await renderGoldReplay([], undefined, "2026-06-26T02:22:15Z", false, createLegacySqliteClient(), false, false);
 
     const workspace = screen.getByRole("region", { name: "导入交易回忆复盘工作区" });
     const header = workspace.querySelector<HTMLElement>(":scope > .recall-header");
@@ -898,7 +1064,7 @@ describe("TradeReviewWorkspace", () => {
   // Exercise the complete multi-dialog user journey with real jsdom rendering.
   it("keeps Recall header actions wired to data management, repair, and return navigation", async () => {
     const user = userEvent.setup();
-    await renderGoldReplay([], undefined, "2026-06-26T02:22:37Z", false, createLegacySqliteClient(), false, false);
+    await renderGoldReplay([], undefined, "2026-06-26T02:22:15Z", false, createLegacySqliteClient(), false, false);
 
     const recallWorkspace = () => screen.getByRole("region", { name: "导入交易回忆复盘工作区" });
     const frameHeader = (): HTMLElement => {
@@ -965,16 +1131,17 @@ describe("TradeReviewWorkspace", () => {
   it("keeps the parent review mounted until a failed navigation save is retried successfully", async () => {
     const user = userEvent.setup();
     mockRecallRepository.saveError = new Error("review save unavailable");
-    await renderGoldReplay([], undefined, "2026-06-26T02:22:37Z", false, createLegacySqliteClient(), true);
-    await user.click(screen.getByRole("button", { name: "展开复盘导航，切换到标准布局" }));
-    await user.click(screen.getByRole("button", { name: /全局总结/ }));
+    await renderGoldReplay([], undefined, "2026-06-26T02:22:15Z", false, createLegacySqliteClient(), true);
+    await user.click(screen.getByLabelText("展开复盘导航，切换到标准布局", { selector: "button" }));
+    await user.click(within(screen.getByLabelText("回合与决策导航")).getByRole("button", { name: /全局总结/ }));
     const navigation = screen.getByRole("navigation", { name: "主导航" });
     await user.click(within(navigation).getByRole("button", { name: "数据" }));
     expect(screen.getByRole("region", { name: "导入交易回忆复盘工作区" })).toBeInTheDocument();
-    expect(await screen.findByText("review save unavailable")).toBeInTheDocument();
+    expect(await screen.findByText("复盘草稿保存失败 · 未收到服务端确认")).toBeInTheDocument();
+    expect(screen.queryByText("review save unavailable")).not.toBeInTheDocument();
 
     mockRecallRepository.saveError = undefined;
-    // Autosave deliberately waits one second; allow its request to finish after that timer.
+    await user.click(screen.getByLabelText("重试保存复盘草稿", { selector: "button" }));
     expect(await screen.findByText("已保存", {}, { timeout: 2500 })).toBeInTheDocument();
     await user.click(within(navigation).getByRole("button", { name: "数据" }));
     expect(await screen.findByRole("heading", { name: "数据", level: 1 })).toBeInTheDocument();
@@ -1029,7 +1196,7 @@ describe("TradeReviewWorkspace", () => {
         instrumentName,
       );
     }
-    const stockRows = within(library).getAllByRole("button", { name: /^(展开|收起).*交易回合$/ });
+    const stockRows = await within(library).findAllByRole("button", { name: /^(展开|收起).*交易回合（[^，]+，[^）]+）$/ });
     const target = instrumentName
       ? stockRows.find((button) => `${button.getAttribute("aria-label") ?? ""} ${button.textContent ?? ""}`.includes(instrumentName))
         : stockRows.length === 1
@@ -1180,6 +1347,7 @@ describe("TradeReviewWorkspace", () => {
     summary?: CashSummary;
     putResponses?: Array<CallerResponse | CallerResponseFactory>;
     summaryResponses?: Array<CallerResponse | CallerResponseFactory>;
+    summaryResponsesAfterSave?: Array<CallerResponse | CallerResponseFactory>;
   } = {}) {
     const baseline = options.baseline ?? cashStorageState();
     const baselineResponses = [...(options.baselineResponses ?? [])];
@@ -1193,7 +1361,12 @@ describe("TradeReviewWorkspace", () => {
       if (path.includes("/api/trading-room/cash/baselines") && method === "PUT") {
         putBodies.push(JSON.parse(String(init?.body ?? "{}")));
         const response = putResponses.shift();
-        return typeof response === "function" ? response() : response ?? Response.json(baseline);
+        const result = typeof response === "function" ? response() : response ?? Response.json(baseline);
+        if (!options.summaryResponsesAfterSave) return result;
+        // Bootstrap and scope restoration may read summaries before the editor opens.
+        const saved = await result;
+        if (saved.ok) summaryResponses.push(...options.summaryResponsesAfterSave);
+        return saved;
       }
       if (path.includes("/api/trading-room/cash/baselines")) {
         const response = baselineResponses.shift();
@@ -1318,9 +1491,7 @@ describe("TradeReviewWorkspace", () => {
     const { putBodies } = installCashCallerFetch({
       baseline: cashStorageState(),
       putResponses: [Response.json(cashStorageState(updated))],
-      summaryResponses: [
-        () => Response.json(cashSummary()),
-        () => Response.json(cashSummary()),
+      summaryResponsesAfterSave: [
         () => Response.json({ error: { message: "摘要暂不可用" } }, { status: 503 }),
         () => Response.json(cashSummary()),
       ],
@@ -1353,9 +1524,7 @@ describe("TradeReviewWorkspace", () => {
     const { putBodies } = installCashCallerFetch({
       baseline: cashStorageState(),
       putResponses: [() => Response.json(cashStorageState(updated))],
-      summaryResponses: [
-        () => Response.json(cashSummary()),
-        () => Response.json(cashSummary()),
+      summaryResponsesAfterSave: [
         () => Response.json({ error: { message: "摘要首次不可用" } }, { status: 503 }),
         () => Response.json({ error: { message: "摘要再次不可用" } }, { status: 503 }),
         () => Response.json(cashSummary()),
@@ -1376,12 +1545,12 @@ describe("TradeReviewWorkspace", () => {
     });
     await user.click(await screen.findByRole("button", { name: "重试读取现金摘要" }));
 
-    const cashPanel = screen.getAllByRole("region", { name: "现金基准" }).at(-1);
+    const cashPanel = screen.getByRole("region", { name: "现金基准" });
     expect(cashPanel).toBeTruthy();
-    await waitFor(() => expect(within(cashPanel!).getByRole("alert")).toHaveTextContent("摘要再次不可用"));
+    await waitFor(() => expect(within(cashPanel).getByRole("alert")).toHaveTextContent("摘要再次不可用"));
     expect(screen.getByLabelText("现金状态")).toHaveTextContent("现金数据读取失败：摘要再次不可用");
     expect(screen.getByText("已保存现金基准，摘要暂未刷新")).toBeVisible();
-    expect(within(cashPanel!).getByRole("cell", { name: "120000" })).toBeInTheDocument();
+    expect(within(cashPanel).getByRole("cell", { name: "120000" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试读取现金摘要" })).toBeInTheDocument();
     expect(putBodies).toHaveLength(1);
 
@@ -1426,7 +1595,7 @@ describe("TradeReviewWorkspace", () => {
     await openProductionAccountSettings(user);
     const scopeSelect = screen.getByLabelText("共享账户");
     await waitFor(() => {
-      expect(within(screen.getAllByRole("region", { name: "现金基准" }).at(-1)!).getByRole("cell", { name: "100000" })).toBeInTheDocument();
+      expect(within(screen.getByRole("region", { name: "现金基准" })).getByRole("cell", { name: "100000" })).toBeInTheDocument();
     });
     await user.click(await screen.findByRole("button", { name: "编辑" }));
     await user.clear(screen.getByRole("spinbutton", { name: "余额" }));
@@ -1440,14 +1609,15 @@ describe("TradeReviewWorkspace", () => {
     await waitFor(() => expect(screen.getByLabelText("共享账户")).toHaveValue(accountB));
     await user.selectOptions(screen.getByLabelText("共享账户"), accountA);
     await waitFor(() => {
-      expect(screen.getAllByRole("region", { name: "现金基准" })).toHaveLength(2);
-      expect(within(screen.getAllByRole("region", { name: "现金基准" }).at(-1)!).getByRole("cell", { name: "100000" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "现金基准" })).toBeVisible();
+      expect(within(screen.getByRole("region", { name: "现金基准" })).getByRole("cell", { name: "100000" })).toBeInTheDocument();
     });
 
     failSummaries = true;
-    putResponse.resolve(Response.json(cashStorageState(saved)));
+    await act(async () => { putResponse.resolve(Response.json(cashStorageState(saved))); });
     await waitFor(() => expect(screen.getByRole("button", { name: "保存现金基准" })).not.toBeDisabled());
 
+    expect(screen.queryByText("已更新现金基准")).not.toBeInTheDocument();
     expect(screen.queryAllByText(/已保存现金基准，摘要暂未刷新/)).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "重试读取现金摘要" })).not.toBeInTheDocument();
     expect(putBodies).toHaveLength(1);
@@ -1469,30 +1639,31 @@ describe("TradeReviewWorkspace", () => {
     render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([canonicalCashExecution()])} />);
 
     await openProductionAccountSettings(user);
-    await user.click(await screen.findByRole("button", { name: "编辑" }));
-    const amount = screen.getByRole("spinbutton", { name: "余额" });
+    const cashPanel = screen.getByRole("region", { name: "现金基准" });
+    const editor = within(cashPanel);
+    await user.click(await editor.findByRole("button", { name: "编辑" }));
+    const amount = editor.getByRole("spinbutton", { name: "余额" });
     await user.clear(amount);
     await user.type(amount, "125000");
-    await user.click(screen.getByRole("button", { name: "保存修改" }));
+    await user.click(editor.getByRole("button", { name: "保存修改" }));
 
-    const cashPanel = screen.getAllByRole("region", { name: "现金基准" }).at(-1);
     expect(cashPanel).toBeTruthy();
-    expect(await within(cashPanel!).findByRole("alert")).toHaveTextContent("服务器版本已更新");
+    expect(await editor.findByRole("alert")).toHaveTextContent("服务器版本已更新");
     expect(amount).toHaveValue(125000);
     expect(putBodies[0]).toMatchObject({ expectedRevision: 2, balance: "125000" });
 
-    await user.click(screen.getByRole("button", { name: "重新载入当前值" }));
-    expect(screen.getByRole("spinbutton", { name: "余额" })).toHaveValue(130000);
-    expect(screen.getByLabelText("来源")).toHaveValue("server-current");
-    await user.clear(screen.getByRole("spinbutton", { name: "余额" }));
-    await user.type(screen.getByRole("spinbutton", { name: "余额" }), "135000");
-    await user.clear(screen.getByLabelText("来源"));
-    await user.type(screen.getByLabelText("来源"), "caller-resaved");
-    await user.click(screen.getByRole("button", { name: "保存修改" }));
+    await user.click(editor.getByRole("button", { name: "重新载入当前值" }));
+    expect(editor.getByRole("spinbutton", { name: "余额" })).toHaveValue(130000);
+    expect(editor.getByLabelText("来源")).toHaveValue("server-current");
+    await user.clear(editor.getByRole("spinbutton", { name: "余额" }));
+    await user.type(editor.getByRole("spinbutton", { name: "余额" }), "135000");
+    await user.clear(editor.getByLabelText("来源"));
+    await user.type(editor.getByLabelText("来源"), "caller-resaved");
+    await user.click(editor.getByRole("button", { name: "保存修改" }));
 
     await waitFor(() => expect(putBodies).toHaveLength(2));
     expect(putBodies[1]).toMatchObject({ expectedRevision: 3, balance: "135000", source: "caller-resaved" });
-    expect(await screen.findByRole("status")).toHaveTextContent("已更新现金基准");
+    expect(await editor.findByRole("status")).toHaveTextContent("已更新现金基准");
   });
 
   it("opens production in the queue and stays on a rejected completion", async () => {
@@ -1512,7 +1683,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("gold replay does not reveal the sale before the first bar is played", async () => {
     await renderGoldReplay();
-    expect(await screen.findByRole("heading", { name: /自由黄金-DRS/, level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /示例金-甲/, level: 1 })).toBeInTheDocument();
     expect(screen.getByLabelText("阶段快照")).toBeInTheDocument();
   });
 
@@ -1528,19 +1699,49 @@ describe("TradeReviewWorkspace", () => {
 
   it("gold replay keeps cached historical bars before and after its first step", async () => {
     await renderGoldReplay(["2026-06-24","2026-06-25"]);
-    expect(await screen.findByRole("heading", { name: /自由黄金-DRS/, level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /示例金-甲/, level: 1 })).toBeInTheDocument();
     openMoreRecords();
     expect(screen.getByRole("button", { name: "完整历史" })).toBeEnabled();
   });
 
   it("gold replay repairs the previously saved empty-chart entry cursor", async () => {
-    await renderGoldReplay([], "2026-06-26T02:22:37Z");
+    await renderGoldReplay([], "2026-06-26T02:22:15Z");
     expect(screen.getByRole("combobox", { name: "交易回合" })).toBeInTheDocument();
     expect(screen.getByLabelText("阶段快照")).toBeInTheDocument();
   });
 
   it("gold replay preserves saved progress after its first completed bar", async () => {
-    await renderGoldReplay([], "2026-06-26T08:30:00.000Z");
+    const client = createLegacySqliteClient();
+    const reads: Array<{ kind: string; input?: unknown; status: string; detail?: unknown; signal?: AbortSignal }> = [];
+    const diagnosticClient = {
+      ...client,
+      async getBootstrap() {
+        const read = { kind: "bootstrap", status: "pending", detail: undefined as unknown };
+        reads.push(read);
+        try {
+          const result = await client.getBootstrap();
+          read.status = "fulfilled";
+          read.detail = { executions: result.executions.length, reviewStates: result.reviewStates.length };
+          return result;
+        } catch (error) { read.status = "rejected"; read.detail = String(error); throw error; }
+      },
+      async getMarketData(input: Parameters<SqliteHttpClient["getMarketData"]>[0], signal?: AbortSignal) {
+        const read = { kind: "market", input, status: "pending", detail: undefined as unknown, signal };
+        reads.push(read);
+        try {
+          const result = await client.getMarketData(input, signal);
+          read.status = "fulfilled";
+          read.detail = { candles: result.candles?.length, dailyCandles: result.dailyCandles?.length, coverage: result.coverage?.length, intervalCoverage: result.intervalCoverage?.length };
+          return result;
+        } catch (error) { read.status = "rejected"; read.detail = String(error); throw error; }
+      },
+    } as SqliteHttpClient;
+    try {
+      await renderGoldReplay([], "2026-06-26T08:30:00.000Z", undefined, false, diagnosticClient);
+    } catch (error) {
+      console.error("Gold replay diagnostic", JSON.stringify(reads.map(({ signal, ...read }) => ({ ...read, aborted: signal?.aborted }))), document.body.outerHTML);
+      throw error;
+    }
     expect(screen.getByRole("combobox", { name: "交易回合" })).toBeInTheDocument();
     openMoreRecords();
     expect(screen.getByRole("button", { name: "完整历史" })).toBeEnabled();
@@ -1548,7 +1749,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("does not advance the training cursor when the target timeframe has no known candle yet", async () => {
     const user = userEvent.setup();
-    await renderGoldReplay([], "2026-06-26T02:30:00.000Z", "2026-06-26T02:22:37Z", true);
+    await renderGoldReplay([], "2026-06-26T02:30:00.000Z", "2026-06-26T02:22:15Z", true);
 
     await user.click(screen.getByRole("button", { name: "切换到 1h" }));
     const cursor = screen.getByText(/行情时间/).textContent;
@@ -1560,7 +1761,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("keeps an actual parent timeframe change in Recall's saved working graph", async () => {
     const user = userEvent.setup();
-    await renderGoldReplay([], undefined, "2026-06-26T02:22:37Z", true);
+    await renderGoldReplay([], undefined, "2026-06-26T02:22:15Z", true);
 
     await user.click(screen.getByRole("button", { name: "切换到 1W" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "切换到 1W" })).toHaveClass("active"));
@@ -1596,6 +1797,257 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getByTestId("replay-cursor")).toHaveAttribute("data-cursor", cursor);
   });
 
+  it("retries manual revision with the same request and loads authoritative data", async () => {
+    const user = userEvent.setup();
+    const original = availabilityExecution({ id: "manual-original", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    const unrelated = { ...original, id: "manual-unrelated", executedAt: "2025-01-08T14:30:00.000Z", quantity: "77" };
+    saveImportedExecutions([original, unrelated]);
+    const client = mockSqliteClient.current as SqliteHttpClient;
+    const read = client.getBootstrap.bind(client);
+    let committed: TradeExecution[] | undefined;
+    const getBootstrap = vi.spyOn(client, "getBootstrap").mockImplementation(async () => ({...await read(), ...(committed ? {executions: committed} : {})}));
+
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    const revise = vi.spyOn(tradeRepairClient, "reviseChanges").mockRejectedValueOnce(new Error("请重试保存"));
+    revise.mockImplementationOnce(async request => { const after = { ...request.changes[0].after!, quantity: "222" }; committed = [after, unrelated]; return { revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: [after], removedIds: [] }; });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
+    await enterImportedReviewFromDashboard();
+    await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getAllByRole("button", {name:"编辑成交"})[0]);
+    await user.clear(await screen.findByLabelText("数量"));
+    await user.type(screen.getByLabelText("数量"), "200");
+    await user.type(screen.getByLabelText("修订原因"), "核对数量");
+    await user.click(screen.getByRole("button", {name:"预览修改"}));
+    await user.click(screen.getByRole("button", {name:"确认保存修订"}));
+    await screen.findByText("请重试保存", {}, {timeout: 10000});
+    expect(screen.getByText("确认本次修订")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", {name:"确认保存修订"}));
+    await waitFor(() => expect(revise).toHaveBeenCalledTimes(2));
+    expect(revise.mock.calls[0][0]).toEqual(revise.mock.calls[1][0]);
+    expect(revise.mock.calls[1][0].changes[0].after?.quantity).toBe("200");
+    await screen.findByText("修订已保存，成交与回合已更新。", {}, {timeout: 10000});
+    expect(getBootstrap.mock.calls.length).toBeGreaterThan(1);
+    await waitFor(() => expect(screen.getByText(/222/)).toBeInTheDocument());
+    expect(screen.getByText(/77/)).toBeInTheDocument();
+  }, 15_000);
+
+  it("preserves fee and updated name across authoritative refresh", async () => {
+    const user = userEvent.setup();
+    const original = availabilityExecution({ id: "identity-name-race", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    saveImportedExecutions([original]);
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(async request => { committed = [request.changes[0].after!]; return { revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: committed, removedIds: [] }; });
+    const nameSave = deferred<void>();
+    const client = mockSqliteClient.current as SqliteHttpClient;
+    const originalMerge = client.mergeExecutions.bind(client);
+    let persistedInstrument: typeof availabilityInstrument | undefined;
+    const merge = vi.spyOn(client, "mergeExecutions").mockImplementation(async input => { if (input.instruments?.some(item => item.name === "Updated Name")) { await nameSave.promise; persistedInstrument = input.instruments[0]; } return originalMerge(input); });
+    metadataRefreshMock.mockResolvedValue({ ...availabilityInstrument, name: "Updated Name" });
+    const originalRead = client.getBootstrap.bind(client);
+    let committed: TradeExecution[] | undefined;
+    let pendingRead = false;
+    const verification = deferred<void>();
+    vi.spyOn(client, "getBootstrap").mockImplementation(async () => { if (committed && !pendingRead) { pendingRead = true; await verification.promise; } const snapshot = await originalRead(); return {...snapshot, ...(committed ? {executions: committed.map(row => persistedInstrument && row.instrument.id === persistedInstrument.id ? {...row, instrument: {...row.instrument, ...persistedInstrument}} : row)} : {}), ...(persistedInstrument ? {instruments: [...snapshot.instruments.filter(item => item.id !== persistedInstrument!.id), persistedInstrument]} : {})}; });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
+    await enterImportedReviewFromDashboard();
+    await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getByRole("button", {name:"更新当前股票行情"}));
+    await waitFor(() => expect(merge).toHaveBeenCalledWith(expect.objectContaining({ instruments: expect.arrayContaining([expect.objectContaining({name:"Updated Name"})]), executions: [] })));
+    await user.click(screen.getByRole("button", {name:"编辑成交"}));
+    await user.clear(await screen.findByLabelText(/费用（已知/)); await user.type(screen.getByLabelText(/费用（已知/), "7");
+    await user.type(await screen.findByLabelText("修订原因"), "核对");
+    await user.click(screen.getByRole("button", {name:"预览修改"}));
+    await user.click(screen.getByRole("button", {name:"确认保存修订"}));
+    await waitFor(() => expect(pendingRead).toBe(true));
+    await act(async () => nameSave.resolve());
+    await waitFor(() => expect(screen.getByText(/10 @.*费用 7/)).toBeInTheDocument());
+    expect(screen.queryByText("修订已保存，成交与回合已更新。")).not.toBeInTheDocument();
+    await act(async () => verification.resolve());
+    expect(await screen.findByText("修订已保存，成交与回合已更新。", {}, {timeout: 10000})).toBeInTheDocument();
+    await user.click(screen.getByRole("button", {name:"关闭数据检查"}));
+    await waitFor(() => expect(screen.getAllByText(/Updated Name/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/修订已保存，但本地数据或回合核对未完成/)).not.toBeInTheDocument();
+  }, 20_000);
+
+  it("preserves quantity fee and updated name across authoritative refresh", async () => {
+    const user = userEvent.setup();
+    const original = availabilityExecution({ id: "identity-name-race", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    saveImportedExecutions([original]);
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(async request => { committed = [request.changes[0].after!]; return { revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: committed, removedIds: [] }; });
+    const nameSave = deferred<void>();
+    const client = mockSqliteClient.current as SqliteHttpClient;
+    const originalMerge = client.mergeExecutions.bind(client);
+    let persistedInstrument: typeof availabilityInstrument | undefined;
+    const merge = vi.spyOn(client, "mergeExecutions").mockImplementation(async input => { if (input.instruments?.some(item => item.name === "Updated Name")) { await nameSave.promise; persistedInstrument = input.instruments[0]; } return originalMerge(input); });
+    metadataRefreshMock.mockResolvedValue({ ...availabilityInstrument, name: "Updated Name" });
+    const originalRead = client.getBootstrap.bind(client);
+    let committed: TradeExecution[] | undefined;
+    let pendingRead = false;
+    const verification = deferred<void>();
+    vi.spyOn(client, "getBootstrap").mockImplementation(async () => { if (committed && !pendingRead) { pendingRead = true; await verification.promise; } const snapshot = await originalRead(); return {...snapshot, ...(committed ? {executions: committed.map(row => persistedInstrument && row.instrument.id === persistedInstrument.id ? {...row, instrument: {...row.instrument, ...persistedInstrument}} : row)} : {}), ...(persistedInstrument ? {instruments: [...snapshot.instruments.filter(item => item.id !== persistedInstrument!.id), persistedInstrument]} : {})}; });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
+    await enterImportedReviewFromDashboard();
+    await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getByRole("button", {name:"更新当前股票行情"}));
+    await waitFor(() => expect(merge).toHaveBeenCalledWith(expect.objectContaining({ instruments: expect.arrayContaining([expect.objectContaining({name:"Updated Name"})]), executions: [] })));
+    await user.click(screen.getByRole("button", {name:"编辑成交"}));
+    await user.clear(await screen.findByLabelText("数量")); await user.type(screen.getByLabelText("数量"), "222");
+    await user.clear(await screen.findByLabelText(/费用（已知/)); await user.type(screen.getByLabelText(/费用（已知/), "7");
+    await user.type(await screen.findByLabelText("修订原因"), "核对");
+    await user.click(screen.getByRole("button", {name:"预览修改"}));
+    await user.click(screen.getByRole("button", {name:"确认保存修订"}));
+    await waitFor(() => expect(pendingRead).toBe(true));
+    await act(async () => nameSave.resolve());
+    await waitFor(() => expect(screen.getByText(/222 @.*费用 7/)).toBeInTheDocument());
+    expect(screen.queryByText("修订已保存，成交与回合已更新。")).not.toBeInTheDocument();
+    await act(async () => verification.resolve());
+    expect(await screen.findByText("修订已保存，成交与回合已更新。", {}, {timeout: 10000})).toBeInTheDocument();
+    await user.click(screen.getByRole("button", {name:"关闭数据检查"}));
+    await waitFor(() => expect(screen.getAllByText(/Updated Name/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/修订已保存，但本地数据或回合核对未完成/)).not.toBeInTheDocument();
+  }, 20_000);
+
+  it("reports changed episode identity after a quantity revision", async () => {
+    const user = userEvent.setup();
+    const original = availabilityExecution({ id: "identity-quantity", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    saveImportedExecutions([original]);
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(async request => { committed = [{...request.changes[0].after!, executedAt: "2025-01-09T14:30:00.000Z"}]; return { revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: committed, removedIds: [] }; });
+    const client = mockSqliteClient.current as SqliteHttpClient;
+    const read = client.getBootstrap.bind(client);
+    let committed: TradeExecution[] | undefined;
+    const getBootstrap = vi.spyOn(client, "getBootstrap").mockImplementation(async () => ({...await read(), ...(committed ? {executions: committed} : {})}));
+
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
+    await enterImportedReviewFromDashboard();
+    await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getByRole("button", {name:"编辑成交"}));
+    await user.clear(await screen.findByLabelText("数量")); await user.type(screen.getByLabelText("数量"), "222");
+    await user.type(await screen.findByLabelText("修订原因"), "核对");
+    await user.click(screen.getByRole("button", {name:"预览修改"}));
+    await user.click(screen.getByRole("button", {name:"确认保存修订"}));
+    expect(await screen.findByText("修订已保存，成交与回合已更新。", {}, {timeout: 10000})).toBeInTheDocument();
+    await user.click(screen.getByRole("button", {name:"关闭数据检查"}));
+    expect(screen.getAllByText(/原回合身份发生变化/).length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it("reports a committed revision when authoritative refresh fails", async () => {
+    const user = userEvent.setup();
+    const original = availabilityExecution({ id: "identity-apply-error", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    saveImportedExecutions([original]);
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    const client = mockSqliteClient.current as SqliteHttpClient;
+    const read = client.getBootstrap.bind(client);
+    let failNext = false;
+    vi.spyOn(client, "getBootstrap").mockImplementation(async () => { if (failNext) { failNext = false; throw new Error("authoritative read failed"); } return read(); });
+    const revise = vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(async request => { failNext = true; return { revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: [request.changes[0].after!], removedIds: [] }; });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
+    await enterImportedReviewFromDashboard();
+    await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getByRole("button", {name:"编辑成交"}));
+    await user.type(await screen.findByLabelText("修订原因"), "核对");
+    await user.click(screen.getByRole("button", {name:"预览修改"}));
+    {
+      await user.click(screen.getByRole("button", {name:"确认保存修订"}));
+      expect(await screen.findByRole("button", {name:"重新载入已保存数据"})).toBeInTheDocument();
+      expect(screen.queryByRole("button", {name:"确认保存修订"})).not.toBeInTheDocument();
+      expect(revise).toHaveBeenCalledOnce();
+    }
+  }, 15_000);
+
+  it("recovers both committed revisions after authoritative refresh fails", async () => {
+    const user = userEvent.setup();
+    const first = availabilityExecution({ id: "recovery-first", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    const second = availabilityExecution({ id: "recovery-second", row: 2, side: "buy", executedAt: "2025-01-07T15:30:00.000Z" });
+    saveImportedExecutions([first, second]);
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    let authoritative = [first, second];
+    const client = mockSqliteClient.current as SqliteHttpClient;
+    const originalBootstrap = client.getBootstrap.bind(client);
+    let failNext = false;
+    const getBootstrap = vi.spyOn(client, "getBootstrap").mockImplementation(async () => { if (failNext) { failNext = false; throw new Error("authoritative read failed"); } return {...(await originalBootstrap()), executions: authoritative}; });
+    vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(async request => {
+      const after = request.changes[0].after!;
+      authoritative = authoritative.map(row => row.id === after.id ? after : row);
+      if (after.fee === "7") failNext = true;
+      return {revision:{...request, recordedAt:"2026-09-06T00:00:00Z"}, upserts:[after], removedIds:[]};
+    });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
+    await enterImportedReviewFromDashboard();
+    await user.click(await screen.findByRole("button",{name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button",{name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getAllByRole("button",{name:"编辑成交"})[0]);
+    await user.clear(await screen.findByLabelText(/费用（已知/)); await user.type(screen.getByLabelText(/费用（已知/),"7");
+    await user.type(screen.getByLabelText("修订原因"),"核对第一笔"); await user.click(screen.getByRole("button",{name:"预览修改"}));
+    await user.click(screen.getByRole("button",{name:"确认保存修订"})); expect(await screen.findByRole("button",{name:"重新载入已保存数据"})).toBeInTheDocument();
+    const count = getBootstrap.mock.calls.length;
+    await user.click(screen.getAllByRole("button",{name:"编辑成交"})[1]);
+    await user.clear(await screen.findByLabelText(/费用（已知/)); await user.type(screen.getByLabelText(/费用（已知/),"9");
+    await user.type(screen.getByLabelText("修订原因"),"核对第二笔"); await user.click(screen.getByRole("button",{name:"预览修改"})); await user.click(screen.getByRole("button",{name:"确认保存修订"}));
+    await waitFor(() => expect(getBootstrap.mock.calls.length).toBeGreaterThan(count));
+    expect(getBootstrap.mock.calls.length).toBeGreaterThan(count);
+    const after = (await client.getBootstrap()).executions;
+    expect(after.find((row: TradeExecution) => row.id === first.id)?.fee).toBe("7");
+    expect(after.find((row: TradeExecution) => row.id === second.id)?.fee).toBe("9");
+  }, 20_000);
+
+  it("ignores an authoritative refresh after the dialog is unmounted", async () => {
+    const user = userEvent.setup();
+    const original = availabilityExecution({ id: "identity-stale", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    saveImportedExecutions([original]);
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(async request => { armed = true; return { revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: [request.changes[0].after!], removedIds: [] }; });
+    const client = mockSqliteClient.current as SqliteHttpClient;
+    const read = client.getBootstrap.bind(client);
+    let armed = false;
+    let finish!: () => void;
+    vi.spyOn(client, "getBootstrap").mockImplementation(async () => { const result = await read(); if (armed) await new Promise<void>(resolve => { finish = resolve; }); return result; });
+    const view = render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
+    await enterImportedReviewFromDashboard();
+    await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getByRole("button", {name:"编辑成交"}));
+    await user.type(await screen.findByLabelText("修订原因"), "核对");
+    await user.click(screen.getByRole("button", {name:"预览修改"}));
+    await user.click(screen.getByRole("button", {name:"确认保存修订"}));
+    await waitFor(() => expect(finish).toBeDefined());
+    view.unmount();
+    await act(async () => finish());
+    expect(screen.queryByText(/原回合身份发生变化/)).not.toBeInTheDocument();
+  }, 15_000);
+
+  it("disposes identity verification when unmounted before a delayed revision returns", async () => {
+    const user = userEvent.setup();
+    const original = availabilityExecution({ id: "identity-delayed", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    saveImportedExecutions([original]);
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    let finish!: () => void;
+    const revise = vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(request => new Promise(resolve => { finish = () => resolve({ revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: [request.changes[0].after!], removedIds: [] }); }));
+    mockIdentity.verify.mockClear(); mockIdentity.dispose.mockClear();
+    const getBootstrap = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "getBootstrap");
+    const view = render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
+    await enterImportedReviewFromDashboard();
+    await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getByRole("button", {name:"编辑成交"}));
+    await user.type(await screen.findByLabelText("修订原因"), "核对");
+    await user.click(screen.getByRole("button", {name:"预览修改"}));
+    await user.click(screen.getByRole("button", {name:"确认保存修订"}));
+    expect(revise).toHaveBeenCalledOnce();
+    const reads = getBootstrap.mock.calls.length;
+    view.unmount();
+    expect(mockIdentity.dispose).toHaveBeenCalledOnce();
+    await act(async () => finish());
+    expect(mockIdentity.verify).not.toHaveBeenCalled();
+    expect(getBootstrap).toHaveBeenCalledTimes(reads);
+  }, 15_000);
+
   // Includes import preview, audit rejection, and retry with the original request.
   it("supplements only the selected stock account and retries the same audited request", async () => {
     const user = userEvent.setup();
@@ -1614,7 +2066,11 @@ describe("TradeReviewWorkspace", () => {
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getByRole("button", {name:"为本股补充文件"}));
     merge.mockClear(); mockMarketDataSync.mockClear();
-    await user.upload(screen.getByLabelText("导入交易记录"), new File(["test"], "supplement.pdf", {type:"application/pdf"}));
+    const file = new File(["test"], "supplement.pdf", { type: "application/pdf" });
+    await user.upload(screen.getByLabelText("导入交易记录"), file);
+    await waitFor(() => expect(mockDispatcher).toHaveBeenCalledWith(file));
+    expect(mockDispatcher).toHaveBeenCalledOnce();
+    await waitFor(() => expect(mockEnrichment).toHaveBeenCalledOnce());
     const confirm = await screen.findByRole("button", {name:"确认补充当前股票成交"});
     expect(screen.getByText(/范围外排除 2 笔/)).toBeInTheDocument();
     expect(revise).not.toHaveBeenCalled();
@@ -1626,6 +2082,38 @@ describe("TradeReviewWorkspace", () => {
     expect(revise.mock.calls[0][0].changes).toEqual([{before:null,after:expect.objectContaining({id:added.id,accountId:original.accountId,instrument:original.instrument})}]);
     expect(merge).not.toHaveBeenCalled(); expect(mockMarketDataSync).not.toHaveBeenCalled();
   }, 15_000);
+
+  it("promotes a previously hydrated stock after a supplement changes its daily range", async () => {
+    const user = userEvent.setup();
+    const original = availabilityExecution({ id: "range-original", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
+    const added = { ...original, id: "range-added", executedAt: "2024-12-07T14:30:00.000Z" };
+    const others = ["AAA", "BBB", "CCC"].map(symbol => ({ id: `US:${symbol}`, symbol, name: symbol, market: "US" as const, currency: "USD" as const }));
+    vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
+    vi.spyOn(tradeRepairClient, "revise").mockImplementation(async request => ({ executions: [...others.map((instrument, index) => ({ ...original, id: `range-other-${index}`, instrument })), original, request.changes[0].after!], revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" } }));
+    mockDispatcher.mockResolvedValue({ broker: "tiger", records: [added], candidates: [], exclusions: [], diagnostics: [], blocked: false });
+    mockEnrichment.mockImplementation(async (parsed: StatementParseResult) => ({broker:parsed.broker,importable:parsed.records,unresolved:[],exclusions:[],diagnostics:[],cacheHits:0}));
+    const empty = { candles: [], dailyCandles: [], intervalCoverage: [], coverage: [] };
+    const held = deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>();
+    vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "getBootstrap").mockResolvedValue({ schemaVersion: 1, migration: null, executions: [...others.map((instrument, index) => ({ ...original, id: `range-other-${index}`, instrument })), original], importHistory: [], instruments: [...others, availabilityInstrument], reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [], settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" } });
+    const calls = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "getMarketData").mockImplementation(async input => input.interval === "1D" && others.some(item => item.id === input.instrumentId) ? held.promise : empty);
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={mockSqliteClient.current as SqliteHttpClient} legacyStateExporter={async () => null}/>);
+    await waitFor(() => expect(calls.mock.calls.filter(([input]) => input.interval === "1D")).toHaveLength(3));
+    await enterImportedReviewFromDashboard("小鹏汽车");
+    await waitFor(() => expect(calls.mock.calls.filter(([input]) => input.interval === "1D" && input.instrumentId === original.instrument.id)).toHaveLength(1));
+    await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
+    await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
+    await user.click(screen.getByRole("button", {name:"为本股补充文件"}));
+    const file = new File(["test"], "supplement.pdf", { type: "application/pdf" });
+    await user.upload(screen.getByLabelText("导入交易记录"), file);
+    await waitFor(() => expect(mockDispatcher).toHaveBeenCalledWith(file));
+    expect(mockDispatcher).toHaveBeenCalledOnce();
+    await waitFor(() => expect(mockEnrichment).toHaveBeenCalledOnce());
+    await user.click(await screen.findByRole("button", {name:"确认补充当前股票成交"}));
+    await waitFor(() => expect(calls.mock.calls.filter(([input]) => input.interval === "1D" && input.instrumentId === original.instrument.id)).toHaveLength(2));
+    const targetReads = calls.mock.calls.filter(([input]) => input.interval === "1D" && input.instrumentId === original.instrument.id);
+    expect(targetReads[1][0].start).not.toBe(targetReads[0][0].start);
+    await act(async () => { held.resolve(empty); await held.promise; });
+  }, 20_000);
 
   it("boots from the SQLite bootstrap response without reading legacy execution storage", async () => {
     const getBootstrap = vi.fn().mockResolvedValue({
@@ -1671,6 +2159,24 @@ describe("TradeReviewWorkspace", () => {
     expect(legacyRead).not.toHaveBeenCalled();
   });
 
+  it("does not save review state while hydrating the full trade library", async () => {
+    const client = createLegacySqliteClient();
+    const bootstrap: StorageBootstrap = {
+      schemaVersion: 1, migration: null,
+      executions: [availabilityExecution({ id: "library-read", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" })],
+      importHistory: [], instruments: [availabilityInstrument], reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [],
+      settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
+    };
+    const getMarketData = vi.fn(async () => ({ candles: [], dailyCandles: [], intervalCoverage: [], coverage: [] }));
+    const putReviewState = vi.fn(client.putReviewState);
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false}
+      homeLibraryEntry={{ accounts: [], market: "all", from: null, to: null }}
+      storageClient={{ ...client, getBootstrap: vi.fn().mockResolvedValue(bootstrap), getMarketData, putReviewState } as SqliteHttpClient} />);
+    await waitFor(() => expect(getMarketData).toHaveBeenCalled());
+    await screen.findByText("小鹏汽车");
+    expect(putReviewState).not.toHaveBeenCalled();
+  });
+
   it("does not re-read every instrument market cache when metadata hydration updates presentation", async () => {
     const otherInstrument = {
       id: "US:OTHER",
@@ -1679,8 +2185,9 @@ describe("TradeReviewWorkspace", () => {
       market: "US" as const,
       currency: "USD" as const,
     };
+    const selectedInstrument = { ...availabilityInstrument, name: "XPeng Inc" };
     const executions = [
-      availabilityExecution({ id: "hydration-xpev", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" }),
+      { ...availabilityExecution({ id: "hydration-xpev", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" }), instrument: selectedInstrument },
       { ...availabilityExecution({ id: "hydration-other", row: 2, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" }), instrument: otherInstrument },
     ];
     const bootstrap: StorageBootstrap = {
@@ -1688,7 +2195,7 @@ describe("TradeReviewWorkspace", () => {
       migration: null,
       executions,
       importHistory: [],
-      instruments: [availabilityInstrument, otherInstrument],
+      instruments: [selectedInstrument, otherInstrument],
       reviews: [],
       reviewStates: [],
       tagSuggestions: [],
@@ -1696,24 +2203,8 @@ describe("TradeReviewWorkspace", () => {
       settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
     };
     const client = createLegacySqliteClient();
-    let bootstrapReads = 0;
-    const getBootstrap = vi.fn().mockImplementation(async () => {
-      bootstrapReads += 1;
-      return {
-        ...bootstrap,
-        instruments: bootstrap.instruments.map((instrument) => bootstrapReads > 1 && instrument.id === "US:XPEV"
-          ? {
-              ...instrument,
-              localizedName: {
-                name: "小鹏汽车（刷新）",
-                locale: "zh-CN" as const,
-                source: "nasdaq",
-                resolvedAt: "2026-09-12T00:00:00.000Z",
-              },
-            }
-          : { ...instrument }),
-      };
-    });
+    const getBootstrap = vi.fn().mockResolvedValue(bootstrap);
+    const getInstrumentMetadata = vi.fn(async (ids: string[]) => ({ instruments: bootstrap.instruments.filter(i => ids.includes(i.id)).map(i => i.id === "US:XPEV" ? { ...i, localizedName: { name: "小鹏汽车（刷新）", locale: "zh-CN" as const, source: "nasdaq", resolvedAt: "2026-09-12T00:00:00.000Z" } } : i) }));
     const getMarketData = vi.fn(async () => ({ candles: [], dailyCandles: [], intervalCoverage: [], coverage: [] }));
     const putReviewState = vi.fn(client.putReviewState);
     const metadataResponse = deferred<Response>();
@@ -1736,10 +2227,10 @@ describe("TradeReviewWorkspace", () => {
       <TradeReviewWorkspace
         initialFrame={initialFrame}
         showDemo={false}
-        storageClient={{ ...client, getBootstrap, getMarketData, putReviewState } as SqliteHttpClient}
+        storageClient={{ ...client, getBootstrap, getInstrumentMetadata, putInstrumentMetadata: vi.fn().mockResolvedValue(undefined), getMarketData, putReviewState } as SqliteHttpClient}
       />,
     );
-    await enterImportedReviewFromDashboard("小鹏汽车");
+    await enterImportedReviewFromDashboard("XPeng Inc");
     await screen.findByRole("button", { name: "检查/修复数据" });
     // Homepage hydration reads one combined daily/coverage payload per
     // instrument; opening the selected replay reads the hourly payload and
@@ -1747,10 +2238,18 @@ describe("TradeReviewWorkspace", () => {
     await waitFor(() => expect(getMarketData).toHaveBeenCalledTimes(4));
     expect(mockBuildIntradaySyncRanges).toHaveBeenCalledTimes(1);
     const writesBeforeMetadata = putReviewState.mock.calls.length;
-    metadataResponse.resolve(Response.json({}));
-    await waitFor(() => expect(bootstrapReads).toBeGreaterThan(1));
+    const cursorBeforeMetadata = screen.getByLabelText(/行情时间 .*；/).getAttribute("aria-label");
+    await act(async () => { metadataResponse.resolve(Response.json({})); });
+    await waitFor(() => expect(getInstrumentMetadata).toHaveBeenCalled());
+    expect(getBootstrap).toHaveBeenCalledTimes(1);
+    expect(getInstrumentMetadata.mock.calls.flatMap(([ids]) => ids).sort()).toEqual(["US:OTHER", "US:XPEV"]);
     await waitFor(() => expect(putReviewState).toHaveBeenCalledTimes(writesBeforeMetadata));
     expect(getMarketData.mock.calls).toHaveLength(4);
+    expect(screen.getByLabelText(/行情时间 .*；/)).toHaveAttribute("aria-label", cursorBeforeMetadata);
+    await userEvent.click(screen.getByRole("button", { name: "交易库" }));
+    const library = await screen.findByRole("region", { name: "交易库" });
+    await userEvent.click(within(library).getByRole("tab", { name: "按回合浏览" }));
+    await within(library).findByText("小鹏汽车（刷新）");
   });
 
   it("hydrates the dashboard with daily data only until a replay consumer is opened", async () => {
@@ -1843,6 +2342,7 @@ describe("TradeReviewWorkspace", () => {
       settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
     };
     const client = createLegacySqliteClient();
+    const putReviewState = vi.fn(client.putReviewState);
     const daily = deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>();
     const intraday = deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>();
     const getBootstrap = vi.fn().mockResolvedValue(bootstrap);
@@ -1856,7 +2356,7 @@ describe("TradeReviewWorkspace", () => {
       <TradeReviewWorkspace
         initialFrame={initialFrame}
         showDemo={false}
-        storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient}
+        storageClient={{ ...client, getBootstrap, getMarketData, putReviewState } as SqliteHttpClient}
       />,
     );
     await waitFor(() => expect(getMarketData).toHaveBeenCalled());
@@ -1866,7 +2366,7 @@ describe("TradeReviewWorkspace", () => {
     await user.click(within(navigation).getByRole("button", { name: "交易库" }));
     const library = await screen.findByRole("region", { name: "交易库" });
     await user.click(within(library).getByRole("tab", { name: "按标的浏览" }));
-    const stockRow = within(library).getByRole("button", { name: /展开.*交易回合/ });
+    const stockRow = within(library).getByRole("button", { name: /^展开.*交易回合（[^，]+，[^）]+）$/ });
     await user.click(stockRow);
     await user.click(within(library).getByRole("button", { name: /^打开.*第\d+次交易/ }));
     expect(await screen.findByLabelText("交易复盘图表工作区")).toHaveAttribute("aria-busy", "true");
@@ -1875,8 +2375,10 @@ describe("TradeReviewWorkspace", () => {
     await waitFor(() => expect(getMarketData.mock.calls.some(([input]) => input.interval === "15m")).toBe(true));
     expect(screen.queryByLabelText("图表工具栏")).not.toBeInTheDocument();
 
-    await user.click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: "我的交易室" }));
-    intraday.resolve({
+    await user.click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: "交易库" }));
+    const secondLibrary = await screen.findByRole("region", { name: "交易库" });
+    const writesBeforeOldResponse = putReviewState.mock.calls.length;
+    await act(async () => { intraday.resolve({
       candles: [{
         instrumentId: availabilityInstrument.id,
         interval: "15m",
@@ -1896,16 +2398,15 @@ describe("TradeReviewWorkspace", () => {
       dailyCandles: [],
       intervalCoverage: [],
       coverage: [],
-    });
-    await waitFor(() => expect(screen.getByRole("region", { name: "我的交易室" })).toBeInTheDocument());
+    }); await intraday.promise; });
+    expect(putReviewState).toHaveBeenCalledTimes(writesBeforeOldResponse);
+    expect(screen.getByRole("region", { name: "交易库" })).toBeInTheDocument();
     expect(screen.queryByLabelText("图表工具栏")).not.toBeInTheDocument();
 
-    // Re-entering after the abandoned read starts a fresh lazy consumer; the
-    // old completion must not restore its cursor into the new navigation.
-    await user.click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: "交易库" }));
-    const secondLibrary = await screen.findByRole("region", { name: "交易库" });
+    // The old completion must not restore its cursor into the new navigation.
+
     await user.click(within(secondLibrary).getByRole("tab", { name: "按标的浏览" }));
-    const secondRow = within(secondLibrary).getByRole("button", { name: /^(展开|收起).*交易回合/ });
+    const secondRow = within(secondLibrary).getByRole("button", { name: /^(展开|收起).*交易回合（[^，]+，[^）]+）$/ });
     if (secondRow.getAttribute("aria-expanded") !== "true") await user.click(secondRow);
     await user.click(within(secondLibrary).getByRole("button", { name: /^打开.*第\d+次交易/ }));
     await waitFor(() => expect(screen.queryByLabelText("交易复盘图表工作区")).not.toBeInTheDocument());
@@ -2070,6 +2571,197 @@ describe("TradeReviewWorkspace", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "行情数据详情" }));
     expect(screen.getByText("行情可更新")).toBeInTheDocument();
   });
+
+  it.each([false, true])("promotes queued selected daily hydration (exit=%s)", async (exit) => {
+    const others = ["AAA", "BBB", "CCC"].map(symbol => ({ id: `US:${symbol}`, symbol, name: symbol, market: "US" as const, currency: "USD" as const }));
+    const executions = [...others.map((instrument, index) => ({ ...availabilityExecution({ id: `held-${index}`, row: index + 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" }), instrument })), availabilityExecution({ id: "target", row: 4, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" })];
+    const empty = { candles: [], dailyCandles: [], intervalCoverage: [], coverage: [] };
+    const pending = [...others, availabilityInstrument].map(() => deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>());
+    const client = createLegacySqliteClient();
+    const getBootstrap = vi.fn().mockResolvedValue({ schemaVersion: 1, migration: null, executions, importHistory: [], instruments: [...others, availabilityInstrument], reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [], settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" } } satisfies StorageBootstrap);
+    const getMarketData = vi.fn<SqliteHttpClient["getMarketData"]>(async input => {
+      const index = [...others, availabilityInstrument].findIndex(item => item.id === input.instrumentId);
+      if (input.interval === "1D" && index >= 0) return pending[index].promise;
+      if (input.interval === "1h" && input.instrumentId === availabilityInstrument.id) return { ...empty, candles: [{ instrumentId: availabilityInstrument.id, interval: "1h", timestamp: "2025-01-07T14:00:00.000Z", knowledgeAt: "2025-01-07T15:00:00.000Z", open: "10", high: "11", low: "9", close: "10.5", volume: "1000", currency: "USD", provider: "yahoo", providerSymbol: "XPEV", adjustmentMode: "raw", fetchedAt: "2025-01-08T00:00:00.000Z" }] };
+      return empty;
+    });
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient} />);
+    const dailyCalls = () => getMarketData.mock.calls.filter(([input]) => input.interval === "1D");
+    await waitFor(() => expect(dailyCalls()).toHaveLength(3));
+    const background = dailyCalls();
+    expect(background.map(([input]) => input.instrumentId).sort()).toEqual(others.map(item => item.id));
+    const user = userEvent.setup();
+    const navigation = await screen.findByRole("navigation", { name: "主导航" });
+    await user.click(within(navigation).getByRole("button", { name: "交易库" }));
+    const library = await screen.findByRole("region", { name: "交易库" });
+    await user.click(within(library).getByRole("tab", { name: "按标的浏览" }));
+    await user.click(within(library).getByRole("button", { name: /^展开.*小鹏汽车.*交易回合（[^，]+，[^）]+）$/ }));
+    await user.click(within(library).getByRole("button", { name: /^打开.*第\d+次交易/ }));
+    await waitFor(() => expect(dailyCalls().filter(([input]) => input.instrumentId === availabilityInstrument.id)).toHaveLength(1));
+    const signal = dailyCalls().find(([input]) => input.instrumentId === availabilityInstrument.id)?.[1];
+    if (exit) await user.click(within(navigation).getByRole("button", { name: "交易库" }));
+    expect(signal?.aborted).toBe(false);
+    await act(async () => { pending[3].resolve({ ...empty, dailyCandles: [{ instrumentId: availabilityInstrument.id, tradingDate: "2025-01-07", open: "10", high: "11", low: "9", close: "10.5", volume: "1000", currency: "USD", provider: "yahoo", providerSymbol: "XPEV", adjustmentMode: "raw", fetchedAt: "2025-01-08T00:00:00.000Z" }] }); await pending[3].promise; });
+    if (exit) {
+      expect(screen.getByRole("region", { name: "交易库" })).toBeInTheDocument();
+      const reopened = screen.getByRole("region", { name: "交易库" });
+      await user.click(within(reopened).getByRole("tab", { name: "按标的浏览" }));
+      const expand = within(reopened).queryByRole("button", { name: /^展开.*小鹏汽车.*交易回合（[^，]+，[^）]+）$/ });
+      if (expand) await user.click(expand);
+      await user.click(within(reopened).getByRole("button", { name: /^打开.*第\d+次交易/ }));
+    }
+    const toolbar = within(await screen.findByLabelText("图表工具栏"));
+    await waitFor(() => expect(toolbar.getByRole("button", { name: "切换到 1h" })).toBeEnabled());
+    const hourlyCalls = getMarketData.mock.calls.filter(([input]) => input.interval === "1h" && input.instrumentId === availabilityInstrument.id);
+    expect(hourlyCalls).toHaveLength(1);
+    expect(hourlyCalls[0][1]?.aborted).toBe(false);
+    expect(await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 })).toBeInTheDocument();
+    expect(document.querySelector('.recall-phases button[aria-pressed="true"]')).toHaveTextContent("买入前判断");
+    expect(screen.getByLabelText(/行情时间 .*；/)).toHaveAttribute("aria-label", "行情时间 2025-01-07 09:29:59 · America/New_York；成交尚未揭示");
+    for (const [, backgroundSignal] of background) expect(backgroundSignal?.aborted).toBe(false);
+    for (const item of pending.slice(0, 3)) await act(async () => { item.resolve(empty); await item.promise; });
+    expect(dailyCalls()).toHaveLength(4);
+    if (!exit) {
+      // The non-empty hourly result must supply a real step without disclosing
+      // the execution before the user advances to the completed candle.
+      await user.click(toolbar.getByRole("button", { name: "切换到 1h" }));
+      expect(screen.getByLabelText(/行情时间 .*；成交尚未揭示/)).toBeInTheDocument();
+      await user.click(within(screen.getByLabelText("回放控制")).getByRole("button", { name: "下一根 K 线" }));
+      expect(screen.getByLabelText(/行情时间 2025-01-07 10:00:00 · America\/New_York；/)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/行情时间 .*；成交尚未揭示/)).not.toBeInTheDocument();
+      expect(getMarketData.mock.calls.filter(([input]) => input.interval === "1h")).toHaveLength(1);
+    }
+  });
+
+  it("does not restart selected hourly hydration when unrelated daily data completes", async () => {
+    const others = ["AAA", "ZZZ"].map(symbol => ({
+      id: `US:${symbol}`, symbol, name: symbol,
+      market: "US" as const, currency: "USD" as const,
+    }));
+    const executions = [
+      availabilityExecution({ id: "selected-stable", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" }),
+      ...others.map((instrument, index) => ({
+        ...availabilityExecution({ id: `background-${index}`, row: index + 2, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" }),
+        instrument,
+      })),
+    ];
+    const empty = { candles: [], dailyCandles: [], intervalCoverage: [], coverage: [] };
+    const daily = others.map(() => deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>());
+    const hourly = deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>();
+    const client = createLegacySqliteClient();
+    const getBootstrap = vi.fn().mockResolvedValue({
+      schemaVersion: 1, migration: null, executions, importHistory: [],
+      instruments: [availabilityInstrument, ...others], reviews: [], reviewStates: [],
+      tagSuggestions: [], marketDataJobs: [],
+      settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
+    } satisfies StorageBootstrap);
+    const getMarketData = vi.fn<SqliteHttpClient["getMarketData"]>(async input => {
+      const other = others.findIndex(instrument => instrument.id === input.instrumentId);
+      if (input.interval === "1D" && other >= 0) return daily[other].promise;
+      if (input.interval === "1h" && input.instrumentId === availabilityInstrument.id) return hourly.promise;
+      return empty;
+    });
+    const replaySpy = vi.spyOn(importedReplayHelpers, "createImportedReplay");
+    const originalHistory = importedReplayHelpers.latestImportedHistoryCursor;
+    const historySpy = vi.spyOn(importedReplayHelpers, "latestImportedHistoryCursor");
+    render(
+      <TradeReviewWorkspace initialFrame={initialFrame} showDemo={false}
+        storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient} />,
+    );
+    const user = userEvent.setup();
+    const navigation = await screen.findByRole("navigation", { name: "主导航" });
+    await user.click(within(navigation).getByRole("button", { name: "交易库" }));
+    const library = await screen.findByRole("region", { name: "交易库" });
+    await user.click(within(library).getByRole("tab", { name: "按标的浏览" }));
+    await user.click(within(library).getByRole("button", { name: /^展开.*小鹏汽车.*交易回合（[^，]+，[^）]+）$/ }));
+    await user.click(within(library).getByRole("button", { name: /^打开.*第\d+次交易/ }));
+    await waitFor(() => expect(getMarketData.mock.calls.filter(([input]) => input.interval === "1h" && input.instrumentId === availabilityInstrument.id)).toHaveLength(1));
+    expect(replaySpy.mock.calls.at(-1)?.[0].executions.map(row => row.id)).toEqual(["selected-stable"]);
+    const historyArgs = historySpy.mock.calls.at(-1)!;
+    expect(historySpy.mock.results.at(-1)!.value).toBe(originalHistory(...historyArgs));
+    expect(historySpy.mock.results.at(-1)!.value).toBe("2025-01-07T14:30:00.000Z");
+    replaySpy.mockClear();
+    historySpy.mockClear();
+    const signal = getMarketData.mock.calls.find(([input]) => input.interval === "1h" && input.instrumentId === availabilityInstrument.id)?.[1];
+    for (const pending of daily) {
+      await act(async () => { pending.resolve(empty); await pending.promise; });
+      expect(replaySpy).not.toHaveBeenCalled();
+      expect(historySpy).not.toHaveBeenCalled();
+      expect(signal?.aborted).toBe(false);
+      expect(getMarketData.mock.calls.filter(([input]) => input.interval === "1h" && input.instrumentId === availabilityInstrument.id)).toHaveLength(1);
+    }
+    await act(async () => { hourly.resolve(empty); await hourly.promise; });
+    expect(await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 })).toBeInTheDocument();
+    // The fallback read proves the hourly result was consumed. With both
+    // intervals empty, neither the timeline nor the history cutoff changed.
+    await waitFor(() => expect(getMarketData.mock.calls
+      .filter(([input]) => input.instrumentId === availabilityInstrument.id)
+      .map(([input]) => input.interval)).toEqual(["1D", "1h", "15m"]));
+    expect(screen.getByRole("button", { name: "切换到 1h" })).toBeDisabled();
+    expect(screen.getByLabelText(/行情时间 .*；/)).toHaveAttribute("aria-label", "行情时间 2025-01-07 09:29:59 · America/New_York；成交尚未揭示");
+    expect(replaySpy).not.toHaveBeenCalled();
+    expect(historySpy).not.toHaveBeenCalled();
+    replaySpy.mockRestore();
+    historySpy.mockRestore();
+  });
+
+  it("aborts pending hourly hydration on exit and reloads on reopening", async () => {
+    const others = ["AAA", "ZZZ"].map(symbol => ({
+      id: `US:${symbol}`, symbol, name: symbol,
+      market: "US" as const, currency: "USD" as const,
+    }));
+    const executions = [
+      availabilityExecution({ id: "selected-stable", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" }),
+      ...others.map((instrument, index) => ({
+        ...availabilityExecution({ id: `background-${index}`, row: index + 2, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" }),
+        instrument,
+      })),
+    ];
+    const empty = { candles: [], dailyCandles: [], intervalCoverage: [], coverage: [] };
+    const daily = others.map(() => deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>());
+    const hourly = [deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>(), deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>()];
+    let hourlyCount = 0;
+    const client = createLegacySqliteClient();
+    const getBootstrap = vi.fn().mockResolvedValue({
+      schemaVersion: 1, migration: null, executions, importHistory: [],
+      instruments: [availabilityInstrument, ...others], reviews: [], reviewStates: [],
+      tagSuggestions: [], marketDataJobs: [],
+      settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
+    } satisfies StorageBootstrap);
+    const getMarketData = vi.fn<SqliteHttpClient["getMarketData"]>(async input => {
+      const other = others.findIndex(instrument => instrument.id === input.instrumentId);
+      if (input.interval === "1D" && other >= 0) return daily[other].promise;
+      if (input.interval === "1h" && input.instrumentId === availabilityInstrument.id) return hourly[hourlyCount++].promise;
+      return empty;
+    });
+    render(
+      <TradeReviewWorkspace initialFrame={initialFrame} showDemo={false}
+        storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient} />,
+    );
+    const user = userEvent.setup();
+    const navigation = await screen.findByRole("navigation", { name: "主导航" });
+    await user.click(within(navigation).getByRole("button", { name: "交易库" }));
+    const library = await screen.findByRole("region", { name: "交易库" });
+    await user.click(within(library).getByRole("tab", { name: "按标的浏览" }));
+    await user.click(within(library).getByRole("button", { name: /^展开.*小鹏汽车.*交易回合（[^，]+，[^）]+）$/ }));
+    await user.click(within(library).getByRole("button", { name: /^打开.*第\d+次交易/ }));
+    await waitFor(() => expect(hourlyCount).toBe(1));
+    const signal = getMarketData.mock.calls.find(([input]) => input.interval === "1h")?.[1];
+    for (const pending of daily) {
+      await act(async () => { pending.resolve(empty); await pending.promise; });
+    }
+    await user.click(within(navigation).getByRole("button", { name: "交易库" }));
+    expect(signal?.aborted).toBe(true);
+    const reopenedLibrary = await screen.findByRole("region", { name: "交易库" });
+    await user.click(within(reopenedLibrary).getByRole("tab", { name: "按标的浏览" }));
+      const expand = within(reopenedLibrary).queryByRole("button", { name: /^展开.*小鹏汽车.*交易回合（[^，]+，[^）]+）$/ });
+    if (expand) await user.click(expand);
+    await user.click(within(reopenedLibrary).getByRole("button", { name: /^打开.*第\d+次交易/ }));
+    await waitFor(() => expect(hourlyCount).toBe(2));
+    await act(async () => { hourly[1].resolve(empty); await hourly[1].promise; });
+    expect(await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 })).toBeInTheDocument();
+  });
+
 
   it("does not block the selected replay on another stock's market data", async () => {
     const otherInstrument = {
@@ -2490,12 +3182,13 @@ describe("TradeReviewWorkspace", () => {
     expect(persisted.filter(({ instrument }) => instrument.symbol === "TSLA"))
       .toHaveLength(2);
     expect(persisted).toHaveLength(5);
+    const changed = persisted.filter(row => !existing.some(original => original.id === row.id));
+    expect(changed.map(row => row.instrument.symbol).sort()).toEqual(["AAPL", "MSFT", "TSLA"]);
+    expect(persisted).toEqual(expect.arrayContaining([existing[0], existing[2]]));
     await waitFor(() =>
       expect(mergeExecutions).toHaveBeenCalledWith(
         expect.objectContaining({
-          executions: expect.arrayContaining([
-            expect.objectContaining({ id: "existing-nvda" }),
-          ]),
+          executions: changed,
           replaceExecutionIds: ["existing-msft"],
           importHistory: expect.arrayContaining([
             expect.objectContaining({
@@ -2723,7 +3416,10 @@ describe("TradeReviewWorkspace", () => {
 
     expect(screen.queryByText("未来成交")).not.toBeInTheDocument();
     expect(screen.queryByText(/共 \d+ 根/)).not.toBeInTheDocument();
-    expect(screen.getByText("尚未成交")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "打开股票列表" }));
+    const drawer = await screen.findByRole("dialog", { name: "选择复盘股票" });
+    expect(within(drawer).getByText("尚未成交")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "关闭股票列表" }));
 
     await user.click(
       await screen.findByRole("button", { name: "下一根 K 线" }),
@@ -2748,7 +3444,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("preserves the review timeframe and cursor while top navigation re-enters training mode", async () => {
     const user = userEvent.setup();
-    await renderGoldReplay([], "2026-06-26T08:30:00.000Z", "2026-06-26T02:22:37Z", true);
+    await renderGoldReplay([], "2026-06-26T08:30:00.000Z", "2026-06-26T02:22:15Z", true);
 
     await screen.findByLabelText("图表工具栏");
     await user.click(screen.getByRole("button", { name: "切换到 1h" }));
@@ -2760,10 +3456,10 @@ describe("TradeReviewWorkspace", () => {
       ),
     );
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
-    const goldStock = await screen.findByRole("button", { name: /^(展开|收起)自由黄金-DRS交易回合$/ });
+    const goldStock = await screen.findByRole("button", { name: /^(展开|收起)示例金-甲交易回合（[^，]+，[^）]+）$/ });
     if (goldStock.getAttribute("aria-expanded") !== "true") await user.click(goldStock);
     await user.click(
-      await screen.findByRole("button", { name: /^打开自由黄金-DRS第\d+次交易/ }),
+      await screen.findByRole("button", { name: /^打开示例金-甲第\d+次交易/ }),
     );
     await screen.findByLabelText("图表工具栏");
 
@@ -2800,7 +3496,7 @@ describe("TradeReviewWorkspace", () => {
   });
 
   it("retains a Recall drawing draft per episode and gates completion until a snapshot exists", async () => {
-    await renderGoldReplay([], "2026-06-26T08:30:00.000Z", "2026-06-26T02:22:37Z", true);
+    await renderGoldReplay([], "2026-06-26T08:30:00.000Z", "2026-06-26T02:22:15Z", true);
     const workspace = screen.getByRole("region", { name: "导入交易回忆复盘工作区" });
     const recall = within(workspace);
     const replay = within(recall.getByLabelText("回放控制"));
@@ -2824,13 +3520,10 @@ describe("TradeReviewWorkspace", () => {
       await user.type(layerName, "QA故障注释");
       await user.keyboard("{Enter}");
 
-      await waitFor(() =>
-        expect(screen.getByText("自动保存将在 1 秒后执行")).toBeInTheDocument(),
-      );
+      expect(recall.getByText("保存中…")).toBeInTheDocument();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1000);
+        await vi.advanceTimersByTimeAsync(250);
       });
-      // Advance the real 1000ms debounce under React act, then verify its visible completion.
       expect(await screen.findByText("已保存", {}, { timeout: 2500 })).toBeInTheDocument();
       await waitFor(() => {
         const saved = [...mockRecallRepository.documents.values()].some((value) =>
@@ -2849,10 +3542,10 @@ describe("TradeReviewWorkspace", () => {
       const library = await screen.findByRole("region", { name: "交易库" });
       const browseTabs = within(library).getByRole("tablist", { name: "交易库浏览视图" });
       await postSaveUser.click(within(browseTabs).getByRole("tab", { name: "按标的浏览" }));
-      const goldStock = await within(library).findByRole("button", { name: /^(展开|收起)自由黄金-DRS交易回合$/ });
+      const goldStock = await within(library).findByRole("button", { name: /^(展开|收起)示例金-甲交易回合（[^，]+，[^）]+）$/ });
       if (goldStock.getAttribute("aria-expanded") !== "true") await postSaveUser.click(goldStock);
-      const goldRounds = within(library).getByRole("region", { name: "自由黄金-DRS交易回合" });
-      await postSaveUser.click(within(goldRounds).getByRole("button", { name: /^打开自由黄金-DRS第\d+次交易/ }));
+      const goldRounds = within(library).getByRole("region", { name: "示例金-甲交易回合" });
+      await postSaveUser.click(within(goldRounds).getByRole("button", { name: /^打开示例金-甲第\d+次交易/ }));
       const reopened = await screen.findByRole("region", { name: "导入交易回忆复盘工作区" });
       const reopenedRecall = within(reopened);
       const reopenedChartToolbar = await reopenedRecall.findByLabelText("图表工具栏");
@@ -2869,7 +3562,7 @@ describe("TradeReviewWorkspace", () => {
   });
 
   it("keeps the latest Recall drawing draft while completion is gated", async () => {
-    await renderGoldReplay([], "2026-06-26T08:30:00.000Z", "2026-06-26T02:22:37Z", true);
+    await renderGoldReplay([], "2026-06-26T08:30:00.000Z", "2026-06-26T02:22:15Z", true);
     const workspace = screen.getByRole("region", { name: "导入交易回忆复盘工作区" });
     const recall = within(workspace);
     const replay = within(recall.getByLabelText("回放控制"));
@@ -2892,13 +3585,10 @@ describe("TradeReviewWorkspace", () => {
       await user.clear(layerName);
       await user.type(layerName, "队列稳定性");
       await user.keyboard("{Enter}");
-      await waitFor(() =>
-        expect(screen.getByText("自动保存将在 1 秒后执行")).toBeInTheDocument(),
-      );
+      expect(recall.getByText("保存中…")).toBeInTheDocument();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1000);
+        await vi.advanceTimersByTimeAsync(250);
       });
-      // Advance the real 1000ms debounce under React act, then verify its visible completion.
       expect(await screen.findByText("已保存", {}, { timeout: 2500 })).toBeInTheDocument();
       await waitFor(() => {
         const saved = [...mockRecallRepository.documents.values()].some((value) =>
@@ -3418,6 +4108,7 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getByLabelText(/行情时间 2025-01-03/)).toBeInTheDocument();
     expect(screen.queryByText("No candle is available at or before the replay cursor.")).not.toBeInTheDocument();
     expect(screen.getByText(/有成交找不到对应 K 线/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "留存当前快照" })).toBeDisabled();
   });
 
   it("extends an open episode through cached data after its latest fill", async () => {
@@ -3474,7 +4165,9 @@ describe("TradeReviewWorkspace", () => {
     saveImportedExecutions(executions);
     const [oldEpisode] = buildTradeEpisodes(executions);
     vi.mocked(fetch).mockImplementation(async (input) =>
-      String(input).includes("/api/instruments/resolve")
+      String(input) === "/api/storage/tradingview-account-migration/aliases"
+        ? Response.json({ aliases: [] })
+        : String(input).includes("/api/instruments/resolve")
         ? Response.json({
             market: "US",
             symbol: "XPEV",
@@ -3492,14 +4185,13 @@ describe("TradeReviewWorkspace", () => {
 
     render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
     await enterImportedReviewFromDashboard();
-    await screen.findByRole("combobox", { name: "交易回合" });
+    const refreshEpisodeSelect = await screen.findByRole("combobox", { name: "交易回合" });
     const refreshToolbar = await screen.findByLabelText("图表工具栏");
-    const refreshEpisodeSelect = screen.getByRole("combobox", { name: "交易回合" });
     mockRecallRepository.loadDelayMs = 10;
     fireEvent.change(screen.getByLabelText("计划入场"), { target: { value: "12" } });
     await user.click(within(refreshToolbar).getByRole("button", { name: "行情数据详情" }));
     await user.click(
-      await screen.findByRole("button", { name: "刷新行情数据" }),
+      within(await screen.findByRole("dialog", { name: "行情数据详情" })).getByRole("button", { name: "刷新行情数据" }),
     );
     await waitFor(() =>
       expect(
@@ -3514,7 +4206,7 @@ describe("TradeReviewWorkspace", () => {
     // until the control is usable before switching episodes so the second
     // refresh cannot race the first request's state transition.
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "刷新行情数据" })).toBeEnabled(),
+      expect(within(screen.getByRole("dialog", { name: "行情数据详情" })).getByRole("button", { name: "刷新行情数据" })).toBeEnabled(),
     );
     expect(screen.getByLabelText("图表工具栏")).toBe(refreshToolbar);
     expect(screen.getByRole("combobox", { name: "交易回合" })).toBe(refreshEpisodeSelect);
@@ -3528,29 +4220,25 @@ describe("TradeReviewWorkspace", () => {
       ["2024-12-26T14:30:00.000Z", "2025-01-06T15:59:59.999Z"],
     ]);
 
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "交易回合" }),
-      oldEpisode.id,
-    );
+    await user.selectOptions(refreshEpisodeSelect, oldEpisode.id);
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "交易回合" })).toHaveValue(oldEpisode.id),
     );
-    await screen.findByLabelText("图表工具栏");
+    const episodeToolbar = await screen.findByLabelText("图表工具栏");
     vi.mocked(fetch).mockClear();
-    const dataDetailsButton = screen.getByRole("button", { name: "行情数据详情" });
+    const dataDetailsButton = within(episodeToolbar).getByRole("button", { name: "行情数据详情" });
     expect(dataDetailsButton).toBeVisible();
     await waitFor(() => expect(dataDetailsButton).toHaveAttribute("aria-expanded", "false"));
     if (!screen.queryByRole("dialog", { name: "行情数据详情" })) {
       await user.click(dataDetailsButton);
       if (dataDetailsButton.getAttribute("aria-expanded") !== "true") {
-        await user.click(screen.getByRole("button", { name: "行情数据详情" }));
+        await user.click(within(screen.getByLabelText("图表工具栏")).getByRole("button", { name: "行情数据详情" }));
       }
-      await waitFor(() => expect(screen.getByRole("button", { name: "行情数据详情" })).toHaveAttribute("aria-expanded", "true"));
+      await waitFor(() => expect(within(screen.getByLabelText("图表工具栏")).getByRole("button", { name: "行情数据详情" })).toHaveAttribute("aria-expanded", "true"));
     }
-    await waitFor(() => expect(screen.getByRole("dialog", { name: "行情数据详情" })).toBeVisible());
-    await user.click(
-      await screen.findByRole("button", { name: "刷新行情数据" }),
-    );
+    const details = await screen.findByRole("dialog", { name: "行情数据详情" });
+    expect(details).toBeVisible();
+    await user.click(within(details).getByRole("button", { name: "刷新行情数据" }));
     await waitFor(() => expect(intradayRequests()).toHaveLength(1));
     expect(
       intradayRequests().map((request) => [
@@ -3585,7 +4273,9 @@ describe("TradeReviewWorkspace", () => {
       },
     ]);
     vi.mocked(fetch).mockImplementation(async (input) =>
-      String(input).includes("/api/market-data/")
+      String(input) === "/api/storage/tradingview-account-migration/aliases"
+        ? Response.json({ aliases: [] })
+        : String(input).includes("/api/market-data/")
         ? Response.json(
             { error: { code: "source-unavailable" } },
             { status: 502 },
@@ -3631,15 +4321,18 @@ describe("TradeReviewWorkspace", () => {
       availabilityExecution({ id: "library-open", row: 2, side: "buy", executedAt: "2025-01-02T14:30:00.000Z" }),
       availabilityExecution({ id: "library-close", row: 3, side: "sell", executedAt: "2025-01-02T15:00:00.000Z" }),
     ]);
-    vi.mocked(fetch).mockImplementation(async (input) => String(input).includes("/api/instruments/resolve")
-      ? Response.json({ market: "US", symbol: "XPEV", name: "小鹏汽车", assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-07-30T00:00:00.000Z" })
-      : Response.json({ error: { code: "source-unavailable" } }, { status: 502 }));
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      String(input) === "/api/storage/tradingview-account-migration/aliases"
+        ? Response.json({ aliases: [] })
+        : String(input).includes("/api/instruments/resolve")
+          ? Response.json({ market: "US", symbol: "XPEV", name: "小鹏汽车", assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-07-30T00:00:00.000Z" })
+          : Response.json({ error: { code: "source-unavailable" } }, { status: 502 }));
     const merge = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "mergeExecutions");
     render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
     await user.click(await screen.findByRole("button", { name: "交易库" }));
     await user.type(screen.getByRole("searchbox", { name: "搜索股票" }), "XPEV");
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
-    const xpevStock = screen.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合$/ });
+    const xpevStock = screen.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (xpevStock.getAttribute("aria-expanded") !== "true") await user.click(xpevStock);
     await user.click(screen.getByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }));
     await screen.findByLabelText("图表工具栏");
@@ -3659,9 +4352,12 @@ describe("TradeReviewWorkspace", () => {
       availabilityExecution({ id: "library-open-confirm", row: 2, side: "buy", executedAt: "2025-01-02T14:30:00.000Z" }),
       availabilityExecution({ id: "library-close-confirm", row: 3, side: "sell", executedAt: "2025-01-02T15:00:00.000Z" }),
     ]);
-    vi.mocked(fetch).mockImplementation(async (input) => String(input).includes("/api/instruments/resolve")
-      ? Response.json({ market: "US", symbol: "XPEV", name: "小鹏汽车", assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-07-30T00:00:00.000Z" })
-      : Response.json({ error: { code: "source-unavailable" } }, { status: 502 }));
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      String(input) === "/api/storage/tradingview-account-migration/aliases"
+        ? Response.json({ aliases: [] })
+        : String(input).includes("/api/instruments/resolve")
+          ? Response.json({ market: "US", symbol: "XPEV", name: "小鹏汽车", assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-07-30T00:00:00.000Z" })
+          : Response.json({ error: { code: "source-unavailable" } }, { status: 502 }));
     const merge = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "mergeExecutions");
     render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
@@ -3671,7 +4367,7 @@ describe("TradeReviewWorkspace", () => {
     await user.type(libraryQueries.getByRole("searchbox", { name: "搜索股票" }), "XPEV");
     const browseTabs = libraryQueries.getByRole("tablist", { name: "交易库浏览视图" });
     await user.click(within(browseTabs).getByRole("tab", { name: "按标的浏览" }));
-    const xpevStock = libraryQueries.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合$/ });
+    const xpevStock = libraryQueries.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (xpevStock.getAttribute("aria-expanded") !== "true") await user.click(xpevStock);
     const xpevRounds = libraryQueries.getByRole("region", { name: "小鹏汽车交易回合" });
     await user.click(within(xpevRounds).getByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }));
@@ -3682,7 +4378,15 @@ describe("TradeReviewWorkspace", () => {
     await user.upload(input, file);
     const confirmation = await findImportConfirmation();
     await user.click(confirmation);
-    await waitFor(() => expect(merge.mock.calls.some(([payload]) => payload.executions.length === 3)).toBe(true));
+    await waitFor(() => expect(merge).toHaveBeenCalledWith(expect.objectContaining({
+      executions: [expect.objectContaining({
+        instrument: expect.objectContaining({ id: "US:XPEV" }),
+        executedAt: "2025-01-06T14:30:00.000Z",
+      })],
+    })));
+    const saved = loadImportedExecutions();
+    expect(saved).toHaveLength(3);
+    expect(saved.map(row => row.id)).toEqual(expect.arrayContaining(["library-open-confirm", "library-close-confirm"]));
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "确认导入交易记录" })).not.toBeInTheDocument(),
     );
@@ -3717,7 +4421,7 @@ describe("TradeReviewWorkspace", () => {
       ),
     );
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
-    const xpevStock = await screen.findByRole("button", { name: /^(展开|收起)小鹏汽车交易回合$/ });
+    const xpevStock = await screen.findByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (xpevStock.getAttribute("aria-expanded") !== "true") await user.click(xpevStock);
     await user.click(await screen.findByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }));
 
@@ -3735,7 +4439,7 @@ describe("TradeReviewWorkspace", () => {
     }
     expect(within(screen.getByRole("region", { name: "导入交易回忆复盘工作区" })).getByText("完整历史：当前回合成交全部显示；返回后恢复原回放边界。")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "返回交易库" }));
-    expect(await screen.findByRole("button", { name: "收起小鹏汽车交易回合" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^收起小鹏汽车交易回合（[^，]+，[^）]+）$/ })).toBeInTheDocument();
   });
 
   it("keeps complete-history executions within the selected account", async () => {
@@ -3786,7 +4490,7 @@ describe("TradeReviewWorkspace", () => {
       within(filterDrawer).getByRole("button", { name: "应用筛选" }),
     );
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
-    const xpevStock = screen.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合$/ });
+    const xpevStock = screen.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (xpevStock.getAttribute("aria-expanded") !== "true") await user.click(xpevStock);
     await user.click(screen.getByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }));
 
@@ -4289,7 +4993,7 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getByRole("button", { name: "图层" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "图层" })).toHaveAttribute(
       "title",
-      "当前没有可见绘图",
+      "当前没有可管理绘图",
     );
     expect(
       screen.getByRole("button", { name: "进入全屏" }),
@@ -4873,14 +5577,24 @@ describe("TradeReviewWorkspace", () => {
       drawings: [],
     });
 
+    const originalReplay = importedReplayHelpers.createImportedReplay;
+    const replaySpy = vi.spyOn(importedReplayHelpers, "createImportedReplay");
     render(<TradeReviewWorkspace initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
 
     await user.click(screen.getByRole("button", { name: "切换到 15m" }));
     expect(screen.getByLabelText(/行情时间 2025-01-02/)).toBeInTheDocument();
     expect(screen.queryByText(/收 11\.00/)).not.toBeInTheDocument();
+    const inputBefore = replaySpy.mock.calls.at(-1)![0];
+    expect(inputBefore.candles).toHaveLength(1);
+    expect(inputBefore.storedCursor).toBe("2025-01-02T10:06:59.999Z");
+    const resultBefore = replaySpy.mock.results.at(-1)!.value;
+    expect(resultBefore.next()).toBe("2025-01-02T10:15:00.000Z");
+    expect(resultBefore.next()).toBe(originalReplay(inputBefore).next());
+    replaySpy.mockClear();
     await user.click(screen.getByRole("button", { name: "下一根 K 线" }));
     expect(screen.getByText(/收 11\.00/)).toBeInTheDocument();
+    replaySpy.mockRestore();
   });
 
   it("restores the selected episode replay context independently", async () => {
@@ -5127,12 +5841,23 @@ describe("TradeReviewWorkspace", () => {
     // Recall review text is attached to drawings/snapshots; the legacy notes
     // tab is covered by the dedicated Recall workspace tests.
 
+    const originalReplay = importedReplayHelpers.createImportedReplay;
+    const replaySpy = vi.spyOn(importedReplayHelpers, "createImportedReplay");
     await user.selectOptions(
       screen.getByRole("combobox", { name: "交易回合" }),
       oldEpisode.id,
     );
 
     await screen.findByLabelText(/行情时间 2025-01-02/);
+    const changedCall = replaySpy.mock.calls.find(([input]) => input.executions.some(e => e.id === "old-open"));
+    expect(changedCall).toBeDefined();
+    expect(changedCall![0].storedCursor).toBe("2025-01-02T14:45:00.000Z");
+    const result = replaySpy.mock.results[replaySpy.mock.calls.indexOf(changedCall!)].value;
+    expect(result.currentCursor).toBe(originalReplay(changedCall![0]).currentCursor);
+    expect(result.nextExecution()).toBe(originalReplay(changedCall![0]).nextExecution());
+    expect(result.nextExecution()).toBe("2025-01-02T15:00:00.000Z");
+    replaySpy.mockRestore();
+
     expect(screen.getByRole("button", { name: "图层" })).toBeInTheDocument();
     // Per-episode Recall drawings and snapshot persistence are covered by the
     // dedicated RecallWorkspace tests; this parent test verifies navigation.
@@ -5261,11 +5986,12 @@ describe("TradeReviewWorkspace", () => {
 
     // The same workspace-owned scope must keep the complete account/run option
     // sets when the user enters the library, even after selecting one run.
-    await user.click(screen.getByRole("button", { name: "交易库" }));
-    await screen.findByRole("region", { name: "交易库" });
-    const library = () => screen.getByRole("region", { name: "交易库" });
-    const libraryRun = () => within(library()).getByRole("combobox", { name: "共享模拟运行" });
-    const libraryAccount = () => within(library()).getByRole("combobox", { name: "共享账户" });
+    const navigation = within(screen.getByRole("navigation", { name: "主导航" }));
+    await user.click(navigation.getByRole("button", { name: "交易库" }));
+    const library = within(await screen.findByRole("region", { name: "交易库" }));
+    const libraryRun = () => library.getByRole("combobox", { name: "共享模拟运行" });
+    const libraryAccount = () => library.getByRole("combobox", { name: "共享账户" });
+    expect(library.getByRole("combobox", { name: "交易性质" })).toHaveValue("simulation");
     expect(within(libraryRun()).getAllByRole("option")).toHaveLength(3);
     expect(within(libraryAccount()).getAllByRole("option")).toHaveLength(3);
     await user.selectOptions(libraryRun(), "run-a");
@@ -5332,10 +6058,14 @@ describe("TradeReviewWorkspace", () => {
     const library = await screen.findByRole("region", { name: "交易库" });
     const nature = within(library).getByRole("combobox", { name: "交易性质" });
     await user.selectOptions(nature, "simulation");
-    const account = within(library).getByRole("combobox", { name: "共享账户" });
-    await user.selectOptions(account, TRADINGVIEW_CANONICAL_ACCOUNT_ID);
-    await waitFor(() => expect(account).toHaveValue(TRADINGVIEW_CANONICAL_ACCOUNT_ID));
-    expect(within(library).queryByRole("combobox", { name: "共享模拟运行" })).not.toBeInTheDocument();
+    // Changing nature replaces the live controls with simulation controls.
+    const currentLibrary = () => within(screen.getByRole("region", { name: "交易库" }));
+    const account = () => currentLibrary().getByRole("combobox", { name: "共享账户" });
+    await waitFor(() => expect(within(account()).getByRole("option", { name: /TradingView/ })).toHaveValue(TRADINGVIEW_CANONICAL_ACCOUNT_ID));
+    await user.selectOptions(account(), TRADINGVIEW_CANONICAL_ACCOUNT_ID);
+    await waitFor(() => expect(account()).toHaveValue(TRADINGVIEW_CANONICAL_ACCOUNT_ID));
+    expect(currentLibrary().getByRole("combobox", { name: "交易性质" })).toHaveValue("simulation");
+    expect(currentLibrary().queryByRole("combobox", { name: "共享模拟运行" })).not.toBeInTheDocument();
   });
 
   it("returns to the trading room with its filters, period, and calendar view after opening a holding review", async () => {
@@ -5375,7 +6105,7 @@ describe("TradeReviewWorkspace", () => {
     await within(holdings).findByText("1 个未平仓回合");
     await user.click(within(holdings).getByRole("button", { name: "打开持仓回合复盘" }));
     await screen.findByLabelText("图表工具栏");
-    await user.click(screen.getByRole("button", { name: "我的交易室" }));
+    await user.click(screen.getByRole("button", { name: "返回我的交易室" }));
 
     const returnedDashboard = await screen.findByRole("region", { name: "我的交易室" });
     const returnedScope = within(returnedDashboard).getByRole("region", { name: "交易室范围" });
@@ -5393,6 +6123,105 @@ describe("TradeReviewWorkspace", () => {
     }
     expect(within(returnedScope).getByRole("combobox", { name: "交易室币种筛选" })).toHaveValue("USD");
     expect(within(returnedScope).getByText("更多筛选 · 1 项已启用")).toBeInTheDocument();
+  });
+
+  it.each(["full", "indexed", "scoped"])("keeps the library round number for each same-time episode ID in Recall (%s)", async mode => {
+    const user = userEvent.setup();
+    const round = (start: number, day: string, accountId = "acct") => (["buy", "sell"] as const).map((side, i) => ({
+      ...availabilityExecution({ id: `round-${start + i}`, row: start + i, side, executedAt: `${day}T14:30:00Z` }),
+      source: { platform: "futu", tradeNature: "live", row: start + i, sourceOrder: start + i, fileFingerprint: "rounds" } as const,
+      accountId,
+    }));
+    const day = "2026-03-04";
+    const fills = [...round(1, day), ...round(3, day)];
+    if (mode === "indexed") fills.push(...round(5, day, "second"), ...round(7, "2026-03-05"));
+    if (mode === "scoped") fills.push(...round(5, "2026-03-03"), ...round(7, "2026-03-05"));
+    saveImportedExecutions(fills);
+    const client = mockSqliteClient.current as SqliteHttpClient;
+    const bind = vi.spyOn(livePairBinding, "bindPairs");
+    if (mode === "indexed") {
+      const bootstrap = await client.getBootstrap();
+      client.getBootstrap = async () => ({ ...bootstrap, livePairIndex: prepareLivePairIndex(bootstrap).index });
+    }
+    const scoped = mode === "scoped";
+    const readScope = vi.spyOn(client, "getLibraryScope");
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false}
+      homeLibraryEntry={scoped
+        ? { accounts: ["acct"], market: "all", from: day, to: null, instrumentId: availabilityInstrument.id, returnTo: "/home" }
+        : { accounts: [], market: "all", from: null, to: null }}
+      legacyStateExporter={async () => null} activeAliasLoader={testRevisionAliases} />);
+    const library = await screen.findByRole("region", { name: "交易库" });
+    await user.click(await within(library).findByRole("button", { name: /^展开小鹏汽车交易回合/ }));
+    if (mode === "indexed") expect(bind).toHaveReturnedWith(true);
+    if (scoped) expect(readScope).toHaveBeenCalledOnce();
+    const count = mode === "full" ? 2 : scoped ? 3 : 4;
+    const rounds = Array.from({ length: count }, (_, i) => within(library).getByRole("button", { name: new RegExp(`^打开小鹏汽车第${i + 1}次交易`) }));
+    const ids = rounds.map(row => row.getAttribute("data-library-focus")!.slice("stock-round:".length));
+    await user.click(rounds[0]);
+    const selector = await screen.findByRole("combobox", { name: "交易回合" });
+    expect(selector).toHaveValue(ids[0]);
+    const options = within(selector).getAllByRole("option");
+    expect(options).toHaveLength(fills.length / 2);
+    expect(new Set(options.map(option => option.textContent)).size).toBe(options.length);
+    ids.forEach((id, index) => {
+      expect(within(selector).getByRole("option", { name: `第 ${index + 1} 次` })).toHaveValue(id);
+    });
+    await user.selectOptions(selector, ids[1]);
+    const current = () => screen.getByRole("combobox", { name: "交易回合" });
+    await waitFor(() => expect(current()).toHaveValue(ids[1]));
+    expect(current()).toHaveDisplayValue("第 2 次");
+    if (mode === "full") {
+      openMoreRecords();
+      const more = within(screen.getByLabelText("更多记录与完成"));
+      await user.click(more.getByRole("button", { name: "完整历史" }));
+      expect(current()).toHaveDisplayValue("第 2 次 · 已平仓");
+      await user.click(more.getByRole("button", { name: "返回回放" }));
+      expect(current()).toHaveDisplayValue("第 2 次");
+    }
+  });
+
+  it.each(["full", "indexed"])("distinguishes matching live library numbers across legacy and explicit entries (%s)", async mode => {
+    const user = userEvent.setup();
+    const first = availabilityExecution({ id: "legacy", row: 1, side: "buy", executedAt: "2026-03-04T14:30:00Z" });
+    // The historic row has no explicit nature. Its supported contract and
+    // fingerprint establish live provenance without rewriting its episode ID.
+    first.source = { platform: "futu", row: 1, inputKind: "statement", formatRuleId: "futu/xlsx/trades-v1", fileFingerprint: "a".repeat(64) };
+    // Same-account live fills now share one inventory, so an intervening
+    // close is needed to produce two rounds at the same opening timestamp.
+    const explicit: TradeExecution = {
+      ...first, id: "explicit", source: { ...first.source, row: 3, tradeNature: "live" },
+      accountId: mode === "full" ? "other" : first.accountId,
+    };
+    const close: TradeExecution = {
+      ...first, id: "legacy-close", side: "sell", source: { ...first.source, row: 2 },
+    };
+    const fills = mode === "full" ? [first, explicit] : [first, close, explicit];
+    expect(buildTradeEpisodes(fills).map(episode => episode.executions[0].id)).toEqual(["legacy", "explicit"]);
+    saveImportedExecutions(fills);
+    if (mode === "indexed") {
+      const client = mockSqliteClient.current as SqliteHttpClient;
+      const bootstrap = await client.getBootstrap();
+      client.getBootstrap = async () => ({ ...bootstrap, livePairIndex: prepareLivePairIndex(bootstrap).index });
+    }
+    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false}
+      homeLibraryEntry={{ accounts: [], market: "all", from: null, to: null }}
+      legacyStateExporter={async () => null} activeAliasLoader={testRevisionAliases} />);
+    const library = await screen.findByRole("region", { name: "交易库" });
+    await user.click(await within(library).findByRole("button", { name: /^展开小鹏汽车交易回合/ }));
+    const rows = within(library).getAllByRole("button", { name: /^打开小鹏汽车第\d+次交易/ });
+    expect(rows).toHaveLength(2);
+    const ids = rows.map(row => row.getAttribute("data-library-focus")!.slice("stock-round:".length))
+      .sort((a, b) => a.localeCompare(b));
+    const [firstRow, secondRow] = [1, 2].map(n => within(library).getByRole("button", { name: new RegExp(`^打开小鹏汽车第${n}次交易`) }));
+    expect(firstRow).toHaveAttribute("data-library-focus", `stock-round:${ids[0]}`);
+    expect(secondRow).toHaveAttribute("data-library-focus", `stock-round:${ids[1]}`);
+    await user.click(secondRow);
+    const selector = await screen.findByRole("combobox", { name: "交易回合" });
+    expect(selector).toHaveValue(ids[1]);
+    expect(selector).toHaveDisplayValue("第 2 次");
+    expect(within(selector).getByRole("option", { name: "第 1 次" })).toHaveValue(ids[0]);
+    await user.selectOptions(selector, ids[0]);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "交易回合" })).toHaveValue(ids[0]));
   });
 
   it("returns to the library with its expanded stock context after opening a library round", async () => {
@@ -5421,14 +6250,16 @@ describe("TradeReviewWorkspace", () => {
     );
     const library = await screen.findByRole("region", { name: "交易库" });
     expect(within(library).getByRole("tab", { name: "按标的浏览" })).toHaveAttribute("aria-selected", "true");
-    const stock = within(library).getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合$/ });
+    const stock = within(library).getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (stock.getAttribute("aria-expanded") !== "true") await user.click(stock);
     await user.click(await within(library).findByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }));
     await screen.findByLabelText("图表工具栏");
-    await user.click(screen.getByRole("button", { name: "返回交易库" }));
+    const backToLibrary = screen.getByText("返回交易库", { selector: "button" });
+    expect(backToLibrary).toHaveAccessibleName("返回交易库");
+    await user.click(backToLibrary);
 
     const returnedLibrary = await screen.findByRole("region", { name: "交易库" });
-    expect(within(returnedLibrary).getByRole("button", { name: "收起小鹏汽车交易回合" })).toBeInTheDocument();
+    expect(within(returnedLibrary).getByRole("button", { name: /^收起小鹏汽车交易回合（[^，]+，[^）]+）$/ })).toBeInTheDocument();
   });
 
   it("opens stock entries in the shared workbench and preserves library browsing state", async () => {
@@ -5445,6 +6276,7 @@ describe("TradeReviewWorkspace", () => {
         id: "old-buy",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 2,
           sourceTimestampText: "旧回合买入",
         },
@@ -5461,6 +6293,7 @@ describe("TradeReviewWorkspace", () => {
         id: "old-sell",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 3,
           sourceTimestampText: "旧回合卖出",
         },
@@ -5477,6 +6310,7 @@ describe("TradeReviewWorkspace", () => {
         id: "new-buy",
         source: {
           platform: "futu",
+          tradeNature: "live",
           row: 4,
           sourceTimestampText: "新回合买入",
         },
@@ -5525,9 +6359,10 @@ describe("TradeReviewWorkspace", () => {
     expect(
       screen.getByRole("button", { name: "移除年份：2025" }),
     ).toBeInTheDocument();
-    fireEvent.scroll(screen.getByRole("region", { name: "交易库" }), { target: { scrollTop: 240 } });
-    await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
-    const xpevStock = screen.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合$/ });
+    const scrollOwner = () => screen.getByRole("region", { name: "交易库" }).closest<HTMLElement>(".workspace.library-mode")!;
+    expect(screen.getByRole("tab", { name: "按标的浏览" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.scroll(scrollOwner(), { target: { scrollTop: 240 } });
+    const xpevStock = screen.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (xpevStock.getAttribute("aria-expanded") !== "true") await user.click(xpevStock);
     await user.click(
       screen.getByRole("button", { name: /^打开小鹏汽车第2次交易/ }),
@@ -5560,7 +6395,7 @@ describe("TradeReviewWorkspace", () => {
     await user.click(
       within(reopenedFilterDrawer).getByRole("button", { name: "取消" }),
     );
-    expect(screen.getByRole("region", { name: "交易库" }).scrollTop).toBe(240);
+    expect(scrollOwner().scrollTop).toBe(240);
     expect(cacheReads).not.toHaveBeenCalled();
     expectOnlyLocalFxFetches();
   });
@@ -5570,7 +6405,7 @@ describe("TradeReviewWorkspace", () => {
     const executions: TradeExecution[] = [
       {
         id: "xiaomi-buy",
-        source: { platform: "futu", row: 2 },
+        source: { platform: "futu", row: 2, tradeNature: "live" },
         accountId: "acct",
         accountLabel: "富途",
         instrument: {
@@ -5588,7 +6423,7 @@ describe("TradeReviewWorkspace", () => {
       },
       {
         id: "xpev-buy",
-        source: { platform: "futu", row: 3 },
+        source: { platform: "futu", row: 3, tradeNature: "live" },
         accountId: "acct",
         accountLabel: "富途",
         instrument: {
@@ -5658,7 +6493,7 @@ describe("TradeReviewWorkspace", () => {
     await screen.findByRole("heading", { name: /小米集团-W/ });
     await user.click(screen.getByRole("button", { name: "交易库" }));
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
-    const xpevStock = screen.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合$/ });
+    const xpevStock = screen.getByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (xpevStock.getAttribute("aria-expanded") !== "true") await user.click(xpevStock);
     await user.click(screen.getByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }));
 
@@ -5672,7 +6507,7 @@ describe("TradeReviewWorkspace", () => {
     const executions: TradeExecution[] = [
       {
         id: "xpev-review-buy",
-        source: { platform: "futu", row: 2 },
+        source: { platform: "futu", row: 2, tradeNature: "live" },
         accountId: "acct",
         accountLabel: "富途",
         instrument: {
@@ -5690,7 +6525,7 @@ describe("TradeReviewWorkspace", () => {
       },
       {
         id: "xpev-review-sell",
-        source: { platform: "futu", row: 3 },
+        source: { platform: "futu", row: 3, tradeNature: "live" },
         accountId: "acct",
         accountLabel: "富途",
         instrument: {
@@ -5711,20 +6546,20 @@ describe("TradeReviewWorkspace", () => {
     const [episode] = buildTradeEpisodes(executions);
     await new IndexedDbMarketDataRepository().commitSyncResult({
       instrumentId: "US:XPEV",
-      candles: [{
+      candles: ["2025-01-02", "2025-01-03"].map((tradingDate) => ({
         instrumentId: "US:XPEV",
-        tradingDate: "2025-01-03",
+        tradingDate,
         open: "11",
         high: "13",
         low: "10",
         close: "12",
         volume: "1000",
         currency: "USD",
-        provider: "yahoo",
+        provider: "yahoo" as const,
         providerSymbol: "XPEV",
-        adjustmentMode: "raw",
+        adjustmentMode: "raw" as const,
         fetchedAt: "2025-01-04T00:00:00Z",
-      }],
+      })),
       coverage: [{
         startDate: "2025-01-01",
         endDate: "2025-02-01",
@@ -5766,7 +6601,7 @@ describe("TradeReviewWorkspace", () => {
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
     await user.click(screen.getByRole("button", { name: "交易库" }));
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
-    const xpevStock = await screen.findByRole("button", { name: /^(展开|收起)小鹏汽车交易回合$/ });
+    const xpevStock = await screen.findByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (xpevStock.getAttribute("aria-expanded") !== "true") await user.click(xpevStock);
     await user.click(
       await screen.findByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }),
@@ -5775,6 +6610,7 @@ describe("TradeReviewWorkspace", () => {
     expect(await screen.findByLabelText("图表工具栏")).toBeInTheDocument();
     expect(screen.getByLabelText("阶段快照")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "交易回合" })).toHaveValue(episode.id);
+    expect(screen.queryByText(/有成交找不到对应 K 线/)).not.toBeInTheDocument();
     const retainButton = screen.getByRole("button", { name: "留存当前快照" });
     expect(retainButton).toBeEnabled();
     expectOnlyLocalFxFetches();

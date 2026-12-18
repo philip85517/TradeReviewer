@@ -10,7 +10,7 @@ export function useReferenceCapital(options: { enabled?: boolean; client?: Refer
   const [defaultClient] = useState(() => createReferenceCapitalClient());
   const { enabled = true, client = defaultClient } = options;
   const [state, setState] = useState<ReferenceCapitalState>(emptyReferenceCapitalState);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(enabled);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);

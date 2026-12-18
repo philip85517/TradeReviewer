@@ -1098,6 +1098,13 @@ function isMutatingMode(mode) {
 
 export async function runDeployment(options, dependencies = {}) {
   const { mode = "full", sourceDir = process.cwd(), targetDir = DEFAULT_DEPLOY_ROOT, dryRun = false } = options;
+  // A native installation can retain an old .env pointing at a different
+  // business database. Docker has no native release approval or writer proof.
+  // Refuse before full deployment can even create/chmod the host database.
+  const nativeStage = mode === "code" && typeof options.acceptRelease === "function" && typeof dependencies.recoverAcceptedRelease === "function";
+  if (["full", "deploy", "code", "rollback", "restore"].includes(mode) && !nativeStage) {
+    await assertDockerTarget(targetDir);
+  }
   if (OPERATION_SCRIPTS[mode]) {
     const operation = () =>
       runOperationalCommand(
@@ -1232,7 +1239,6 @@ export async function runDeployment(options, dependencies = {}) {
       return { ...release, accepted: false };
     } catch (error) {
       let finalError = error;
-      try { await options.onFailure?.(error); } catch (recoveryError) { finalError = new Error(`${finalError.message}\nControl-plane recovery failed:\n${recoveryError.message}`, { cause: finalError }); }
       if (runtimeTransaction) {
         try {
           await runtimeTransaction.restore();
@@ -1267,11 +1273,22 @@ export async function runDeployment(options, dependencies = {}) {
           });
         }
       }
+      // Keep the guarded shortcut installed until the failed service has
+      // stopped and its current link has been checked under the lock.
+      try { await options.onFailure?.(error); } catch (recoveryError) { finalError = new Error(`${finalError.message}\nControl-plane recovery failed:\n${recoveryError.message}`, { cause: finalError }); }
       if (temporaryLink) await rm(temporaryLink, { force: true }).catch(() => undefined);
       if (releaseReserved && !error.preserveRelease) await rm(releaseDir, { recursive: true, force: true }).catch(() => undefined);
       throw finalError;
     }
   });
+}
+
+async function assertDockerTarget(targetDir) {
+  for (const marker of ["config/runtime.json", "ops/deploy-native.mjs", "ops/native-node.sh", "ops/start-native.command"]) {
+    try { await lstat(join(targetDir, marker)); }
+    catch (error) { if (error.code === "ENOENT") continue; throw error; }
+    throw new Error("Refusing Docker writer on a native deployment target");
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

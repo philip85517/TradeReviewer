@@ -46,6 +46,45 @@ function execution(id: string, executedAt: string): TradeExecution {
 }
 
 describe("mapExecutionsToCandles", () => {
+  it("preserves full-sequence boundaries, stable duplicates and daily ordinal precedence", () => {
+    const fill = execution("x", "2025-01-02T10:30:00Z");
+    fill.source.marketCalendarDate = "2025-01-02";
+    const a = { ...candles[0], time: "2025-01-02T10:00:00Z" };
+    const b = { ...candles[0], time: "2025-01-02T10:00:00.000Z" };
+    const daily = { ...a, tradingDates: ["other", "2025-01-02"] };
+    expect(mapExecutionsToCandles([a, b], [fill])[0].candleTime).toBe(b.time);
+    expect(mapExecutionsToCandles([b, a], [fill])[0].candleTime).toBe(a.time);
+    expect(mapExecutionsToCandles([daily, b], [fill])[0].candleTime).toBe(daily.time);
+    const later = { ...daily, time: "2025-01-02T12:00:00Z" };
+    expect(mapExecutionsToCandles([a, later], [fill])[0].candleTime).toBe(a.time);
+    const blocked = { ...candles[1], tradingDates: [] };
+    const after = execution("after", "2025-01-02T11:30:00Z");
+    expect(mapExecutionsToCandles([a, blocked], [after])).toEqual([]);
+    for (const knowledgeAt of ["2025-01-02T11:15:00Z", "invalid"]) {
+      expect(mapExecutionsToCandles([a, { ...candles[1], knowledgeAt }], [after])).toEqual([]);
+    }
+  });
+
+  it("keeps duplicate IDs and observes mutations across calls", () => {
+    const first = execution("same", "2025-01-02T10:30:00Z");
+    const second = execution("same", "2025-01-02T11:30:00Z");
+    const rows = candles.map(c => ({ ...c }));
+    expect(mapExecutionsToCandles(rows, [first, second])).toEqual([
+      { executionId: "same", candleTime: rows[0].time },
+      { executionId: "same", candleTime: rows[1].time },
+    ]);
+    expect(groupExecutionsByCandle(rows, [first, second])[0]).toMatchObject({ candleTime: rows[1].time, fillCount: 2 });
+    rows[1].knowledgeAt = "2025-01-02T11:15:00Z";
+    expect(mapExecutionsToCandles(rows, [first, second])).toEqual([{ executionId: "same", candleTime: rows[0].time }]);
+    expect(groupExecutionsByCandle(rows, [first, second])[0]).toMatchObject({ candleTime: rows[0].time, fillCount: 2 });
+    rows[0].tradingDates = ["2025-01-02"];
+    first.source.marketCalendarDate = "2025-01-02";
+    first.executedAt = "2025-01-02T09:00:00Z";
+    expect(mapExecutionsToCandles(rows, [first])[0].candleTime).toBe(rows[0].time);
+    rows[0].tradingDates[0] = "other";
+    expect(mapExecutionsToCandles(rows, [first])).toEqual([]);
+  });
+
   it("never maps confirmed grey-market fills onto regular-market candles", () => {
     const fill = execution("grey", "2025-01-02T10:12:00.000Z");
     const grey = { ...fill, source: { ...fill.source, tradingSession: "grey-market" as const } };

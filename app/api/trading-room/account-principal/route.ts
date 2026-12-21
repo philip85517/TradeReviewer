@@ -12,6 +12,7 @@ import {
   isAccountPrincipalProvisional,
   type AccountPrincipalProvisionalDraft,
 } from "../../../lib/principal/account-principal-provisional-contracts";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, DEFAULT_JSON_BODY_LIMIT } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -65,8 +66,9 @@ export function createAccountPrincipalHandlers(store: AccountPrincipalProvisiona
       }
     },
     async PUT(request: Request): Promise<Response> {
+      try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
       let body: unknown;
-      try { body = await request.json(); } catch { return error("invalid-request", "账户暂定本金请求无效", 400); }
+      try { body = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT); } catch (error) { return apiErrorResponse(error); }
       const draft = parseDraft(body);
       if (!draft) return error("invalid-request", "账户暂定本金请求无效", 400);
       try {
@@ -93,6 +95,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function PUT(request: Request): Promise<Response> {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   try { return await createAccountPrincipalHandlers(defaultStore()).PUT(request); }
   catch { return error("storage-unavailable", "账户暂定本金暂时不可用", 503); }
 }

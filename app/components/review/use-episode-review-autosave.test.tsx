@@ -4,7 +4,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EpisodeReviewRecord } from "../../lib/reviews/types";
-import { IndexedDbEpisodeReviewRepository } from "../../lib/storage/indexeddb-episode-review-repository";
+import { IndexedDbEpisodeReviewRepository } from "../../lib/storage/legacy-indexeddb/indexeddb-episode-review-repository";
 import { useEpisodeReviewAutosave } from "./use-episode-review-autosave";
 
 function deferred<T>() {

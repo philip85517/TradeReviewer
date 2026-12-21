@@ -919,7 +919,8 @@ describe("SqliteStore", () => {
     expect(textIdStore.getExecutions()).toEqual(textIds.records);
 
     const {records}=await parseBrokerStatement(fileFor());
-    const { simulationRole: _historicalRole, ...historicalSource } = records[1].source;
+    const historicalSource = { ...records[1].source };
+    delete historicalSource.simulationRole;
     const historicalExit={ ...records[1], source: historicalSource };
     expect(historicalExit.source.sourceReport).toEqual(records[1].source.sourceReport);
     const historicalStore=createStore();
@@ -1517,6 +1518,23 @@ describe("SqliteStore", () => {
     expect(store.getBootstrap().executions[0].executedAt).toBe("2016-01-04");
   });
 
+  it("accepts valid date-only trade revisions but rejects impossible dates and negative fees", () => {
+    const store = createStore();
+    store.mergeExecutions([execution]);
+    const after = { ...execution, executedAt: "2026-01-04", fee: "0.02", source: { ...execution.source, timePrecision: "date-only" as const, sourceTimeKind: "date" as const } };
+    expect(store.reviseTrades({
+      id: "date-only-revision", instrumentId: instrument.id, accountId: execution.accountId, reason: "修订凭证日期",
+      changes: [{ before: execution, after }],
+    }).executions[0]?.executedAt).toBe("2026-01-04");
+
+    const invalid = (executedAt: string, fee: string) => ({
+      id: `invalid-${executedAt}-${fee}`, instrumentId: instrument.id, accountId: execution.accountId, reason: "拒绝非法值",
+      changes: [{ before: after, after: { ...after, executedAt, fee } }],
+    });
+    expect(() => store.reviseTrades(invalid("2026-02-30", "0.02"))).toThrow("Invalid trade values");
+    expect(() => store.reviseTrades(invalid("2026-01-05", "-0.01"))).toThrow("Invalid trade values");
+  });
+
   it("creates a placeholder review for a suggestion-only migration payload", () => {
     const store = createStore();
     const suggestion = {
@@ -2076,7 +2094,8 @@ it('does not invalidate source projections when identical instrument metadata is
 it('retains user gift confirmation when the same import history ID is overwritten only for the exact source event',()=>{
  const store=createStore();
  const event:import('../import/monthly-statement').StatementEvent={documentId:'gift-doc',id:'gift-row',accountId:'account-1',market:'HK',symbol:'700',date:'2020-12-22T03:31:04.000Z',kind:'transfer-in',quantity:'2',currency:'HKD',reportedUnitCost:'0.0000',description:'Transfer in',source:[{page:3,row:22}],giftAcquisition:{kind:'user-confirmed-zero-cost-gift',source:'user',note:'Confirmed gift',confirmedAt:'2026-11-25T00:00:00.000Z',currency:'HKD'}};
- const {giftAcquisition: _confirmation,...raw}=event;
+ const raw = { ...event };
+ delete raw.giftAcquisition;
  const monthly={documentId:'gift-doc',templateIds:[],positions:[],events:[event],reviewRequired:false};
  const history={id:'same-gift-history',fileName:'gift.pdf',sourceLabel:'fixture',importedAt:'2026-11-24T00:00:00Z',tradeCount:0,instrumentCount:0,excludedInstrumentCount:0,excludedRecordCount:0,duplicateTradeCount:0,unresolvedInstrumentCount:0,monthly};
  store.mergeTradeData({executions:[],importHistory:[history]});

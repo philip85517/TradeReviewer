@@ -51,11 +51,9 @@ function currentExecution(
 
 function legacyExecution(overrides: Parameters<typeof currentExecution>[0] = {}) {
   const current = currentExecution(overrides);
-  const {
-    tradeNature: _tradeNature,
-    sourceTradeId: _sourceTradeId,
-    ...legacySource
-  } = current.source;
+  const legacySource = { ...current.source };
+  delete legacySource.tradeNature;
+  delete legacySource.sourceTradeId;
   return {
     ...current,
     id: current.id === "tradingview:fp-a:CN-SH:600330:1:3"

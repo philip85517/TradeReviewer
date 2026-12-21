@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import Decimal from "decimal.js";
 import { canonicalInstrumentId } from "../instruments/display-name";
 import { practiceDateFromFileName } from "../trades/practice-file-date";
-import { LibraryReadError, type PracticeKey, type PracticeRow, type PairPage } from "../library-preview/contracts";
+import type { PracticeDetail, PracticeKey, PracticeRow, PairPage } from "../library-preview/contracts";
 const known = <T>(value: T) => ({ state: "known" as const, value });
 const unknown = (reasonCode = "unavailable", reason = "缺少可靠数据") => ({ state: "unknown" as const, reasonCode, reason });
 const hash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -33,7 +33,7 @@ export function practiceTradeId({ sourceTradeId, simulationTradeId }: Record<str
 export type Raw = {
   id: string;
   simulation_run_id: string;
-  account: string;
+  account: string | null;
   instrument_id: string;
   side: string;
   executed_at: string;
@@ -52,8 +52,20 @@ export type Model = {
   pairs: PairPage["rows"];
   gross: ReturnType<typeof money> | ReturnType<typeof unknown>;
   fees: ReturnType<typeof money> | ReturnType<typeof unknown>;
+  openFees: ReturnType<typeof money> | ReturnType<typeof unknown>;
   source: string;
+  /** Filled by the capital projection after the trade model is built. */
+  capital?: PracticeDetail["capital"];
 };
+function validFill(fill: Raw): boolean {
+  const quantity = new Decimal(fill.quantity);
+  const price = new Decimal(fill.price);
+  const fee = new Decimal(fill.fee);
+  return (fill.side === "buy" || fill.side === "sell") &&
+    quantity.isFinite() && quantity.gt(0) && price.isFinite() && price.gt(0) &&
+    fee.isFinite() && fee.gte(0) && Number.isFinite(Date.parse(fill.executed_at));
+}
+
 export type Batch = { id: string; record_count: number; reconciliation_json: string };
 export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Model[] {
         const batchMap = new Map<
@@ -87,6 +99,10 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
         const models: Model[] = [];
         for (const [id, group] of groups) {
           const first = group[0];
+          // A null/empty account is an isolated historical record, not a
+          // usable library scope.  Do not let it become the literal account
+          // "null" (which used to poison every list/statistics request).
+          if (!first || !first.account?.trim()) continue;
           let valid = true;
           // Precision belongs to the fill, not the timestamp. Keep raw rows
           // intact for version hashes and replay's exact timestamp lookup.
@@ -106,8 +122,8 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
               const s = evidence.source;
               if (s.timePrecision === "date-only") dateOnly.add(r);
               const tradeId = practiceTradeId(s);
-              source ||= s.fileName || "";
-              label ||= evidence.accountLabel || r.account;
+              source ||= typeof s.fileName === "string" ? s.fileName : "";
+              label ||= (typeof evidence.accountLabel === "string" && evidence.accountLabel.trim()) || r.account;
               if (
                 r.instrument_id !== canonicalInstrumentId(r.symbol, r.market) ||
                 s.platform !== "tradingview" ||
@@ -134,53 +150,54 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
             practiceVersion: hashArray(group),
           };
           let gross = new Decimal(0),
-            fees = new Decimal(0);
+            fees = new Decimal(0),
+            openQuantity = new Decimal(0),
+            openFees = new Decimal(0);
           const pairs: PairPage["rows"][number][] = [];
           for (const [pairId, p] of entries) {
             try {
-              if (
-                !p.entry ||
-                !p.exit ||
-                !(
-                  ["buy", "sell"].includes(p.entry.side) &&
-                  ["buy", "sell"].includes(p.exit.side) &&
-                  p.entry.side !== p.exit.side
-                ) ||
-                !new Decimal(p.entry.quantity).eq(p.exit.quantity) ||
-                new Decimal(p.entry.quantity).lte(0) ||
-                new Decimal(p.entry.price).lte(0) ||
-                new Decimal(p.exit.price).lte(0) ||
-                new Decimal(p.entry.fee).lt(0) ||
-                new Decimal(p.exit.fee).lt(0) ||
-                !Number.isFinite(Date.parse(p.entry.executed_at)) ||
-                !Number.isFinite(Date.parse(p.exit.executed_at)) ||
-                Date.parse(p.exit.executed_at) < Date.parse(p.entry.executed_at)
-              ) {
+              const { entry, exit } = p;
+              if (!entry || !validFill(entry)) {
                 valid = false;
                 continue;
               }
-              const g = new Decimal(p.exit.price)
-                .minus(p.entry.price)
-                .mul(p.entry.quantity)
-                .mul(p.entry.side === "buy" ? 1 : -1);
-              const f = new Decimal(p.entry.fee).plus(p.exit.fee);
+              if (!exit) {
+                openQuantity = openQuantity.plus(entry.quantity);
+                openFees = openFees.plus(entry.fee);
+                continue;
+              }
+              if (!validFill(exit) || entry.side === exit.side ||
+                  !new Decimal(entry.quantity).eq(exit.quantity) ||
+                  Date.parse(exit.executed_at) < Date.parse(entry.executed_at)) {
+                valid = false;
+                continue;
+              }
+              const g = new Decimal(exit.price)
+                .minus(entry.price)
+                .mul(entry.quantity)
+                .mul(entry.side === "buy" ? 1 : -1);
+              const f = new Decimal(entry.fee).plus(exit.fee);
               gross = gross.plus(g);
               fees = fees.plus(f);
               pairs.push({
                 pairId,
                 key,
-                openedAt: p.entry.executed_at,
-                closedAt: p.exit.executed_at,
-                ...(dateOnly.has(p.entry) && { openedAtDateOnly: true as const }),
-                ...(dateOnly.has(p.exit) && { closedAtDateOnly: true as const }),
-                quantity: p.entry.quantity,
+                openedAt: entry.executed_at,
+                closedAt: exit.executed_at,
+                ...(dateOnly.has(entry) && { openedAtDateOnly: true as const }),
+                ...(dateOnly.has(exit) && { closedAtDateOnly: true as const }),
+                quantity: entry.quantity,
                 net: money(g.minus(f), first.currency),
               });
             } catch {
               valid = false;
             }
           }
-          if (entries.size * 2 !== group.length) valid = false;
+          // Rows with malformed evidence are not a partial open position. A
+          // partial model is only the conservative, useful case of otherwise
+          // valid data with one or more unmatched entries.
+          const complete = valid && openQuantity.isZero() && entries.size * 2 === group.length;
+          const partial = valid && openQuantity.gt(0);
           pairs.sort(
             (a, b) =>
               a.openedAt.localeCompare(b.openedAt) ||
@@ -190,12 +207,10 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
             batchMap.get(JSON.stringify([first.simulation_run_id, source])) ??
             [];
           const date = practiceDateFromFileName(source);
-          if (!date)
-            throw new LibraryReadError(
-              "contract",
-              `来源文件日期无效: ${source || first.simulation_run_id}`,
-              false,
-            );
+          // Source dates are part of the simulation's identity.  Never infer
+          // a practice day from import time (or execution time): isolate this
+          // group so valid practices still publish and paginate normally.
+          if (!date) continue;
           const row: PracticeRow = {
             key,
             instrument: {
@@ -223,25 +238,30 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
                 : "",
             displayTimezone: "Asia/Shanghai",
             executionCount: group.length,
-            pairCount: valid
+            pairCount: complete || partial
               ? known(pairs.length)
               : unknown("unsupported", "成交配对不完整"),
-            openQuantity: valid
-              ? known("0")
+            openQuantity: complete || partial
+              ? known(openQuantity.toString())
               : unknown("unsupported", "成交配对不完整"),
-            net: valid
+            net: complete
               ? money(gross.minus(fees), first.currency)
+              : partial
+                ? unknown("open-position", "存在未平仓成交，练习总净盈亏待估值")
               : unknown("unsupported", "成交配对不完整"),
             returnRate: unknown("missing-capital", "缺少本金"),
           };
           models.push({
             row,
             pairs: valid ? pairs : [],
-            gross: valid
+            gross: complete || partial
               ? money(gross, first.currency)
               : unknown("unsupported", "成交配对不完整"),
-            fees: valid
+            fees: complete || partial
               ? money(fees, first.currency)
+              : unknown("unsupported", "成交配对不完整"),
+            openFees: complete || partial
+              ? money(openFees, first.currency)
               : unknown("unsupported", "成交配对不完整"),
             source,
           });

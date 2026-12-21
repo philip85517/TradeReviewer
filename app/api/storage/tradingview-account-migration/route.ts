@@ -1,4 +1,5 @@
 import { invalidAction, getAliases, getProvisional, postCommit, postPreview, postRollback, postRollbackPreview } from "./http";
+import { apiErrorResponse, assertSameOriginMutation } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -8,6 +9,7 @@ function action(request: Request): string | undefined {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   switch (action(request)) {
     case "preview": return postPreview(request);
     case "commit": return postCommit(request);

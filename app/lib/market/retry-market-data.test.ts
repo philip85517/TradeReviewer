@@ -45,6 +45,30 @@ describe("retry-market-data", () => {
     })).rejects.toThrow("小时线源暂不可用");
   });
 
+  it("rejects a daily partial interval when it carries an explicit refresh error", async () => {
+    const dailyPartialFailure = job({
+      intervals: [
+        {
+          interval: "1D",
+          status: "partial",
+          error: { code: "source-unavailable", message: "日线源暂不可用" },
+        },
+        { interval: "1h", status: "not-requested" },
+      ],
+    });
+
+    expect(checkMarketDataRetryJob(dailyPartialFailure, "holdings")).toEqual({
+      status: "failed",
+      message: "日线源暂不可用",
+    });
+    await expect(retryMarketData({
+      dimension: "holdings",
+      instrumentIds: ["US:TEST"],
+      start: () => true,
+      jobFor: () => dailyPartialFailure,
+    })).rejects.toThrow("日线源暂不可用");
+  });
+
   it("does not ignore a job-level storage failure when daily data is complete", async () => {
     const persistedFailure = job({
       status: "storage-error",

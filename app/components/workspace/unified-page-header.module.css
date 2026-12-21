@@ -317,7 +317,12 @@
   }
 
   .room .scopeControls [data-scope-field="run"] { display: flex; align-items: center; }
-  .room .scopeControls [data-scope-field="run"] select { width: 128px; }
+  /* Keep the symbol and the distinguishing run suffix visible together. */
+  .room .scopeControls [data-scope-field="run"] select {
+    width: 232px;
+    max-width: none;
+    padding-right: 12px;
+  }
 }
 
 @media (max-width: 1159px) {

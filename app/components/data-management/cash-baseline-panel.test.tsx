@@ -9,7 +9,7 @@ import {
 } from "../../lib/cash/cash-model";
 import { CashClientError } from "../../lib/cash/cash-client";
 import type { CashBaselineStorageState } from "../../lib/cash/cash-baseline-contracts";
-import { CashBaselinePanel } from "./cash-baseline-panel";
+import { CashBaselinePanel, useCashBaselinePanel } from "./cash-baseline-panel";
 
 afterEach(cleanup);
 
@@ -37,6 +37,10 @@ function renderPanel(overrides: Partial<React.ComponentProps<typeof CashBaseline
     ...overrides,
   };
   return { ...render(<CashBaselinePanel {...props} />), onSave };
+}
+
+function HookHarness({ props, active }: { props: React.ComponentProps<typeof CashBaselinePanel> | null; active: boolean }) {
+  return useCashBaselinePanel(props, active);
 }
 
 describe("CashBaselinePanel", () => {
@@ -136,6 +140,30 @@ describe("CashBaselinePanel", () => {
     expect(screen.getByText("模拟运行：run-a")).toBeInTheDocument();
     expect(screen.getByText("当前范围还没有现金基准记录。")).toBeInTheDocument();
     expect(screen.queryByRole("cell", { name: "100000" })).not.toBeInTheDocument();
+  });
+
+  it("returns no JSX for an inactive or absent scope, while preserving only the temporary inactive draft", async () => {
+    const user = userEvent.setup();
+    const props: React.ComponentProps<typeof CashBaselinePanel> = {
+      state: emptyCashBaselineState(),
+      accounts: [{ id: "account-a", label: "账户 A" }],
+      nature: "live",
+      simulationRunId: null,
+      onSave: vi.fn(async () => true),
+    };
+    const view = render(<HookHarness props={props} active />);
+    await user.type(screen.getByRole("spinbutton", { name: "余额" }), "777");
+
+    view.rerender(<HookHarness props={props} active={false} />);
+    expect(view.container).toBeEmptyDOMElement();
+
+    view.rerender(<HookHarness props={props} active />);
+    expect(screen.getByRole("spinbutton", { name: "余额" })).toHaveValue(777);
+
+    view.rerender(<HookHarness props={null} active />);
+    expect(view.container).toBeEmptyDOMElement();
+    view.rerender(<HookHarness props={props} active />);
+    expect(screen.getByRole("spinbutton", { name: "余额" })).toHaveValue(null);
   });
 
   it("resets draft on scope changes and ignores a stale save result", async () => {

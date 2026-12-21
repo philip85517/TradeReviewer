@@ -36,7 +36,6 @@ export function useLibraryDataScope(client: Client, entry: Entry | undefined, on
     if (fullRequested.current || !request || !client.getLibraryScope) {
       const bootstrap = await client.getBootstrap(signal);
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-      context.current = null;
       return bootstrap;
     }
     let result: LibraryScopeBootstrap;
@@ -50,7 +49,6 @@ export function useLibraryDataScope(client: Client, entry: Entry | undefined, on
       fullRequested.current = true;
       const bootstrap = await client.getBootstrap(signal);
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-      context.current = null;
       return bootstrap;
     }
     if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
@@ -63,6 +61,11 @@ export function useLibraryDataScope(client: Client, entry: Entry | undefined, on
   }, [client, request]);
 
   const complete = useCallback(() => {
+    if (fullRequested.current) {
+      // Keep the old scope until the full publication has committed, so a
+      // failed upgrade can leave the page and retry path intact.
+      context.current = null;
+    }
     if (!context.current) applied.current = true;
     setError(null);
     setPhase(context.current ? "scoped" : "full");

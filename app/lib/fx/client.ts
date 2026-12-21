@@ -2,6 +2,7 @@ import type {
   FxReadResponse,
   FxRefreshResponse,
 } from "./contracts";
+import { createReadRequestCache } from "../storage/read-request-cache";
 
 export type FxRatesClient = {
   getSnapshot: () => Promise<FxReadResponse>;
@@ -27,13 +28,20 @@ async function parseBody<T>(response: Response): Promise<T> {
 export function createFxRatesClient(
   fetcher: FxFetcher = (input, init) => fetch(input, init),
 ): FxRatesClient {
+  const reads = createReadRequestCache();
+  const readKey = "GET /api/fx";
   return {
-    getSnapshot: async () => parseBody<FxReadResponse>(await fetcher("/api/fx", { cache: "no-store" })),
-    refresh: async () => parseBody<FxRefreshResponse>(await fetcher("/api/fx", {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    })),
+    getSnapshot: async () => reads.read(readKey, () => fetcher("/api/fx", { cache: "no-store" }).then(parseBody<FxReadResponse>)),
+    refresh: async () => {
+      reads.invalidate(readKey);
+      try {
+        return await fetcher("/api/fx", {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        }).then(parseBody<FxRefreshResponse>);
+      } finally { reads.invalidate(readKey); }
+    },
   };
 }

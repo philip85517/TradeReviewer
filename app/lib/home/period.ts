@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import type { Amount, Point } from '../../components/homepage-preview/display-contract';
+import type { Amount, Point } from '../contracts/home-display';
 import type { FxRates, NativeBucket, NativeDay } from './contracts';
 import {feeWindowsAmount} from './fees';
 

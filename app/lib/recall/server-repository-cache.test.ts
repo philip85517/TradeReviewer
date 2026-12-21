@@ -61,7 +61,7 @@ describe("authoritative episode cache through recall saves", () => {
   it("reuses one authority read for consecutive plan saves and persists each revision", () => withDatabase(db => {
     const { episode, document } = planned(db, trade("buy"));
     expect(oracle(db, episode.id).executions[0].price).toBe("9.55");
-    const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+    const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
     const first = save(db, document);
     const second = save(db, first);
     const third = save(db, second);
@@ -73,7 +73,7 @@ describe("authoritative episode cache through recall saves", () => {
 
   it("invalidates same-ID facts and monthly evidence while keeping persisted plans", () => withDatabase(db => {
     const { episode, document } = planned(db, trade("buy"));
-    const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+    const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
     let saved = save(db, document);
     db.prepare("update executions set fee='0.2' where id='buy'").run();
     const corrected = oracle(db, episode.id);
@@ -93,7 +93,7 @@ describe("authoritative episode cache through recall saves", () => {
 
   it("detects display and currency updates, preserves CAS failures and recovers", () => withDatabase(db => {
     const { episode, document } = planned(db, trade("buy"));
-    const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+    const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
     let saved = save(db, document);
     db.prepare("update instruments set name='Renamed', metadata_json='{}' where id='US:TEST'").run();
     expect(oracle(db, episode.id).instrument.name).toBe("Renamed");
@@ -116,6 +116,9 @@ describe("authoritative episode cache through recall saves", () => {
     db.prepare("update instruments set currency='USD' where id='US:TEST'").run();
     saved = save(db, saved);
     expect(saved.revision).toBe(4);
+    // This isolated fixture simulates damage already on disk. The live name index
+    // parses JSON during UPDATE before the read path under test can see it.
+    db.exec("drop trigger live_index_names");
     const projection = db.prepare("select * from recall_plan_versions order by entity_id").all();
     db.exec("pragma ignore_check_constraints=on");
     try {
@@ -151,7 +154,7 @@ describe("authoritative episode cache through recall saves", () => {
 
   it("rolls back failed plan projection and clears the cached authority", () => withDatabase(db => {
     const { episode, document } = planned(db, trade("buy"));
-    const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+    const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
     let saved = save(db, document);
     const projection = db.prepare("select * from recall_plan_versions order by entity_id").all();
     db.exec("create trigger fail_plan before insert on recall_plan_versions begin select raise(abort,'projection failure'); end");
@@ -176,7 +179,7 @@ describe("authoritative episode cache through recall saves", () => {
       const second = planned(other, { ...trade("buy"), fee: "1" });
       expect(first.episode.id).toBe(second.episode.id);
       expect(oracle(other, second.episode.id).executions[0].fee).toBe("1");
-      const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+      const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
       let saved = save(db, first.document);
       let otherSaved = save(other, second.document);
       expect(reads).toHaveBeenCalledTimes(2);
@@ -197,10 +200,28 @@ describe("authoritative episode cache through recall saves", () => {
     });
   }));
 
+  it("rejects an evidence change between qualification and the write lock", () => withDatabase((db, path) => {
+    const { document, episode } = planned(db, trade("buy"));
+    const other = new DatabaseSync(path);
+    const read = SqliteStore.prototype.getLibraryScope;
+    try {
+      vi.spyOn(SqliteStore.prototype, "getLibraryScope").mockImplementationOnce(function (this: SqliteStore, scope) {
+        const result = read.call(this, scope);
+        expect(db.isTransaction).toBe(false);
+        other.exec("update executions set fee='0.75' where id='buy'");
+        return result;
+      });
+      expect(() => save(db, document)).toThrow(/Recall evidence changed/);
+      expect(db.isTransaction).toBe(false);
+      expect(db.prepare("select revision from recall_documents where episode_id=?").get(episode.id)).toBeUndefined();
+      expect(save(db, document).revision).toBe(1);
+    } finally { other.close(); }
+  }));
+
   it("respects other-connection commit and rollback and replaces the single entry", () => withDatabase((db, path) => {
     const first = planned(db, trade("first"));
     const second = planned(db, trade("second", "US:OTHER"));
-    const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+    const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
     let saved = save(db, first.document);
     const other = new DatabaseSync(path);
     try {
@@ -230,7 +251,7 @@ describe("execution instrument metadata dependencies", () => {
     const head = () => db.prepare("select facts_version from recall_evidence_head where id=1").get();
     const beforeHead = head();
     const beforeExecutions = store.getExecutions();
-    const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+    const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
     let saved = save(db, document);
     for (const symbol of ["TEST", "OTHER"]) {
       store.putInstrumentMetadata({
@@ -251,7 +272,7 @@ describe("execution instrument metadata dependencies", () => {
 
   it("invalidates when the metadata localized-name fallback changes", () => withDatabase(db => {
     const { episode, document } = planned(db, trade("buy"));
-    const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+    const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
     let saved = save(db, document);
     const localized = { name: "回退名称", locale: "zh-CN", source: "tencent", resolvedAt: "2026-02-01T00:00:00.000Z" };
     db.prepare("update instruments set localized_name_json=null, metadata_json=? where id='US:TEST'")
@@ -270,6 +291,9 @@ describe("execution instrument metadata dependencies", () => {
     store.mergeExecutions([trade("other", "US:OTHER")]);
     db.prepare("insert into instruments(id,symbol,name,market,currency) values('US:UNUSED','UNUSED','Unused','US','USD')").run();
     db.exec("pragma ignore_check_constraints=on");
+    // This isolated fixture simulates damage already on disk. The live name index
+    // parses JSON during UPDATE before the read path under test can see it.
+    db.exec("drop trigger live_index_names");
     try { db.prepare("update instruments set metadata_json='{' where id='US:UNUSED'").run(); }
     finally { db.exec("pragma ignore_check_constraints=off"); }
     let saved = save(db, document);
@@ -298,6 +322,9 @@ it("matches deduplicated execution instruments for JSON fallback and truthy inpu
   store.mergeExecutions([trade("first"), trade("second"), trade("other", "US:OTHER")]);
   const fallback = { name: "回退", locale: "zh-CN", source: "tencent", resolvedAt: "2026-02-01T00:00:00.000Z" };
   const explicit = { ...fallback, name: "独立名称" };
+  // This isolated fixture simulates damage already on disk. The live name index
+  // parses JSON during UPDATE before the read path under test can see it.
+  db.exec("drop trigger live_index_names");
   const check = (metadata: string | null, localized: string | null) => {
     db.exec("pragma ignore_check_constraints=on");
     try {
@@ -325,7 +352,7 @@ it("recomputes when localized JSON changes from an overflowing number to null", 
     .run('{"name":"名称","locale":"zh-CN","source":"test","resolvedAt":"2026-02-01","extra":{"value":1e400}}');
   const oldName = oracle(db, episode.id).instrument.localizedName as unknown as { extra: { value: number | null } };
   expect(oldName.extra.value).toBe(Infinity);
-  const reads = vi.spyOn(SqliteStore.prototype, "getExecutions");
+  const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
   let saved = save(db, document);
   db.prepare("update instruments set localized_name_json=? where id='US:TEST'")
     .run('{"name":"名称","locale":"zh-CN","source":"test","resolvedAt":"2026-02-01","extra":{"value":null}}');

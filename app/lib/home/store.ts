@@ -1,7 +1,7 @@
 import {stageFull,validateFull} from './full-persistence';
 import {FullHomeStore} from './full-store';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import type { Amount, Holding, HoldingDetail, HomeRequest, Stamp, TradeCollection } from '../../components/homepage-preview/display-contract';
+import type { Amount, Holding, HoldingDetail, HomeRequest, Stamp, TradeCollection } from '../contracts/home-display';
 import { HOME_FINANCIAL_PARTITION_VERSION, HOME_POLICY, HOME_PREPARED_SUBTOTAL_VERSION, scopeId, type HomeResult, type NativeDay, type ReleaseInput, type ScopeProjection } from './contracts';
 import { currentAmounts, decimal, nextDay, projectPeriod, revalueAmount, validDay } from './period';
 
@@ -77,6 +77,35 @@ export class HomeStore {
       if(this.get('SELECT 1 FROM home_refresh WHERE singleton=1 AND lease_owner IS NOT NULL'))return null;
       return {value:fn()};
     });
+    // Retain the source-log prefix needed to rebuild the current head and the
+    // two most recent publications.  The watermark is recomputed under the
+    // writer lock for every batch: a newly acquired lease or publication can
+    // therefore only make cleanup stop/retain more, never delete too far.
+    const compactSourceChanges=()=>{
+      for(;;){
+        const batch=maintenance(()=>{
+          const head=this.get(`SELECT r.source_sequence
+            FROM home_head h JOIN home_release r ON r.release_id=h.release_id
+            WHERE h.singleton=1`);
+          const publications=this.all(`SELECT r.source_sequence
+            FROM home_publication p JOIN home_release r ON r.release_id=p.release_id
+            ORDER BY p.published_at DESC,p.release_id DESC LIMIT 2`);
+          // No published head means there is no safe recovery point.  This
+          // explicitly protects first publication and partially staged data.
+          if(!head || !publications.length)return 0;
+          const safeSequence=Math.min(Number(head.source_sequence),...publications.map(row=>Number(row.source_sequence)));
+          const result=this.run(`DELETE FROM home_source_change
+            WHERE seq IN (SELECT seq FROM home_source_change
+              WHERE seq<=? ORDER BY seq LIMIT 5000)`,safeSequence);
+          return Number(result.changes);
+        });
+        if(!batch || !batch.value)break;
+      }
+    };
+    // Avoid opening a writer transaction at all before first publication (the
+    // common empty/startup path). The guarded checks inside each batch remain
+    // authoritative when a head/publication does exist.
+    if(this.get('SELECT 1 FROM home_head WHERE singleton=1') && this.get('SELECT 1 FROM home_publication LIMIT 1') && this.get('SELECT 1 FROM home_source_change LIMIT 1')) compactSourceChanges();
     const expired=this.all(`SELECT release_id FROM home_publication WHERE published_at<?
       AND release_id NOT IN(SELECT release_id FROM home_publication ORDER BY published_at DESC,release_id DESC LIMIT 2)
       AND release_id NOT IN(SELECT release_id FROM home_head)

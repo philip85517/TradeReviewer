@@ -1,6 +1,7 @@
 import { openSqliteDatabase } from "../../../../db/sqlite";
 import type { BrowserStatePayload } from "../../../lib/storage/sqlite-contracts";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, mapLegacyDomainError, LARGE_JSON_BODY_LIMIT } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -36,16 +37,13 @@ function parsePayload(value: unknown): BrowserStatePayload | undefined {
   return payload as BrowserStatePayload;
 }
 
-function isValidationError(error: unknown): boolean {
-  return error instanceof Error && error.message.startsWith("Invalid ");
-}
-
 export async function POST(request: Request) {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
-    return invalidPayload("Migration payload must be valid JSON");
+    body = await readBoundedJson(request, LARGE_JSON_BODY_LIMIT);
+  } catch (error) {
+    return apiErrorResponse(error);
   }
 
   const payload = parsePayload(body);
@@ -54,7 +52,7 @@ export async function POST(request: Request) {
   try {
     return json(getSqliteStore(openSqliteDatabase()).mergeBrowserState(payload));
   } catch (error) {
-    if (isValidationError(error)) return invalidPayload();
+    if (mapLegacyDomainError(error)?.code === "invalid-request") return invalidPayload();
     return json(
       { error: { code: "database-unavailable", message: "Storage database is unavailable" } },
       503,

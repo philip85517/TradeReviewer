@@ -27,13 +27,13 @@ export function ChartSettingsPopover({
   triggerRef,
 }: Props) {
   const popoverRef = useRef<HTMLDivElement>(null);
-  const close = () => {
-    onClose();
-    triggerRef?.current?.focus();
-  };
 
   useEffect(() => {
     if (!open) return;
+    const close = () => {
+      onClose();
+      triggerRef?.current?.focus();
+    };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (!popoverRef.current?.contains(target) && !triggerRef?.current?.contains(target)) {
@@ -49,7 +49,7 @@ export function ChartSettingsPopover({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  });
+  }, [open, onClose, triggerRef]);
 
   if (!open) return null;
   return (
@@ -65,6 +65,26 @@ export function ChartSettingsPopover({
           {label}
         </label>
       ))}
+      <fieldset className="settings-radio-group">
+        <legend>涨跌配色</legend>
+        {([
+          ["teal-red", "青涨红跌（默认）"],
+          ["green-red", "绿涨红跌"],
+          ["blue-orange", "蓝涨橙跌"],
+          ["red-green", "红涨绿跌（A股习惯）"],
+        ] as const).map(([value, label]) => (
+          <label className="settings-radio-option" key={value}>
+            <input
+              type="radio"
+              name="chart-color-scheme"
+              value={value}
+              checked={settings.colorScheme === value}
+              onChange={() => onSettingsChange({ ...settings, colorScheme: value })}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
     </div>
   );
 }

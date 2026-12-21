@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import type { InstrumentMetadataRead } from "../lib/storage/sqlite-contracts";
 import type { TradeRevisionDeltaResult } from "../lib/storage/trade-revisions";
 import type { StockDataDialog } from "./review/stock-data-dialog";
@@ -14,7 +15,7 @@ import { saveImportedExecutions } from "../lib/storage/import-library";
 import { createRecallDocument } from "../lib/recall/document";
 import { summarizeRecallDocument } from "../lib/recall/summary";
 import type { TradeExecution } from "../lib/trades/types";
-import type { ReviewDashboardProps } from "./dashboard/review-dashboard";
+import type { ReviewDashboardProps } from "./workspace/workspace-dashboard-contract";
 import type { RecallWorkspaceProps } from "./recall/recall-workspace";
 import type { DemoReplayFrame } from "../lib/demo/replay-frame";
 import { sharedScopeV2StorageKey } from "../lib/reviews/shared-scope";
@@ -26,13 +27,12 @@ import { buildTradeEpisodes } from "../lib/trades/episodes";
 type DialogProps = Parameters<typeof StockDataDialog>[0];
 const harness = vi.hoisted(() => ({ fetch: vi.fn(), props: null as RecallWorkspaceProps | null, dashboard: null as ReviewDashboardProps | null, revise: null as null | DialogProps["onRevise"] }));
 vi.mock("./review/stock-data-dialog", () => ({ StockDataDialog: (props: DialogProps) => { harness.revise = props.onRevise; return <div>revision dialog</div>; } }));
-vi.mock("../lib/reviews/episode-identity-verifier", () => ({ createEpisodeIdentityVerifier: () => ({ prepare: async () => {}, verify: async () => { throw new Error("Unexpected legacy delta verification"); }, dispose: () => {} }) }));
 vi.mock("../lib/recall/summary-client", () => ({ fetchRecallReviewSummaries: () => harness.fetch() }));
-vi.mock("./dashboard/review-dashboard", () => ({ ReviewDashboard: (props: ReviewDashboardProps) => {
-  harness.dashboard = props;
+const DashboardProbe = (props: ReviewDashboardProps) => {
+  useLayoutEffect(() => { harness.dashboard = props; }, [props]);
   const rows = props.entries.flatMap(entry => entry.episodes);
   return <div><output data-testid="pending-count">{rows.filter(row => reviewState(row) === "pending").length}</output><button onClick={() => { const item = rows[0]; props.onOpenInReview(item.episode.instrument.id, item.episode.id); }}>open pending</button><button onClick={() => { const item = rows.find(row => row.episode.instrument.id === "US:B")!; props.onOpenInReview(item.episode.instrument.id, item.episode.id); }}>open B</button></div>;
-} }));
+};
 vi.mock("./recall/recall-workspace", () => ({ RecallWorkspace: (props: RecallWorkspaceProps) => { harness.props = props; return <div>recall editor{props.headerActions}</div>; } }));
 vi.mock("../lib/instruments/resolve-service", async original => ({ ...await original<typeof import("../lib/instruments/resolve-service")>(), refreshInstrumentMetadata: vi.fn().mockResolvedValue(undefined) }));
 const frame: DemoReplayFrame = { cursorIndex: 0, cursor: "2026-09-18T14:30:00Z", candles15m: [{ time: "2026-09-18T14:30:00Z", open: 10, high: 11, low: 9, close: 10, volume: 100 }], executions: [], canGoBack: false, canGoForward: false };
@@ -43,7 +43,7 @@ function reloadAndWait(): Promise<void> {
   return completion;
 }
 async function mount() {
-  render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={createLegacySqliteClient()} />);
+  render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={createLegacySqliteClient()} />);
   await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent(/^[12]$/));
   await waitFor(() => expect(harness.fetch).toHaveBeenCalled());
 }
@@ -72,7 +72,7 @@ describe("Recall summary homepage bridge", () => {
     let releaseAlias!: (value: []) => void;
     const alias = vi.fn().mockResolvedValueOnce([]).mockImplementationOnce(() => mode === "alias-pending" ? new Promise<[]>(resolve => { releaseAlias = resolve; }) : mode === "alias-failure" ? Promise.reject(new Error("alias offline")) : Promise.resolve([])).mockResolvedValue([]);
     client.getBootstrap = async () => ({ ...await read(), executions: simulated.map(e => ({ ...e, fee })) });
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client}
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client}
       legacyStateExporter={async () => null} activeAliasLoader={alias}
       homeLibraryEntry={{ market: "all", accounts: [], from: null, to: null }} />);
     await waitFor(() => expect(screen.getByLabelText("交易性质")).toHaveValue("live"));
@@ -121,7 +121,7 @@ describe("Recall summary homepage bridge", () => {
   it.each(["resolve", "reject"])("settles revision when write %s arrives after unmount", async completion => {
     const client = createLegacySqliteClient();
     const read = vi.spyOn(client, "getBootstrap");
-    const view = render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    const view = render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open pending")); await screen.findByText("recall editor");
     const old = harness.props!.episode, publication = harness.props!.evidencePublication!;
@@ -146,7 +146,7 @@ describe("Recall summary homepage bridge", () => {
   });
   it("retains the displayed episode while revision authority is revoked", async () => {
     const client = createLegacySqliteClient();
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open B")); await screen.findByText("recall editor");
     const old = harness.props!.episode, publication = harness.props!.evidencePublication!;
@@ -176,7 +176,7 @@ describe("Recall summary homepage bridge", () => {
       ...await read(),
       executions: executions.map(e => committed && e.id === "B-buy" ? { ...e, fee: "2" } : e),
     });
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open B")); await screen.findByText("recall editor");
     fireEvent.click(screen.getByRole("button", { name: "检查/修复数据" })); await screen.findByText("revision dialog");
@@ -214,7 +214,7 @@ describe("Recall summary homepage bridge", () => {
     const publications = vi.spyOn(publicationModule, "createFullRecallEvidencePublication");
     const tags = vi.spyOn(tagCache, "buildCachedTagSuggestions");
     const entries = vi.spyOn(entryCache, "buildCachedTradeLibraryEntries");
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open pending")); await screen.findByText("recall editor");
     const oldEpisode = harness.props!.episode, oldPub = harness.props!.evidencePublication!;
@@ -259,7 +259,7 @@ describe("Recall summary homepage bridge", () => {
     const client = createLegacySqliteClient(); const read = client.getBootstrap;
     let version = 1;
     client.getBootstrap = async () => ({ ...await read(), executions: executions.map(e => ({ ...e, fee: String(version) })), recallEvidenceTokens: ["US:A", "US:B"].map(instrument => ({ account: "account", instrument, instance: "test", rule: "test", version })) });
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open B")); await screen.findByText("recall editor");
     const old = harness.props!.episode, publication = harness.props!.evidencePublication!;
@@ -283,7 +283,7 @@ describe("Recall summary homepage bridge", () => {
   it.each(["write", "reload"])("keeps revision authority revoked on %s failure", async failure => {
     const client = createLegacySqliteClient(); const read = client.getBootstrap; let failRead = false;
     client.getBootstrap = async () => { if (failRead) throw new Error("offline"); return { ...await read(), recallEvidenceTokens: [{ account: "account", instrument: "US:A", instance: "test", rule: "test", version: 1 }] }; };
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open pending")); await screen.findByText("recall editor");
     const old = harness.props!.episode, publication = harness.props!.evidencePublication!;
@@ -314,7 +314,7 @@ describe("Recall summary homepage bridge", () => {
     const drawing = { id: "draft", version: 2 as const, episodeId, name: "draft", tool: "price-label" as const, anchors: [{ time: cursor, price: 10 }], style: { color: "#fff", lineWidth: 1, opacity: 1 }, hidden: false, locked: false, visibleOn: "all" as const, stage: "pre-trade" as const, createdAtCursor: cursor, zIndex: 0, text: "draft" };
     let version = 1;
     client.getBootstrap = async () => ({ ...await read(), reviewStates: version === 1 ? [{ version: 2, episodeId, replayCursor: cursor, timeframe: "1D", activePanelTab: "notes", drawings: [drawing] }] : [], executions: executions.map(e => ({ ...e, fee: String(version) })), recallEvidenceTokens: ["US:A", "US:B"].map(instrument => ({ account: "account", instrument, instance: "test", rule: "test", version })) });
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open B"));
     await screen.findByText("recall editor");
@@ -359,7 +359,7 @@ describe("Recall summary homepage bridge", () => {
     const putState = vi.spyOn(client, "putReviewState");
     const read = client.getBootstrap;
     client.getBootstrap = async () => ({ ...await read(), reviewStates: [] });
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open B"));
     await screen.findByText("recall editor");
@@ -404,7 +404,7 @@ describe("Recall summary homepage bridge", () => {
     let metadataSignal: AbortSignal | undefined;
     client.getInstrumentMetadata = vi.fn((_ids: string[], signal?: AbortSignal) => { metadataSignal = signal; return new Promise<InstrumentMetadataRead>(resolve => { release = resolve; }); });
     client.putInstrumentMetadata = vi.fn().mockResolvedValue({ ok: true });
-    const view = render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    const view = render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open pending")); await screen.findByText("recall editor");
     await waitFor(() => expect(client.getInstrumentMetadata).toHaveBeenCalledTimes(1));
@@ -430,7 +430,7 @@ describe("Recall summary homepage bridge", () => {
     const read = client.getBootstrap;
     let fail = false;
     client.getBootstrap = async () => { if (fail) throw new Error("offline"); return { ...await read(), recallEvidenceTokens: [{ account: "account", instrument: "US:A", instance: "test", rule: "test", version: 1 }] }; };
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open pending")); await screen.findByText("recall editor");
     const old = harness.props!.episode, publication = harness.props!.evidencePublication!;
@@ -449,7 +449,7 @@ describe("Recall summary homepage bridge", () => {
       const value = await read();
       return armed ? new Promise(resolve => { releases.push(resolve); }) : { ...value, recallEvidenceTokens: [{ account: "account", instrument: "US:A", instance: "test", rule: "test", version: 1 }] };
     };
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open pending")); await screen.findByText("recall editor");
     const old = harness.props!.episode, publication = harness.props!.evidencePublication!;
@@ -475,7 +475,7 @@ describe("Recall summary homepage bridge", () => {
     const read = client.getBootstrap;
     const token = { account: "account", instrument: "US:A", instance: "test", rule: "test", version: 1 };
     client.getBootstrap = async () => ({ ...await read(), recallEvidenceTokens: [token] });
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} />);
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("2"));
     fireEvent.click(screen.getByText("open pending"));
     await screen.findByText("recall editor");
@@ -494,7 +494,7 @@ describe("Recall summary homepage bridge", () => {
     let completeFull!: (bootstrap: Awaited<ReturnType<typeof read>>) => void;
     client.getBootstrap = () => new Promise(resolve => { completeFull = resolve; });
     client.getLibraryScope = async scope => ({ scope, revision: "test", effectiveExecutions: effective, evidenceEpisodes: scopedEpisodes, bootstrap: { ...await read(), executions: raw.filter(e => e.instrument.id === "US:A"), recallEvidenceTokens: [token] }, accountDirectory: [{ id: "account", label: "account", natures: ["live"] }], accountAliases: [], recallSummaries: [] });
-    render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} homeLibraryEntry={{ market: "all", accounts: ["account"], from: null, to: null, instrumentId: "US:A", returnTo: "/home", notice: "" }} />);
+    render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async () => null} activeAliasLoader={async () => []} homeLibraryEntry={{ market: "all", accounts: ["account"], from: null, to: null, instrumentId: "US:A", returnTo: "/home", notice: "" }} />);
     await waitFor(() => expect(document.querySelector(".library-stock-row")).not.toBeNull());
     fireEvent.click(document.querySelector<HTMLButtonElement>(".library-stock-row")!);
     await waitFor(() => expect(document.querySelector('[data-library-focus^="stock-round:"]')).not.toBeNull());
@@ -511,6 +511,68 @@ describe("Recall summary homepage bridge", () => {
     await act(async () => completeFull({ ...await read(), executions: raw }));
     await waitFor(() => expect(screen.queryByText(/正在读取完整交易库/)).not.toBeInTheDocument());
     expect(marketRead.mock.calls.filter(([input]) => input.instrumentId === "US:A" && input.dailyOnly)).toHaveLength(dailyReads);
+  });
+  it("waits for the save guard while upgrading scoped review data and requires reselect after a stale round", async () => {
+    const client = createLegacySqliteClient();
+    const read = client.getBootstrap;
+    const raw = executions.map(e => ({ ...e, source: { ...e.source, tradeNature: "live" as const } }));
+    const scopedExecutions = raw.filter(e => e.instrument.id === "US:A");
+    const scopedEpisodes = buildTradeEpisodes(scopedExecutions);
+    let releaseGuard!: (allowed: boolean) => void;
+    client.getLibraryScope = async scope => ({
+      scope,
+      revision: "test",
+      effectiveExecutions: scopedExecutions,
+      evidenceEpisodes: scopedEpisodes,
+      bootstrap: { ...await read(), executions: scopedExecutions },
+      accountDirectory: [{ id: "account", label: "account", natures: ["live"] }],
+      accountAliases: [],
+      recallSummaries: [],
+    });
+    client.getBootstrap = vi.fn(async () => {
+      const changed = raw.map(e => e.id === "A-buy"
+        ? { ...e, executedAt: "2026-09-18T13:30:00Z" }
+        : e);
+      return { ...await read(), executions: changed };
+    });
+    render(<TradeReviewWorkspace
+      Dashboard={DashboardProbe}
+      initialFrame={frame}
+      showDemo={false}
+      storageClient={client}
+      legacyStateExporter={async () => null}
+      activeAliasLoader={async () => []}
+      homeLibraryEntry={{ market: "all", accounts: ["account"], from: null, to: null, instrumentId: "US:A", returnTo: "/home", notice: "" }}
+    />);
+    await waitFor(() => expect(document.querySelector(".library-stock-row")).not.toBeNull());
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".library-stock-row")!);
+    await waitFor(() => expect(document.querySelector('[data-library-focus^="stock-round:"]')).not.toBeNull());
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-library-focus^="stock-round:"]')!);
+    await screen.findByText("recall editor");
+    const oldEpisode = harness.props!.episode;
+    const guard = vi.fn(async () => true).mockImplementationOnce(
+      () => new Promise<boolean>(resolve => { releaseGuard = resolve; }),
+    );
+    act(() => harness.props!.onLeaveGuardChange!(guard));
+
+    fireEvent.click(screen.getByRole("button", { name: "检查/修复数据" }));
+    await waitFor(() => expect(guard).toHaveBeenCalledTimes(1));
+    expect(client.getBootstrap).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("recall editor")).toBeInTheDocument();
+    expect(screen.queryByText("revision dialog")).toBeNull();
+
+    await act(async () => releaseGuard(false));
+    expect(screen.queryByText(/正在恢复账户范围/)).toBeNull();
+    expect(screen.getByText("recall editor")).toBeInTheDocument();
+    expect(harness.props!.episode.id).toBe(oldEpisode.id);
+    expect(screen.queryByText("revision dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "检查/修复数据" }));
+    await screen.findByText(/原交易回合已变化/);
+    expect(client.getBootstrap).toHaveBeenCalledTimes(2);
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("recall editor")).toBeNull();
+    expect(screen.queryByText("revision dialog")).toBeNull();
   });
   it("uses only successful saved status, keeps drafts pending and restores persisted completion on remount", async () => {
     await mount();
@@ -542,6 +604,22 @@ describe("Recall summary homepage bridge", () => {
     fireEvent.click(screen.getByRole("button", { name: "返回我的交易室" }));
     await waitFor(() => expect(screen.getByTestId("pending-count")).toHaveTextContent("1"));
     expect(screen.queryByText("offline")).not.toBeInTheDocument();
+  });
+  it("shares a pending dashboard read when leaving to review and preserves intervening saves", async () => {
+    const pending = Promise.withResolvers<ReturnType<typeof summarizeRecallDocument>[]>();
+    harness.fetch.mockReturnValueOnce(pending.promise);
+    await mount();
+    fireEvent.click(screen.getByText("open pending"));
+    await screen.findByText("recall editor");
+    expect(harness.fetch).toHaveBeenCalledTimes(1);
+    const draft = createRecallDocument(harness.props!.episode, "2026-09-25T12:00:00Z");
+    await act(async () => {
+      harness.props!.onSaved?.({ ...draft, status: "completed", completedAt: draft.updatedAt });
+      pending.resolve([{ ...summarizeRecallDocument(draft), updatedAt: "2026-09-26T12:00:00Z" }]);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "返回我的交易室" }));
+    await waitFor(() => expect(harness.fetch).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("pending-count")).toHaveTextContent("1");
   });
   it("does not let a slow dashboard refresh overwrite a newly saved completion", async () => {
     await mount();

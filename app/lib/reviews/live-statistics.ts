@@ -38,7 +38,7 @@ type SampleSource = {
   status: "open" | "closed";
   date: string;
   assessment: LibraryAssessmentRecord;
-  /** Metrics are present only when this source came from a browse row. */
+  /** Directory publications carry the same metrics as browse rows. */
   metrics?: ReviewQueueItem["item"]["metrics"];
 };
 
@@ -60,6 +60,8 @@ function sourceRows(input: LiveStatisticsInput): SampleSource[] {
   return input.directory.ordered.map(ordered => {
     const row = byEpisode.get(ordered.episodeId);
     const global = globals.get(ordered.episodeId);
+    const closeDate = "closeDate" in ordered && typeof ordered.closeDate === "string" ? ordered.closeDate : undefined;
+    const directoryMetrics = "metrics" in ordered ? ordered.metrics : undefined;
     // The directory is already the complete, ordered publication.  A browse
     // row is used only for trusted metrics/fee evidence when available; it is
     // never used to shrink the directory's population.
@@ -70,10 +72,9 @@ function sourceRows(input: LiveStatisticsInput): SampleSource[] {
       status: ordered.assessment.status,
       // Prefer the closing fill's explicit trading day. A directory timestamp
       // must be converted to the exchange calendar, never the opening date.
-      date: row ? pendingFinalCloseDate(row.item.episode) :
-        global?.endedAt ? marketTradingDate(global.endedAt, ordered.instrument.market) : "",
+      date: closeDate ?? (global?.endedAt ? marketTradingDate(global.endedAt, ordered.instrument.market) : ""),
       assessment: row ? prepareLibraryAssessment(row) : ordered.assessment,
-      metrics: row?.item.metrics,
+      metrics: row?.item.metrics ?? directoryMetrics,
     };
   });
 }

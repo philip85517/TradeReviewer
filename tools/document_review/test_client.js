@@ -87,7 +87,8 @@ class Element extends EventTarget {
   focus() { this.ownerDocument.activeElement = this; }
   scrollIntoView() {}
   closest(selector) {
-    let node = this;
+    if (matches(this, selector)) return this;
+    let node = this.parentNode;
     while (node) { if (matches(node, selector)) return node; node = node.parentNode; }
     return null;
   }

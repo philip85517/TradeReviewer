@@ -2,6 +2,7 @@ import { openSqliteDatabase } from "../../../../db/sqlite";
 import type { CoverageSegment, DailyCandleRecord, IntervalCoverageSegment, MarketCandleRecord } from "../../../lib/market/contracts";
 import type { MarketDataJob } from "../../../lib/storage/market-data-jobs";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, mapLegacyDomainError, DEFAULT_JSON_BODY_LIMIT } from "../../../lib/http";
 
 export const runtime = "nodejs";
 const intervals = new Set(["15m", "1h", "1D"]);
@@ -58,10 +59,11 @@ export async function GET(request: Request) {
   }
 }
 export async function PUT(request: Request) {
-  let value: unknown; try { value = await request.json(); } catch { return invalid(); }
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
+  let value: unknown; try { value = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT); } catch (error) { return apiErrorResponse(error); }
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid(); const body = value as Record<string, unknown>;
-  if (body.kind === "daily") { const result = parseDailyCommit(body.result); if (!result) return invalid(); try { getSqliteStore(openSqliteDatabase()).commitMarketData(result); return response({ ok: true }); } catch (caught) { if (caught instanceof Error && caught.message.startsWith("Unknown instrument:")) return response({ error: { code: "not-found", message: "not found" } }, 404); if (caught instanceof Error && caught.message.startsWith("Invalid ")) return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }
-  if (body.kind === "interval") { const result = parseIntervalCommit(body.result); if (!result) return invalid(); try { getSqliteStore(openSqliteDatabase()).commitIntervalMarketData(result); return response({ ok: true }); } catch (caught) { if (caught instanceof Error && caught.message.startsWith("Unknown instrument:")) return response({ error: { code: "not-found", message: "not found" } }, 404); if (caught instanceof Error && caught.message.startsWith("Invalid ")) return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }
-  if (body.kind === "job") { const job = parseJob(body.job); if (!job) return invalid(); try { getSqliteStore(openSqliteDatabase()).putMarketDataJob(job); return response(job); } catch (caught) { if (caught instanceof Error && caught.message.startsWith("Unknown instrument:")) return response({ error: { code: "not-found", message: "not found" } }, 404); if (caught instanceof Error && caught.message.startsWith("Invalid ")) return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }
+  if (body.kind === "daily") { const result = parseDailyCommit(body.result); if (!result) return invalid(); try { getSqliteStore(openSqliteDatabase()).commitMarketData(result); return response({ ok: true }); } catch (caught) { const mapped = mapLegacyDomainError(caught); if (mapped?.code === "not-found") return response({ error: { code: "not-found", message: "not found" } }, 404); if (mapped?.code === "invalid-request") return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }
+  if (body.kind === "interval") { const result = parseIntervalCommit(body.result); if (!result) return invalid(); try { getSqliteStore(openSqliteDatabase()).commitIntervalMarketData(result); return response({ ok: true }); } catch (caught) { const mapped = mapLegacyDomainError(caught); if (mapped?.code === "not-found") return response({ error: { code: "not-found", message: "not found" } }, 404); if (mapped?.code === "invalid-request") return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }
+  if (body.kind === "job") { const job = parseJob(body.job); if (!job) return invalid(); try { getSqliteStore(openSqliteDatabase()).putMarketDataJob(job); return response(job); } catch (caught) { const mapped = mapLegacyDomainError(caught); if (mapped?.code === "not-found") return response({ error: { code: "not-found", message: "not found" } }, 404); if (mapped?.code === "invalid-request") return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }
   return invalid();
 }

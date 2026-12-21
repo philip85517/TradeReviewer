@@ -353,7 +353,8 @@ describe("attachStatementEvidence", () => {
   it("accepts old and string-cost statement JSON while rejecting invalid reported costs", () => {
     const monthly = attachStatementEvidence([tigerTransferPage("0.0000", "成本价", "USD")], result("tiger")).monthly!;
     expect(isMonthlyStatement(JSON.parse(JSON.stringify(monthly)))).toBe(true);
-    const { reportedUnitCost: _cost, ...legacyEvent } = monthly.events[0];
+    const legacyEvent = { ...monthly.events[0] };
+    delete legacyEvent.reportedUnitCost;
     expect(isMonthlyStatement({ ...monthly, events: [legacyEvent] })).toBe(true);
     for (const reportedUnitCost of [0, null]) {
       expect(isMonthlyStatement({ ...monthly, events: [{ ...monthly.events[0], reportedUnitCost }] })).toBe(false);

@@ -102,7 +102,7 @@ describe("holdings history worker controller", () => {
   it("keeps the last successful model for same-scope refreshes and publishes two successful updates", () => {
     const controller = setup();
     const first = input("same-scope");
-    const second = { ...first, entries: [] as TradeLibraryEntry[] };
+    const second = { ...first, observationScope: scope("2026-09-02", "2026-09-05") };
 
     controller.request(first);
     expect(controller.getState()).toMatchObject({ identity: "same-scope", pending: true, result: null });
@@ -116,23 +116,64 @@ describe("holdings history worker controller", () => {
     workers[0].respond({ requestId: controller.getState().activeRequestId!, result: result(second, "second") });
     expect(controller.getState()).toMatchObject({ pending: false, error: null });
     expect(controller.getState().result?.observation.reasons).toEqual(["second:observation"]);
+    expect(workers[0].messages.filter(message => message.kind === "set-dataset")).toHaveLength(1);
+    expect(workers[0].messages.filter(message => message.kind === "query")).toHaveLength(2);
+  });
+
+  it("keeps five consecutive filter changes on one dataset", () => {
+    const controller = setup();
+    const entries: TradeLibraryEntry[] = [];
+    const first = { ...input("filter-sweep"), entries };
+    controller.request(first);
+    workers[0].respond({ requestId: controller.getState().activeRequestId!, result: result(first, "first") });
+
+    for (let index = 1; index <= 5; index++) {
+      const next = {
+        ...first,
+        observationScope: scope(`2026-09-${String(index + 1).padStart(2, "0")}`, "2026-09-05"),
+        currentDayScope: scope(`2026-09-${String(index + 5).padStart(2, "0")}`),
+      };
+      controller.request(next);
+      expect(controller.getState().datasetId).toBe("holdings-1");
+      workers[0].respond({ requestId: controller.getState().activeRequestId!, result: result(next, `filter-${index}`) });
+    }
+
+    expect(workers[0].messages.filter(message => message.kind === "set-dataset")).toHaveLength(1);
+    expect(workers[0].messages.filter(message => message.kind === "query")).toHaveLength(6);
+  });
+
+  it("assigns a new dataset immediately when a base reference changes", () => {
+    const controller = setup();
+    const first = input("base-a");
+    controller.request(first);
+    expect(controller.getState().datasetId).toBe("holdings-1");
+    const changed = { ...first, entries: [] as TradeLibraryEntry[] };
+    controller.request(changed);
+    expect(controller.getState().datasetId).toBe("holdings-2");
+    workers[0].respond({ requestId: controller.getState().activeRequestId!, result: result(first, "first") });
+    expect(workers[0].messages.filter(message => message.kind === "set-dataset")).toHaveLength(2);
+    expect(workers[0].messages.filter(message => message.kind === "query")).toHaveLength(2);
   });
 
   it("merges pending requests and ignores an old response before publishing the newest generation", () => {
     const controller = setup();
-    const first = input("scope-a", "2026-09-01");
-    const second = input("scope-b", "2026-09-02");
-    const third = input("scope-c", "2026-09-03");
+    const entries: TradeLibraryEntry[] = [];
+    const first = { ...input("scope-a", "2026-09-01"), entries };
+    const second = { ...input("scope-b", "2026-09-02"), entries };
+    const third = { ...input("scope-c", "2026-09-03"), entries };
 
     controller.request(first);
     const firstRequestId = controller.getState().activeRequestId!;
     controller.request(second);
     controller.request(third);
-    expect(workers[0].messages).toHaveLength(1);
-    workers[0].respond({ requestId: firstRequestId, result: result(first, "stale") });
     expect(workers[0].messages).toHaveLength(2);
-    expect(workers[0].messages[1].input.identity).toBe("scope-c");
-    expect(workers[0].messages[1].input.observationScope.period.startDate).toBe("2026-09-03");
+    workers[0].respond({ requestId: firstRequestId, result: result(first, "stale") });
+    expect(workers[0].messages).toHaveLength(3);
+    const latestQuery = workers[0].messages[2];
+    expect(latestQuery.kind).toBe("query");
+    if (latestQuery.kind === "query") {
+      expect(latestQuery.query.observationScope.period.startDate).toBe("2026-09-03");
+    }
     expect(controller.getState().result).toBeNull();
 
     const latestRequestId = controller.getState().activeRequestId!;
@@ -144,7 +185,7 @@ describe("holdings history worker controller", () => {
   it("publishes the first valid same-scope snapshot while a newer refresh is pending", () => {
     const controller = setup();
     const first = input("same-scope");
-    const second = { ...first, entries: [] as TradeLibraryEntry[] };
+    const second = { ...first, currentDayScope: scope("2026-09-06") };
 
     controller.request(first);
     const firstRequestId = controller.getState().activeRequestId!;
@@ -152,7 +193,7 @@ describe("holdings history worker controller", () => {
     workers[0].respond({ requestId: firstRequestId, result: result(first, "first") });
     expect(controller.getState()).toMatchObject({ pending: true });
     expect(controller.getState().result?.observation.reasons).toEqual(["first:observation"]);
-    expect(workers[0].messages).toHaveLength(2);
+    expect(workers[0].messages).toHaveLength(3);
 
     const latestRequestId = controller.getState().activeRequestId!;
     workers[0].respond({ requestId: latestRequestId, result: result(second, "second") });

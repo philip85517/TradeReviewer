@@ -17,6 +17,11 @@ type Props = {
   children: ReactNode;
 };
 
+type ExpandedFillScope = NonNullable<TradeLibraryBrowseState["expandedFill"]> & {
+  accountId?: string;
+  episodeIds?: readonly string[];
+};
+
 // A directory page is scoped to one publication. Never combine a late or
 // stale page response with another account, review revision or filter.
 function useIndexedPage(first: LiveFillPage | undefined, revision: string | undefined, page: number) {
@@ -83,7 +88,21 @@ export function LiveFillList({ browse, update, directory, revision, rows, activi
       onDates={(start, end) => update({ fillRange: start && end ? {from: start, to: end} : undefined })}
       descending={fillDescending} onSort={() => update({ fillDescending: !fillDescending })}
       expandedId={expandedFill?.id}
-      onToggle={({id, instrumentId}) => update({expandedFill: expandedFill?.id === id ? undefined : {id, instrumentId}})}
+      onToggle={(fill) => {
+        const current = expandedFill as ExpandedFillScope | undefined;
+        const next: ExpandedFillScope | undefined = current?.id === fill.id
+          ? undefined
+          : {
+            id: fill.id,
+            instrumentId: fill.instrumentId,
+            accountId: fill.accountId,
+            episodeIds: fill.episodeIds,
+          };
+        // The browse state is shared with the stock-round view. Keep the
+        // fill's exact episode/account scope on that existing selection so the
+        // adjacent stock view cannot broaden it to every round for the symbol.
+        update({ expandedFill: next as TradeLibraryBrowseState["expandedFill"] });
+      }}
       onPage={changePage}
     >
       {children}

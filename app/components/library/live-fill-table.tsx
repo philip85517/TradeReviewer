@@ -1,7 +1,7 @@
 "use client";
 
 import Decimal from "decimal.js";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useId, useState } from "react";
 import { instrumentPresentation } from "../../lib/instruments/instrument-presentation";
 import { LIVE_FILL_PAGE_SIZE, type LiveFill, type LiveFillPage } from "../../lib/trades/live-fills";
 import type { Instrument } from "../../lib/trades/types";
@@ -72,6 +72,7 @@ export function LiveFillTable({
   page, instrument, state, expandedId, onToggle, children, onPage, descending, onSort,
   from, to, onDates, busy,
 }: LiveFillTableProps) {
+  const priceDescriptionPrefix = useId();
   const pages = Math.max(1, Math.ceil(page.total / LIVE_FILL_PAGE_SIZE));
   return (
     <section className={styles.rail} aria-label="实盘成交" aria-busy={busy}>
@@ -98,17 +99,18 @@ export function LiveFillTable({
         {!page.rows.length && !busy && (
           <p className={styles.empty}>当前筛选范围内没有成交，请调整成交日期或其他筛选条件。</p>
         )}
-        {page.rows.map(row => {
+        {page.rows.map((row, rowIndex) => {
           const stock = instrument(row);
           const status = state(row);
           const expanded = row.id === expandedId;
           const fullPrice = /^-?\d+\.\d{3,}$/.test(row.price) ? `${row.price} ${row.currency}` : undefined;
           const price = fullPrice ? new Decimal(row.price).toFixed(2, Decimal.ROUND_HALF_UP) : row.price;
+          const priceDescriptionId = `${priceDescriptionPrefix}-price-${rowIndex}`;
           return (
             <Fragment key={row.id}>
               <button type="button" className={`library-fill-row ${styles.row}`}
                 data-library-focus={`fill:${row.id}`} aria-expanded={expanded}
-                aria-description={fullPrice && `原价 ${fullPrice}`}
+                aria-describedby={fullPrice ? priceDescriptionId : undefined}
                 onFocus={fullPrice ? event => placePriceHint(event.currentTarget.querySelector("[data-full-price]")) : undefined}
                 disabled={busy} onClick={() => onToggle(row)}>
                 <span>{row.tradingDate}</span>
@@ -121,6 +123,7 @@ export function LiveFillTable({
                 </span>
                 <span>{row.fee === null ? "费用待核对" : money(row.fee, row.feeCurrency)}</span>
                 <span className={styles.status} data-status={status}>{statusLabels[status]}</span>
+                {fullPrice && <span id={priceDescriptionId} hidden>原价 {fullPrice}</span>}
               </button>
               {expanded && children}
             </Fragment>

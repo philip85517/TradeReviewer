@@ -10,21 +10,30 @@ export type WorkerReply = { id: number; snapshot?: PositionLedgerSnapshot };
 type Owner = { generation: object; executions: readonly TradeExecution[] };
 type Candidate = { id: number; input: OrdinaryPositionInput; config: DecimalSettings; snapshot?: PositionLedgerSnapshot };
 
+// A publication is immutable once it reaches this point. Keep the proof on the
+// object identity so creating a worker for the same publication does not walk
+// every nested source/evidence record again. WeakSet does not mutate the
+// published value and cannot keep discarded publications alive.
+const immutablePredictionData = new WeakSet<object>();
+
 // Only JSON-shaped, deeply frozen data is eligible. Reject accessors without reading them.
 function dataTree(value: unknown, requireFrozen: boolean, seen = new WeakSet<object>()): boolean {
   if (value === null || value === undefined || typeof value === "string" || typeof value === "boolean") return true;
   if (typeof value === "number") return Number.isFinite(value);
   if (typeof value !== "object") return false;
+  if (immutablePredictionData.has(value)) return true;
   if (seen.has(value)) return true;
   seen.add(value);
   const prototype = Object.getPrototypeOf(value);
   if (!(Array.isArray(value) ? prototype === Array.prototype : prototype === Object.prototype) || requireFrozen && !Object.isFrozen(value)) return false;
   if (Array.isArray(value)) for (let i = 0; i < value.length; i++) if (!Object.hasOwn(value, i)) return false;
-  return Reflect.ownKeys(value).every(key => {
+  const valid = Reflect.ownKeys(value).every(key => {
     if (typeof key === "symbol") return false;
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     return "value" in descriptor && (descriptor.enumerable || Array.isArray(value) && key === "length") && dataTree(descriptor.value, requireFrozen, seen);
   });
+  if (valid && requireFrozen) immutablePredictionData.add(value);
+  return valid;
 }
 export const ordinaryPredictionData = (value: unknown) => dataTree(value, false);
 
@@ -35,7 +44,11 @@ export function createOrdinaryPositionWorker(owner: Owner, makeWorker: () => Wor
   const index = new Map<TradeExecution, number>();
   let eligible = false;
   try {
-    eligible = dataTree(owner.executions, true) && owner.executions.every(row => row && row.source && !row.source.openingPosition && !row.source.statementPositions?.length && !row.source.positionEvents?.length);
+    // Evidence-bearing executions are safe to clone when they are part of the
+    // immutable publication. The ledger itself already selects the exact
+    // evidence-aware path, so silently disabling the worker here produced a
+    // different execution path for monthly statements and opening positions.
+    eligible = dataTree(owner.executions, true) && owner.executions.every(row => row && row.source);
     if (eligible) {
       owner.executions.forEach((row, i) => { if (!index.has(row)) index.set(row, i); });
       worker = makeWorker();

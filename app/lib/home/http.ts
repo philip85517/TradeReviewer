@@ -1,7 +1,7 @@
 import {fullHttp} from './full-http';
 import {validateFull} from './full-persistence';
 import type {DatabaseSync} from 'node:sqlite';
-import type {HomeRequest,Stamp} from '../../components/homepage-preview/display-contract';
+import type {HomeRequest,Stamp} from '../contracts/home-display';
 import {HomeReadError,HomeStore} from './store';
 import {HomeRefresh} from './refresh';
 import {validDay,nextDay} from './period';
@@ -71,7 +71,7 @@ export async function homeHttp(db:DatabaseSync,operation:string,request:Request)
    }
    return Response.json(status,{headers});
   }
-  if(['full','history','contribution','search','detail','full-export','evidence'].includes(operation))return fullHttp(db,operation,params);
+  if(['full','history','contribution','search','detail','holding-review','full-export','evidence','calendar'].includes(operation))return fullHttp(db,operation,params);
   let result:unknown;
   if(operation==='holding'||operation==='trades'){
    const scope=stamp(parse(params,'stamp')),id=text(parse(params,'id'));

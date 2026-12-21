@@ -7,6 +7,7 @@
   color: var(--text, #e7edf6);
   overflow: hidden;
 }
+.recall-workspace-content { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: visible; }
 
 .recall-header {
   min-height: 74px;
@@ -28,6 +29,27 @@
 .recall-status[data-status="needs-confirmation"] { color: var(--gold, #f3ba2f); }
 
 .recall-header-controls { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.recall-shortcut-popover {
+  position: fixed;
+  top: 76px;
+  right: 24px;
+  z-index: var(--z-popover);
+  width: min(360px, calc(100vw - 48px));
+  padding: 14px;
+  border: 1px solid var(--line, #243145);
+  border-radius: 10px;
+  background: var(--surface-elevated, #151e2b);
+  box-shadow: 0 18px 40px rgb(0 0 0 / 38%);
+}
+.recall-shortcut-popover__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.recall-shortcut-popover__header h2 { margin: 0; font-size: 14px; }
+.recall-shortcut-popover__header button { width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.recall-shortcut-popover__header button:hover,
+.recall-shortcut-popover__header button:focus-visible { border-color: var(--line, #243145); background: var(--blue-soft); }
+.recall-shortcut-popover dl { display: grid; gap: 8px; margin: 14px 0 0; }
+.recall-shortcut-popover dl > div { display: grid; grid-template-columns: 72px 1fr; gap: 10px; align-items: baseline; }
+.recall-shortcut-popover dt { color: var(--text); font-family: var(--font-geist-mono), monospace; font-size: 12px; font-weight: 700; }
+.recall-shortcut-popover dd { margin: 0; color: var(--muted); font-size: 12px; }
 .recall-header-controls label { display: grid; gap: 3px; color: var(--muted, #8291a6); font-size: 12px; }
 .recall-header-controls select { min-width: 142px; max-width: 220px; padding: 7px 24px 7px 9px; border: 1px solid var(--line, #243145); border-radius: 6px; background: #111b29; color: var(--text, #e7edf6); font-size: 12px; }
 .recall-icon-button, .recall-export-button { min-height: 32px; border: 1px solid var(--line, #243145); border-radius: 6px; background: #111b29; color: var(--muted, #8291a6); cursor: pointer; }
@@ -69,17 +91,17 @@
 .recall-nav-item.global .recall-nav-icon { background: rgba(38, 166, 154, .14); color: var(--green, #26a69a); }
 .recall-decision-wrap { position: relative; display: flex; align-items: center; }
 .recall-decision-wrap .recall-nav-item { padding-left: 31px; }
-.recall-decision-check { position: absolute; left: 8px; z-index: 1; display: grid; place-items: center; }
+.recall-decision-check { position: absolute; left: 8px; z-index: var(--z-content); display: grid; place-items: center; }
 .recall-decision-check input { accent-color: var(--blue, #2f80ed); }
 .recall-secondary-action { width: calc(100% - 16px); margin: 8px; padding: 7px 8px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--line, #243145); border-radius: 6px; background: #111b29; color: var(--muted, #8291a6); font-size: 13px; cursor: pointer; }
 .recall-secondary-action:hover { color: var(--text, #e7edf6); border-color: #3b5374; }
 .recall-nav-help { margin: 14px 8px 4px; color: var(--faint, #536277); font-size: 12px; line-height: 1.55; }
 
 .recall-main { min-width: 0; min-height: 0; padding: 10px 14px 18px; overflow-y: auto; position: relative; }
-.recall-main .chart-toolbar { position: sticky; top: -10px; z-index: 4; margin: -10px -14px 10px; padding: 8px 14px; background: rgba(11, 16, 24, .95); }
+.recall-main .chart-toolbar { position: sticky; top: -10px; z-index: var(--z-toolbar); margin: -10px -14px 10px; padding: 8px 14px; background: rgba(11, 16, 24, .95); }
 .recall-chart-shell { min-height: 520px; display: flex; border: 1px solid var(--line, #243145); border-radius: 8px; overflow: hidden; background: #101722; }
 .recall-chart-shell .drawing-toolbar { flex: 0 0 48px; min-height: 520px; border-right: 1px solid var(--line, #243145); }
-.recall-workspace .recall-chart-shell .drawing-toolbar:has(.drawing-more[open]) { z-index: 10; }
+.recall-workspace .recall-chart-shell .drawing-toolbar:has(.drawing-more[open]) { z-index: var(--z-sticky); }
 .recall-chart-column { min-width: 0; flex: 1; position: relative; }
 /* An empty series may retain the previous price scale until the next
    resize. Keep the chart mounted, but don't show stale ticks or grid. */
@@ -102,7 +124,7 @@
 }
 .recall-market-notice.is-empty {
   position: absolute;
-  z-index: 3;
+  z-index: var(--z-chart-overlay);
   inset: 40px 12px 12px;
   margin: auto;
   height: fit-content;
@@ -145,7 +167,7 @@
 .recall-chart-empty {
   position: absolute;
   inset: 44% 84px auto 12px;
-  z-index: 3;
+  z-index: var(--z-chart-overlay);
   margin: 0;
   color: var(--muted, #a6b6cd);
   text-align: center;
@@ -156,7 +178,7 @@
 .recall-chart-column .chart-stage { height: 520px; min-height: 520px; border-radius: 0; }
 .recall-chart-column .recall-drawing-layers {
   position: absolute;
-  z-index: 5;
+  z-index: var(--z-drawing);
   top: 10px;
   right: 10px;
   width: min(360px, calc(100% - 20px));
@@ -239,8 +261,8 @@
 .recall-position-strip small { color: var(--faint, #536277); font-size: 12px; }
 .recall-position-stats { display: flex; align-items: center; gap: 14px; color: var(--muted, #8291a6); font-size: 13px; }
 .recall-position-stats b { margin-left: 3px; color: var(--text, #e7edf6); font-family: var(--font-geist-mono, monospace); font-weight: 500; }
-.positive { color: var(--green, #26a69a) !important; }
-.negative { color: var(--red, #ef5350) !important; }
+.positive { color: var(--market-up, #26a69a) !important; }
+.negative { color: var(--market-down, #ef5350) !important; }
 
 .recall-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
 .recall-controls button { min-height: 31px; display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; border: 1px solid var(--line, #243145); border-radius: 6px; background: #111b29; color: var(--muted, #8291a6); font-size: 13px; cursor: pointer; }
@@ -250,7 +272,7 @@
 .recall-controls button:disabled { cursor: not-allowed; opacity: .4; }
 .recall-control-spacer { flex: 1; }
 
-.recall-stats-panel { position: absolute; z-index: 8; top: 61px; right: 18px; width: min(320px, calc(100% - 28px)); padding: 12px; border: 1px solid var(--line, #243145); border-radius: 8px; background: #151e2b; box-shadow: 0 12px 30px rgba(0, 0, 0, .35); }
+.recall-stats-panel { position: absolute; z-index: var(--z-panel); top: 61px; right: 18px; width: min(320px, calc(100% - 28px)); padding: 12px; border: 1px solid var(--line, #243145); border-radius: 8px; background: #151e2b; box-shadow: 0 12px 30px rgba(0, 0, 0, .35); }
 .recall-stats-panel > div { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; font-size: 12px; }
 .recall-stats-panel > div button { border: 0; background: transparent; color: var(--muted, #8291a6); cursor: pointer; }
 .recall-stats-panel dl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 7px 10px; margin: 0; font-size: 13px; }
@@ -272,7 +294,8 @@
 .recall-snapshot-owner small { overflow: hidden; color: var(--faint, #536277); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .recall-snapshot-actions { display: flex; gap: 3px; }
 .recall-snapshot-actions button { min-height: 26px; display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted, #8291a6); font-size: 12px; cursor: pointer; }
-.recall-snapshot-actions button:hover { border-color: var(--line, #243145); color: var(--text, #e7edf6); }
+.recall-snapshot-actions button:disabled { cursor: not-allowed; opacity: .45; }
+.recall-snapshot-actions button:hover:not(:disabled) { border-color: var(--line, #243145); color: var(--text, #e7edf6); }
 .recall-delete-notice { display: flex; align-items: center; gap: 7px; margin-top: 8px; color: #f2c66c; font-size: 13px; }
 .recall-delete-notice button { margin-left: auto; border: 0; background: transparent; color: #f2c66c; cursor: pointer; text-decoration: underline; }
 .recall-selected-fill { margin: 8px 2px 0; color: var(--faint, #536277); font-size: 12px; }
@@ -283,12 +306,28 @@
 .recall-split-row { display: grid; gap: 4px; margin-bottom: 7px; }
 .recall-split-row input, .recall-split-row select { width: 100%; padding: 6px; border: 1px solid var(--line, #243145); border-radius: 4px; background: #0d141f; color: var(--text, #e7edf6); font-size: 12px; }
 .recall-split-row select { min-height: 42px; }
+.recall-split-fills { display: grid; gap: 4px; min-width: 0; padding: 6px; margin: 0; border: 1px solid var(--line, #243145); border-radius: 4px; }
+.recall-split-fills legend { padding: 0 3px; color: var(--faint, #536277); font-size: 11px; }
+.recall-split-fill { display: flex; align-items: flex-start; gap: 6px; padding: 4px; border-radius: 4px; cursor: pointer; }
+.recall-split-fill:hover { background: #162234; }
+.recall-split-fill input { width: auto; margin-top: 2px; }
+.recall-split-fill span { min-width: 0; display: grid; gap: 2px; }
+.recall-split-fill strong { color: var(--text, #e7edf6); font: 11px var(--font-geist-mono, monospace); }
+.recall-split-fill small { color: var(--muted, #8291a6); font-size: 11px; }
 .recall-split-editor > div:last-child { display: flex; gap: 5px; }
 .recall-split-editor > div:last-child button { flex: 1; padding: 5px; border: 1px solid var(--line, #243145); border-radius: 4px; background: #182536; color: var(--muted, #8291a6); font-size: 12px; cursor: pointer; }
+.recall-split-editor > div:last-child button:disabled { cursor: not-allowed; opacity: .45; }
 
 .recall-loading { min-height: 220px; display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--muted, #8291a6); }
 
-.recall-export-modal { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 24px; background: rgba(3, 7, 13, .76); }
+.recall-export-modal { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; padding: 24px; background: rgba(3, 7, 13, .76); }
+.recall-confirm-backdrop { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; padding: 24px; background: rgba(3, 7, 13, .76); }
+.recall-confirm-dialog { width: min(420px, 100%); padding: 18px; border: 1px solid #34455e; border-radius: 10px; background: #111a27; color: var(--text, #e7edf6); box-shadow: 0 24px 70px rgba(0, 0, 0, .5); }
+.recall-confirm-dialog h2 { margin: 0; font-size: 16px; }
+.recall-confirm-dialog p { margin: 12px 0 16px; color: var(--muted, #8291a6); font-size: 13px; line-height: 1.55; }
+.recall-confirm-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
+.recall-confirm-dialog footer button { min-height: 31px; padding: 0 11px; border: 1px solid var(--line, #243145); border-radius: 5px; background: #182536; color: var(--muted, #8291a6); cursor: pointer; }
+.recall-confirm-dialog footer button.primary { border-color: rgba(47, 128, 237, .55); background: rgba(47, 128, 237, .15); color: #b7d3ff; }
 .recall-export-dialog { width: min(860px, 100%); max-height: min(88vh, 760px); overflow: auto; padding: 18px; border: 1px solid #34455e; border-radius: 10px; background: #111a27; color: var(--text, #e7edf6); box-shadow: 0 24px 70px rgba(0, 0, 0, .5); }
 .recall-export-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: -2px -2px 14px; }
 .recall-export-dialog > header h2 { margin: 0; font-size: 16px; }
@@ -412,13 +451,12 @@
   .recall-chart-shell { min-height: 240px; }
 }
 .recall-header > .chart-toolbar { flex: 1; min-width: 0; padding: 0; border: 0; gap: 3px; background: transparent; }
-.recall-header .chart-toolbar .symbol-control, .recall-header .chart-toolbar .toolbar-divider, .recall-header .chart-toolbar .toolbar-spacer, .recall-header .chart-toolbar button[aria-label="进入全屏"] { display: none; }
+.recall-header .chart-toolbar .toolbar-divider, .recall-header .chart-toolbar .toolbar-spacer { display: none; }
 .recall-header .chart-toolbar .local-data-badge { font-size: 0; gap: 0; padding: 6px; }
 .recall-header .chart-toolbar .timeframe-group button { padding: 0 6px; }
-.recall-header-controls label:first-child { display: none; }
 .recall-heading { flex-direction: column; align-items: flex-start; gap: 0; }
 .recall-main { padding-top: 0; }
-.recall-controls { position: sticky; bottom: 0; z-index: 5; background: #101722; border-top: 1px solid var(--line, #243145); }
+.recall-controls { position: sticky; bottom: 0; z-index: var(--z-drawing); background: #101722; border-top: 1px solid var(--line, #243145); }
 .recall-chart-column .chart-stage { height: clamp(240px, calc(100dvh - 270px), 620px); min-height: 240px; }
 .recall-chart-shell, .recall-chart-shell .drawing-toolbar { min-height: 240px; }
 @media (min-width: 1101px) {
@@ -572,7 +610,7 @@
 .recall-plan-sidebar .recall-plan-error { color: var(--negative, #ef5350); overflow-wrap: anywhere; }
 @container recall-work (max-width: 1105px) {
  .recall-chart-and-plan.plan-open { grid-template-columns: minmax(0, 1fr); }
- .recall-chart-and-plan.plan-open .recall-chart-shell { position: sticky; top: 0; z-index: 3; }
+ .recall-chart-and-plan.plan-open .recall-chart-shell { position: sticky; top: 0; z-index: var(--z-chart-overlay); }
  .recall-chart-and-plan.plan-open .chart-stage { height: 220px; min-height: 200px; }
  .recall-chart-and-plan.plan-open .recall-chart-shell, .recall-chart-and-plan.plan-open .drawing-toolbar { min-height: 220px; max-height: 220px; }
  .recall-plan-sidebar { max-height: max(180px, calc(100dvh - 480px)); }
@@ -672,6 +710,22 @@
   white-space: nowrap;
   font-size: 18px;
   line-height: 1.35;
+}
+
+.recall-header .recall-holding-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.recall-holding-title > span,
+.recall-holding-title > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recall-holding-title > small {
+  flex: 0 0 auto;
+  max-width: 58%;
 }
 
 .recall-header > .recall-heading h1 small,
@@ -1857,25 +1911,42 @@
     flex-wrap: wrap; overflow: visible;
   }
 }
-@media (min-width: 1101px) {
+/* Leave room for the save error and retry action on compact desktops. */
+@media (min-width: 1040px) and (max-width: 1100px) {
+  .recall-header .recall-header-controls > label:first-child,
+  .recall-header .recall-header-controls > label:first-child select {
+    min-width: 110px;
+    width: max-content;
+    max-width: 168px;
+  }
+  .recall-header .recall-header-actions > button { padding-inline: 5px; }
+}
+/* The desktop toolbar and phases fit on one row down to the 1040px shell boundary. */
+@media (min-width: 1040px) {
   .recall-header {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content;
+    /* The toolbar can use the space below the first row's actions up to the phase buttons. */
+    grid-template-columns: minmax(0, 1fr) max-content min-content;
     grid-template-rows: auto auto;
     align-items: center;
   }
   .recall-header > .recall-heading { grid-column: 1; grid-row: 1; min-width: 0; }
   .recall-header > .recall-header-controls {
-    grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap;
+    grid-column: 2 / -1; grid-row: 1; display: flex; flex-wrap: wrap;
     max-width: 100%; min-width: 0; overflow: visible;
   }
   .recall-header .recall-header-controls > label:not(:first-child) { flex: 0 0 auto; min-width: 142px; }
   .recall-header .recall-header-controls > label:not(:first-child) select { min-width: 142px; }
   .recall-header .recall-header-actions { flex: 0 1 auto; flex-wrap: wrap; white-space: normal; }
-  .recall-header > .chart-toolbar { grid-column: 1; grid-row: 2; width: max-content; max-width: 100%; min-width: 0; }
-  .recall-header > .recall-phases { grid-column: 2; grid-row: 2; justify-self: end; overflow: visible; }
-}
-@media (min-width: 1101px) {
+  .recall-header > .chart-toolbar { grid-column: 1 / 3; grid-row: 2; width: max-content; max-width: 100%; min-width: 0; }
+  .recall-header > .recall-phases { grid-column: 3; grid-row: 2; width: max-content; justify-self: end; overflow: visible; }
+  .recall-header .symbol-control > div:not(.symbol-avatar) { min-width: 0; }
+  .recall-header .symbol-control :is(strong, span) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .recall-header .symbol-control > :is(.symbol-avatar, svg) { flex-shrink: 0; }
   .recall-workspace { overflow-y: auto; overflow-x: hidden; }
 }
 @container recall-layout-size (max-width: 1379px) {
@@ -1890,6 +1961,68 @@
   .recall-layout.nav-collapsed .recall-main > .recall-chart-and-plan.plan-open { grid-template-rows: 220px 240px; }
   .recall-layout.nav-collapsed .recall-main > .recall-chart-and-plan.plan-open .recall-plan-sidebar { height: 240px; min-height: 240px; max-height: 240px; overflow-y: auto; }
 }
+
+/* In the 240px stacked plan row, keep both first-row values above the fold. */
+@media (min-width: 1040px) {
+  @container recall-layout-size (max-width: 1133px) {
+    .recall-plan-sidebar:has(.recall-actual-metrics--compact) {
+      padding-top: 8px;
+    }
+
+    .recall-plan-primary-content .recall-actual-metrics--compact {
+      gap: 3px;
+      padding-block: 2px;
+    }
+
+    /* Use one row for the two plan groups above the execution metrics. */
+    .recall-layout.nav-collapsed .recall-plan-compact-summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      padding-top: 4px;
+    }
+
+    .recall-layout.nav-collapsed .recall-plan-compact-summary + .recall-plan-detail-group {
+      margin-top: 4px;
+    }
+
+    /* Closed More shares the controls row; reserve a third row for status only. */
+    .recall-layout.nav-collapsed .recall-main:has(> .recall-chart-and-plan.plan-open) {
+      > .recall-replay-bar:has(> .recall-replay-more[data-open="false"]) {
+        grid-template-rows: auto auto;
+
+        > .recall-controls { grid-column: 1; }
+        > .recall-replay-more { grid-row: 2; }
+        > .recall-replay-bar__secondary[role="status"] { grid-column: 1 / -1; }
+
+        /* Keep the terminal prompt beside the summary and the entire
+           playback row available to controls and More. */
+        &:has(> .recall-replay-bar__secondary[role="status"] > .recall-control-note:first-child + .recall-return-pre-entry) {
+          grid-template-columns: 52% minmax(0, 1fr) auto;
+
+          > .recall-position-strip { grid-column: 1; }
+          > .recall-controls { grid-column: 1 / 3; }
+          > .recall-replay-more { grid-column: 3; }
+
+          > .recall-replay-bar__secondary[role="status"] {
+            grid-column: 2 / -1;
+            grid-row: 1;
+            justify-content: flex-end;
+
+            > .recall-control-note {
+              white-space: normal;
+              text-wrap: balance;
+              line-height: 20px;
+              overflow-wrap: anywhere;
+            }
+
+            > .recall-return-pre-entry { flex: none; }
+          }
+        }
+      }
+    }
+  }
+}
+
 @media (min-width: 1101px) {
   /* Keep both time cutoffs and the playback buttons on the same rows
      when the selected decision moves beyond the observation boundary. */
@@ -1926,6 +2059,29 @@
 }
 @container recall-layout-size (max-width: 1133px) {
   .recall-layout.nav-collapsed .recall-main { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; }
+}
+
+/* On the narrow desktop boundary, a closed plan must yield the chart only
+   the height left after the replay controls. Keep the footer buttons at their
+   normal hit size and let the chart stop shrinking at the 220px trend floor. */
+@media (min-width: 1040px) {
+  @container recall-layout-size (max-width: 1133px) {
+    .recall-layout.nav-collapsed .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="false"]) > .recall-chart-and-plan:not(.plan-open) {
+      flex: 1 1 0;
+      height: auto;
+      min-height: 220px;
+    }
+
+    .recall-layout.nav-collapsed .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="false"]) > .recall-chart-and-plan:not(.plan-open) .recall-chart-shell,
+    .recall-layout.nav-collapsed .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="false"]) > .recall-chart-and-plan:not(.plan-open) .drawing-toolbar {
+      min-height: 0;
+    }
+
+    .recall-layout.nav-collapsed .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="false"]) > .recall-chart-and-plan:not(.plan-open) .chart-stage {
+      height: 100%;
+      min-height: 0;
+    }
+  }
 }
 
 /* Ordinary desktop Recall owns the full workspace. Keep demo and other

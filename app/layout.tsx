@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { ChartSettingsBootstrap } from "./components/chart/chart-settings-bootstrap";
+import { AppShell } from "./components/shell/app-shell";
+import { ToastProvider } from "./components/ui/toast-provider";
 import "./globals.css";
 import "./fonts.css";
 
@@ -59,7 +62,10 @@ export default function RootLayout({
       <body
         className="antialiased"
       >
-        {children}
+        <ToastProvider>
+          <ChartSettingsBootstrap />
+          <AppShell>{children}</AppShell>
+        </ToastProvider>
       </body>
     </html>
   );

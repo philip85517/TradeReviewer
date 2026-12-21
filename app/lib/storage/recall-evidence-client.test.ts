@@ -1,10 +1,12 @@
 import { expect, it, vi } from 'vitest';
 import { createSqliteHttpClient } from './sqlite-http-client';
 
+type Fetcher = NonNullable<Parameters<typeof createSqliteHttpClient>[0]>;
+
 it('forwards a complete evidence token and abort signal without caching', async () => {
   const token = { instance: 'i', rule: 'r', account: '', instrument: 'US:X', version: 1 };
   const result = { status: 'ready', token, episodeId: 'e', digest: 'a'.repeat(64), executionCount: 1 };
-  const fetcher = vi.fn(async (_input: string, _init?: RequestInit) => Response.json(result));
+  const fetcher = vi.fn<Fetcher>(async () => Response.json(result));
   const signal = new AbortController().signal;
   const client = createSqliteHttpClient(fetcher);
   expect(await client.getRecallEvidence({ account: '', instrument: 'US:X' }, 'e', token, signal)).toEqual(result);
@@ -20,7 +22,7 @@ it('refuses a ready result signed with a different facts token', async () => {
 it('forwards retry abort signal and rejects a real aborted fetch', async () => {
   const token = { instance: 'i', rule: 'r', account: '', instrument: 'X', version: 1 };
   const signal = new AbortController().signal;
-  const fetcher = vi.fn(async (_input: string, _init?: RequestInit) => Response.json({retried:false}));
+  const fetcher = vi.fn<Fetcher>(async () => Response.json({retried:false}));
   await createSqliteHttpClient(fetcher).retryRecallEvidence(token,token,signal);
   expect(fetcher.mock.calls[0][1]).toMatchObject({cache:'no-store',signal});
   const controller = new AbortController(); controller.abort();

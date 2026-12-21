@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto";
 
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DemoReplayFrame } from "../lib/demo/replay-frame";
 import type { MarketDataJob } from "../lib/storage/market-data-jobs";
@@ -11,6 +11,7 @@ import type { SqliteHttpClient } from "../lib/storage/sqlite-http-client";
 import { saveImportedExecutions } from "../lib/storage/import-library";
 import type { TradeExecution } from "../lib/trades/types";
 import { createLegacySqliteClient } from "./test-support/legacy-sqlite-client";
+import { openLiveWorkspaceEntry } from "./test-support/live-workspace-entry";
 import { TradeReviewWorkspace } from "./trade-review-workspace";
 
 const refreshMocks = vi.hoisted(() => ({
@@ -156,7 +157,6 @@ function validMetadataResponse(input: RequestInfo | URL) {
 
 async function openDefaultStockRound(user: ReturnType<typeof userEvent.setup>) {
   const navigation = screen.getByRole("navigation", { name: "主导航" });
-  await user.click(within(navigation).getByRole("button", { name: "我的交易室" }));
   await user.click(within(navigation).getByRole("button", { name: "交易库" }));
   const library = await screen.findByRole("region", { name: "交易库" });
   const stockTab = within(library).getByRole("tab", { name: "按标的浏览" });
@@ -164,9 +164,18 @@ async function openDefaultStockRound(user: ReturnType<typeof userEvent.setup>) {
   const stockToggle = within(library).getByRole("button", { name: /^(展开|收起).*交易回合（.+，.+）$/ });
   if (stockToggle.getAttribute("aria-expanded") !== "true") await user.click(stockToggle);
   await user.click(await within(library).findByRole("button", { name: /^打开.*第1次交易/ }));
+  await act(async () => { await vi.dynamicImportSettled(); });
 }
 
 describe("TradeReviewWorkspace global refresh seam", () => {
+  // Hydration can start React.lazy after the click has already settled.
+  // Load the real modules before timing the interaction, without mounting them.
+  beforeAll(async () => {
+    await Promise.all([
+      import("./recall/recall-workspace"),
+    ]);
+  });
+
   beforeEach(async () => {
     cleanup();
     vi.clearAllMocks();
@@ -198,9 +207,11 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     return screen.getByRole("region", { name: "数据管理" });
   }
 
-  it("exposes the read-only TradingView migration preview from the real data page", async () => {
+  it("exposes the read-only TradingView migration preview from the independent settings page", async () => {
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={createLegacySqliteClient()}
@@ -208,8 +219,11 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     );
 
     const user = await openDataManagement();
-    await user.click(within(getDataManagement()).getByRole("tab", { name: "账户与计价" }));
-    const migrationPreview = await within(getDataManagement()).findByRole("region", {
+    await user.click(screen.getByRole("button", { name: "设置" }));
+    const settings = await screen.findByRole("region", { name: "设置" });
+    expect(document.querySelector(".data-management-page [role=tabpanel]")).toBeNull();
+    expect(within(settings).queryByRole("tablist")).toBeNull();
+    const migrationPreview = await within(settings).findByRole("region", {
       name: "TradingView 账户迁移预览",
     });
 
@@ -264,6 +278,8 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={storageClient}
@@ -351,6 +367,8 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={createLegacySqliteClient()}
@@ -408,6 +426,8 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     });
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={createLegacySqliteClient()}
@@ -482,6 +502,8 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={createLegacySqliteClient()}
@@ -537,6 +559,8 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={createLegacySqliteClient()}
@@ -612,6 +636,8 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={createLegacySqliteClient()}
@@ -685,6 +711,8 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={createLegacySqliteClient()}
@@ -742,6 +770,8 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={createLegacySqliteClient()}

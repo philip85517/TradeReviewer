@@ -6,8 +6,8 @@
 .recall-actual-metrics .recall-actual-wide { grid-column:1 / -1; }
 .recall-actual-metrics dd { margin:4px 0 0; font-size:14px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .recall-actual-metrics [data-pnl] { overflow-wrap:normal; }
-.recall-actual-metrics [data-pnl="positive"] { color:#53d7a0; }
-.recall-actual-metrics [data-pnl="negative"] { color:#ff8592; }
+.recall-actual-metrics [data-pnl="positive"] { color:var(--market-up, #26a69a); }
+.recall-actual-metrics [data-pnl="negative"] { color:var(--market-down, #ef5350); }
 .recall-actual-metrics summary { display:flex; align-items:center; min-height:36px; cursor:pointer; font-size:12px; }
 .recall-actual-metrics details > dl { margin-block:10px; }
 .recall-actual-metrics .recall-actual-missing { color:var(--muted, #8291a6); font-size:12px; }

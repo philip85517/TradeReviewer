@@ -2,7 +2,7 @@ import { captureRecallExecutionEvidence } from "../recall/retained-bundles";
 import { RecallEvidenceIndex } from "../recall/evidence-index";
 import { buildInstrumentTradeSummaries } from "../trades/instruments";
 import { applyMonthlyHistoryEvidence, selectMonthlyEvidenceHistory } from "../import/statement-evidence";
-import { createRecallDocument } from "../recall/document";
+import { createRecallDocument, retainRecallSnapshot } from "../recall/document";
 import { saveRecallDocument } from "../recall/server-repository";
 import { LIBRARY_ACCOUNT_DIRECTORY_SQL } from "../../../db/library-scope-schema";
 import { DatabaseSync } from 'node:sqlite';
@@ -164,6 +164,30 @@ it('returns only target Recall drafts and bridges the same formal completion as 
   db.close();
 });
 
+it('point-bridges a finalized Recall document with instrument identity', () => {
+  const { db, store } = fixture();
+  const exit = { ...execution, id: 'e2', side: 'sell' as const, executedAt: '2026-01-03T03:00:00.000Z' };
+  store.mergeExecutions([execution, exit]);
+  const episode = buildTradeEpisodes(store.getExecutions())[0]!;
+  let document = createRecallDocument(episode, '2026-02-03T12:00:00.000Z');
+  const snapshot = (id: string, decisionId: string, executionCursor: string) => ({
+    id, decisionId, timeframe: '1D' as const, cursor: '2026-01-03T03:00:00.000Z', executionCursor,
+    candles: [{ time: '2026-01-03T03:00:00.000Z', open: 100, high: 101, low: 99, close: 100, volume: 10 }],
+    drawings: [], imageDataUrl: 'data:image/png;base64,AA==',
+    createdAt: '2026-02-03T12:00:00.000Z', updatedAt: '2026-02-03T12:00:00.000Z',
+  });
+  for (const decision of document.decisions) document = retainRecallSnapshot(document, snapshot(`snapshot-${decision.id}`, decision.id, decision.executionIds[0] ?? 'e2'));
+  document = retainRecallSnapshot(document, snapshot('snapshot-global', 'global', 'e2'));
+  const draft = saveRecallDocument(db, { document, expectedRevision: 0 });
+  const saved = saveRecallDocument(db, { document: draft.document, expectedRevision: draft.revision, finalize: true });
+  expect(saved.document.status).toBe('completed');
+  const full = store.getReviews().find(review => review.episodeId === episode.id);
+  const point = store.getReview(episode.id);
+  expect(point).toEqual(full);
+  expect(point?.instrumentId).toBe('HK:700');
+  db.close();
+});
+
 it('retains persisted reviews and Recall drafts for statement-generated effective episodes', () => {
   const { db, store } = fixture();
   store.mergeExecutions([{ ...execution, side: 'sell', executedAt: '2026-02-02T03:00:00.000Z' }]);
@@ -285,7 +309,7 @@ it('rolls back an owned read transaction when a bootstrap read throws', () => {
   } finally { if (db.isTransaction) db.exec('rollback'); db.close(); }
 });
 
-it('preserves cross-account same-day source-order ambiguity in scoped evidence', () => {
+it('isolates cross-account same-day source-order evidence by scope', () => {
   const { db, store } = fixture();
   try {
     const instrument = { id: 'CN-SH:512560', market: 'CN-SH', symbol: '512560', name: '512560', currency: 'CNY' };
@@ -298,7 +322,7 @@ it('preserves cross-account same-day source-order ambiguity in scoped evidence',
     const oracle = buildInstrumentTradeSummaries(original).flatMap(s => buildTradeEpisodes(s.executions)).filter(e => e.accountId === 'a' && e.instrument.id === instrument.id);
     const result = store.getLibraryScope({ accountId: 'a', instrumentId: instrument.id });
     expect(result.evidenceEpisodes.map(captureRecallExecutionEvidence)).toEqual(oracle.map(captureRecallExecutionEvidence));
-    expect(result.effectiveExecutions.find(e => e.id === 'sell-a')?.source.openingPosition).toBeUndefined();
+    expect(result.effectiveExecutions.find(e => e.id === 'sell-a')?.source.openingPosition).toBeDefined();
     const narrowed = applyMonthlyHistoryEvidence(result.bootstrap.executions, selectMonthlyEvidenceHistory(result.bootstrap.importHistory));
     expect(narrowed.find(e => e.id === 'sell-a')?.source.openingPosition).toBeDefined();
   } finally { db.close(); }

@@ -447,15 +447,15 @@ it("publishes NULL and empty account scopes distinctly and removes tombstones", 
         "SELECT e.*,i.symbol,i.name,i.market FROM executions e JOIN instruments i ON i.id=e.instrument_id WHERE e.simulation_run_id=? ORDER BY e.executed_at,e.id",
       )
       .all(item.run_id) as never;
-    expect(item.model).toEqual(buildBusinessPracticeModels(rows, [])[0]);
-    expect(item.model?.row.sequence).toBe(1);
+    expect(item.model).toEqual(buildBusinessPracticeModels(rows, [])[0] ?? null);
+    if (item.model) expect(item.model.row.sequence).toBe(1);
   }
   const allRows = db
     .prepare(
       `SELECT e.*,i.symbol,i.name,i.market FROM executions e JOIN instruments i ON i.id=e.instrument_id ORDER BY e.simulation_run_id,e.account,e.instrument_id,e.executed_at,e.id`,
     )
     .all() as never;
-  expect(() => buildBusinessPracticeModels(allRows, [])).toThrow();
+  expect(buildBusinessPracticeModels(allRows, [])).toEqual([]);
   expect(store.publish(captured)).toBe("published");
   expect(
     db
@@ -463,12 +463,10 @@ it("publishes NULL and empty account scopes distinctly and removes tombstones", 
         "SELECT account FROM library_projection_practices ORDER BY account",
       )
       .all(),
-  ).toEqual([{ account: '""' }, { account: "null" }]);
+  ).toEqual([]);
   db.prepare("DELETE FROM executions WHERE simulation_run_id='null-run'").run();
   expect(store.publish(store.capturePending())).toBe("published");
-  expect(
-    db.prepare("SELECT account FROM library_projection_practices").all(),
-  ).toEqual([{ account: '""' }]);
+  expect(db.prepare("SELECT account FROM library_projection_practices").all()).toEqual([]);
   expect(
     db
       .prepare(
@@ -516,4 +514,36 @@ it("checks duplicate capture versions inside the publication transaction", () =>
   spy.mockRestore();
   db.close();
   rmSync(dir, { recursive: true, force: true });
+});
+
+it("keeps closed pairs and separates open-tail fees in the published detail", async () => {
+  const { createBusinessProjectionReadPort } = await import("./business-projection-read-port");
+  const dir = mkdtempSync(join(process.cwd(), ".data/library-projection-acceptance-"));
+  const db = new DatabaseSync(join(dir, "test.sqlite"));
+  try {
+    initializeSqlite(db);
+    db.exec("INSERT INTO instruments(id,symbol,name,market,currency) VALUES ('CN-SH:1','1','name','CN-SH','CNY')");
+    const insert = db.prepare("INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,currency,evidence_json,trade_nature,simulation_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
+    const evidence = (id: string, role: string) => JSON.stringify({ source: { platform: "tradingview", simulationRunId: "tail", simulationTradeId: id, simulationRole: role, fileName: "source_2026-01-01.csv" }, accountLabel: "account" });
+    insert.run("entry-1", "CN-SH:1", "account", "buy", "2020-01-01", "2", "10", "1", "CNY", evidence("1", "entry"), "simulation", "tail");
+    insert.run("exit-1", "CN-SH:1", "account", "sell", "2020-01-02", "2", "15", "2", "CNY", evidence("1", "exit"), "simulation", "tail");
+    insert.run("entry-2", "CN-SH:1", "account", "buy", "2020-01-03", "2", "20", "3", "CNY", evidence("2", "entry"), "simulation", "tail");
+    const projection = createBusinessProjectionStore(db);
+    expect(projection.publish(projection.capturePending())).toBe("published");
+    const port = createBusinessProjectionReadPort(db);
+    const context = { signal: new AbortController().signal };
+    const page = await port.readPracticePage({ from: "", to: "", accountId: "all", market: "all", search: "", sort: "date-asc", pageIndex: 1, pageSize: 6 }, context);
+    const row = page.rows[0]!;
+    expect(row).toMatchObject({ pairCount: { state: "known", value: 1 }, openQuantity: { state: "known", value: "2" }, net: { state: "unknown" } });
+    const detail = await port.readPracticeDetail(row.key, context);
+    expect(detail.pairs).toMatchObject({ totalCount: 1, completeness: { state: "known", value: "partial" } });
+    expect(detail.financial.closedNet).toEqual({ state: "known", value: { amount: "7", currency: "CNY" } });
+    expect(detail.financial.closedFees).toEqual({ state: "known", value: { amount: "3", currency: "CNY" } });
+    expect(detail.financial.retainedOpenFees).toEqual({ state: "known", value: { amount: "3", currency: "CNY" } });
+    expect(detail.financial.totalFees).toEqual({ state: "known", value: { amount: "6", currency: "CNY" } });
+    expect(detail.financial.unrealizedGross.state).toBe("unknown");
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

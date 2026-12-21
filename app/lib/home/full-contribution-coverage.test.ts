@@ -17,6 +17,8 @@ it('preserves unknown-only source coverage through actual isolated publication a
   db.exec("INSERT INTO instruments(id,symbol,name,market,currency)VALUES('US:X','X','Unknown source','US','USD'); INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,trade_nature,evidence_json)VALUES('unknown-fill','US:X','A','buy','2026-01-07T15:00:00Z','1','10','0','unknown','{}')");
   const built=buildOnce(path,'2026-01-08T03:00:00Z'),request=defaultFullRequest('2026-01-08');
   const view=new FullHomeStore(db).read(request,built.release);
+  expect(view.core.accounts.map(account=>account.id)).toEqual(['all']);
+  expect(view.accountIdsByMarket.US).toEqual([]);
   expect(view.catalogCount).toBe(0);expect(view.contribution.rows).toEqual([]);
   expect(view.contribution.coverage.universeComplete).toBe(false);
   expect(view.contribution.coverage.reasons).toContain('unknown-trading-nature');
@@ -29,10 +31,15 @@ it('preserves unknown-only source coverage through actual isolated publication a
   expect(all.markets.find(market=>market.market==='CN')?.net).toEqual({value:'0.00',currency:'CNY',reasons:[]});
   allRequest.contribution.drillMarket='CN';
   expect(allStore.read(allRequest,built.release).contribution.net.value).toBe('0.00');
+  const cached=allStore.read(request,built.release);
+  expect(cached.core.accounts.map(account=>account.id)).toEqual(['all']);
+  expect(cached.accountIdsByMarket.US).toEqual([]);
   // A known live row creates catalog/metric membership for this same scope;
   // it must not erase the other source whose trading nature remains unknown.
   db.prepare('INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,trade_nature,evidence_json)VALUES(?,?,?,?,?,?,?,?,?,?)').run('known-fill','US:X','A','buy','2026-01-07T16:00:00Z','1','10','0','live',JSON.stringify({source:{platform:'fixture',row:2,positionEffect:'open-long'}}));
   const second=buildOnce(path,'2026-01-08T03:00:00Z'),mixed=new FullHomeStore(db).read(request,second.release);
+  expect(mixed.core.accounts.map(account=>account.id)).toEqual(['all','A']);
+  expect(mixed.accountIdsByMarket.US).toEqual(['A']);
   expect(mixed.catalogCount).toBe(1);expect(mixed.contribution.coverage.universeComplete).toBe(false);
   expect(mixed.contribution.coverage.reasons).toContain('unknown-trading-nature');expect(mixed.contribution.coverage.eligibleCount).toBe(1);expect(mixed.contribution.coverage.classifiedCount).toBe(0);expect(mixed.contribution.rows).toEqual([]);expect(mixed.contribution.net.value).toBeNull();
  }finally{db.close();rmSync(directory,{recursive:true,force:true});if(previous===undefined)delete process.env.TRADEREVIEW_DB_PATH;else process.env.TRADEREVIEW_DB_PATH=previous;}

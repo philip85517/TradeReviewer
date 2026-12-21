@@ -708,10 +708,16 @@ describe("SQLite operations", () => {
     }
   });
 
-  test("includes the SQLite CLI in the Compose runtime image", async () => {
+  test("pins both image stages and includes the SQLite CLI and process tools at runtime", async () => {
     const dockerfile = await readManifest("deploy/Dockerfile");
 
-    expect(dockerfile).toContain("sqlite3");
+    const version = JSON.parse(await readManifest("package.json")).engines.node;
+    expect(dockerfile.split("\n").filter(line => line.startsWith("FROM "))).toEqual(
+      ["build", "runtime"].map(stage => `FROM node:${version}-bookworm-slim AS ${stage}`),
+    );
+    const runtime = dockerfile.split(" AS runtime")[1];
+    expect(runtime).toContain("sqlite3");
+    expect(runtime).toContain("procps");
   });
 
   test("uses a reachable configurable Debian mirror for the runtime package install", async () => {

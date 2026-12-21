@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TradeLibraryEntry } from "../../lib/trades/library";
 import type { TradeEpisode } from "../../lib/trades/types";
-import { buildReviewQueue } from "../../lib/reviews/review-queue";
+import { buildReviewQueue, type ReviewQueueSort } from "../../lib/reviews/review-queue";
 import { summarizeLibraryPerformance } from "../../lib/reviews/library-performance";
+import { LibraryPerformanceSummaryView } from "./library-performance-summary";
 import { ReviewQueue } from "./review-queue";
 
 afterEach(cleanup);
@@ -97,15 +98,34 @@ function entry(warnings: TradeEpisode["warnings"]): TradeLibraryEntry {
 }
 
 function renderQueue(warnings: TradeEpisode["warnings"]) {
-  return render(
-    <ReviewQueue
-      entries={[entry(warnings)]}
-      filter={{ status: "all" }}
-      onFilter={() => {}}
-      onOpen={() => {}}
-      onBrowseStocks={() => {}}
-    />,
+  const source = entry(warnings);
+  const rows = buildReviewQueue([source], { status: "all", sort: "newest" });
+  // Provide FX so the CNY exclusion count isolates the statement warning.
+  const summary = summarizeLibraryPerformance(rows, {
+    id: "coverage-fx", baseCurrency: "CNY", asOf: "2025-01-08", source: "BOC",
+    status: "complete", rates: { "HKD/CNY": "0.9" },
+  });
+  render(
+    <>
+      <LibraryPerformanceSummaryView
+        summary={summary}
+        reportCurrency="CNY"
+        stockCount={new Set(rows.map(row => row.entry.instrument.id)).size}
+        roundCount={rows.length}
+        reviewedCount={rows.filter(row => row.item.reviewStatus === "completed").length}
+        progressTotal={rows.length}
+      />
+      <ReviewQueue
+        entries={[source]}
+        reportCurrency="original"
+        rows={rows}
+        sort="newest"
+        onSort={() => {}}
+        onOpen={() => {}}
+      />
+    </>,
   );
+  return summary;
 }
 
 function sourceDateEntry(): TradeLibraryEntry {
@@ -183,9 +203,17 @@ describe("ReviewQueue coverage warnings", () => {
     const summary = summarizeLibraryPerformance(rows, {
       id: "fx", baseCurrency: "CNY", asOf: "2026-01-01", source: "BOC", status: "complete", rates: { "HKD/CNY": "0.9" },
     });
-    const queue = (reportCurrency: "original" | "CNY") => <ReviewQueue compact entries={[stock]}
-      rows={rows} reportCurrency={reportCurrency} performanceByEpisode={new Map([[stock.episodes[0]!.episode.id, summary]])}
-      filter={{status: "all"}} onFilter={vi.fn()} onOpen={vi.fn()} onBrowseStocks={vi.fn()} />;
+    const queue = (reportCurrency: "original" | "CNY") => (
+      <ReviewQueue
+        entries={[stock]}
+        rows={rows}
+        sort="newest"
+        onSort={vi.fn<(sort: ReviewQueueSort) => void>()}
+        onOpen={vi.fn()}
+        reportCurrency={reportCurrency}
+        performanceByEpisode={new Map([[stock.episodes[0]!.episode.id, summary]])}
+      />
+    );
     const view = render(queue("original"));
     const result = view.container.querySelector(".review-queue-result")!;
     expect(result).toHaveTextContent("-HK$0.01");
@@ -196,13 +224,14 @@ describe("ReviewQueue coverage warnings", () => {
   });
 
   it("uses source trading dates for the queue window and accessible row labels", () => {
+    const source = sourceDateEntry();
     render(
       <ReviewQueue
-        entries={[sourceDateEntry()]}
-        filter={{ status: "all" }}
-        onFilter={() => {}}
+        entries={[source]}
+        rows={buildReviewQueue([source], { status: "all", sort: "newest" })}
+        sort="newest"
+        onSort={() => {}}
         onOpen={() => {}}
-        onBrowseStocks={() => {}}
       />,
     );
 
@@ -212,7 +241,7 @@ describe("ReviewQueue coverage warnings", () => {
   });
 
   it("shows the short coverage warning and its missing-month range without hiding net PnL", () => {
-    renderQueue([
+    const summary = renderQueue([
       { code: "statement-coverage-gap", from: "2024-02", to: "2024-04" },
     ]);
 
@@ -220,7 +249,9 @@ describe("ReviewQueue coverage warnings", () => {
     expect(warning).toHaveAttribute("title", "账单缺月：2024-02 至 2024-04");
     expect(screen.getByLabelText("账单缺月，持仓边界一致；缺失区间：2024-02 至 2024-04")).toBeInTheDocument();
     expectRowNetPnl();
-    expect(screen.getByText("排除").parentElement).toHaveTextContent("0");
+    expect(summary.cny.netPnlSampleCount).toBe(1);
+    expect(summary.rawCurrencyGroups[0]).toMatchObject({ currency: "HKD", excludedCount: 0 });
+    expect(screen.getByText("排除回合").nextElementSibling).toHaveTextContent("0 个");
   });
 
   it("does not show a coverage warning for an empty warnings array", () => {
@@ -231,14 +262,15 @@ describe("ReviewQueue coverage warnings", () => {
   });
 
   it("exposes date, CNY PnL, and return sort headers with direction", async () => {
-    const onFilter = vi.fn();
+    const onSort = vi.fn<(sort: ReviewQueueSort) => void>();
+    const source = entry([]);
     render(
       <ReviewQueue
-        entries={[entry([])]}
-        filter={{ status: "all", sort: "newest" }}
-        onFilter={onFilter}
+        entries={[source]}
+        rows={buildReviewQueue([source], { status: "all", sort: "newest" })}
+        sort="newest"
+        onSort={onSort}
         onOpen={() => {}}
-        onBrowseStocks={() => {}}
       />,
     );
     expect(screen.getByRole("button", { name: "按成交时间排序（降序）" })).toBeInTheDocument();
@@ -246,23 +278,25 @@ describe("ReviewQueue coverage warnings", () => {
     expect(screen.getByRole("button", { name: "按加权收益率排序（未排序）" })).toBeInTheDocument();
 
     await userEvent.setup().click(screen.getByRole("button", { name: "按成交时间排序（降序）" }));
-    expect(onFilter).toHaveBeenCalledWith(expect.objectContaining({ sort: "oldest" }));
+    expect(onSort).toHaveBeenCalledWith("oldest");
   });
 
   it("selects rows independently from navigation and opens the selected review queue", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
-    render(<ReviewQueue entries={[entry([])]} filter={{ status: "all" }} onFilter={() => {}} onOpen={onOpen} onBrowseStocks={() => {}} />);
+    const source = entry([]);
+    render(<ReviewQueue entries={[source]} rows={buildReviewQueue([source], { status: "all", sort: "newest" })} sort="newest" onSort={() => {}} onOpen={onOpen} />);
     await user.click(screen.getByRole("checkbox", { name: /选择复盘回合 腾讯控股/ }));
     expect(screen.getByText("已选 1 个回合")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "加入本次复盘队列" }));
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ episode: expect.objectContaining({ id: "episode-coverage-gap" }) }) }), ["episode-coverage-gap"]);
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ episode: expect.objectContaining({ id: "episode-coverage-gap" }) }) }), ["episode-coverage-gap"], "row");
   });
 
   it("routes child keyboard events separately from row activation", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
-    render(<ReviewQueue entries={[entry([])]} filter={{ status: "all" }} onFilter={() => {}} onOpen={onOpen} onBrowseStocks={() => {}} />);
+    const source = entry([]);
+    render(<ReviewQueue entries={[source]} rows={buildReviewQueue([source], { status: "all", sort: "newest" })} sort="newest" onSort={() => {}} onOpen={onOpen} />);
     const checkbox = screen.getByRole("checkbox", { name: /选择复盘回合 腾讯控股/ });
     checkbox.focus();
     await user.keyboard(" ");
@@ -293,13 +327,11 @@ describe("ReviewQueue coverage warnings", () => {
     const rows = buildReviewQueue(pagedEntries(205), { status: "all", sort: "newest" });
     render(
       <ReviewQueue
-        entries={[]}
+        entries={pagedEntries(205)}
         rows={rows}
-        pendingRows={[]}
-        filter={{ status: "all", sort: "newest" }}
-        onFilter={() => {}}
+        sort="newest"
+        onSort={() => {}}
         onOpen={() => {}}
-        onBrowseStocks={() => {}}
         page={1}
         onPageChange={onPageChange}
       />,
@@ -317,11 +349,12 @@ describe("ReviewQueue coverage warnings", () => {
   it("keeps a selected round available to the batch action after paging", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
-    render(<ReviewQueue entries={pagedEntries(101)} filter={{ status: "all" }} onFilter={() => {}} onOpen={onOpen} onBrowseStocks={() => {}} />);
+    const entries = pagedEntries(101);
+    render(<ReviewQueue entries={entries} rows={buildReviewQueue(entries, { status: "all", sort: "newest" })} sort="newest" onSort={() => {}} onOpen={onOpen} />);
     await user.click(screen.getAllByRole("checkbox", { name: /选择复盘回合/ })[0]!);
     await user.click(screen.getByRole("button", { name: "下一页" }));
     expect(screen.getByText("已选 1 个回合")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "加入本次复盘队列" }));
-    expect(onOpen).toHaveBeenCalledWith(expect.anything(), ["episode-coverage-0"]);
+    expect(onOpen).toHaveBeenCalledWith(expect.anything(), ["episode-coverage-0"], "columns");
   });
 });

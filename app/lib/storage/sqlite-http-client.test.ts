@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_CHART_SETTINGS } from "./chart-settings-contract";
 import type { BrowserStatePayload } from "./sqlite-contracts";
 import {
   createSqliteHttpClient,
@@ -13,6 +14,19 @@ const json = (body: unknown, status = 200) =>
   });
 
 describe("createSqliteHttpClient", () => {
+  it("shares three settings reads, but never reuses a pre-save or manually refreshed request", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json(DEFAULT_CHART_SETTINGS));
+    const client = createSqliteHttpClient(fetcher);
+    const initial = [client.getSettings(), client.getSettings(), client.getSettings()];
+    await Promise.resolve();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const saving = client.putSettings(DEFAULT_CHART_SETTINGS);
+    const next = client.getSettings();
+    const forced = client.getSettings({ force: true });
+    await Promise.all([...initial, saving, next, forced]);
+    expect(fetcher.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "PUT", "GET", "GET"]);
+  });
+
   it("uses same-origin no-store GET requests and parses storage status", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       json({ schemaVersion: 7, migration: null, counts: { executions: 2 } }),
@@ -129,6 +143,23 @@ describe("createSqliteHttpClient", () => {
       "/api/storage/market-data?instrumentId=HK%3A700&provider=tencent",
       { cache: "no-store" },
     );
+  });
+
+  it("does not let an aborted page cancel the next page's concurrent bootstrap", async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      init?.signal?.throwIfAborted();
+      return json({ ready: true });
+    });
+    const client = createSqliteHttpClient(fetcher);
+    const previous = new AbortController();
+    const next = new AbortController();
+    const stale = client.getBootstrap(previous.signal);
+    previous.abort();
+    const current = client.getBootstrap(next.signal);
+    const repeated = client.getBootstrap(next.signal);
+    await expect(stale).rejects.toMatchObject({ name: "AbortError" });
+    await expect(Promise.all([current, repeated])).resolves.toEqual([{ ready: true }, { ready: true }]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it("passes an abort signal through market-data reads", async () => {

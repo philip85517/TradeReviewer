@@ -46,55 +46,64 @@ function collectEpisodeAmounts(episode: TradeEpisode): EpisodeAmounts<Decimal> {
     e.source.historyIncomplete?.length ||
     hasSettlementCurrencyMismatch(e),
   );
-  const evidenceIds = new Set((episode.positionEvents ?? []).map(event => event.id));
-  if (episode.ipoCostEvidence?.some(chain => !evidenceIds.has(chain.allocationId)
-    || chain.evidenceIds.some(id => !evidenceIds.has(id)))) unavailable = true;
-  let boughtQuantity = new Decimal(0);
-  let soldQuantity = new Decimal(0);
-  let remainingQuantity = new Decimal(0);
-  let averageEntryPrice = new Decimal(0);
-  let grossExposure = new Decimal(0);
-  let fees = new Decimal(0);
-  let realizedPnl = new Decimal(0);
-  let signedCashFlow = new Decimal(0);
+  const zero = new Decimal(0);
+  let boughtQuantity = zero;
+  let soldQuantity = zero;
+  let remainingQuantity = zero;
+  let averageEntryPrice = zero;
+  let grossExposure = zero;
+  let fees = zero;
+  let realizedPnl = zero;
+  let signedCashFlow = zero;
   let buyCount = 0;
   let sellCount = 0;
 
-  const gifts = collectGiftAcquisitionEvidence(episode.positionEvents ?? []);
-  if (gifts.duplicateKeys.length) unavailable = true;
-  const bonusEvidence = collectBonusShareEvidence(episode.positionEvents ?? []);
-  if (bonusEvidence.duplicateKeys.length > 0) unavailable = true;
-  if ((episode.positionEvents ?? []).some(event => event.kind === "corporate-action" && !isBonusShareEvidence(event))) unavailable = true;
-  const ipoAllocations = [...new Map((episode.positionEvents ?? [])
-    .filter(event => event.kind === "ipo" && event.quantity !== undefined)
-    .map(event => [event.id, event])).values()];
   type MetricEntry =
     | { at: string; kind: "execution"; execution: TradeEpisode["executions"][number] }
     | { at: string; kind: "acquisition"; acquisition: { allocation: NonNullable<TradeEpisode["positionEvents"]>[number]; cost: NonNullable<ReturnType<typeof resolveIpoAcquisitionCost>> } }
     | { at: string; kind: "bonus"; bonus: NonNullable<TradeEpisode["positionEvents"]>[number] };
-  const entries: MetricEntry[] = [
-    ...episode.executions.map(execution => ({ at: replayExecutionAt(execution), kind: "execution" as const, execution })),
-    ...(episode.direction === "long" ? ipoAllocations.flatMap(allocation => {
-      if (new Decimal(allocation.quantity!).isZero() || isExecutionBackedIpoAllocation(allocation, episode.executions)) return [];
-      const cost = resolveIpoAcquisitionCost(allocation, episode.positionEvents ?? [], episode.executions, episode.instrument.currency);
-      if (!cost) unavailable = true;
-      return cost ? [{ at: statementEventAt(allocation), kind: "acquisition" as const, acquisition: { allocation, cost } }] : [];
-    }) : []),
-    ...(episode.direction === "long" ? [...bonusEvidence.events, ...gifts.events].flatMap(bonus => {
-      const sameSession = episode.executions.some(execution => {
-        const executionDate = execution.source.tradingDate ?? execution.source.marketCalendarDate ?? execution.executedAt.slice(0, 10);
-        return bonus.date.length === 7 ? executionDate.startsWith(bonus.date) : executionDate === bonus.date;
-      });
-      if (sameSession) unavailable = true;
-      if (bonus.currency?.trim().toUpperCase() !== episode.instrument.currency.trim().toUpperCase()) unavailable = true;
-      return [{ at: statementEventAt(bonus), kind: "bonus" as const, bonus }];
-    }) : bonusEvidence.events.length ? (unavailable = true, []) : []),
-  ].sort((left, right) => {
-    const at = left.at.localeCompare(right.at);
-    if (at !== 0) return at;
-    const rank = (entry: MetricEntry) => entry.kind === "acquisition" ? 0 : entry.kind === "bonus" ? 1 : 2;
-    return rank(left) - rank(right);
-  });
+  let entries: MetricEntry[];
+  if (episode.positionEvents == null && episode.ipoCostEvidence == null) {
+    // Even without statement events the replay order may differ from the input order.
+    entries = episode.executions.map(execution => ({ at: replayExecutionAt(execution), kind: "execution" as const, execution }));
+    entries.sort((a, b) => a.at.localeCompare(b.at));
+  } else {
+    const evidenceIds = new Set((episode.positionEvents ?? []).map(event => event.id));
+    if (episode.ipoCostEvidence?.some(chain => !evidenceIds.has(chain.allocationId)
+      || chain.evidenceIds.some(id => !evidenceIds.has(id)))) unavailable = true;
+    const gifts = collectGiftAcquisitionEvidence(episode.positionEvents ?? []);
+    if (gifts.duplicateKeys.length) unavailable = true;
+    const bonusEvidence = collectBonusShareEvidence(episode.positionEvents ?? []);
+    if (bonusEvidence.duplicateKeys.length > 0) unavailable = true;
+    if ((episode.positionEvents ?? []).some(event => event.kind === "corporate-action" && !isBonusShareEvidence(event))) unavailable = true;
+    const ipoAllocations = [...new Map((episode.positionEvents ?? [])
+      .filter(event => event.kind === "ipo" && event.quantity !== undefined)
+      .map(event => [event.id, event])).values()];
+    entries = [
+      ...episode.executions.map(execution => ({ at: replayExecutionAt(execution), kind: "execution" as const, execution })),
+      ...(episode.direction === "long" ? ipoAllocations.flatMap(allocation => {
+        if (new Decimal(allocation.quantity!).isZero() || isExecutionBackedIpoAllocation(allocation, episode.executions)) return [];
+        const cost = resolveIpoAcquisitionCost(allocation, episode.positionEvents ?? [], episode.executions, episode.instrument.currency);
+        if (!cost) unavailable = true;
+        return cost ? [{ at: statementEventAt(allocation), kind: "acquisition" as const, acquisition: { allocation, cost } }] : [];
+      }) : []),
+      ...(episode.direction === "long" ? [...bonusEvidence.events, ...gifts.events].flatMap(bonus => {
+        const sameSession = episode.executions.some(execution => {
+          const executionDate = execution.source.tradingDate ?? execution.source.marketCalendarDate ?? execution.executedAt.slice(0, 10);
+          return bonus.date.length === 7 ? executionDate.startsWith(bonus.date) : executionDate === bonus.date;
+        });
+        if (sameSession) unavailable = true;
+        if (bonus.currency?.trim().toUpperCase() !== episode.instrument.currency.trim().toUpperCase()) unavailable = true;
+        return [{ at: statementEventAt(bonus), kind: "bonus" as const, bonus }];
+      }) : bonusEvidence.events.length ? (unavailable = true, []) : []),
+    ];
+    entries.sort((left, right) => {
+      const at = left.at.localeCompare(right.at);
+      if (at !== 0) return at;
+      const rank = (entry: MetricEntry) => entry.kind === "acquisition" ? 0 : entry.kind === "bonus" ? 1 : 2;
+      return rank(left) - rank(right);
+    });
+  }
 
   for (const entry of entries) {
     if (entry.kind === "bonus") {
@@ -145,14 +154,13 @@ function collectEpisodeAmounts(episode: TradeEpisode): EpisodeAmounts<Decimal> {
       (episode.direction === "long" && execution.side === "buy") ||
       (episode.direction === "short" && execution.side === "sell");
     if (opensExposure) {
-      const addedExposure = quantity.times(price);
       const existingExposure =
         remainingQuantity.times(averageEntryPrice);
       remainingQuantity = remainingQuantity.plus(quantity);
       averageEntryPrice = existingExposure
-        .plus(addedExposure)
+        .plus(executionValue)
         .div(remainingQuantity);
-      grossExposure = grossExposure.plus(addedExposure);
+      grossExposure = grossExposure.plus(executionValue);
       continue;
     }
 
@@ -168,7 +176,7 @@ function collectEpisodeAmounts(episode: TradeEpisode): EpisodeAmounts<Decimal> {
       priceDifference.times(closingQuantity),
     );
     remainingQuantity = remainingQuantity.minus(closingQuantity);
-    if (remainingQuantity.isZero()) averageEntryPrice = new Decimal(0);
+    if (remainingQuantity.isZero()) averageEntryPrice = zero;
   }
 
   const reportedRealizedPnl =

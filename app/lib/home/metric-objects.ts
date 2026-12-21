@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
-import type {Amount,ConfirmedSubtotal} from '../../components/homepage-preview/display-contract';
+import type {Amount,ConfirmedSubtotal} from '../contracts/home-display';
 import type {FxRates,MetricObject,NativeDay} from './contracts';
 import {nativeOrdering,validateNativeOrdering} from './full-window';
 import {convertNative,currentAmounts,decimal,nextDay,periodAmounts,validDay} from './period';

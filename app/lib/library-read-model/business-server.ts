@@ -1,21 +1,30 @@
-import { DatabaseSync } from 'node:sqlite';
+import { statSync } from 'node:fs';
+import type { DatabaseSync } from 'node:sqlite';
+import { openReadonlySqliteDatabase } from '../../../db/sqlite';
 import { resolveRuntimeConfig } from '../../../scripts/runtime-config.mjs';
 import { LibraryReadError, type PracticeQuery } from '../library-preview/contracts';
 import type { StatisticsSelection } from '../library-statistics';
 import { BusinessProjectionUnavailable, createBusinessProjectionReadPort } from './business-projection-read-port';
 
 type BusinessPort = ReturnType<typeof createBusinessProjectionReadPort>;
-let cached: { path: string; db: DatabaseSync; port: BusinessPort } | undefined;
+let cached: { path: string; dev: bigint; ino: bigint; db: DatabaseSync; port: BusinessPort } | undefined;
 const contract = () => new LibraryReadError('contract', '请求参数无效', false);
 function openPort(): BusinessPort {
   const path = resolveRuntimeConfig().databasePath;
-  if (cached?.path === path) return cached.port;
-  const db = new DatabaseSync(path, { readOnly: true });
+  const file = statSync(path, { bigint: true, throwIfNoEntry: false });
+  if (cached) {
+    if (cached.path === path && file?.dev === cached.dev && file.ino === cached.ino) return cached.port;
+    cached.db.close();
+    cached = undefined;
+  }
+  if (!file) throw new BusinessProjectionUnavailable('initializing');
+  const db = openReadonlySqliteDatabase(path);
   try {
     const tables = db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table' AND name IN ('library_projection_head','library_projection_versions','library_projection_practices','library_projection_pairs')").get() as {count:number};
     if (tables.count !== 4) throw new BusinessProjectionUnavailable('initializing');
     const port = createBusinessProjectionReadPort(db);
-    cached?.db.close(); cached = {path, db, port}; return port;
+    cached = { path, dev: file.dev, ino: file.ino, db, port };
+    return port;
   } catch (error) { db.close(); throw error; }
 }
 const statuses = { contract: 400, 'not-found': 404, 'version-expired': 409, forbidden: 403, network: 503 } as const;

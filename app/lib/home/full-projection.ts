@@ -153,7 +153,6 @@ export function buildFullRelease(source:SourceSnapshot,core:ReleaseInput,capture
   const rounding=new Map<string,ReturnType<typeof decimal>>();
   const ledger=ledgerPreview!;
   const ledgerPnl=(round:{closingExecutionIds:string[]})=>{
-   const key=(id:string,currency:string)=>`execution:${id}:${currency}`;
    const aggregate=(facts:typeof ledger.realizedContributions|typeof ledger.closedFeeContributions)=>{
     const values=new Map<string,string|null>();
     for(const id of round.closingExecutionIds)for(const [entry,fact] of Object.entries(facts))if(entry.startsWith(`execution:${id}:`)){
@@ -247,7 +246,9 @@ export function buildFullRelease(source:SourceSnapshot,core:ReleaseInput,capture
  });
  const modules:FullModules={closeRounds,catalog,coverage,allocations,effectiveReview};
  const accountMarkets={CN:new Set<string>(),HK:new Set<string>(),US:new Set<string>()};
- for(const item of [...catalog,...coverage,...collectFees(source).filter(f=>Date.parse(f.knownAt)<=Date.parse(source.asOf))]){
+ // Menu membership comes from live positions, trades and attributed fees.
+ // Coverage also contains unknown-only accounts for diagnostic purposes.
+ for(const item of [...catalog,...collectFees(source).filter(f=>Date.parse(f.knownAt)<=Date.parse(source.asOf))]){
   const m=market(item.market??'');if(m!=='all'&&item.accountId!=='all')accountMarkets[m].add(item.accountId);
  }
  const accountIdsByMarket={CN:[...accountMarkets.CN].sort(),HK:[...accountMarkets.HK].sort(),US:[...accountMarkets.US].sort()};

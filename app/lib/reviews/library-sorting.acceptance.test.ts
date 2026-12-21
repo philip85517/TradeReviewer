@@ -151,8 +151,18 @@ function builtLegacyAndUnknownRows(): ReviewQueueItem[] {
     currency: "CNY",
   };
   const executions = [
-    execution("legacy-buy", legacyInstrument, "buy", "2026-01-01T00:00:00.000Z", { platform: "futu", row: 1 }),
-    execution("legacy-sell", legacyInstrument, "sell", "2026-01-02T00:00:00.000Z", { platform: "futu", row: 2 }),
+    execution("legacy-buy", legacyInstrument, "buy", "2026-01-01T00:00:00.000Z", {
+      platform: "futu",
+      fileFingerprint: "legacy-futu-fixture",
+      formatRuleId: "futu/xlsx/trades-v1",
+      row: 1,
+    }),
+    execution("legacy-sell", legacyInstrument, "sell", "2026-01-02T00:00:00.000Z", {
+      platform: "futu",
+      fileFingerprint: "legacy-futu-fixture",
+      formatRuleId: "futu/xlsx/trades-v1",
+      row: 2,
+    }),
     execution("unknown-buy", unknownInstrument, "buy", "2026-01-01T00:00:00.000Z", { platform: "manual", row: 3 }),
     execution("unknown-sell", unknownInstrument, "sell", "2026-01-02T00:00:00.000Z", { platform: "manual", row: 4 }),
   ];

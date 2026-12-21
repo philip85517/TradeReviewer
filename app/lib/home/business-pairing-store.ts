@@ -9,7 +9,7 @@ import {buildCrossZeroCostDiagnostic,type CrossZeroCostDiagnostic} from './cross
 import type {DatabaseSync} from 'node:sqlite';
 import {canonicalInstrumentId} from '../instruments/display-name';
 import type {TradeExecution} from '../trades/types';
-import {readSourceSnapshot,type SourceSnapshot} from './source';
+import {homeSourceSequence,readSourceSnapshot,type SourceSnapshot} from './source';
 import {executionContentVersion,type ExecutionContentRef} from './execution-content-ref';
 import {diagnoseCrossZeroQuantity,type CrossZeroQuantityResult} from './cross-zero-quantity';
 import {validateLongPairingOrder} from './long-pairing-order';
@@ -279,7 +279,7 @@ export class BusinessPairingStore{
   const source=readSourceSnapshot(this.db),index=grouped(source),d=dependencies(command.scope,index);
   this.db.exec('BEGIN IMMEDIATE');
   try{
-   const sequence=Number(this.db.prepare('SELECT coalesce(max(seq),0) n FROM home_source_change').get()!.n);
+   const sequence=homeSourceSequence(this.db);
    if(sequence!==source.sequence)throw new BusinessPairingError('source-conflict','Source watermark changed; inspect again');
    if(this.head(command.scope)!==command.expectedRevision)throw new BusinessPairingError('revision-conflict','Confirmation revision changed');
    if(command.expectedFingerprint!==d.fingerprint)throw new BusinessPairingError('source-conflict','Observed scope fingerprint changed');

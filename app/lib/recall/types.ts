@@ -41,6 +41,8 @@ export type RecallSnapshot = {
   executionCursor: string;
   candles: RecallCandle[];
   drawings: RecallDrawing[];
+  /** Presentation only. Absent for the natural drawing order. */
+  exportTextOrder?: string[];
   viewport?: RecallViewport;
   imageDataUrl: string;
   createdAt: string;

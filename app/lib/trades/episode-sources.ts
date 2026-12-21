@@ -9,12 +9,23 @@ export function executionIdentity(execution: TradeExecution, id = execution.id):
   return JSON.stringify([clean(execution.accountId), clean(execution.instrument.id), clean(id)]);
 }
 
+/** Return the source-map key selected by the exact-first/reverse fallback match. */
+export function sourceKeyForEpisodeExecution(
+  execution: TradeExecution,
+  sourceByIdentity: ReadonlyMap<string, TradeExecution>,
+): string | undefined {
+  const exactKey = executionIdentity(execution);
+  if (sourceByIdentity.has(exactKey)) return exactKey;
+  const cleanedId = clean(execution.id);
+  const originalId = cleanedId.replace(/:(?:close|reverse)$/, "");
+  if (originalId === cleanedId) return undefined;
+  const fallbackKey = executionIdentity(execution, originalId);
+  return sourceByIdentity.has(fallbackKey) ? fallbackKey : undefined;
+}
+
 export function sourceForEpisodeExecution(execution: TradeExecution, sourceByIdentity: ReadonlyMap<string, TradeExecution>) {
-  const exact = sourceByIdentity.get(executionIdentity(execution));
-  if (exact) return exact;
-  const originalId = clean(execution.id).replace(/:(?:close|reverse)$/, "");
-  if (originalId === clean(execution.id)) return undefined;
-  return sourceByIdentity.get(executionIdentity(execution, originalId));
+  const key = sourceKeyForEpisodeExecution(execution, sourceByIdentity);
+  return key === undefined ? undefined : sourceByIdentity.get(key);
 }
 
 /** Keep source order and whole fills. Only episode quantities/fees are prorated. */

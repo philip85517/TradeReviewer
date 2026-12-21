@@ -1,4 +1,4 @@
-import {FullHomepage} from '../components/homepage-preview/full-homepage';
+import {FullHomepage} from '../components/home/full-homepage';
 import {roomTodayKey} from '../lib/reviews/trading-room-scope';
 import {firstFullReadScript} from '../lib/home/first-full-read';
 // The embedded Shanghai business day is request-time data, never a static export.

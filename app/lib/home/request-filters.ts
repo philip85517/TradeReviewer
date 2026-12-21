@@ -1,4 +1,4 @@
-import type {HomeFilters} from '../../components/homepage-preview/display-contract';
+import type {HomeFilters} from '../contracts/home-display';
 
 const assetTypes=new Set(['股票','ETF','基金']);
 const fields=new Set(['assetTypes','openOnly','review']);

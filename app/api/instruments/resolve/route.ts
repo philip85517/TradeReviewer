@@ -9,53 +9,16 @@ import {
 } from "../../../lib/instruments/metadata-request-policy";
 import { composeAbortSignals } from "../../../lib/instruments/abort-signal";
 import { METADATA_REQUEST_TIMEOUT_MS } from "../../../lib/instruments/metadata-timeouts";
+import { ApiRateLimitError, apiErrorResponse, createSlidingWindowRateLimiter } from "../../../lib/http";
 
 const CACHE_CONTROL = "public, max-age=21600, stale-while-revalidate=86400";
-const MAX_REQUESTS_PER_MINUTE = 30;
-const requestsByClient = new Map<
-  string,
-  { windowStartedAt: number; acceptedRequests: number }
->();
+const providerRateLimiter = createSlidingWindowRateLimiter();
 
 function json(body: unknown, status = 200) {
   return Response.json(body, {
     status,
     headers: status === 200 ? { "Cache-Control": CACHE_CONTROL } : undefined,
   });
-}
-
-function clientId(request: Request) {
-  return (
-    request.headers.get("cf-connecting-ip") ??
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "local"
-  );
-}
-
-function isRateLimited(request: Request) {
-  const key = clientId(request);
-  const now = Date.now();
-  const current = requestsByClient.get(key);
-  if (
-    !current ||
-    now < current.windowStartedAt ||
-    now - current.windowStartedAt >= 60_000
-  ) {
-    requestsByClient.set(key, {
-      windowStartedAt: now,
-      acceptedRequests: 1,
-    });
-  } else if (current.acceptedRequests >= MAX_REQUESTS_PER_MINUTE) {
-    return true;
-  } else {
-    current.acceptedRequests += 1;
-  }
-
-  if (requestsByClient.size > 1_000) {
-    const oldestKey = requestsByClient.keys().next().value;
-    if (typeof oldestKey === "string") requestsByClient.delete(oldestKey);
-  }
-  return false;
 }
 
 function errorStatus(code: string) {
@@ -92,17 +55,7 @@ export async function GET(request: Request) {
     );
   }
 
-  if (isRateLimited(request)) {
-    return json(
-      {
-        error: {
-          code: "rate-limited",
-          message: "请求过于频繁，请稍后再试",
-        },
-      },
-      429,
-    );
-  }
+  if (providerRateLimiter.isLimited(request)) return apiErrorResponse(new ApiRateLimitError("请求过于频繁，请稍后再试"));
 
   let removeAbortListener = () => {};
   const abortedResponse = () =>

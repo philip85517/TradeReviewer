@@ -1,11 +1,10 @@
-import {HOME_FULL_SCHEMA} from '../../../db/home-full-schema';
 import {createHash} from 'node:crypto';
 import type {ExecutionContentRef} from './execution-content-ref';
 import {compactFullEvidence,evidenceKeys,sourceRefsKey} from './full-evidence';
 import type {DatabaseSync} from 'node:sqlite';
-import type {Amount,Holding} from '../../components/homepage-preview/display-contract';
+import type {Amount,Holding} from '../contracts/home-display';
 import {HOME_FINANCIAL_PARTITION_VERSION,type MetricObject,type NativeDay} from './contracts';
-import {FULL_SCHEMA,coreRequest,initialFullRequest,type FullRequestV1,type FullResultV1,type FullMoney,type FullCoverage,type FullRound,type FullContribution,type FullContributionRow,type FullHistory,type FullSourceCoverage,type FullDetailTarget,type FullDetail} from './full-contracts';
+import {FULL_SCHEMA,isNativeCurrency,coreRequest,initialFullRequest,type FullRequestV1,type FullResultV1,type FullMoney,type FullCoverage,type FullRound,type FullContribution,type FullContributionRow,type FullHistory,type FullSourceCoverage,type FullDetailTarget,type FullDetail} from './full-contracts';
 import {validateFull} from './full-persistence';
 import {fullHash,type FullBuild} from './full-projection';
 import {HomeStore,HomeReadError} from './store';
@@ -13,8 +12,13 @@ import {convertNative,decimal,currentAmounts,nextDay,periodAmounts,projectPeriod
 import {confirmedSubtotal} from './metric-objects';
 import {NativeSeriesAccumulator} from './native-series';
 import {windowNativeObjects,validateNativeOrdering} from './full-window';
+import {buildFullCalendar} from './full-calendar';
+import type {CalendarLevel,FullCalendar} from './full-calendar-contract';
 const FULL_QUERY_COMPUTATION='window-prefix-v18-canonical-fifo-category-cents';
 const FINANCIAL_ALGORITHM=FULL_QUERY_COMPUTATION+':'+HOME_FINANCIAL_PARTITION_VERSION;
+function hasSelectionFilters(s:FullRequestV1['selection']){
+ return s.nativeCurrency!==undefined||s.assetTypes.length>0||s.globalOpenOnly||s.review!=='all';
+}
 const jsonHash=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex');
 const money=(value:string|null,reasons:string[]=[],valuationNotes:string[]=[]):FullMoney=>({value:value===null?null:decimal(value).toFixed(2),currency:'CNY',reasons,...(valuationNotes.length?{valuationNotes:[...new Set(valuationNotes)]}:{})});
 const sum=(items:FullMoney[],extra:string[]=[]):FullMoney=>money(items.some(i=>i.value===null)||extra.length?null:items.reduce((v,i)=>v.plus(i.value!),decimal('0')).toFixed(2),[...new Set([...extra,...items.flatMap(i=>i.reasons)])],items.flatMap(i=>i.valuationNotes??[]));
@@ -28,6 +32,7 @@ export class FullHomeStore{
  constructor(private readonly db:DatabaseSync){}
  private resolveRequest(full:FullBuild,input:FullRequestV1):FullRequestV1{
   const request=structuredClone(input);
+  if(request.selection.nativeCurrency!==undefined&&!isNativeCurrency(request.selection.nativeCurrency))throw new HomeReadError(422,'不支持该原币种');
   if(request.historyRange.scope!=='all'){
    delete request.historyRange.scope;
    return request;
@@ -47,8 +52,16 @@ export class FullHomeStore{
   if(!this.db.prepare('SELECT 1 FROM home_publication WHERE release_id=?').get(id))throw new HomeReadError(410,'结果版本已过期，请刷新');
   const full=validateFull(this.db,id);if(!full)throw new HomeReadError(503,'该版本尚不支持完整首页');return full;
  }
- // Membership comes from immutable release evidence, including closed and
- // unclassified scopes. Never derive this directory from the selected window.
+ // Core scopes include diagnostic accounts. Keep those scopes intact, but
+ // only offer accounts backed by the release's live directory in the UI.
+ private liveAccountMenu(full:FullBuild,core:FullResultV1['core']){
+  const directory=full.manifest.accountIdsByMarket;
+  if(!directory)return core; // Older publications lack the complete fee directory.
+  const ids=new Set(Object.values(directory).flat());
+  for(const item of full.modules.catalog)if(item.market==='all')ids.add(item.accountId);
+  return {...core,accounts:core.accounts.filter(a=>a.id==='all'||ids.has(a.id))};
+ }
+ // Older releases without a market directory retain their original fallback.
  private accountIdsByMarket(full:FullBuild):FullResultV1['accountIdsByMarket']{
   if(full.manifest.accountIdsByMarket)return full.manifest.accountIdsByMarket;
   const memo=this.accountDirectoryMemo.get(full);if(memo)return memo;
@@ -109,10 +122,10 @@ export class FullHomeStore{
  }
  private selection(full:FullBuild,r:FullRequestV1){
   const s=r.selection;if(s.assetTypes.some(v=>!['stock','etf'].includes(v)))throw new HomeReadError(422,'不支持该资产类型');
-  const initial=full.modules.catalog.filter(c=>(s.market==='all'||c.market===s.market)&&(s.accountId==='all'||c.accountId===s.accountId));
+  const initial=full.modules.catalog.filter(c=>(s.market==='all'||c.market===s.market)&&(s.accountId==='all'||c.accountId===s.accountId)&&(!s.nativeCurrency||c.currency===s.nativeCurrency));
   const openInstruments=new Set(initial.filter(c=>c.open).map(c=>c.instrumentId));
   const opened=initial.filter(c=>!s.globalOpenOnly||openInstruments.has(c.instrumentId));
-  const assetUnknown=!!s.assetTypes.length&&(opened.some(c=>c.assetType===null)||full.modules.coverage.some(c=>(s.market==='all'||c.market===s.market)&&(s.accountId==='all'||c.accountId===s.accountId)&&!initial.some(i=>i.accountId===c.accountId&&i.instrumentId===c.instrumentId)));
+  const assetUnknown=!!s.assetTypes.length&&(opened.some(c=>c.assetType===null)||(!s.nativeCurrency&&full.modules.coverage.some(c=>(s.market==='all'||c.market===s.market)&&(s.accountId==='all'||c.accountId===s.accountId)&&!initial.some(i=>i.accountId===c.accountId&&i.instrumentId===c.instrumentId))));
   const selected=opened.filter(c=>!s.assetTypes.length||c.assetType!==null&&s.assetTypes.includes(c.assetType));
   // Review is security membership within the authorized account/market scope.
   const reviews=new Map(full.modules.effectiveReview.map(v=>[v.positionKey,v.state]));
@@ -122,7 +135,7 @@ export class FullHomeStore{
   const filtered=s.review==='all'?selected:selected.filter(c=>qualifies(states.get(c.instrumentId)!));
   const reviewUnknown=s.review!=='all'&&[...states.values()].some(rows=>!qualifies(rows)&&rows.includes('unknown'));
   const ids=new Set(filtered.map(c=>JSON.stringify([c.accountId,c.instrumentId])));
-  if(!s.assetTypes.length&&!s.globalOpenOnly&&s.review==='all')for(const c of full.modules.coverage)if((s.market==='all'||c.market===s.market)&&(s.accountId==='all'||c.accountId===s.accountId))ids.add(JSON.stringify([c.accountId,c.instrumentId]));
+  if(!hasSelectionFilters(s))for(const c of full.modules.coverage)if((s.market==='all'||c.market===s.market)&&(s.accountId==='all'||c.accountId===s.accountId))ids.add(JSON.stringify([c.accountId,c.instrumentId]));
   return {items:filtered,ids,assetUnknown,reviewUnknown:assetUnknown||reviewUnknown};
  }
  private history(full:FullBuild,r:FullRequestV1,ids:Set<string>,reviewUnknown:boolean,preloaded?:MetricObject[]):FullHistory{
@@ -134,7 +147,7 @@ export class FullHomeStore{
   const financialObjects=preloaded??this.objects(full,keys,this.historyEndpoints(r,full));
   const unknownNature=full.modules.coverage.some(v=>ids.has(JSON.stringify([v.accountId,v.instrumentId]))&&v.reasons.includes('unknown-trading-nature'));
   const financial=(from:string,to:string)=>unknownNature?{net:money(null,['unknown-trading-nature']),fees:money(null,['unknown-trading-nature'])}:financialObjects.length<keys.size?{net:money(null,['metric-object-unavailable']),fees:money(null,['metric-object-unavailable'])}:this.historicalFinancial(full,financialObjects,from,to,reviewUnknown);
-  const complete=(_rows:FullRound[],_c:FullCoverage)=>financial(`${r.historyRange.fromYear}-01-01`,`${r.historyRange.toYear}-12-31`);
+  const complete=()=>financial(`${r.historyRange.fromYear}-01-01`,`${r.historyRange.toYear}-12-31`);
   // Win/loss is a native-sign fact; an unavailable FX quote makes the CNY
   // subtotal unknown but must not erase a known native positive/negative.
   const wins=(rows:FullRound[])=>rows.filter(v=>v.net.value!==null&&decimal(v.net.value).gt(0)).length;
@@ -144,7 +157,7 @@ export class FullHomeStore{
   const bucketKeys=monthly?Array.from({length:12},(_,i)=>`${r.historyRange.fromYear}-${String(i+1).padStart(2,'0')}`):years.map(y=>String(y.year));
   let cumulative=money('0');const buckets=bucketKeys.map(key=>{const rows=rounds.filter(v=>v.closeBusinessDay?.startsWith(key)),c=this.coverage(full,ids,rows);if(!coverage.universeComplete){c.universeComplete=false;c.closedCount=null;c.reasons=coverage.reasons;}const t=financial(`${key}${monthly?'-01':'-01-01'}`,monthly?nextDay(`${Number(key.slice(5))===12?Number(key.slice(0,4))+1:Number(key.slice(0,4))}-${String(Number(key.slice(5))===12?1:Number(key.slice(5))+1).padStart(2,'0')}-01`,-1):`${key}-12-31`);if(!t.net.reasons.includes('no-closed-transactions'))cumulative=financial(`${r.historyRange.fromYear}-01-01`,monthly?nextDay(`${Number(key.slice(5))===12?Number(key.slice(0,4))+1:Number(key.slice(0,4))}-${String(Number(key.slice(5))===12?1:Number(key.slice(5))+1).padStart(2,'0')}-01`,-1):`${key}-12-31`).net;return {key,granularity:monthly?'month' as const:'year' as const,...t,count:rows.length,knownWins:wins(rows),winRate:rate(rows,c),cumulativeNet:cumulative,coverage:c};});
   const knownRate=coverage.knownCount?decimal(String(coverage.knownWins??0)).div(coverage.knownCount).mul(100).toFixed(2):null;
-  return {coverage,...complete(rounds,coverage),confirmedNet:confirmed.net,confirmedFees:confirmed.fees,winRate:rate(rounds,coverage),confirmedWinRate:knownRate,years,buckets};
+  return {coverage,...complete(),confirmedNet:confirmed.net,confirmedFees:confirmed.fees,winRate:rate(rounds,coverage),confirmedWinRate:knownRate,years,buckets};
  }
  private historyEndpoints(r:FullRequestV1,full:FullBuild):string[]{
   const dates=new Set<string>([`${r.historyRange.fromYear-1}-12-31`,full.manifest.businessDate]);
@@ -372,6 +385,7 @@ export class FullHomeStore{
  inline(result:FullResultV1):FullResultV1{const full=this.resolve(result.releaseId),sourceRefsByKey=Object.fromEntries(evidenceKeys(result).map(key=>[key,this.readEvidence(full,key)!]));return {...result,evidenceTransport:'inline-dictionary-v1',sourceRefsByKey};}
  private financialKey(r:FullRequestV1){return fullHash([r.selection,r.currentPeriod,r.historyRange,r.contribution]);}
  private financialPartition(full:FullBuild,r:FullRequestV1):{history:FullHistory;contribution:FullContribution}|null{
+  if(hasSelectionFilters(r.selection))return null;
   if(!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='home_full_financial'").get())return null;
   const row=this.db.prepare('SELECT * FROM home_full_financial WHERE release_id=? AND partition_key=?').get(full.manifest.releaseId,this.financialKey(r));
   if(!row||row.algorithm!==FINANCIAL_ALGORITHM||row.manifest_hash!==fullHash(full.manifest))return null;
@@ -383,12 +397,12 @@ export class FullHomeStore{
  /** Publish immutable financial partitions without reading core/holdings or creating query artifacts.
   * Staged full releases are sufficient; the atomic publication remains the caller's responsibility. */
  publishFinancialPartitions(releaseId:string,requests?:FullRequestV1[]):{count:number;keys:string[]}{
-  this.db.exec(HOME_FULL_SCHEMA);const full=validateFull(this.db,releaseId);if(!full)throw new Error('full release required for financial partitions');
+  const full=validateFull(this.db,releaseId);if(!full)throw new Error('full release required for financial partitions');
   const defaults=()=>this.db.prepare('SELECT scope_id FROM home_release_scope WHERE release_id=?').all(releaseId).map(row=>JSON.parse(String(row.scope_id))).filter(([market,account])=>account==='all'&&['all','CN','HK','US'].includes(market)).map(([market])=>{const r=initialFullRequest(full.manifest.businessDate);r.selection.market=market;return r;});
   const keys:string[]=[],owned=!this.db.isTransaction;if(owned)this.db.exec('BEGIN IMMEDIATE');try{
    for(const rawRequest of requests??defaults()){
     const request=this.resolveRequest(full,rawRequest);
-    const selected=this.selection(full,request),filtered=request.selection.assetTypes.length>0||request.selection.globalOpenOnly||request.selection.review!=='all';
+    const selected=this.selection(full,request),filtered=hasSelectionFilters(request.selection);
     if(filtered)throw new Error('financial publication requires unfiltered scope');
     const objects=this.objects(full,new Set(selected.items.map(c=>c.positionKey)),[...new Set([...this.historyEndpoints(request,full),nextDay(request.currentPeriod.from,-1),request.currentPeriod.to<full.manifest.businessDate?request.currentPeriod.to:full.manifest.businessDate])]);
     const key=this.financialKey(request),payload={releaseId,key,history:this.history(full,request,selected.ids,selected.reviewUnknown,objects),contribution:this.contribution(full,request,selected.ids,objects,selected.reviewUnknown,objects)};
@@ -407,20 +421,24 @@ export class FullHomeStore{
  read(rawRequest:FullRequestV1,id?:string):FullResultV1{
   const full=this.resolve(id),releaseId=full.manifest.releaseId;
   const request=this.resolveRequest(full,rawRequest);
-  const artifactKey=fullHash([FULL_SCHEMA,'release-key-v2-hash1',FULL_QUERY_COMPUTATION,request,full.manifest.fxVersion]);
+  const filtered=hasSelectionFilters(request.selection);
+  // Only filtered queries inherited sort eligibility from the wider scope.
+  // Keep existing unfiltered results and financial partitions reusable.
+  // Older readers ignored the currency field but could cache such requests.
+  const queryComputation=request.selection.nativeCurrency?FULL_QUERY_COMPUTATION+':native-currency-v1':filtered?FULL_QUERY_COMPUTATION+':filtered-holdings-sort-v1':FULL_QUERY_COMPUTATION;
+  const artifactKey=fullHash([FULL_SCHEMA,'release-key-v2-hash1',queryComputation,request,full.manifest.fxVersion]);
   const cached=this.db.prepare('SELECT artifact_id,payload_json FROM home_full_query WHERE release_id=? AND query_key=?').get(releaseId,artifactKey);
-  if(cached){const text=String(cached.payload_json);if(jsonHash(text)!==String(cached.artifact_id))throw new Error('invalid full query payload hash');const result=JSON.parse(text) as FullResultV1;if(result.releaseId!==releaseId||result.evidenceTransport!=='release-key-v2'||fullHash(result.request)!==fullHash(request))throw new Error('invalid full query identity');if(evidenceKeys(result).every(key=>this.readEvidence(full,key,false)!==null))return {...result,accountIdsByMarket:this.accountIdsByMarket(full),historyBounds:this.historyBounds(full)};}
+  if(cached){const text=String(cached.payload_json);if(jsonHash(text)!==String(cached.artifact_id))throw new Error('invalid full query payload hash');const result=JSON.parse(text) as FullResultV1;if(result.releaseId!==releaseId||result.evidenceTransport!=='release-key-v2'||fullHash(result.request)!==fullHash(request))throw new Error('invalid full query identity');if(evidenceKeys(result).every(key=>this.readEvidence(full,key,false)!==null))return {...result,core:this.liveAccountMenu(full,result.core),accountIdsByMarket:this.accountIdsByMarket(full),historyBounds:this.historyBounds(full)};}
   if(!this.db.prepare('SELECT 1 FROM home_release_scope WHERE release_id=? AND scope_id=?').get(releaseId,JSON.stringify([request.selection.market,request.selection.accountId])))throw new HomeReadError(404,'账户范围不存在');
   const selected=this.selection(full,request),partition=this.financialPartition(full,request),initial=initialFullRequest(full.manifest.businessDate);
   const historicalPartition=partition??this.financialPartition(full,{...request,currentPeriod:initial.currentPeriod,contribution:initial.contribution});
-  const filtered=request.selection.assetTypes.length>0||request.selection.globalOpenOnly||request.selection.review!=='all';
   // The immutable core supplies unfiltered charts. Share the compact financial
   // endpoint batch across history and contribution instead of decoding twice.
   const sharedFinancial=partition?[]:filtered?undefined:this.objects(full,new Set(selected.items.map(c=>c.positionKey)),[...new Set([...(historicalPartition&&request.contribution.mode==='current'?[]:this.historyEndpoints(request,full)),nextDay(request.currentPeriod.from,-1),request.currentPeriod.to<full.manifest.businessDate?request.currentPeriod.to:full.manifest.businessDate])]);
   let objects=sharedFinancial??this.objects(full,new Set(selected.items.map(c=>c.positionKey)),undefined,nextDay(request.currentPeriod.from,-1));
   const windowed=filtered?windowNativeObjects(objects,nextDay(request.currentPeriod.from,-1)):null;if(windowed)objects=windowed.objects;
-  const core=new HomeStore(this.db).readHome(coreRequest(request),releaseId);
-  if(request.selection.assetTypes.length||request.selection.globalOpenOnly||request.selection.review!=='all'){
+  const core=this.liveAccountMenu(full,new HomeStore(this.db).readHome(coreRequest(request),releaseId));
+  if(filtered){
    const accumulator=new NativeSeriesAccumulator();for(const o of objects)accumulator.add(o.boundaries);
    const dates=new Set(objects.flatMap(o=>o.boundaries.map(b=>b.date)));dates.add(nextDay(request.currentPeriod.from,-1));dates.add(full.manifest.businessDate);
    for(let d=request.currentPeriod.from;d<=request.currentPeriod.to;d=nextDay(d))dates.add(d);
@@ -436,11 +454,14 @@ export class FullHomeStore{
    for(const field of ['marketValue','unrealized'] as const)current[field].partial=confirmedSubtotal(objects.filter(o=>hasPosition(o.current)).map(o=>({identity:{accountId:o.accountId,code:o.code,name:o.name},amount:currentAmounts({...o.current,fx:full.manifest.fx},'CNY')[field],reasons:[]})),'CNY',full.manifest.fx);
    if(selected.reviewUnknown){for(const amount of [period.net,period.realized,period.unrealizedChange,current.marketValue,current.unrealized]){amount.value=null;amount.reasons.push('selection-membership-unknown');}}
    core.metrics={net:period.net,periodRealized:period.realized,unrealizedChange:period.unrealizedChange,currentMarketValue:current.marketValue};core.currentUnrealized=current.unrealized;core.series.points=period.points;
-   const rows=this.holdingRows(full,request).filter(h=>selected.items.some(c=>c.id===h.id||c.accountId===h.accountId&&c.code===h.code));
-   core.holdings={...core.holdings,...page(rows,request.holdings.page),...current};
+   const sortAvailable=current.marketValue.value!==null&&current.unrealized.value!==null;
+   const sort=sortAvailable?request.holdings.sort:'name';
+   const rows=this.holdingRows(full,request,selected.items,sort);
+   core.holdings={...core.holdings,...page(rows,request.holdings.page),...current,sortAvailable};
+   core.request={...core.request,sort,page:core.holdings.page};
   }
   const history=historicalPartition?.history??this.history(full,request,selected.ids,selected.reviewUnknown,sharedFinancial),contribution=partition?.contribution??this.contribution(full,request,selected.ids,objects,selected.reviewUnknown,sharedFinancial);
-  const selectionKey=fullHash(request.selection),queryArtifactId=fullHash([releaseId,request,full.manifest.fxVersion,FULL_SCHEMA,FULL_QUERY_COMPUTATION]);
+  const selectionKey=fullHash(request.selection),queryArtifactId=fullHash([releaseId,request,full.manifest.fxVersion,FULL_SCHEMA,queryComputation]);
   const result:FullResultV1={schema:FULL_SCHEMA,evidenceTransport:'release-key-v2',releaseId,manifest:full.manifest,request,selectionKey,queryArtifactId,core,accountIdsByMarket:this.accountIdsByMarket(full),historyBounds:this.historyBounds(full),history,contribution,capabilities:{globalOpenOnly:true,review:true,assetTypes:true,reasons:[...(selected.assetUnknown?['asset-type-membership-unknown']:[]),...(selected.reviewUnknown?['selection-membership-unknown']:[])]},catalogCount:full.modules.catalog.length};
   const evidence=compactFullEvidence(result);
   // The recipe survives derived-query eviction and is visible before a key can
@@ -459,10 +480,17 @@ export class FullHomeStore{
   this.db.prepare('INSERT OR REPLACE INTO home_full_query SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM home_publication WHERE release_id=?)').run(releaseId,artifactKey,jsonHash(payload),payload,releaseId);
   return result;
  }
- private holdingRows(full:FullBuild,request:FullRequestV1):Holding[]{
+ readCalendar(rawRequest:FullRequestV1,level:CalendarLevel,id?:string):FullCalendar{
+  const full=this.resolve(id),request=this.resolveRequest(full,rawRequest);
+  if(!this.db.prepare('SELECT 1 FROM home_release_scope WHERE release_id=? AND scope_id=?').get(full.manifest.releaseId,JSON.stringify([request.selection.market,request.selection.accountId])))throw new HomeReadError(404,'账户范围不存在');
+  const selected=this.selection(full,request);
+  return buildFullCalendar(full,request,level,{ids:selected.ids,selectionUnknown:selected.reviewUnknown},this.historyBounds(full));
+ }
+ private holdingRows(full:FullBuild,request:FullRequestV1,items:FullBuild['modules']['catalog'],key=request.holdings.sort):Holding[]{
+  const positions=new Set(items.map(item=>item.positionKey));
   const version=this.db.prepare('SELECT scope_version FROM home_release_scope WHERE release_id=? AND scope_id=?').get(full.manifest.releaseId,JSON.stringify([request.selection.market,request.selection.accountId]))?.scope_version;
-  const rows=this.db.prepare('SELECT row_json FROM home_holding WHERE scope_version=? AND instr(search_text,?)>0').all(String(version),request.holdings.query.toLocaleLowerCase()).map(v=>{const h=JSON.parse(String(v.row_json)) as Holding;return {...h,marketValue:revalueAmount(h.marketValue,'CNY',full.manifest.fx),unrealized:revalueAmount(h.unrealized,'CNY',full.manifest.fx)};});
-  return rows.sort((a,b)=>{const key=request.holdings.sort;return (key==='name'?a.name.localeCompare(b.name,'zh-CN'):a[key].value===null||b[key].value===null?a[key].value===b[key].value?0:a[key].value===null?1:-1:decimal(a[key].value!).comparedTo(b[key].value!))*(request.holdings.direction==='asc'?1:-1)||a.id.localeCompare(b.id);});
+  const rows=this.db.prepare('SELECT position_key,row_json FROM home_holding WHERE scope_version=? AND instr(search_text,?)>0').all(String(version),request.holdings.query.toLocaleLowerCase()).filter(row=>positions.has(String(row.position_key))).map(v=>{const h=JSON.parse(String(v.row_json)) as Holding;return {...h,marketValue:revalueAmount(h.marketValue,'CNY',full.manifest.fx),unrealized:revalueAmount(h.unrealized,'CNY',full.manifest.fx)};});
+  return rows.sort((a,b)=>{return (key==='name'?a.name.localeCompare(b.name,'zh-CN'):a[key].value===null||b[key].value===null?a[key].value===b[key].value?0:a[key].value===null?1:-1:decimal(a[key].value!).comparedTo(b[key].value!))*(request.holdings.direction==='asc'?1:-1)||a.id.localeCompare(b.id);});
  }
  search(id:string,query:string){const full=this.resolve(id),items=full.modules.catalog.filter(c=>`${c.name} ${c.code} ${c.exchange}${c.listingExchange?' '+c.listingExchange:''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));return {schema:FULL_SCHEMA,releaseId:id,items,total:items.length};}
  detail(id:string,target:FullDetailTarget,cursor=0):FullDetail{
@@ -481,5 +509,5 @@ export class FullHomeStore{
   holding.marketValue=revalueAmount(holding.marketValue,'CNY',full.manifest.fx);holding.unrealized=revalueAmount(holding.unrealized,'CNY',full.manifest.fx);
   return {schema:FULL_SCHEMA,releaseId:id,target,items,holding:items.length===1?holding:null,description:items.length>1?'多个账户：请按下列账户范围查看对应成交与已确认回合。':raw?JSON.parse(String(raw.detail_json)).description:'该证券目前已无持仓；以下为本发布版本的历史成交。',rounds:full.modules.closeRounds.filter(r=>items.some(c=>c.accountId===r.accountId&&c.instrumentId===r.instrumentId)),trades:trades.slice(cursor,cursor+50),nextCursor:trades.length>cursor+50?cursor+50:null};
  }
- export(request:FullRequestV1,id:string){const full=this.resolve(id),selection=this.selection(full,request),rows=this.holdingRows(full,request).filter(h=>selection.items.some(c=>c.accountId===h.accountId&&c.code===h.code));const cell=(v:unknown)=>'"'+String(v??'未知').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';const notes=rows.some(h=>h.valuationNotes?.length||h.marketValue.valuationNotes?.length||h.unrealized.valuationNotes?.length);return ['名称,代码,账户,数量,原币成本,原币价格,原币,市值,未实现盈亏,报告币种,release,asOf'+(notes?',估值依据':''),...rows.map(h=>[h.name,h.code,h.accountId,h.quantity,h.cost,h.price,h.currency,h.marketValue.value,h.unrealized.value,'CNY',id,full.manifest.asOf,...(notes?[[...new Set([...(h.valuationNotes??[]),...(h.marketValue.valuationNotes??[]),...(h.unrealized.valuationNotes??[])])].join('；')]:[])].map(cell).join(','))].join('\n');}
+ export(request:FullRequestV1,id:string){const full=this.resolve(id),selection=this.selection(full,request),rows=this.holdingRows(full,request,selection.items);const cell=(v:unknown)=>'"'+String(v??'未知').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';const notes=rows.some(h=>h.valuationNotes?.length||h.marketValue.valuationNotes?.length||h.unrealized.valuationNotes?.length);return ['名称,代码,账户,数量,原币成本,原币价格,原币,市值,未实现盈亏,报告币种,release,asOf'+(notes?',估值依据':''),...rows.map(h=>[h.name,h.code,h.accountId,h.quantity,h.cost,h.price,h.currency,h.marketValue.value,h.unrealized.value,'CNY',id,full.manifest.asOf,...(notes?[[...new Set([...(h.valuationNotes??[]),...(h.marketValue.valuationNotes??[]),...(h.unrealized.valuationNotes??[])])].join('；')]:[])].map(cell).join(','))].join('\n');}
 }

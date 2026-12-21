@@ -2,6 +2,7 @@ import {openSqliteDatabase} from '../../../../db/sqlite';
 import {pairingHttp} from '../../../lib/home/business-pairing-api';
 import {DatabaseSync} from 'node:sqlite';
 import {resolveRuntimeConfig} from '../../../../scripts/runtime-config.mjs';
+import { assertSameOriginMutation, apiErrorResponse } from '../../../lib/http';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export async function GET(request:Request){
@@ -15,4 +16,4 @@ export async function GET(request:Request){
   return Response.json({schema:'home-pairing-v1',scope,status:'blocked',reasons:['pairing-database-unavailable'],error:'配对来源数据库暂不可读取'},{status:503,headers:{'Cache-Control':'no-store'}});
  }finally{database?.close();}
 }
-export async function POST(request:Request){return pairingHttp(openSqliteDatabase(),request);}
+export async function POST(request:Request){try{assertSameOriginMutation(request);}catch(error){return apiErrorResponse(error);}return pairingHttp(openSqliteDatabase(),request);}

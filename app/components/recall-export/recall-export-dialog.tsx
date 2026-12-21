@@ -86,6 +86,7 @@ export function RecallExportDialog({
     }
   }, [document, episode, generatedAt, order, source]);
   const manifest = manifestState.manifest;
+  const textByKey = new Map(manifest?.textEntries.map((entry) => [entry.key, entry]));
 
   const commitOrder = (next: RecallExportOrder) => {
     setOrder(next);
@@ -104,7 +105,10 @@ export function RecallExportDialog({
   const orderForManifest = (nextSnapshots: RecallExportManifest["snapshots"]): RecallExportOrder => ({
     snapshotIds: nextSnapshots.map((snapshot) => snapshot.id),
     textIdsBySnapshot: Object.fromEntries(
-      nextSnapshots.map((snapshot) => [snapshot.id, [...snapshot.textIds]]),
+      nextSnapshots.map((snapshot) => [
+        snapshot.id,
+        snapshot.textIds.map((key) => textByKey.get(key)!.drawingId),
+      ]),
     ),
   });
 
@@ -245,7 +249,6 @@ export function RecallExportDialog({
           )}
           <ol className="recall-export-snapshots" aria-label="快照顺序">
             {manifest.snapshots.map((snapshot, index) => {
-              const textByKey = new Map(manifest.textEntries.map((entry) => [entry.key, entry]));
               return (
                 <li
                   key={snapshot.id}

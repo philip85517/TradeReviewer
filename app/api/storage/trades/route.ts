@@ -1,6 +1,7 @@
 import { openSqliteDatabase } from "../../../../db/sqlite";
 import type { MergeTradeDataInput } from "../../../lib/storage/sqlite-contracts";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
+import { assertSameOriginMutation, readBoundedJson, LARGE_JSON_BODY_LIMIT, apiErrorResponse, mapLegacyDomainError } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -9,10 +10,6 @@ function response(body: unknown, status = 200) {
 }
 function failure(code: "invalid-request" | "not-found" | "conflict" | "execution-identity-conflict" | "storage-unavailable", status: number) {
   return response({ error: { code, message: code.replaceAll("-", " ") } }, status);
-}
-function validation(error: unknown) {
-  if (!(error instanceof Error)) return false;
-  return error.message.startsWith("Invalid ") || error.message.startsWith("Unknown instrument:");
 }
 function parseMerge(value: unknown): MergeTradeDataInput | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -33,8 +30,9 @@ export async function GET() {
   } catch { return failure("storage-unavailable", 503); }
 }
 export async function PUT(request: Request) {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   let body: unknown;
-  try { body = await request.json(); } catch { return failure("invalid-request", 400); }
+  try { body = await readBoundedJson(request, LARGE_JSON_BODY_LIMIT); } catch (error) { return apiErrorResponse(error); }
   const input = parseMerge(body);
   if (!input) return failure("invalid-request", 400);
   try { return response(getSqliteStore(openSqliteDatabase()).mergeTradeData(input)); }
@@ -46,8 +44,9 @@ export async function PUT(request: Request) {
       "Account correction identity conflict",
     ].includes(error.message)) return failure("execution-identity-conflict", 409);
     if (error instanceof Error && error.message === "Simulation context conflict") return failure("conflict", 409);
-    if (error instanceof Error && error.message.startsWith("Unknown instrument:")) return failure("not-found", 404);
-    if (validation(error)) return failure("invalid-request", 400);
+    const mapped = mapLegacyDomainError(error);
+    if (mapped?.code === "not-found") return failure("not-found", 404);
+    if (mapped?.code === "invalid-request") return failure("invalid-request", 400);
     return failure("storage-unavailable", 503);
   }
 }

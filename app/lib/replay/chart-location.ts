@@ -8,6 +8,8 @@ export type ReviewChartLocateRequest = {
   instrumentId: string;
   episodeId: string;
   executionId: string;
+  /** Permit locating a revealed fill on its own time point before the bar closes. */
+  allowTimeAnchor?: boolean;
 };
 
 export type ReviewChartLocateStatus =

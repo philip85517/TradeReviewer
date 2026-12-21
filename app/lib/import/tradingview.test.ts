@@ -1,5 +1,5 @@
 import { createReplaySnapshot } from "../replay/replay-engine";
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseBrokerStatement } from './dispatcher';
 import { buildTradeEpisodes } from '../trades/episodes';
 import { mergeExecutions } from '../storage/import-library';
@@ -13,6 +13,10 @@ import { parseTradingViewCsv } from './tradingview';
 
 import { header, row, csv, fileFor } from './__fixtures__/tradingview';
 
+vi.mock("xlsx", () => {
+ throw new Error("xlsx must not load while parsing TradingView CSV");
+});
+
 function legacyInput(fileFingerprint = 'legacy-fingerprint', fileName = '回放交易_SSE_600330.csv'): StatementInput {
  return {
   fileName,
@@ -22,6 +26,12 @@ function legacyInput(fileFingerprint = 'legacy-fingerprint', fileName = '回放�
 }
 
 describe('TradingView CSV import through the dispatcher', () => {
+  it('parses CSV without loading the workbook dependency', async () => {
+    const result = await parseBrokerStatement(fileFor());
+    expect(result.blocked).toBe(false);
+    expect(result.records).toHaveLength(2);
+  });
+
   it('imports paired date-only trades and charges the pair fee once at exit', async () => {
     const result = await parseBrokerStatement(fileFor());
     expect(result.broker).toBe('tradingview');
@@ -91,11 +101,13 @@ describe('TradingView CSV import through the dispatcher', () => {
     expect(episodes.filter(episode=>episode.accountId===TRADINGVIEW_CANONICAL_ACCOUNT_ID && episode.tradeNature!=='simulation')).toHaveLength(1);
     expect(episodes).toHaveLength(4);
   });
-  it('excludes an entire invalid pair without losing valid pairs', async () => {
+  it('accepts an unmatched entry without losing valid pairs', async () => {
     const parsed=await parseBrokerStatement(fileFor(csv+'\n'+row(2,'多头进场','2021-02-20','10')));
-    expect(parsed.records).toHaveLength(2);
+    expect(parsed.blocked).toBe(false);
+    expect(parsed.records).toHaveLength(3);
+    expect(parsed.records.find(record => record.source.sourceTradeId === '2')).toMatchObject({ side: 'buy', quantity: '100' });
     expect(parsed.diagnostics.some(d=>d.severity==='warning' && d.message.includes('2'))).toBe(true);
-    expect(parsed.exclusions.reduce((sum,e)=>sum+e.count,0)).toBe(1);
+    expect(parsed.exclusions).toEqual([]);
   });
   it('rejects conflicting pair fees and reverse dates', async () => {
     const parsed=await parseBrokerStatement(fileFor(csv.replace('2021-03-01','2020-03-01')));

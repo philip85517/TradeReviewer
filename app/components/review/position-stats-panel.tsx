@@ -1,3 +1,4 @@
+import { formatLibraryMoney } from "../library/library-money";
 import type { PositionPathMetrics } from "../../lib/replay/position-path-metrics";
 import type { EpisodeReviewRecord } from "../../lib/reviews/types";
 
@@ -10,16 +11,7 @@ type Props = {
 
 function amount(value: string | null | undefined, currency: string, signed = false) {
   if (value === null || value === undefined) return "—";
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "—";
-  return new Intl.NumberFormat("zh-CN", {
-    style: "currency",
-    currency,
-    currencyDisplay: "symbol",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-    ...(signed ? { signDisplay: "always" as const } : {}),
-  }).format(number);
+  return formatLibraryMoney(value, currency, signed ? "always" : "auto");
 }
 
 function percentage(value: string | null | undefined) {
@@ -30,6 +22,7 @@ function percentage(value: string | null | undefined) {
 function duration(milliseconds: number | null) {
   if (milliseconds === null || !Number.isFinite(milliseconds)) return "—";
   const hours = milliseconds / (60 * 60 * 1000);
+  if (hours < 1) return `${Math.round(milliseconds / (60 * 1000))} 分钟`;
   if (hours < 48) return `${Number(hours.toFixed(1))} 小时`;
   return `${Math.floor(hours / 24)} 天`;
 }
@@ -52,7 +45,8 @@ export function PositionStatsPanel({
   const reason = metrics.unavailableReason
     ? ({
         "No candle is available at or before the replay cursor.": "当前回放位置尚无可用行情，推进后可查看路径统计。",
-        "No candle is available at or after the first execution through the replay cursor.": "当前成交后的行情尚不可用，路径统计暂缺。",
+        "No candle is available at or after the first execution through the replay cursor.": "成交后尚无收盘价，当前盈亏按最近成交价估算。路径统计暂缺。",
+        "No execution has occurred at or before the replay cursor.": "尚未回放到首笔成交。",
       }[metrics.unavailableReason] ?? metrics.unavailableReason)
     : undefined;
   const current = metrics.current;

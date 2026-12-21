@@ -11,14 +11,14 @@ import {withCashInventoryPositions} from '../import/statement-evidence';
 import { canonicalInstrumentId } from '../instruments/display-name';
 import { nativeExecutionAt } from '../replay/native-boundary';
 import { nativeEvidenceBoundaries } from '../replay/position-ledger';
-import { requiredMarketDataRange, nextMarketSessionCutoff } from '../market/sync-range';
+import { nextMarketSessionCutoff } from '../market/sync-range';
 import { CalendarOutOfRangeError } from '../market/calendar';
 import { confirmedPrelistingClose } from '../market/prelisting-close';
 import type { SupportedMarket } from '../market/contracts';
-import { lifetimeCoverageNotice, type Holding, type Market } from '../../components/homepage-preview/display-contract';
+import { lifetimeCoverageNotice, type Holding, type Market } from '../contracts/home-display';
 import { HOME_POLICY, HOME_METRIC_ORDERING, scopeId, type HomeCategory, type NativeBucket, type NativeDay, type ReleaseInput, type ScopeProjection, type SourceFifoProof, type SourceLotProof } from './contracts';
 import { convertNative, decimal, nextDay, validDay } from './period';
-import { businessDay, executionBusinessDay, nativePosition, type NativePosition } from './finance';
+import { executionBusinessDay, nativePosition, type NativePosition } from './finance';
 import type { SourceSnapshot } from './source';
 import { collectFees } from './fees';
 import type {ProjectionCache} from './projection-cache';
@@ -26,8 +26,7 @@ import {nativeOrdering,validateNativeOrdering} from './full-window';
 import {metricObjectVersion} from './metric-objects';
 import {compactSeries,NativeSeriesAccumulator} from './native-series';
 import {resolveIpoAcquisitionCost} from '../trades/ipo-cost';
-import {executionContentVersion} from './execution-content-ref';
-import {fullCanonical,fullHash} from './full-projection';
+import {fullHash} from './full-projection';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const HOME_SOURCE_FIFO_PROOF_VERSION = 'source-fifo-proof-v3-confirmed-gift-source-lots';
@@ -62,7 +61,7 @@ export function canonicalCategoryNativeDay(state: NativePosition, parent: Native
   const market=deferred||noPosition?'0':q==='0'?'0':parentBucket?.market===null||price===null?null:decimal(q).mul(price).toFixed();
   const unrealized=deferred||noPosition?'0':market===null?null:decimal(market).minus(cost).minus(openFees).toFixed();
   const reasons=[...(parentBucket?.reasons??parent.reasons)];
-  const closingIds=new Set((facts.consumptions??[]).filter((c:any)=>c.category===category).map((c:any)=>c.closingId));
+  const closingIds=new Set((facts.consumptions??[]).filter(c=>c.category===category).map(c=>c.closingId));
   const closedFees=facts.closedFeesByCategory?.[category]??'0';
   const bucket:NativeBucket={market,unrealized,realized:facts.realizedByCategory?.[category as 'ipo'|'long']??'0',realizedMissing:parentBucket?.realizedMissing??0,fees:facts.feesByCategory?.[category as 'ipo'|'long']??closedFees,feesMissing:parentBucket?.feesMissing??0,closedFees,closedFeesMissing:0,closedTransactions:closingIds.size,count:noPosition?0:1,marketKnown:market===null?0:noPosition?0:1,unrealizedKnown:unrealized===null?0:noPosition?0:1,lifetimeComplete:parentBucket?.lifetimeComplete??true,reasons};
   return {date:parent.date,buckets:{[currency]:bucket},fx:parent.fx,reasons:[...new Set(reasons)],...(parent.activity===undefined?{}:{activity:parent.activity})};
@@ -225,7 +224,8 @@ export function buildRelease(source: SourceSnapshot, id: string, options: {cache
       const key=scopeId(market,account);
       const current=aggregateCurrent.get(key)??{date:source.businessDate,buckets:{},fx:source.currentFx,reasons:[]};add(current,projection.current);aggregateCurrent.set(key,current);
     }
-    const {days:_,...small}=projection;
+    const {days:unusedDays,...small}=projection;
+    void unusedDays;
     const native={...projection.current,fx:{}};
     if(projection.metric&&Object.hasOwn(projection.metric,'ordering'))validateNativeOrdering(projection.metric.ordering,projection.metric.firstDay,projection.metric.lastDay);
     const boundaries=compactSeries(projection.days);
@@ -350,7 +350,7 @@ export function buildRelease(source: SourceSnapshot, id: string, options: {cache
     };
     const days=dates.map(date=>nativeDay(date,date===source.businessDate?source.asOf:`${date}T15:59:59.999Z`));
     const current=nativeDay(source.businessDate,source.asOf,true), state=stateAt(source.asOf);
-    const categoryDaysByCategory=new Map<HomeCategory,NativeDay[]>(), categoryCurrent:import('./projection-cache').CategoryProjection[]=[];
+    const categoryCurrent:import('./projection-cache').CategoryProjection[]=[];
     for(const category of ['long','ipo'] as const){
       const projected=days.map(day=>{const cursor=day.date===source.businessDate?source.asOf:`${day.date}T15:59:59.999Z`;return canonicalCategoryNativeDay(stateAt(cursor),day,category,group.instrument.currency,splitValuationQuote(group.instrument.id,cursor,completed.get(`${group.instrument.market}/${cursor}`),quoteAt(group,cursor)).price)}).filter((day):day is NativeDay=>!!day);
       const rawCurrentCategory=canonicalCategoryNativeDay(state,current,category,group.instrument.currency,splitValuationQuote(group.instrument.id,source.asOf,completed.get(`${group.instrument.market}/${source.asOf}`),quoteAt(group,source.asOf)).price);

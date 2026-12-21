@@ -37,7 +37,7 @@ export async function workbookRows(bytes: ArrayBuffer, headers: readonly string[
   }
   const { Worker } = threads;
   const { createRequire } = modules;
-  const xlsxPath = createRequire(`${process.cwd()}/package.json`).resolve("xlsx");
+  const xlsxPath = createRequire(import.meta.url).resolve("xlsx");
   const worker = new Worker(workerSource, { eval: true, workerData: { bytes, headers, xlsxPath } });
   return new Promise((resolve, reject) => {
     let settled = false;

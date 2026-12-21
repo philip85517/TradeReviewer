@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import Decimal from "decimal.js";
 import type { StatisticsMember, StatisticsReport, StatisticsSelection } from "../../lib/library-statistics";
-import { InfoPopover } from "../library-preview/info-popover";
+import { InfoPopover } from "../simulation-library/info-popover";
 import { formatMoney } from "../../lib/library-preview/format";
-import { displayMoneyValue, formatLibraryMoney } from "./library-money";
+import { displayMoneyValue, formatLibraryMoney, formatLibraryNumber } from "./library-money";
 import styles from "./statistics-panel.module.css";
 
 export type StatisticsPanelProps = {
@@ -27,10 +28,17 @@ const sign = (value: string | number | null) => {
 
 function Amount({value, currency, fee = false}: {value: string | null; currency: string | null; fee?: boolean}) {
   const [dismissed, setDismissed] = useState(false);
-  if (value === null || !currency) return <>—</>;
-  const full = fee ? decimal.format(Number(value)) + " " + currency : formatLibraryMoney(value, currency);
-  const formatted = formatMoney({state: "known", value: {amount: value, currency}});
-  if (Math.abs(Number(value)) < 10000) return <>{full}</>;
+  if (value === null || value.trim() === "" || !currency?.trim()) return <>—</>;
+  let amount: Decimal;
+  try {
+    amount = new Decimal(value);
+  } catch {
+    return <>—</>;
+  }
+  if (!amount.isFinite()) return <>—</>;
+  const full = fee ? formatLibraryNumber(value) + " " + currency.trim() : formatLibraryMoney(value, currency);
+  const formatted = formatMoney({state: "known", value: {amount: value, currency: currency.trim()}});
+  if (amount.abs().lt(10000)) return <>{full}</>;
   const compact = fee ? formatted.display.replace(/^\+/, "") + " " + currency :
     formatted.display.replace(/^([+-])/, (_, sign) => sign + (currency === "CNY" ? "¥" : currency === "HKD" ? "HK$" : currency === "USD" ? "$" : currency));
   return <span className={styles.compact} tabIndex={0} aria-label={formatted.fullValue}

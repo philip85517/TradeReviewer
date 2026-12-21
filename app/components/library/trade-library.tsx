@@ -6,7 +6,7 @@ import { defaultStatistics } from "../../lib/navigation/statistics-selection";
 import { liveStatisticsInput } from "../../lib/reviews/live-statistics";
 import { buildStatistics } from "../../lib/library-statistics";
 import { LiveFillList } from "./live-fill-list";
-import { fullLibraryActivityEntries } from "../homepage-preview/full-library";
+import { fullLibraryActivityEntries } from "../home/full-library";
 import { StatisticsPanel } from "./statistics-panel";
 import { episodePositionLabel } from "./episode-position";
 import { formatLibraryMoney as money, libraryMoneyClass } from "./library-money";
@@ -51,11 +51,13 @@ import type { EpisodeNotesProps } from "../review/episode-notes-panel";
 import type { TradeEpisode } from "../../lib/trades/types";
 import type { LiveDirectoryModel } from "../../lib/trades/live-directory-client";
 import { executionFeeCurrency } from "../../lib/trades/types";
-import { tradingViewEpisodeBusinessScope } from "../../lib/trades/tradingview-account-identity";
+import {
+  buildSharedSimulationRunState,
+  resolveSharedSimulationRun,
+} from "../../lib/trades/library-simulation-scope";
 import {
   REVIEW_QUEUE_SORT_OPTIONS,
   reviewState,
-  type ReviewQueueFilter,
   type ReviewQueueItem,
   type ReviewQueueSort,
 } from "../../lib/reviews/review-queue";
@@ -86,12 +88,10 @@ import {
 } from "./library-stock-rounds";
 import {
   aggregateTradeLibraryStockDisplayEntries,
-  applyTradeNature,
   buildTradeLibraryBrowseRows,
   createTradeLibraryBrowseCache,
   normalizeTradeLibraryBrowseState,
   resetTradeLibraryBrowseState,
-  reviewQueueFilterForBrowseState,
   tradeLibraryBrowseRangeKey,
   type TradeLibraryBrowseState,
 } from "./library-browse-state";
@@ -138,7 +138,7 @@ type Props = {
   localizedMetadataFailures?: ReadonlySet<string>;
   timeframe: Timeframe;
   onTimeframeChange: (timeframe: Timeframe) => void;
-  onOpenInReview: (instrumentId: string, episodeId: string, queueIds?: string[]) => void;
+  onOpenInReview: (instrumentId: string, episodeId: string, queueIds: string[], candidateIds: string[]) => void;
   onImport?: () => void;
   onInspectData?: (instrumentId: string, accountId: string) => void;
   onRefreshMarketData?: (instrumentId: string) => void;
@@ -151,6 +151,10 @@ type Props = {
   sharedAccountOptions?: readonly { id: string; label: string }[];
   /** Workspace-wide simulation runs for the current nature/account scope. */
   sharedSimulationRunOptions?: readonly { id: string; label: string }[];
+  /** Unfiltered workspace entries used only to validate a shared simulation run after account changes. */
+  sharedSimulationRunEntries?: readonly TradeLibraryEntry[];
+  /** The current shared simulation scope contains executions without a run ID. */
+  sharedSimulationHasMissingRun?: boolean;
   /** Existing workspace-owned search/notification/user tools. */
   sourceBar?: ReactNode;
   globalTools?: ReactNode;
@@ -171,8 +175,6 @@ function entryKey(entry: TradeLibraryEntry) {
 function natureLabel(nature: TradeLibraryEntry["tradeNature"]) {
   return nature === "simulation" ? "模拟盘" : nature === "live" ? "实盘" : "来源未知";
 }
-
-const UNSELECTED_SIMULATION_RUN = "__unselected_simulation_run__";
 
 export type TradeLibraryTarget = {
   requestId: number;
@@ -303,6 +305,13 @@ function episodeLabel(
 }
 
 const LIBRARY_DISPLAY_PAGE_SIZE = 100;
+
+type ExpandedFillScope = {
+  id: string;
+  instrumentId: string;
+  accountId?: string;
+  episodeIds?: readonly string[];
+};
 
 function pageSlice<T>(items: readonly T[], page: number) {
   const currentPage = Number.isInteger(page) && page > 0 ? page : 1;
@@ -564,6 +573,8 @@ export function TradeLibrary({
   onOpenSimulation,
   sharedAccountOptions,
   sharedSimulationRunOptions,
+  sharedSimulationRunEntries,
+  sharedSimulationHasMissingRun,
   sourceBar,
   globalTools,
   globalSearch,
@@ -593,10 +604,12 @@ export function TradeLibrary({
     snapshots: new Map<string, TradeLibraryBrowseState>(),
   }));
   const browseGeneration = useRef(0);
+  const [draftQuery, setDraftQuery] = useState<string | null>(null);
   if (natureHistory.current !== activeNature) {
     const snapshots = new Map(natureHistory.snapshots);
     snapshots.set(natureHistory.current, browseState);
     setNatureHistory({ current: activeNature, snapshots });
+    setDraftQuery(null);
     setBrowseState(snapshots.get(activeNature) ?? {
       ...normalizeTradeLibraryBrowseState(undefined, defaultMode),
       tradeNature: activeNature === "unscoped" ? "live" : activeNature,
@@ -634,7 +647,10 @@ export function TradeLibrary({
   } = browseState;
   const hasFillTab = liveFillList && sharedScope?.nature === "live";
   const showingFills = !!hasFillTab && mode === "stocks" && browseState.showFills !== false && !browseState.statistics;
-  const fillInstrument = showingFills ? browseState.expandedFill?.instrumentId : undefined;
+  const expandedFill = browseState.expandedFill as ExpandedFillScope | undefined;
+  const fillInstrument = showingFills ? expandedFill?.instrumentId : undefined;
+  const fillEpisodeIds = showingFills ? expandedFill?.episodeIds : undefined;
+  const fillAccountId = showingFills ? expandedFill?.accountId : undefined;
   const expandedStockIds = useMemo(() => !showingFills ? groupedExpansion
     : fillInstrument ? [fillInstrument] : [], [showingFills, groupedExpansion, fillInstrument]);
   // A read-only detail does not confer write authority. The workspace resolves
@@ -649,7 +665,7 @@ export function TradeLibrary({
     if (generation !== browseGeneration.current || committed.current.directory) throw Error("交易范围已变化");
     return committed.current;
   };
-  const runAfterDirectory = (action: () => void) => {
+  const runAfterDirectory = (action: () => void, draftValue?: string) => {
     if (!directory) return action();
     const generation = browseGeneration.current;
     void requireComplete().then(() => {
@@ -659,24 +675,31 @@ export function TradeLibrary({
       }
     }).catch(() => {
       if (generation !== browseGeneration.current) return;
-      setDraftQuery(null);
+      if (draftValue !== undefined) setDraftQuery(current => current === draftValue ? null : current);
       setQueueNotice("读取完整交易失败，请重试。");
     });
   };
-  const [draftQuery, setDraftQuery] = useState<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const updateBrowseState = (patch: Partial<TradeLibraryBrowseState>, fullDataReady = false) => {
     if (!fullDataReady && directory && (patch.mode === "queue" ||
       Object.keys(patch).some(key => PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState)))) {
       runAfterDirectory(() => {
-        if (patch.query !== undefined) setDraftQuery(null);
+        if (patch.query !== undefined) setDraftQuery(current => current === patch.query ? null : current);
         updateBrowseState(patch, true);
-      });
+      }, patch.query);
       return;
     }
     if (!fullDataReady && onRequireFullData && Object.keys(patch).some(key=>PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState))) {
       const generation = browseGeneration.current;
-      void onRequireFullData().then(()=> { if (generation === browseGeneration.current) updateBrowseState(patch,true); }).catch(()=>undefined);
+      void onRequireFullData().then(()=> {
+        if (generation !== browseGeneration.current) return;
+        updateBrowseState(patch, true);
+        if (patch.query !== undefined) setDraftQuery(current => current === patch.query ? null : current);
+      }).catch(()=> {
+        if (generation !== browseGeneration.current ||
+            patch.query === undefined) return;
+        setDraftQuery(current => current === patch.query ? null : current);
+      });
       return;
     }
     setBrowseState(current => {
@@ -812,6 +835,26 @@ export function TradeLibrary({
   );
   const simulationRunOptions = sharedSimulationRunOptions ?? advancedOptions.simulationRuns;
 
+  const runsForAccounts = useMemo(() => {
+    if (sharedScope?.nature !== "simulation" || !sharedSimulationRunEntries) return undefined;
+    const current = sharedScope.accountIds;
+    return (accountIds: readonly string[]) => {
+      if (sharedSimulationRunOptions && current.length === accountIds.length &&
+        current.every(id => accountIds.includes(id))) return sharedSimulationRunOptions;
+      return buildSharedSimulationRunState(
+        sharedSimulationRunEntries, { nature: "simulation", accountIds }, formatSimulationRunLabel,
+      ).options;
+    };
+  }, [sharedScope?.nature, sharedScope?.accountIds, sharedSimulationRunEntries, sharedSimulationRunOptions]);
+
+  const withValidRun = (patch: Partial<SharedScope>): Partial<SharedScope> => {
+    const run = sharedScope?.simulationRunId;
+    if (!run || !runsForAccounts || !patch.accountIds || patch.simulationRunId !== undefined) return patch;
+    return runsForAccounts(patch.accountIds).some(option => option.id === run)
+      ? patch
+      : { ...patch, simulationRunId: null };
+  };
+
   // The workspace owns nature/account/run. Derive the browse state from that
   // scope so the stock rows and queue cannot keep stale page-local values.
   const effectiveTradeNature = (sharedScope?.nature ?? tradeNature) as TradeLibraryBrowseState["tradeNature"];
@@ -823,20 +866,11 @@ export function TradeLibrary({
   const effectiveAccount = sharedScope
     ? (sharedScope.accountIds.length === 1 ? sharedScope.accountIds[0]! : "all")
     : account;
-  const hasCanonicalSimulationScope = Boolean(sharedScope?.nature === "simulation" &&
-    sharedScope.simulationRunId === null &&
-    entries.some(entry => entry.episodes.some(({ episode }) =>
-      tradingViewEpisodeBusinessScope(episode)?.tradeNature === "simulation" &&
-      (sharedScope.accountIds.length === 0 || sharedScope.accountIds.includes(episode.accountId)),
-    )));
-  const simulationScopeNeedsRun = Boolean(
-    sharedScope?.nature === "simulation" && !sharedScope.simulationRunId && !hasCanonicalSimulationScope,
-  );
-  const effectiveSimulationRunId: TradeLibraryBrowseState["simulationRunId"] = sharedScope
-    ? (sharedScope.nature === "simulation"
-      ? sharedScope.simulationRunId ?? (hasCanonicalSimulationScope ? "all" : UNSELECTED_SIMULATION_RUN)
-      : "all")
-    : simulationRunId;
+  const {
+    hasCanonicalSimulationScope,
+    simulationScopeNeedsRun,
+    effectiveSimulationRunId,
+  } = resolveSharedSimulationRun(entries, sharedScope, simulationRunId);
   const fillRange = showingFills ? browseState.fillRange : undefined;
   const browseEntries = useMemo(
     () => fillRange ? fullLibraryActivityEntries(entries, fillRange) : hasCanonicalSimulationScope && sharedScope
@@ -1044,9 +1078,13 @@ export function TradeLibrary({
   } = browseModel;
   const missingConversion = roomFxSnapshot === null && requestedCurrency !== "original" &&
     performanceSummary.rawCurrencyGroups.some(group => group.currency !== performanceTargetCurrency);
-  // Show the same original amounts in the list, rounds and detail while waiting.
-  // A scope already denominated in the requested currency needs no conversion.
-  const reportCurrency = roomFxUpdating && missingConversion ? "original" : requestedCurrency;
+  // Missing rates must not turn known fees into "missing fee details". Use
+  // original currencies for the whole report so totals never mix units.
+  const statisticsNeedOriginal = statistics && requestedCurrency !== "original" &&
+    performanceSummary.rawCurrencyGroups.some(group =>
+      !fxConversion(group.currency, performanceTargetCurrency, effectiveFxSnapshot ?? undefined).rate);
+  const reportCurrency = (roomFxUpdating && missingConversion) || statisticsNeedOriginal
+    ? "original" : requestedCurrency;
   // Keep the first list paint free of statistics work. The lightweight directory
   // already covers all rounds, even when just one stock page is hydrated.
   const showStatistics = !!statistics && !(roomFxUpdating && missingConversion);
@@ -1067,14 +1105,6 @@ export function TradeLibrary({
   const effectiveSort = isPerformanceSort(sort) && !performanceSortAvailability.allowed
     ? "newest"
     : sort;
-  const queueFilter = reviewQueueFilterForBrowseState({
-    ...browseState,
-    sort: effectiveSort,
-    tradeNature: effectiveTradeNature,
-    simulationRunId: effectiveSimulationRunId,
-    accounts: [...effectiveAccounts],
-    account: effectiveAccount,
-  });
   const stockGroups = useMemo(
     () => directory ? rawStockGroups : sortLibraryItems(
       rawStockGroups.map(group => ({
@@ -1089,9 +1119,20 @@ export function TradeLibrary({
     [directory, effectiveFxSnapshot, effectiveSort, performanceTargetCurrency, rawStockGroups],
   );
   const visibleStockGroups = useMemo(
-    () => showingFills ? stockGroups.filter(group => group.entry.instrument.id === fillInstrument)
-      : pageSlice(stockGroups, stockPage),
-    [showingFills, stockGroups, stockPage, fillInstrument],
+    () => {
+      if (!showingFills) return pageSlice(stockGroups, stockPage);
+      const matching = stockGroups.filter(group => group.entry.instrument.id === fillInstrument);
+      if (!fillEpisodeIds) return matching;
+      const episodeIds = new Set(fillEpisodeIds);
+      return matching.map(group => ({
+        ...group,
+        rows: group.rows.filter(row => episodeIds.has(row.item.episode.id) &&
+          (!fillAccountId || row.item.episode.accountId === fillAccountId)),
+        allRows: group.allRows.filter(row => episodeIds.has(row.item.episode.id) &&
+          (!fillAccountId || row.item.episode.accountId === fillAccountId)),
+      }));
+    },
+    [showingFills, stockGroups, stockPage, fillInstrument, fillEpisodeIds, fillAccountId],
   );
   const directoryPage = useMemo(
     () => showingFills ? directory?.stocks.filter(stock => stock.instrument.id === fillInstrument)
@@ -1173,7 +1214,32 @@ export function TradeLibrary({
     : browseRows;
   const queueRows = detailRows;
   const detailIds = new Set(queueRows.map(row => row.item.episode.id));
-  const openQueued = ({entry,item}: ReviewQueueItem, requestedQueueIds?: string[]) => {
+  // Snapshot the complete filtered result on entry. A selected batch, fill
+  // or statistics member has its own queue, independent of pagination.
+  const openFilteredReview = (instrumentId: string, episodeId: string, queueIds: string[]) => {
+    const open = directory ? committed.current.onOpenInReview : onOpenInReview;
+    const candidates = new Set(directory
+      ? directory.ordered.map(row => row.episodeId)
+      : browseRows.map(row => row.item.episode.id));
+    // In the stocks tab an explicit expansion can also show reviewed rows.
+    if (mode === "stocks" && reviewStatus !== "all" && includeReviewedStockIds.length) {
+      const included = new Set(includeReviewedStockIds);
+      for (const group of rawStockGroups) {
+        if (included.has(group.entry.instrument.id)) {
+          for (const row of group.allRows) candidates.add(row.item.episode.id);
+        }
+      }
+    }
+    open(instrumentId, episodeId, queueIds, [...candidates]);
+  };
+  const openQueued = (
+    { entry, item }: ReviewQueueItem,
+    requestedQueueIds?: string[],
+    batchReturn?: "row" | "columns",
+  ) => {
+    if (batchReturn) {
+      onFocusKeyChange?.(batchReturn === "row" ? `control:queue-round:${item.episode.id}` : "summary:列设置");
+    }
     if (processedIds.current.has(item.episode.id)) reopenedIds.current.add(item.episode.id);
     processedIds.current.delete(item.episode.id);
     updateBrowseState({
@@ -1181,7 +1247,7 @@ export function TradeLibrary({
       selectedEpisodeId: item.episode.id,
     });
     setQueueNotice("");
-    (directory ? committed.current.onOpenInReview : onOpenInReview)(
+    openFilteredReview(
       entry.instrument.id,
       item.episode.id,
       requestedQueueIds ?? queueRows.map(row => row.item.episode.id),
@@ -1216,55 +1282,6 @@ export function TradeLibrary({
     setQueueNotice("");
   };
 
-  const updateQueueFilter = (next: ReviewQueueFilter) => {
-    const accounts = next.accounts ?? (
-      next.account && next.account !== "all" ? [next.account] : []
-    );
-    const nextRun = next.simulationRunId ?? "all";
-    const clearedSimulationRun = nextRun === "all" && browseState.simulationRunId !== "all";
-    updateBrowseState({
-      query: next.query ?? "",
-      market: next.market ?? "all",
-      account: accounts.length === 1 ? accounts[0] : "all",
-      accounts,
-      brokers: next.brokers ?? [],
-      year: next.year ?? "all",
-      tradeNature: (next.nature ?? "all") as TradeLibraryBrowseState["tradeNature"],
-      simulationRunId: nextRun,
-      reviewStatus: next.status ?? "all",
-      sort: clearedSimulationRun && isPerformanceSort(sort) ? "newest" : next.sort ?? "newest",
-      advancedExpanded: next.advancedExpanded ?? false,
-    });
-    processedIds.current.clear();
-    reopenedIds.current.clear();
-  };
-
-  const changeTradeNature = (value: TradeLibraryBrowseState["tradeNature"]) => {
-    const changed = applyTradeNature(browseState, value, entries);
-    if (isPerformanceSort(sort) && changed.cleared.some(label => label.startsWith("模拟运行"))) {
-      changed.state.sort = "newest";
-    }
-    const friendlyCleared = changed.cleared.map(label => {
-      if (label.startsWith("账户 ")) {
-        const id = label.slice("账户 ".length);
-        return `账户 ${accountLabels.get(id) ?? id}`;
-      }
-      if (label.startsWith("模拟运行 ")) {
-        const id = label.slice("模拟运行 ".length);
-        return `模拟运行 ${runLabels.get(id) ?? formatSimulationRunLabel(id)}`;
-      }
-      return label;
-    });
-    updateBrowseState(changed.state);
-    setQueueNotice(
-      friendlyCleared.length > 0
-        ? `已切换为${value === "live" ? "实盘" : value === "simulation" ? "模拟盘" : value === "unknown" ? "来源未知" : "全部性质"}，已清除：${friendlyCleared.join("、")}`
-        : "",
-    );
-    processedIds.current.clear();
-    reopenedIds.current.clear();
-  };
-
   const resetBrowseFilters = () => {
     setFilterDrawerOpen(null);
     updateBrowseState(resetTradeLibraryBrowseState(browseState));
@@ -1283,10 +1300,11 @@ export function TradeLibrary({
       sort: clearedSimulationRun && isPerformanceSort(sort) ? "newest" : patch.sort ?? sort,
     });
     if (sharedScope && onSharedScopeChange && patch.accounts) {
-      onSharedScopeChange({ accountIds: [...accounts] });
-    }
-    if (sharedScope && onSharedScopeChange && patch.simulationRunId !== undefined && sharedScope.nature === "simulation") {
-      onSharedScopeChange({ simulationRunId: patch.simulationRunId === "all" ? null : patch.simulationRunId });
+      const scopePatch: Partial<SharedScope> = { accountIds: [...accounts] };
+      if (sharedScope.nature === "simulation" && patch.simulationRunId !== undefined) {
+        scopePatch.simulationRunId = patch.simulationRunId === "all" ? null : patch.simulationRunId;
+      }
+      onSharedScopeChange(withValidRun(scopePatch));
     }
     processedIds.current.clear();
     reopenedIds.current.clear();
@@ -1344,7 +1362,7 @@ export function TradeLibrary({
       const accounts = effectiveAccounts.filter(id => id !== value);
       patch.accounts = accounts;
       patch.account = accounts.length === 1 ? accounts[0] : "all";
-      if (sharedScope && onSharedScopeChange) onSharedScopeChange({ accountIds: [...accounts] });
+      if (sharedScope && onSharedScopeChange) onSharedScopeChange(withValidRun({ accountIds: accounts }));
     }
     if (kind === "year") patch.year = "all";
     if (kind === "simulationRunId") {
@@ -1443,7 +1461,7 @@ export function TradeLibrary({
 
   // The list may outlive a parent render. Events always use the last committed
   // handlers, including the latest full-data guard and review destination.
-  const actions = { updateSort, updateBrowseState, toggleExpandedStock, toggleIncludeReviewedStock, onOpenInReview, onRequireStock, continueReview };
+  const actions = { updateSort, updateBrowseState, toggleExpandedStock, toggleIncludeReviewedStock, openFilteredReview, onRequireStock, continueReview };
   const stockActions = useRef(actions);
   useLayoutEffect(() => { stockActions.current = actions; });
   const stockMarket = useMemo(
@@ -1456,7 +1474,7 @@ export function TradeLibrary({
       groups={showingFills ? visibleStockGroups : stockGroups}
       roundsOnly={showingFills}
       liveRoundNumbers={liveRoundNumbers}
-      directoryStocks={showingFills ? directoryPage : directory?.stocks}
+      directoryStocks={directoryPage ?? directory?.stocks}
       onRequireStock={directory ? id => stockActions.current.onRequireStock?.(id) ?? Promise.reject(Error("回合读取不可用")) : undefined}
       expandedStockIds={expandedStockIds}
       includeReviewedStockIds={includeReviewedStockIds}
@@ -1474,7 +1492,7 @@ export function TradeLibrary({
       marketDataStatuses={modelStatuses}
       onToggleExpanded={id => stockActions.current.toggleExpandedStock(id)}
       onToggleIncludeReviewed={id => stockActions.current.toggleIncludeReviewedStock(id)}
-      onOpenRound={(row, queueIds) => stockActions.current.onOpenInReview(row.entry.instrument.id, row.item.episode.id, queueIds)}
+      onOpenRound={(row, queueIds) => stockActions.current.openFilteredReview(row.entry.instrument.id, row.item.episode.id, queueIds)}
       money={money}
       natureLabel={natureLabel}
       marketDataStatusLabel={marketDataStatusLabel}
@@ -1530,6 +1548,7 @@ export function TradeLibrary({
       }}
       entries={entries}
       options={advancedOptions}
+      runsForAccounts={runsForAccounts}
       open={filterDrawerOpen}
       triggerRef={advancedFilterTriggerRef}
       onApply={applyAdvancedFilters}
@@ -1538,7 +1557,8 @@ export function TradeLibrary({
   );
   const advancedLabel = advancedFilterCount > 0 ? `高级筛选（${advancedFilterCount}）` : "高级筛选";
   const updateSearch = (value: string) => {
-    setDraftQuery(directory ? value : null);
+    const keepsDraftDuringUpgrade = Boolean(directory || onRequireFullData);
+    setDraftQuery(keepsDraftDuringUpgrade ? value : null);
     updateBrowseState({ query: value });
   };
   const sharedBrowseControls = (
@@ -1546,19 +1566,6 @@ export function TradeLibrary({
       <div className={`library-shared-browse-controls${mobileFiltersOpen ? " mobile-filters-open" : ""}`} aria-label="交易库常用筛选">
       <button type="button" data-library-focus="mobile-filter" className="library-mobile-filter-toggle" aria-expanded={mobileFiltersOpen} onClick={() => setMobileFiltersOpen(open => !open)}>筛选{mobileFilterCount > 0 ? `（${mobileFilterCount}）` : ""}</button>
       {mobileFilterSummary.length > 0 && <span className="library-mobile-filter-summary">{mobileFilterSummary.join(" · ")}</span>}
-      {!sharedScope && <label>
-        <span>交易性质</span>
-        <select
-          aria-label="按交易性质筛选"
-          value={tradeNature}
-          onChange={(event) => changeTradeNature(event.target.value as TradeLibraryBrowseState["tradeNature"])}
-        >
-          <option value="all">全部性质</option>
-          <option value="live">实盘</option>
-          <option value="simulation">模拟盘</option>
-          <option value="unknown">来源未知</option>
-        </select>
-      </label>}
       <label>
         <span>市场</span>
         <select
@@ -1699,8 +1706,9 @@ export function TradeLibrary({
     ? <LibraryScopeControls scope={sharedScope} accountOptions={directory?.accounts ?? sharedAccountOptions} simulationRunOptions={simulationRunOptions} onChange={patch => runAfterDirectory(() => {
         if (patch.nature === 'simulation' && onOpenSimulation) { onOpenSimulation(); return; }
         if (patch.nature && patch.nature !== sharedScope.nature) browseGeneration.current += 1;
-        if (directory) committed.current.onSharedScopeChange?.(patch);
-        else onSharedScopeChange(patch);
+        const nextPatch = withValidRun(patch);
+        if (directory) committed.current.onSharedScopeChange?.(nextPatch);
+        else onSharedScopeChange(nextPatch);
       })} />
     : null;
   const libraryViewTabs = (
@@ -1742,6 +1750,9 @@ export function TradeLibrary({
   const simulationScopeNotice = simulationScopeNeedsRun
     ? <p className="library-simulation-scope-notice" role="status">请选择模拟运行后查看交易库；不会合并多个模拟运行。</p>
     : null;
+  const simulationMissingRunNotice = simulationScopeNeedsRun && simulationRunOptions.length === 0 && sharedSimulationHasMissingRun
+    ? <p className="library-simulation-scope-notice" role="status">当前范围的模拟成交缺少可用的运行标识，无法按运行查看。请核对导入记录。</p>
+    : null;
   const emptyBrowseAction = !hasImportedEntries
     ? onImport && <button type="button" data-library-focus="empty-import" className="primary-action" onClick={onImport}>去导入</button>
     : <button type="button" data-library-focus="empty-reset" className="secondary-action" onClick={resetBrowseFilters}>清除筛选</button>;
@@ -1764,7 +1775,7 @@ export function TradeLibrary({
             onOpen={(member, button) => {
               if (!member.instrumentId) return;
               button.focus();
-              onOpenInReview(member.instrumentId, member.id, [member.id]);
+              openFilteredReview(member.instrumentId, member.id, [member.id]);
             }} /> : <p role="status">正在读取统计参考汇率…</p>}
         </div>
       </section>
@@ -1772,10 +1783,13 @@ export function TradeLibrary({
   }
 
   if (!hasImportedEntries) {
+    const emptyScopeNotice = sharedScopeControl && simulationScopeNeedsRun
+      ? (simulationRunOptions.length > 0 ? simulationScopeNotice : simulationMissingRunNotice)
+      : null;
     return (
       <section ref={sectionRef} className="trade-library" aria-label="交易库" onFocusCapture={captureFocus}>
         {libraryHeader}
-        {emptyLibraryState}
+        {emptyScopeNotice ?? emptyLibraryState}
       </section>
     );
   }
@@ -1850,7 +1864,7 @@ export function TradeLibrary({
           <button
             className="library-open-review"
             onClick={() =>
-              onOpenInReview(selectedEntry.instrument.id, episode.id, queueRows.map(row => row.item.episode.id))
+              openFilteredReview(selectedEntry.instrument.id, episode.id, queueRows.map(row => row.item.episode.id))
             }
           >
             <BookOpenCheck size={15} />
@@ -2104,7 +2118,24 @@ export function TradeLibrary({
     );
   }
 
-  if (mode === "queue" && !selectionMissing) return <section ref={sectionRef} className="trade-library" aria-label="交易库" onFocusCapture={captureFocus}>{libraryHeader}{simulationScopeNotice}{fxRatesStrip}{performanceSummaryView}<ReviewQueue compact entries={entries} rows={browseRows} pendingRows={pendingBrowseRows} filter={queueFilter} onFilter={updateQueueFilter} onSort={updateSort} performanceSortAvailability={performanceSortAvailability} onOpen={openQueued} onBrowseStocks={() => updateBrowseMode("stocks")} notice={queueNotice} performanceByEpisode={performanceByEpisode} page={roundPage} onPageChange={page => updateBrowseState({ roundPage: page })} reportCurrency={reportCurrency} performanceSummary={performanceSummary} />{browseRows.length === 0 && emptyBrowseAction && <div className="library-empty-actions">{emptyBrowseAction}</div>}</section>;
+  if (mode === "queue" && !selectionMissing) return (
+    <section ref={sectionRef} className="trade-library" aria-label="交易库" onFocusCapture={captureFocus}>
+      {libraryHeader}{simulationScopeNotice}{fxRatesStrip}{performanceSummaryView}
+      <ReviewQueue
+        entries={entries}
+        rows={browseRows}
+        sort={effectiveSort}
+        onSort={updateSort}
+        performanceSortAvailability={performanceSortAvailability}
+        onOpen={openQueued}
+        performanceByEpisode={performanceByEpisode}
+        page={roundPage}
+        onPageChange={page => updateBrowseState({ roundPage: page })}
+        reportCurrency={reportCurrency}
+      />
+      {browseRows.length === 0 && emptyBrowseAction && <div className="library-empty-actions">{emptyBrowseAction}</div>}
+    </section>
+  );
 
   return (
     <section ref={sectionRef} className="trade-library" aria-label="交易库" onFocusCapture={captureFocus}>

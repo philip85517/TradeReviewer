@@ -8,7 +8,7 @@ import type {
 } from "./contracts";
 import { syncMarketData } from "./sync-service";
 import { expectedTradingDates } from "./calendar";
-import { IndexedDbMarketDataRepository } from "../storage/indexeddb-market-data-repository";
+import { IndexedDbMarketDataRepository } from "../storage/legacy-indexeddb/indexeddb-market-data-repository";
 
 const databases: string[] = [];
 

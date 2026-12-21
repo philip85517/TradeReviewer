@@ -1,6 +1,7 @@
 import { openExistingSqliteDatabase } from '../../../../db/sqlite';
 import { RecallEvidenceIndex } from '../../../lib/recall/evidence-index';
 import type { RecallEvidenceScope, RecallEvidenceToken } from '../../../lib/recall/evidence-contracts';
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, DEFAULT_JSON_BODY_LIMIT } from '../../../lib/http';
 
 export const runtime = 'nodejs';
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -30,8 +31,9 @@ export async function GET(request: Request) {
   catch { return json({ error: { code: 'database-unavailable', message: 'Storage database is unavailable' } }, 503); }
 }
 export async function POST(request: Request) {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   let body: { scope: RecallEvidenceScope; expectedToken: RecallEvidenceToken };
-  try { body = await request.json(); } catch { return invalid(); }
+  try { body = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT); } catch (error) { return apiErrorResponse(error); }
   if (!body || !valid(body.scope, body.expectedToken)) return invalid();
   try {
     const db = openExistingSqliteDatabase(false);

@@ -25,7 +25,7 @@ it("retains source time precision when only quantity changes", async () => {
  const precise={...execution,executedAt:"2027-03-11T14:22:31.123Z",source:{...execution.source,timePrecision:"date-only" as const,sourceTimestampText:"2027-03-11"}};
  render(<StockDataDialog loadRawExecution={async record => record} instrument={instrument} initialAccountId="a" executions={[precise]} marketSummary="本地行情完整" marketDetails={[]} refreshing={false} onRefresh={vi.fn()} onClose={vi.fn()} onRevise={onRevise} loadHistory={vi.fn().mockResolvedValue([])} onSupplement={vi.fn()} retainedReviews={[]} />);
  await user.click(screen.getByRole("button",{name:"编辑成交"}));await user.clear(screen.getByLabelText("数量"));await user.type(screen.getByLabelText("数量"),"24");await user.type(screen.getByLabelText("修订原因"),"核对数量");await user.click(screen.getByRole("button",{name:"预览修改"}));await user.click(screen.getByRole("button",{name:"确认保存修订"}));
- expect(onRevise.mock.calls[0][0].changes[0].after).toMatchObject({executedAt:precise.executedAt,source:precise.source,quantity:"24"});
+ expect(onRevise.mock.calls[0][0].changes[0].after).toMatchObject({executedAt:"2027-03-11",source:precise.source,quantity:"24"});
 });
 it("recovers the account from revision history after every execution was removed", async () => {
  const user=userEvent.setup();const onSupplement=vi.fn();

@@ -9,7 +9,6 @@ import {
   normalizeCashBaselineState,
   parseCashBaselineState,
   type CashBaselineRecord,
-  type CashBaselineState,
 } from "./cash-model";
 import {
   emptyCashBaselineStorageState,

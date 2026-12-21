@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
@@ -43,7 +44,8 @@ it("reports missing securities headers both natively and with an unsupported loa
   await expect(workbookRows(bytes, headers)).resolves.toEqual([{ "Stock Code": 700, "Name of Securities": "Example" }]);
   await expect(workbookRows(bytes, ["Missing"])).rejects.toThrow("missing headers");
 });
-it("matches the frozen synchronous worksheet conversion on a small workbook", async () => {
+it("matches the frozen worksheet conversion when launched outside the project", async () => {
+  vi.spyOn(process, "cwd").mockReturnValue(tmpdir());
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([["Title"], ["Stock Code", "Name of ETP"], ["2800", "Tracker"], ["700", "Example"]]), "test");
   const bytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,6 +29,7 @@ const chartHarness = vi.hoisted(() => {
     viewport,
     onCommand: undefined as ((command: unknown) => void) | undefined,
     onExecutionSelect: undefined as ((executionId: string) => void) | undefined,
+    onReady: undefined as ((handle: RecallChartHandle | null) => void) | undefined,
     nextDrawing: undefined as NormalizedDrawing | undefined,
     pending: undefined as { cursor?: string; executionCursor?: string; drawings: NormalizedDrawing[] } | undefined,
     rendered: undefined as { cursor?: string; executionCursor?: string; drawings: NormalizedDrawing[] } | undefined,
@@ -64,6 +65,7 @@ vi.mock("../chart/replay-chart", () => ({
   }) => {
     chartHarness.onCommand = onCommand;
     chartHarness.onExecutionSelect = onExecutionSelect;
+    chartHarness.onReady = onReady;
     chartHarness.pending = {
       cursor,
       executionCursor: executions?.at(-1)?.id,
@@ -283,6 +285,14 @@ function decisionButton(number: number): HTMLElement {
   return button;
 }
 
+function revealSecondDecision() {
+  expect(document.querySelectorAll(".recall-decision-wrap")).toHaveLength(1);
+  expect(screen.queryByRole("checkbox", { name: "选择决策 2 进行合并" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "下一笔决策" }));
+  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-cursor", "fill-2");
+  expect(decisionButton(2)).toHaveAttribute("aria-current", "true");
+}
+
 async function settleLoad() {
   await act(async () => {
     await Promise.resolve();
@@ -315,6 +325,7 @@ function openAllSnapshotRecords() {
 beforeEach(() => {
   chartHarness.onCommand = undefined;
   chartHarness.onExecutionSelect = undefined;
+  chartHarness.onReady = undefined;
   chartHarness.nextDrawing = undefined;
   chartHarness.pending = undefined;
   chartHarness.rendered = undefined;
@@ -464,6 +475,7 @@ describe("independent Recall integration review", () => {
     renderRecall(episode, initial, repository);
     await settleLoad();
 
+    revealSecondDecision();
     fireEvent.click(decisionButton(2));
     fireEvent.click(screen.getByRole("button", { name: "add text" }));
     expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!).some((item: NormalizedDrawing) => item.id === "later-text")).toBe(true);
@@ -513,7 +525,15 @@ describe("independent Recall integration review", () => {
     cleanup();
     renderRecall(episode, persisted, repository);
     await settleLoad();
+    const visibleText = () => {
+      const drawings = JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!) as NormalizedDrawing[];
+      return drawings.find((item) => item.id === "next-decision-text");
+    };
+    expect(visibleText()?.recallOwnerId).toBe("fill-2");
     fireEvent.click(decisionButton(1));
+    expect(visibleText()).toBeUndefined();
+    revealSecondDecision();
+    expect(visibleText()?.recallOwnerId).toBe("fill-2");
     fireEvent.click(decisionButton(2));
     await waitFor(() => {
       const visible = JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!) as NormalizedDrawing[];
@@ -536,6 +556,7 @@ describe("independent Recall integration review", () => {
     renderRecall(episode, initial, repository);
     await settleLoad();
 
+    revealSecondDecision();
     fireEvent.click(decisionButton(2));
     await waitFor(() => {
       const visible = JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!) as NormalizedDrawing[];
@@ -782,6 +803,39 @@ describe("independent Recall integration review", () => {
     expect(global?.imageDataUrl).toBe("data:image/png;base64,R0xPQkFM");
   });
 
+  it("clears snapshot undo when switching episodes, including a round trip", async () => {
+    const other = { ...episode, id: "other-episode" };
+    let first = documentWithDecisionSnapshots(episode);
+    const second = createRecallDocument(other);
+    const repository = repositoryFor(first, async next => {
+      first = { ...next, revision: next.revision + 1 };
+      return first;
+    });
+    repository.load.mockImplementation(async (id: string) => id === episode.id ? first : second);
+    const view = (current: TradeEpisode) => (
+      <RecallWorkspace
+        episode={current} episodes={[episode, other]} instrument={current.instrument} instruments={[current.instrument]}
+        timeframeAvailability={availability} importedTimelineCandles={[candle, secondCandle]}
+        candlesByTimeframe={{ "15m": [candle, secondCandle] }} settings={settings} repository={repository}
+        onEpisodeChange={vi.fn()} onInstrumentChange={vi.fn()} onSettingsChange={vi.fn()}
+      />
+    );
+    const rendered = render(view(episode));
+    await settleLoad();
+    openAllSnapshotRecords();
+    fireEvent.click(screen.getByRole("button", { name: "删除决策 1快照" }));
+    expect(screen.getByRole("button", { name: "撤销" })).toBeInTheDocument();
+    await waitFor(() => expect(repository.save).toHaveBeenCalledTimes(1));
+    expect(first.snapshots).toHaveLength(1);
+    for (const next of [other, episode]) {
+      rendered.rerender(view(next));
+      await settleLoad();
+      openAllSnapshotRecords();
+      expect(screen.queryByRole("button", { name: "撤销" })).not.toBeInTheDocument();
+    }
+    expect(repository.save).toHaveBeenCalledTimes(1);
+  });
+
   it("waits for an explicit pending snapshot update before leaving the snapshot editor", async () => {
     vi.useFakeTimers();
     const initial = documentWithDecisionSnapshots(episode);
@@ -796,9 +850,14 @@ describe("independent Recall integration review", () => {
     openAllSnapshotRecords();
     fireEvent.click(screen.getByRole("button", { name: "编辑决策 1快照" }));
     fireEvent.click(screen.getByRole("button", { name: "add text" }));
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "返回工作图" }));
     expect(screen.getByRole("button", { name: "更新此快照" })).toBeTruthy();
+    const confirmDialog = screen.getByRole("dialog", { name: "确认操作" });
+    expect(confirmDialog).toHaveTextContent("当前快照有未提交编辑");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "更新快照" }));
+    expect(chartHarness.handle.capture).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "更新此快照" })).toBeInTheDocument();
+    expect(repository.save).not.toHaveBeenCalled();
 
     await act(async () => {
       resolveCapture({ imageDataUrl: "data:image/png;base64,AA==", viewport: chartHarness.viewport });
@@ -817,7 +876,6 @@ describe("independent Recall integration review", () => {
 
     const saved = repository.save.mock.calls[0]?.[0] as RecallDocument | undefined;
     expect(saved?.snapshots.find((item) => item.id === "snapshot-fill-1")?.drawings.some((item) => item.text === "普通编辑")).toBe(true);
-    confirmSpy.mockRestore();
   });
 
   it("warns before discarding a snapshot cursor change", async () => {
@@ -832,11 +890,14 @@ describe("independent Recall integration review", () => {
     expect(nextDecisionButton).toBeDisabled();
     expect(nextDecisionButton).toHaveAttribute("title", expect.stringMatching(/正在编辑快照/));
     fireEvent.click(screen.getByRole("button", { name: "切换到 15m" }));
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     fireEvent.click(screen.getByRole("button", { name: "返回工作图" }));
 
-    expect(confirmSpy).toHaveBeenCalled();
-    confirmSpy.mockRestore();
+    const confirmDialog = screen.getByRole("dialog", { name: "确认操作" });
+    expect(confirmDialog).toHaveTextContent("当前快照有未提交编辑");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "取消" }));
+    expect(confirmDialog).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "更新此快照" })).not.toBeInTheDocument();
+    expect(chartHarness.handle.capture).not.toHaveBeenCalled();
   });
 
   it("keeps execution reconciliation visible until the user explicitly acknowledges it", async () => {
@@ -912,6 +973,33 @@ describe("independent Recall integration review", () => {
 
 
 describe("three phase chart workspace", () => {
+  it("replays only the current phase viewport when chart readiness arrives late", async () => {
+    const initial = createRecallDocument(episode);
+    const savedViewport = { ...chartHarness.viewport, logicalRange: { from: 7, to: 11 }, rightOffset: 3 };
+    initial.working.phaseContexts = {
+      holding: {
+        mode: "global",
+        decisionId: "global",
+        drawings: [],
+        timeframe: "1D",
+        cursor: candle.knowledgeAt!,
+        executionCursor: "fill-1",
+        viewport: savedViewport,
+      },
+    };
+    const repository = repositoryFor(initial);
+    renderRecall(episode, initial, repository);
+    await settleLoad();
+
+    act(() => chartHarness.onReady?.(null));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "持仓过程" })));
+    expect(chartHarness.handle.restoreViewport).not.toHaveBeenCalled();
+
+    act(() => chartHarness.onReady?.(chartHarness.handle as unknown as RecallChartHandle));
+    await waitFor(() => expect(chartHarness.handle.restoreViewport).toHaveBeenCalledOnce(), { timeout: 2000 });
+    expect(chartHarness.handle.restoreViewport).toHaveBeenCalledWith(savedViewport);
+  });
+
   it("restores early boundaries and stamps later additions after explicit future reveal", async () => {
     const episode = episodeWithExecutions("phase-round");
     const initial = createRecallDocument(episode);
@@ -1167,9 +1255,14 @@ describe("rewinding while editing the second decision", () => {
   function checkChart(bars: number, fills: string[]) {
     expect(chart()).toHaveAttribute("data-candle-count", String(bars));
     expect(chart()).toHaveAttribute("data-execution-ids", JSON.stringify(fills));
-    expect(decisionButton(2)).toHaveAttribute("aria-current", "true");
-    if (fills.includes("fill-2")) expect(document.querySelector(".recall-selected-fill")).not.toBeNull();
-    else expect(document.querySelector(".recall-selected-fill")).toBeNull();
+    expect(document.querySelectorAll(".recall-decision-wrap")).toHaveLength(fills.length);
+    if (fills.includes("fill-2")) {
+      expect(decisionButton(2)).toHaveAttribute("aria-current", "true");
+      expect(document.querySelector(".recall-selected-fill")).not.toBeNull();
+    } else {
+      expect(screen.queryByRole("checkbox", { name: "选择决策 2 进行合并" })).not.toBeInTheDocument();
+      expect(document.querySelector(".recall-selected-fill")).toBeNull();
+    }
   }
 
   async function openSecondDecision(initial: RecallDocument) {
@@ -1182,6 +1275,7 @@ describe("rewinding while editing the second decision", () => {
     vi.useFakeTimers();
     const view = renderRecall(episode, initial, repository);
     await settleLoad();
+    revealSecondDecision();
     fireEvent.click(decisionButton(2));
     checkChart(1, ["fill-1", "fill-2"]);
     return {
@@ -1271,7 +1365,8 @@ it("selects a chart execution only after it is visible at the current cutoff", a
   await settleLoad();
 
   await act(async () => chartHarness.onExecutionSelect?.("fill-2"));
-  expect(decisionButton(2)).not.toHaveAttribute("aria-current", "true");
+  expect(document.querySelectorAll(".recall-decision-wrap")).toHaveLength(0);
+  expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-ids", "[]");
 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "下一笔决策" })));
   expect(screen.getByText("已有成交，尚无完整 K 线")).toBeInTheDocument();
@@ -1362,14 +1457,25 @@ it("leaves explicit full history when a chart execution is selected", async () =
   renderRecall(episode, initial, repositoryFor(initial));
   await settleLoad();
 
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "买入前判断" })));
+  const beforeHistory = screen.getByTestId("review-chart").getAttribute("data-cursor");
   openMoreRecords();
   fireEvent.click(screen.getByRole("button", { name: "完整历史" }));
   expect(screen.getByText(/完整历史：当前回合成交全部显示/)).toBeInTheDocument();
+
+  expect(screen.queryByText(/事实尚未揭示/)).toBeNull();
+  expect(screen.getByText(/回放阶段 · 买入前判断/)).toBeInTheDocument();
+  expect(screen.getByText(/^完整历史 · /)).toBeInTheDocument();
+  expect(screen.getByText("原回放停在买入前，历史图已显示全部成交")).toBeInTheDocument();
 
   await act(async () => chartHarness.onExecutionSelect?.("fill-1"));
 
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-cursor", "fill-1");
   expect(screen.queryByText(/完整历史：当前回合成交全部显示/)).toBeNull();
+
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "买入前判断" })));
+  expect(screen.getByTestId("review-chart").getAttribute("data-cursor")).toBe(beforeHistory);
+  expect(screen.getByTestId("review-chart")).not.toHaveAttribute("data-execution-cursor");
 });
 
 it("marks future exposure when an early view opens a later holding snapshot", async () => {
@@ -1521,7 +1627,8 @@ it("keeps future provenance after direct decision navigation and returning early
   if (!document.querySelector(".recall-decision-wrap")) {
     fireEvent.click(screen.getByRole("button", { name: "展开复盘导航，切换到标准布局" }));
   }
-  fireEvent.click(document.querySelectorAll<HTMLElement>(".recall-decision-wrap > .recall-nav-item")[1]!);
+  revealSecondDecision();
+  fireEvent.click(decisionButton(2));
   expect(screen.getByTestId("review-chart")).toHaveAttribute("data-execution-cursor", "fill-2");
   fireEvent.click(screen.getByRole("button", { name: "买入前判断" }));
   await settleLoad();

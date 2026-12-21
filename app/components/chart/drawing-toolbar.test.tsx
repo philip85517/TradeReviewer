@@ -1,9 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { DrawingTool } from "../../lib/chart/drawings";
 import { DrawingToolbar } from "./drawing-toolbar";
+
+afterEach(cleanup);
 
 it("selects an advanced drawing tool through the secondary menu", async () => {
   function Harness() {

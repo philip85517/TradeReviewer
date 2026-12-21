@@ -43,25 +43,25 @@ function missingTradeSheetBuffer() {
 }
 
 describe("parseFutuWorkbook", () => {
-  it("accepts harmless Unicode and whitespace differences through the workbook profile", () => {
+  it("accepts harmless Unicode and whitespace differences through the workbook profile", async () => {
     const variantHeaders = headers.map((header) => ` ${header.replaceAll("/", "／")} `);
     const bytes = workbookBufferWithLabels("证券－交易流水", variantHeaders, [[
       "2025-03-13 00:38:57", "美股账户", "0855", "证券", "BABA", "US", "买入开仓", "20250313", "USD", "20", "137.65", "-2753", "2.05", "-2755.05",
     ]]);
-    expect(detectFutuWorkbook(bytes)).toMatchObject({ matched: true });
-    const result = parseFutuWorkbook(bytes);
+    expect(await detectFutuWorkbook(bytes)).toMatchObject({ matched: true });
+    const result = await parseFutuWorkbook(bytes);
     expect(result.blocked).toBe(false);
     expect(result.records[0].source.sheet).toBe("证券－交易流水");
   });
 
-  it("blocks a changed workbook semantic instead of guessing a field mapping", () => {
+  it("blocks a changed workbook semantic instead of guessing a field mapping", async () => {
     const changedHeaders = headers.map((header) => header === "成交时间" ? "成交时刻" : header);
-    const result = parseFutuWorkbook(workbookBufferWithLabels("证券-交易流水", changedHeaders, []));
+    const result = await parseFutuWorkbook(workbookBufferWithLabels("证券-交易流水", changedHeaders, []));
     expect(result.blocked).toBe(true);
     expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: "unsupported-futu-workbook-profile" }));
   });
 
-  it("imports securities trades and reports skipped fund activity", () => {
+  it("imports securities trades and reports skipped fund activity", async () => {
     const bytes = workbookBuffer([
       [
         "2025-03-13 00:38:57",
@@ -112,7 +112,7 @@ describe("parseFutuWorkbook", () => {
         "92.11285091",
       ],
     ]);
-    const result = parseFutuWorkbook(bytes, {
+    const result = await parseFutuWorkbook(bytes, {
       sourceTimezone: "Asia/Shanghai",
       fileName: "futu-2025.xlsx",
     });
@@ -167,8 +167,8 @@ describe("parseFutuWorkbook", () => {
     );
   });
 
-  it("blocks import when the securities trade sheet is missing", () => {
-    const result = parseFutuWorkbook(missingTradeSheetBuffer());
+  it("blocks import when the securities trade sheet is missing", async () => {
+    const result = await parseFutuWorkbook(missingTradeSheetBuffer());
 
     expect(result.blocked).toBe(true);
     expect(result.records).toEqual([]);
@@ -177,7 +177,7 @@ describe("parseFutuWorkbook", () => {
     );
   });
 
-  it("preserves identical fills when they occur on distinct source rows", () => {
+  it("preserves identical fills when they occur on distinct source rows", async () => {
     const duplicate = [
       "2025-03-13 00:38:57",
       "美股孖展账户(0855)",
@@ -195,13 +195,13 @@ describe("parseFutuWorkbook", () => {
       "-2755.05",
     ];
 
-    const result = parseFutuWorkbook(workbookBuffer([duplicate, duplicate]));
+    const result = await parseFutuWorkbook(workbookBuffer([duplicate, duplicate]));
 
     expect(result.records).toHaveLength(2);
     expect(result.records[0].id).not.toBe(result.records[1].id);
   });
 
-  it("skips malformed numeric rows with a row-level diagnostic", () => {
+  it("skips malformed numeric rows with a row-level diagnostic", async () => {
     const malformed = [
       "2025-03-13 00:38:57",
       "美股账户",
@@ -219,7 +219,7 @@ describe("parseFutuWorkbook", () => {
       "-2755.05",
     ];
 
-    const result = parseFutuWorkbook(workbookBuffer([malformed]), {
+    const result = await parseFutuWorkbook(workbookBuffer([malformed]), {
       sourceTimezone: "Asia/Shanghai",
     });
 
@@ -233,7 +233,7 @@ describe("parseFutuWorkbook", () => {
     );
   });
 
-  it("reports an empty stock code as an excluded instrument", () => {
+  it("reports an empty stock code as an excluded instrument", async () => {
     const row = [
       "2025-03-13 00:38:57",
       "美股账户",
@@ -251,7 +251,7 @@ describe("parseFutuWorkbook", () => {
       "-2755.05",
     ];
 
-    const result = parseFutuWorkbook(workbookBuffer([row]));
+    const result = await parseFutuWorkbook(workbookBuffer([row]));
 
     expect(result.records).toEqual([]);
     expect(result.diagnostics).toContainEqual(
@@ -259,7 +259,7 @@ describe("parseFutuWorkbook", () => {
     );
   });
 
-  it("preserves a stock name supplied alongside its code", () => {
+  it("preserves a stock name supplied alongside its code", async () => {
     const row = [
       "2025-03-13 00:38:57",
       "港股账户",
@@ -277,7 +277,7 @@ describe("parseFutuWorkbook", () => {
       "-5002",
     ];
 
-    const result = parseFutuWorkbook(workbookBuffer([row]));
+    const result = await parseFutuWorkbook(workbookBuffer([row]));
 
     expect(result.records[0].instrument).toMatchObject({
       id: "HK:1810",
@@ -288,7 +288,7 @@ describe("parseFutuWorkbook", () => {
 
   it.each([["named-first"], ["code-first"]])(
     "keeps the strongest ETF candidate evidence regardless of row order: %s",
-    (order) => {
+    async (order) => {
       const named = [
         "2025-03-13 00:38:57",
         "美股账户",
@@ -326,7 +326,7 @@ describe("parseFutuWorkbook", () => {
           ? [named, codeOnly]
           : [codeOnly, named];
 
-      const result = parseFutuWorkbook(workbookBuffer(rows));
+      const result = await parseFutuWorkbook(workbookBuffer(rows));
 
       expect(result.candidates).toEqual([
         {
@@ -339,7 +339,7 @@ describe("parseFutuWorkbook", () => {
     },
   );
 
-  it("uses workbook content in execution identity even when filenames match", () => {
+  it("uses workbook content in execution identity even when filenames match", async () => {
     const base = [
       "2025-03-13 00:38:57",
       "美股账户",
@@ -356,10 +356,10 @@ describe("parseFutuWorkbook", () => {
       "2.05",
       "-2755.05",
     ];
-    const first = parseFutuWorkbook(workbookBuffer([base]), {
+    const first = await parseFutuWorkbook(workbookBuffer([base]), {
       fileName: "成交.xlsx",
     });
-    const second = parseFutuWorkbook(
+    const second = await parseFutuWorkbook(
       workbookBuffer([[...base.slice(0, 9), "21", ...base.slice(10)]]),
       { fileName: "成交.xlsx" },
     );

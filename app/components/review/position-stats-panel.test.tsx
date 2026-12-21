@@ -71,7 +71,19 @@ describe("PositionStatsPanel", () => {
     expect(screen.getByText("30.00–32.00")).toBeInTheDocument();
   });
 
-  it("uses hours for short holdings and shows an em dash plus the upstream reason when data is unavailable", () => {
+  it("shows elapsed minutes for a short holding", () => {
+    render(
+      <PositionStatsPanel
+        instrumentLabel="小鹏汽车（XPEV）"
+        currency="HKD"
+        plan={undefined}
+        metrics={metrics({ holdingMilliseconds: 15 * 60 * 1000 })}
+      />,
+    );
+    expect(screen.getByText("15 分钟")).toBeInTheDocument();
+  });
+
+  it("shows no duration before the first fill", () => {
     render(
       <PositionStatsPanel
         instrumentLabel="小鹏汽车（XPEV）"
@@ -88,7 +100,7 @@ describe("PositionStatsPanel", () => {
             netPnl: "0",
             returnPercent: "0",
           },
-          holdingMilliseconds: 3.5 * 60 * 60 * 1000,
+          holdingMilliseconds: null,
           mfe: null,
           mae: null,
           maximumDrawdown: null,
@@ -99,7 +111,7 @@ describe("PositionStatsPanel", () => {
       />,
     );
 
-    expect(screen.getByText("3.5 小时")).toBeInTheDocument();
+    expect(screen.getByText("持仓时长").nextElementSibling).toHaveTextContent("—");
     expect(screen.getAllByText("游标之前尚无成交。").length).toBeGreaterThan(0);
     expect(screen.getAllByText("—").length).toBeGreaterThan(3);
     expect(screen.queryByText("+HK$0.00")).not.toBeInTheDocument();

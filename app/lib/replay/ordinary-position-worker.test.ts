@@ -76,7 +76,7 @@ describe("ordinary position prediction", () => {
     fake.onmessageerror?.();
     expect(fake.terminated).toBe(true);
   });
-  it("rejects accessors and attached evidence without reading them", () => {
+  it("rejects accessors while preserving the worker path for attached evidence", () => {
     let reads = 0;
     const row = fill("x", "buy", "1", "10", "0");
     Object.defineProperty(row.source, "feeStatus", { get() { reads++; return "unknown"; } });
@@ -89,8 +89,75 @@ describe("ordinary position prediction", () => {
     const evidence = fill("y", "buy", "1", "10", "0");
     evidence.source.openingPosition = { documentId: "d", accountId: "account", market: "US", symbol: "TEST", phase: "opening", date: "2025-01-01", quantity: "1", source: [] };
     Object.freeze(evidence.source.openingPosition.source); Object.freeze(evidence.source.openingPosition);
-    const evidenceRows = freezeRows([evidence]);
-    expect(createOrdinaryPositionWorker({ generation: {}, executions: evidenceRows }, () => { throw new Error("must not create worker"); }).eligible).toBe(false);
+    const evidenceRows = freezeRows([evidence]), evidenceFake = new FakeWorker(), evidenceOwner = { generation: {}, executions: evidenceRows }, evidenceWorker = createOrdinaryPositionWorker(evidenceOwner, () => evidenceFake as unknown as Worker);
+    expect(evidenceWorker.eligible).toBe(true);
+    const evidenceInput = input(evidenceRows);
+    evidenceWorker.prepare(evidenceInput);
+    evidenceFake.complete(1, evidenceRows);
+    expect(evidenceWorker.read(evidenceInput, evidenceOwner)).toEqual(replayPositionAtPrice(evidenceInput));
+    evidenceWorker.dispose();
+  });
+  it("keeps opening, statement-position, and position-event evidence eligible at multiple cursors", () => {
+    const row = fill("evidence", "buy", "2", "10", "0");
+    row.source = {
+      ...row.source,
+      openingPosition: {
+        documentId: "statement-2025-01",
+        accountId: "account",
+        market: "US",
+        symbol: "TEST",
+        phase: "opening",
+        date: "2025-01-01",
+        quantity: "5",
+        source: [{ page: 1, row: 1, role: "opening" }],
+      },
+      statementPositions: [{
+        documentId: "statement-2025-01",
+        accountId: "account",
+        market: "US",
+        symbol: "TEST",
+        phase: "closing",
+        date: "2025-01-02",
+        quantity: "6",
+        source: [{ page: 1, row: 2, role: "closing" }],
+      }],
+      positionEvents: [{
+        documentId: "statement-2025-01",
+        id: "transfer-in-1",
+        accountId: "account",
+        market: "US",
+        symbol: "TEST",
+        date: "2025-01-02",
+        kind: "transfer-in",
+        quantity: "1",
+        currency: "USD",
+        description: "statement transfer",
+        source: [{ page: 1, row: 3, role: "event" }],
+      }],
+    };
+    const deepFreeze = (value: unknown, seen = new WeakSet<object>()): void => {
+      if (!value || typeof value !== "object" || seen.has(value)) return;
+      seen.add(value);
+      Reflect.ownKeys(value).forEach(key => {
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (descriptor && "value" in descriptor) deepFreeze(descriptor.value, seen);
+      });
+      Object.freeze(value);
+    };
+    deepFreeze(row);
+    const rows = Object.freeze([row]) as unknown as TradeExecution[];
+    const owner = { generation: {}, executions: rows };
+    const fake = new FakeWorker();
+    const worker = createOrdinaryPositionWorker(owner, () => fake as unknown as Worker);
+    expect(worker.eligible).toBe(true);
+
+    for (const cursor of ["2025-01-01T00:00:00Z", "2025-01-02T00:00:00Z", "2025-01-04T00:00:00Z"]) {
+      const current = { ...input(rows), cursor };
+      worker.prepare(current);
+      fake.complete(fake.requests.length - 1, rows);
+      expect(worker.read(current, owner)).toEqual(replayPositionAtPrice(current));
+    }
+    worker.dispose();
   });
   it("preserves unknown-fee results", () => {
     const row = fill("b", "buy", "1", "10", "0");

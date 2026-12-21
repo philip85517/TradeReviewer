@@ -310,7 +310,9 @@ export function tradeLibraryFactsForPairs(summary: InstrumentTradeSummary, pairs
   const episodesByScope = new Map<string, TradeEpisode[]>();
   for (const episode of pairs) {
     const key = episodeScopeKey(episode);
-    episodesByScope.set(key, [...(episodesByScope.get(key) ?? []), episode]);
+    const scopeEpisodes = episodesByScope.get(key);
+    if (scopeEpisodes) scopeEpisodes.push(episode);
+    else episodesByScope.set(key, [episode]);
   }
   return [...episodesByScope.entries()].map(([scopeKey, scopeEpisodes]) => {
     const isCanonicalScope = scopeEpisodes.some(episode => tradingViewEpisodeBusinessScope(episode));

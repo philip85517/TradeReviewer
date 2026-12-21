@@ -12,7 +12,7 @@ import {
   type CanonicalChartMarker,
   type MarkerProjection,
 } from "./canonical-chart-capture";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   IChartApi,
   IPrimitivePaneRenderer,
@@ -84,6 +84,8 @@ export type ChartHandle = {
   flush: () => Promise<void>;
   getViewport: () => ChartViewport;
   restoreViewport: (viewport: ChartViewport) => void;
+  /** Keep a previously visible right edge in view after older candles are backfilled. */
+  restoreWorkingViewport?: (viewport: ChartViewport) => void;
   fitAll: () => void;
   fitPlanPrices?: () => void;
 };
@@ -128,6 +130,48 @@ type CrosshairCandle = Pick<
   Candle,
   "time" | "open" | "high" | "low" | "close"
 >;
+
+type CrosshairHudHandle = {
+  setCrosshair: (value: CrosshairCandle | null) => void;
+};
+
+function sameCrosshair(left: CrosshairCandle | null, right: CrosshairCandle | null) {
+  return left === right || Boolean(left && right &&
+    left.time === right.time && left.open === right.open && left.high === right.high &&
+    left.low === right.low && left.close === right.close);
+}
+
+const CrosshairHud = memo(forwardRef<CrosshairHudHandle, { currentCandle?: Candle }>(function CrosshairHud({ currentCandle }, ref) {
+  const [crosshair, setCrosshair] = useState<CrosshairCandle | null>(null);
+  useImperativeHandle(ref, () => ({
+    setCrosshair: (value) => setCrosshair(previous => sameCrosshair(previous, value) ? previous : value),
+  }), []);
+  const displayCandle = crosshair ?? currentCandle;
+  return (
+    <div className="chart-ohlc">
+      <span>{crosshair ? formatBeijingDateTime(crosshair.time) : "当前 K 线"}</span>
+      {displayCandle && (
+        <>
+          <b>开 {formatPrice(displayCandle.open)}</b>
+          <b>高 {formatPrice(displayCandle.high)}</b>
+          <b>低 {formatPrice(displayCandle.low)}</b>
+          <b className={displayCandle.close >= displayCandle.open ? "positive" : "negative"}>
+            收 {formatPrice(displayCandle.close)}
+          </b>
+        </>
+      )}
+    </div>
+  );
+}));
+
+export function executionDisplayTime(execution: TradeExecution) {
+  const source = execution.source.sourceTimestampText ?? execution.executedAt;
+  const date = /^(\d{4})[-/]?(\d{2})[-/]?(\d{2})/.exec(source) ?? /^(\d{4})-(\d{2})-(\d{2})/.exec(execution.executedAt);
+  if (execution.source.timePrecision === "date-only" || execution.executedAt.length === 10) {
+    return date ? `${date[1]}-${date[2]}-${date[3]}（仅日期）` : "日期未知（仅日期）";
+  }
+  return formatBeijingDateTime(execution.executedAt);
+}
 
 function chartTime(time: string) {
   const milliseconds = Date.parse(time);
@@ -194,6 +238,34 @@ function chartCandleData(candles: readonly Candle[], preparedValid = validCandle
       volume: candle.volume,
     }];
   });
+}
+
+type ReplayChartColors = {
+  up: string;
+  down: string;
+  volumeUp: string;
+  volumeDown: string;
+};
+
+function replayChartColors(colorScheme: ChartSettings["colorScheme"]): ReplayChartColors {
+  if (colorScheme === "green-red") {
+    return { up: "#22c55e", down: "#ef4444", volumeUp: "rgba(34, 197, 94, 0.34)", volumeDown: "rgba(239, 68, 68, 0.32)" };
+  }
+  if (colorScheme === "blue-orange") {
+    return { up: "#3b82f6", down: "#f97316", volumeUp: "rgba(59, 130, 246, 0.34)", volumeDown: "rgba(249, 115, 22, 0.32)" };
+  }
+  if (colorScheme === "red-green") {
+    return { up: "#ef5350", down: "#26a69a", volumeUp: "rgba(239, 83, 80, 0.34)", volumeDown: "rgba(38, 166, 154, 0.32)" };
+  }
+  return { up: "#26a69a", down: "#ef5350", volumeUp: "rgba(38, 166, 154, 0.34)", volumeDown: "rgba(239, 83, 80, 0.32)" };
+}
+
+function replayVolumeData(candles: readonly ChartCandleData[], colors: ReplayChartColors) {
+  return candles.map((candle) => ({
+    time: candle.time,
+    value: candle.volume,
+    color: candle.close >= candle.open ? colors.volumeUp : colors.volumeDown,
+  }));
 }
 
 function candleDataSignature(candles: readonly Candle[], data = chartCandleData(candles)) {
@@ -337,6 +409,47 @@ function logicalRangeIncludingIndex(
     return { from: targetIndex, to: targetIndex + span };
   }
   return { from: targetIndex - span, to: targetIndex };
+}
+
+function correctedWorkingViewport(
+  viewport: ChartViewport,
+  appliedCandleData: readonly ChartTimelineData[],
+) {
+  const range = viewport.logicalRange;
+  const validRange = viewport.version === 1 &&
+    range !== null && range !== undefined &&
+    Number.isFinite(range.from) && Number.isFinite(range.to) &&
+    range.from <= range.to &&
+    Number.isFinite(viewport.rightOffset) && viewport.rightOffset >= 0 &&
+    viewport.imageFrame === undefined &&
+    viewport.priceScaleOptions?.autoScale !== false;
+  if (!validRange) return viewport;
+
+  const inferredPreviousEnd = range.to - viewport.rightOffset;
+  const inferredEndInSavedRange = inferredPreviousEnd >= Math.max(0, range.from) &&
+    inferredPreviousEnd <= range.to;
+  if (!inferredEndInSavedRange) return viewport;
+
+  // Keep whitespace between candles in the logical coordinate system, but do
+  // not let trailing execution-only whitespace count as the last bar.
+  let lastRealCandleIndex = -1;
+  for (let index = appliedCandleData.length - 1; index >= 0; index -= 1) {
+    const point = appliedCandleData[index];
+    if ([point.open, point.high, point.low, point.close].every(Number.isFinite)) {
+      lastRealCandleIndex = index;
+      break;
+    }
+  }
+  if (lastRealCandleIndex <= range.to) return viewport;
+
+  const shift = lastRealCandleIndex + viewport.rightOffset - range.to;
+  return {
+    ...viewport,
+    logicalRange: {
+      from: range.from + shift,
+      to: range.to + shift,
+    },
+  };
 }
 
 function priceRangeIncludingValues(
@@ -1061,6 +1174,7 @@ export function ReplayChart({
   const executionMarkerPrimitiveRef = useRef<ReplayExecutionMarkerPrimitive | null>(null);
   const costLineRef = useRef<IPriceLine | null>(null);
   const drawingCanvasRef = useRef<DrawingCanvasHandle | null>(null);
+  const crosshairHudRef = useRef<CrosshairHudHandle | null>(null);
   const chartHandleRef = useRef<ChartHandle | null>(null);
   const candlesRef = useRef(candles);
   const drawingsRef = useRef(drawings);
@@ -1112,9 +1226,73 @@ export function ReplayChart({
   }
   const [hoveredExecutionId, setHoveredExecutionId] = useState<string | null>(null);
   const [coordinateVersion, setCoordinateVersion] = useState(0);
-  const [crosshair, setCrosshair] = useState<CrosshairCandle | null>(
-    null,
-  );
+  const coordinateProbeRef = useRef<string | null>(null);
+  const coordinateProbeFrameRef = useRef<number | null>(null);
+  const coordinateProbeFrameKindRef = useRef<"raf" | "timeout" | null>(null);
+  const coordinateProbePricesRef = useRef<number[]>([]);
+
+  const coordinateProbeSignature = useCallback((chart: IChartApi, series: ISeriesApi<"Candlestick">, sample: Candle) => {
+    const scale = chart.timeScale();
+    const range = scale.getVisibleLogicalRange?.();
+    const sampleTime = chartTime(sample.time);
+    const x = sampleTime !== null && typeof scale.timeToCoordinate === "function"
+      ? scale.timeToCoordinate(sampleTime)
+      : null;
+    const prices = [sample.open, sample.high, sample.low, sample.close,
+      ...appliedValidCandlesRef.current.slice(-2, -1).map(candle => candle.close),
+      ...coordinateProbePricesRef.current];
+    const y = [...new Set(prices.filter(Number.isFinite))]
+      .map(price => series.priceToCoordinate(price))
+      .join(",");
+    return [chartSizeRef.current.width, chartSizeRef.current.height, range?.from, range?.to, x, y].join("|");
+  }, []);
+
+  const scheduleCoordinateProbe = useCallback(() => {
+    if (coordinateProbeFrameRef.current !== null || typeof window === "undefined") return;
+    const run = () => {
+      coordinateProbeFrameRef.current = null;
+      coordinateProbeFrameKindRef.current = null;
+      const chart = chartRef.current;
+      const series = seriesRef.current;
+      const sample = appliedValidCandlesRef.current.at(-1);
+      if (!chart || !series || !sample) return;
+      const signature = coordinateProbeSignature(chart, series, sample);
+      if (coordinateProbeRef.current === null) {
+        coordinateProbeRef.current = signature;
+      } else if (coordinateProbeRef.current !== signature) {
+        coordinateProbeRef.current = signature;
+        setCoordinateVersion(version => version + 1);
+      }
+    };
+    if (typeof window.requestAnimationFrame === "function") {
+      coordinateProbeFrameKindRef.current = "raf";
+      coordinateProbeFrameRef.current = window.requestAnimationFrame(run);
+    } else {
+      coordinateProbeFrameKindRef.current = "timeout";
+      coordinateProbeFrameRef.current = window.setTimeout(run, 16);
+    }
+  }, [coordinateProbeSignature]);
+
+  useLayoutEffect(() => {
+    coordinateProbePricesRef.current = (planPriceLines ?? []).map(line => line.price).filter(Number.isFinite);
+  }, [planPriceLines]);
+
+  useLayoutEffect(() => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const sample = appliedValidCandlesRef.current.at(-1);
+    if (!chart || !series || !sample) return;
+    coordinateProbeRef.current = coordinateProbeSignature(chart, series, sample);
+  }, [chartReady, coordinateProbeSignature, coordinateVersion]);
+
+  useEffect(() => () => {
+    if (coordinateProbeFrameRef.current !== null && typeof window !== "undefined") {
+      if (coordinateProbeFrameKindRef.current === "raf") window.cancelAnimationFrame(coordinateProbeFrameRef.current);
+      else window.clearTimeout(coordinateProbeFrameRef.current);
+      coordinateProbeFrameRef.current = null;
+      coordinateProbeFrameKindRef.current = null;
+    }
+  }, []);
 
   const requestLogicalRange = useCallback((
     scale: ReturnType<IChartApi["timeScale"]>,
@@ -1315,16 +1493,16 @@ export function ReplayChart({
         chart.subscribeCrosshairMove((param) => {
           if (disposed) return;
           moveCursor(param);
-          setCoordinateVersion((version) => version + 1);
           const hoveredId = param.hoveredObjectId;
-          setHoveredExecutionId(typeof hoveredId === "string" && visibleExecutionIdsRef.current.has(hoveredId) ? hoveredId : null);
+          const nextHoveredId = typeof hoveredId === "string" && visibleExecutionIdsRef.current.has(hoveredId) ? hoveredId : null;
+          setHoveredExecutionId(previous => previous === nextHoveredId ? previous : nextHoveredId);
           if (!param.time) {
-            setCrosshair(null);
+            crosshairHudRef.current?.setCrosshair(null);
             return;
           }
           const value = param.seriesData.get(candleSeries);
           if (value && "close" in value) {
-            setCrosshair({
+            crosshairHudRef.current?.setCrosshair({
               time: new Date(Number(param.time) * 1000).toISOString(),
               open: value.open,
               high: value.high,
@@ -1390,7 +1568,9 @@ export function ReplayChart({
           const width = Math.max(1, container.clientWidth);
           const height = Math.max(1, container.clientHeight);
           const previousWidth = chartSizeRef.current.width;
+          const previousHeight = chartSizeRef.current.height;
           const widthChanged = previousWidth > 0 && width !== previousWidth;
+          const heightChanged = previousHeight > 0 && height !== previousHeight;
           const rangeBeforeResize = pendingLogicalRangeRef.current ??
             (fittedRef.current === viewportIdentity(viewportKeyRef.current)
               ? chart.timeScale().getVisibleLogicalRange?.()
@@ -1434,6 +1614,11 @@ export function ReplayChart({
             }
           }
           setCoordinateVersion((version) => version + 1);
+          // The price scale can still reflect the previous pane height until
+          // the chart paints. Recheck every coordinate consumer (including
+          // drawing anchors) without requiring a pointer move. Plan labels
+          // are only one consumer and may be absent while drawings are not.
+          if (widthChanged || heightChanged) scheduleCoordinateProbe();
         });
         observer.observe(container);
       },
@@ -1469,7 +1654,7 @@ export function ReplayChart({
       executionMarkerPrimitiveRef.current = null;
       costLineRef.current = null;
     };
-  }, [requestLogicalRange]);
+  }, [requestLogicalRange, scheduleCoordinateProbe]);
 
   useEffect(() => {
     chartRef.current?.applyOptions({
@@ -1529,7 +1714,7 @@ export function ReplayChart({
     const usable = chartSizeRef.current.width >= 400 && chartSizeRef.current.height >= 180;
     initialFitDoneRef.current = usable;
     waitingForUsableSizeRef.current = !usable;
-    setCrosshair(null);
+    crosshairHudRef.current?.setCrosshair(null);
     setCoordinateVersion((version) => version + 1);
   }, [requestLogicalRange]);
 
@@ -1572,16 +1757,7 @@ export function ReplayChart({
             close: point.close!,
           }),
     );
-    volumeSeries.setData(
-      validCandleData.map((candle) => ({
-        time: candle.time,
-        value: candle.volume,
-        color:
-          candle.close >= candle.open
-            ? "rgba(38, 166, 154, 0.34)"
-            : "rgba(239, 83, 80, 0.32)",
-      })),
-    );
+    volumeSeries.setData(replayVolumeData(validCandleData, replayChartColors(settings.colorScheme)));
     const snapshot = lastViewSnapshotRef.current;
     const restoredLogicalRange = snapshot?.logicalRange &&
       snapshot.data.length > 0 &&
@@ -1703,7 +1879,7 @@ export function ReplayChart({
     // Let the layout transaction finish before clearing React state, avoiding
     // a synchronous cascading render while still clearing before next paint.
     queueMicrotask(() => {
-      setCrosshair(null);
+      crosshairHudRef.current?.setCrosshair(null);
       setCoordinateVersion((version) => version + 1);
     });
   }, [
@@ -1755,7 +1931,7 @@ export function ReplayChart({
     const usableSize = chartSizeRef.current.width >= 400 && chartSizeRef.current.height >= 180;
     initialFitDoneRef.current = usableSize;
     waitingForUsableSizeRef.current = !usableSize;
-    setCrosshair(null);
+    crosshairHudRef.current?.setCrosshair(null);
     setCoordinateVersion((version) => version + 1);
   }, [
     chartReady,
@@ -1781,7 +1957,11 @@ export function ReplayChart({
       ...locateRequest,
       timeframe,
     } satisfies Omit<ReviewChartLocateResult, "status">;
-    if (!location.candleTime) {
+    // A precise, already visible fill can precede its first known candle.
+    // Locate the existing whitespace point without synthesizing market data.
+    const markerTime = locateRequest.allowTimeAnchor && settings.showExecutions &&
+      isTimeAnchoredExecution(location.execution) ? chartTime(location.execution.executedAt) : null;
+    if (!location.candleTime && markerTime === null) {
       const status = timeframe === "1D"
         ? "missing"
         : "needs-daily";
@@ -1799,9 +1979,8 @@ export function ReplayChart({
       if (status === "needs-daily") onLocateTimeframeChange?.("1D");
       return;
     }
-    const targetIndex = validChartCandles.findIndex(
-      (candle) => candle.time === location.candleTime,
-    );
+    const targetTime = location.candleTime ? chartTime(location.candleTime) : markerTime;
+    const targetIndex = timelineData.findIndex(point => point.time === targetTime);
     if (targetIndex < 0) return;
     const scale = chartRef.current?.timeScale();
     if (!scale) return;
@@ -1835,7 +2014,8 @@ export function ReplayChart({
     candleSignature,
     mappingSignature,
     validCandleData,
-    validChartCandles,
+    timelineData,
+    settings.showExecutions,
     locateToken,
   ]);
 
@@ -1857,11 +2037,7 @@ export function ReplayChart({
 
   useEffect(() => {
     if (!chartReady) return;
-    const colors = settings.colorScheme === "green-red"
-      ? { up: "#22c55e", down: "#ef4444" }
-      : settings.colorScheme === "blue-orange"
-        ? { up: "#3b82f6", down: "#f97316" }
-        : { up: "#26a69a", down: "#ef5350" };
+    const colors = replayChartColors(settings.colorScheme);
     chartRef.current?.applyOptions({
       grid: {
         vertLines: {
@@ -1889,6 +2065,19 @@ export function ReplayChart({
     settings.showGrid,
     settings.showVolume,
   ]);
+
+  useEffect(() => {
+    if (!chartReady) return;
+    // Histogram bars carry their own colors. Refresh only this series when a
+    // persisted theme arrives after chart creation; replacing candle data
+    // here would unnecessarily disturb the user's viewport.
+    volumeSeriesRef.current?.setData(
+      replayVolumeData(
+        chartCandleData(appliedValidCandlesRef.current),
+        replayChartColors(settings.colorScheme),
+      ),
+    );
+  }, [chartReady, settings.colorScheme]);
 
   const getViewport = useCallback((): ChartViewport => {
     const chart = chartRef.current;
@@ -2008,6 +2197,9 @@ export function ReplayChart({
         flush: () => flushRef.current(),
         getViewport: () => getViewportRef.current(),
         restoreViewport: (viewport) => restoreViewportRef.current(viewport),
+        restoreWorkingViewport: (viewport) => restoreViewportRef.current(
+          correctedWorkingViewport(viewport, appliedCandleDataRef.current),
+        ),
         fitAll: () => fitAllRef.current(),
         fitPlanPrices: () => fitPlanPricesRef.current(),
       };
@@ -2016,21 +2208,38 @@ export function ReplayChart({
     return () => onReady?.(null);
   }, [chartReady, onReady]);
 
-  const displayCandle = crosshair ?? candles.at(-1);
-
   const safePlanLines = (planPriceLines ?? []).filter(
     line => Number.isFinite(line.price) && line.price > 0,
   );
   // Position the HTML controls against the chart's committed external scale.
   useLayoutEffect(() => {
+    const visible: { button: HTMLButtonElement; y: number }[] = [];
     for (const line of planPriceLines ?? []) {
       const button = planHitControls.current.get(line.id);
       if (!button) continue;
       const y = seriesRef.current?.priceToCoordinate(line.price);
-      const visible = y != null && y >= 20 && y <= chartSizeRef.current.height - 20;
-      button.style.display = visible ? "" : "none";
-      if (visible) button.style.top = `${y - 18}px`;
+      if (y == null || !Number.isFinite(y) || y < 20 || y > chartSizeRef.current.height - 20) {
+        button.style.display = "none";
+        continue;
+      }
+      button.style.display = "";
+      button.style.top = `${y - 18}px`;
+      visible.push({ button, y });
     }
+
+    // Keep each hit target centered on its price. Only overlapping rows need
+    // horizontal space. Measure after showing previously off-screen buttons.
+    const placed: { y: number; left: number; button: HTMLButtonElement }[] = [];
+    for (const { button, y } of visible) {
+      let left = 8;
+      for (const other of placed) {
+        if (Math.abs(y - other.y) >= 36) continue;
+        const width = Math.ceil(other.button.getBoundingClientRect().width || other.button.offsetWidth);
+        left = Math.max(left, other.left + width + 4);
+      }
+      placed.push({ button, y, left });
+    }
+    for (const { button, left } of placed) button.style.left = `${left}px`;
   }, [chartReady, coordinateVersion, planPriceLines]);
   const fitPlanPrices = () => {
     const revealedPrices = validChartCandles
@@ -2061,43 +2270,17 @@ export function ReplayChart({
       data-show-executions={settings.showExecutions}
       data-show-average-cost={settings.showAverageCost}
       data-color-scheme={settings.colorScheme}
-      onPointerMove={() =>
-        setCoordinateVersion((version) => version + 1)
-      }
-      onWheel={() =>
-        setCoordinateVersion((version) => version + 1)
-      }
+      onPointerMove={scheduleCoordinateProbe}
+      onWheel={scheduleCoordinateProbe}
     >
-      <div className="chart-ohlc">
-        <span>
-          {crosshair
-            ? formatBeijingDateTime(crosshair.time)
-            : "当前 K 线"}
-        </span>
-        {displayCandle && (
-          <>
-            <b>开 {formatPrice(displayCandle.open)}</b>
-            <b>高 {formatPrice(displayCandle.high)}</b>
-            <b>低 {formatPrice(displayCandle.low)}</b>
-            <b
-              className={
-                displayCandle.close >= displayCandle.open
-                  ? "positive"
-                  : "negative"
-              }
-            >
-              收 {formatPrice(displayCandle.close)}
-            </b>
-          </>
-        )}
-      </div>
+      <CrosshairHud ref={crosshairHudRef} currentCandle={candles.at(-1)} />
       <div ref={containerRef} className="lightweight-chart" />
       {candidateRows.length > 1 && (
         <div role="dialog" aria-label="选择成交" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setExecutionCandidates([]); } }} style={{ position: "absolute", left: 56, top: 40, zIndex: 12, padding: 12, background: "#162233", border: "1px solid #40566D", borderRadius: 6, maxWidth: "calc(100% - 120px)", maxHeight: "65%", overflowY: "auto" }}>
           <button type="button" autoFocus onClick={() => setExecutionCandidates([])}>关闭成交候选</button>
           {candidateRows.map(execution => (
             <button type="button" key={execution.id} style={{ display: "block", marginTop: 8, minHeight: 44 }} onClick={() => { setExecutionCandidates([]); onExecutionSelectRef.current?.(execution.id); }}>
-              {formatBeijingDateTime(execution.executedAt)} · {execution.side === "buy" ? "买入" : "卖出"} · {execution.quantity} · {execution.price} {execution.instrument.currency}
+              {executionDisplayTime(execution)} · {execution.side === "buy" ? "买入" : "卖出"} · {execution.quantity} · {execution.price} {execution.instrument.currency}
             </button>
           ))}
         </div>
@@ -2105,7 +2288,7 @@ export function ReplayChart({
       {hoveredIds && (
         <div role="tooltip" style={{ position: "absolute", left: 56, top: 40, zIndex: 9, padding: "8px 12px", background: "#162233", border: "1px solid #40566D", borderRadius: 6, pointerEvents: "none", maxWidth: "calc(100% - 120px)" }}>
           {executions.filter(execution => hoveredIds.includes(execution.id)).map(execution => (
-            <div key={execution.id}>{formatBeijingDateTime(execution.executedAt)} · {execution.side === "buy" ? "买入" : "卖出"} · {execution.quantity} @ {execution.price}</div>
+            <div key={execution.id}>{executionDisplayTime(execution)} · {execution.side === "buy" ? "买入" : "卖出"} · {execution.quantity} @ {execution.price}</div>
           ))}
         </div>
       )}
@@ -2117,7 +2300,7 @@ export function ReplayChart({
       )}
       {chartReady && safePlanLines.map(line => {
         return (
-          <button key={line.id} type="button"
+          <button key={line.id} type="button" className="recall-plan-price-label"
             ref={element => {
               if (element) planHitControls.current.set(line.id, element);
               else planHitControls.current.delete(line.id);
@@ -2126,7 +2309,7 @@ export function ReplayChart({
             title={planLinesEditable ? "拖动调整；点击精确输入；Escape 取消拖动" : "查看计划"}
             style={{
               position: "absolute", left: 8, zIndex: 8,
-              minHeight: 36, touchAction: "none",
+              minHeight: 36, touchAction: "none", whiteSpace: "nowrap",
               cursor: planLinesEditable ? "ns-resize" : "pointer",
             }}
             onClick={() => onPlanPriceSelect?.(line.id)}
@@ -2167,7 +2350,7 @@ export function ReplayChart({
                 planDrag.current = null;
               }
             }}>
-            {line.title} {line.price}
+            <span>{line.title} {line.price}</span>
           </button>
         );
       })}

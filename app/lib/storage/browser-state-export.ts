@@ -4,6 +4,7 @@
  * workspace reads and writes must use the SQLite HTTP client instead.
  */
 import type { CoverageSegment, DailyCandleRecord, IntervalCoverageSegment, MarketCandleRecord } from "../market/contracts";
+import { isChartSettings } from "./chart-settings-contract";
 import { loadChartSettings } from "./chart-settings";
 import { isLegacyImportHistoryEntry, loadImportHistory } from "./import-history";
 import { isSerializedExecution, IMPORTED_EXECUTIONS_STORAGE_KEY } from "./import-library";
@@ -17,7 +18,7 @@ import {
   readAllTradeReviewStores,
   REVIEWS,
   TAG_SUGGESTIONS,
-} from "./indexeddb-schema";
+} from "./legacy-indexeddb/indexeddb-schema";
 import { isLegacyMarketDataJob, isLegacyMarketDataJobBase, loadMarketDataJobs } from "./market-data-jobs";
 import { parseStoredReviewState } from "./review-storage";
 import type { BrowserStatePayload, CoverageRecord, ProviderSymbolRecord, StoredInstrument } from "./sqlite-contracts";
@@ -289,8 +290,8 @@ export async function exportLegacyBrowserState(options: BrowserStateExportOption
   }
   const settingsRaw = localStorage.getItem("trade-reviewer:chart-settings:v1");
   if (settingsRaw) {
-    const parsed = parseLegacyJson(settingsRaw, "chart settings") as Record<string, unknown>;
-    if (parsed.version !== 1 || typeof parsed.showGrid !== "boolean" || typeof parsed.showVolume !== "boolean" || typeof parsed.showExecutions !== "boolean" || typeof parsed.showAverageCost !== "boolean" || !["teal-red", "green-red", "blue-orange"].includes(parsed.colorScheme as string)) throw new Error("Invalid legacy chart settings");
+    const parsed = parseLegacyJson(settingsRaw, "chart settings");
+    if (!isChartSettings(parsed)) throw new Error("Invalid legacy chart settings");
   }
   const jobs = loadMarketDataJobs();
   const rawPayload = {

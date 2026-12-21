@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   detectTradingViewSimulationCsv,
   parseTradingViewSimulationCsv,
 } from "./tradingview-simulation";
+import { initializeSqlite } from "../../../db/sqlite";
+import { SqliteStore } from "../storage/sqlite-store";
+import { createBusinessProjectionStore } from "../library-read-model/business-projection-store";
+import { createBusinessProjectionReadPort } from "../library-read-model/business-projection-read-port";
 import {
   TRADINGVIEW_CANONICAL_ACCOUNT_ID,
   TRADINGVIEW_CANONICAL_ACCOUNT_LABEL,
@@ -71,6 +78,21 @@ describe("TradingView simulation CSV", () => {
       matched: true,
       confidence: 1,
     });
+  });
+
+  it("requires the real TradingView fee header instead of silently dropping fees", () => {
+    const input = new TextEncoder().encode(csv(sampleRows).replace("手续费 CNY", "手续费"));
+    expect(detectTradingViewSimulationCsv(input)).toMatchObject({
+      matched: false,
+      diagnostics: [expect.objectContaining({
+        code: "invalid-tradingview-csv",
+        message: expect.stringContaining("手续费 CNY"),
+      })],
+    });
+    expect(parseTradingViewSimulationCsv(input, {
+      fileName: "回放交易_SSE_600330_2026-09-03.csv",
+      sourceFileId: "missing-fee-header",
+    })).toMatchObject({ blocked: true, records: [] });
   });
 
   it("normalizes paired long and short rows without using the filename date", () => {
@@ -165,7 +187,7 @@ describe("TradingView simulation CSV", () => {
       sourceFileId: "fingerprint",
     });
 
-    expect(result).toMatchObject({ blocked: true, records: [] });
+    expect(result).toMatchObject({ blocked: false, records: [expect.objectContaining({ side: 'buy', quantity: '5000' })] });
     expect(result.diagnostics).toEqual([
       expect.objectContaining({
         code: "incomplete-tradingview-trade",
@@ -173,5 +195,84 @@ describe("TradingView simulation CSV", () => {
         row: 2,
       }),
     ]);
+  });
+
+  it("carries two closed pairs and an open tail through SqliteStore and the projection detail", async () => {
+    const input = new TextEncoder().encode(csv([
+      [
+        "1", "多头进场", "2021-02-19", "Buy market order", "10", "2", "20",
+        "10", "50", "1", "0", "0", "0", "0", "10", "50", "2",
+      ],
+      [
+        "1", "多头出场", "2021-03-01", "Close position", "15", "2", "30",
+        "10", "50", "1", "0", "0", "0", "0", "10", "50", "2",
+      ],
+      [
+        "2", "空头进场", "2021-04-08", "Sell market order", "20", "3", "60",
+        "6", "10", "2", "0", "0", "0", "0", "6", "10", "3",
+      ],
+      [
+        "2", "空头出场", "2021-04-28", "Close position", "18", "3", "54",
+        "6", "10", "2", "0", "0", "0", "0", "6", "10", "3",
+      ],
+      [
+        "3", "多头进场", "2021-05-06", "Buy market order", "12", "4", "48",
+        "0", "0", "3", "0", "0", "0", "0", "0", "0", "1",
+      ],
+    ]));
+    const parsed = parseTradingViewSimulationCsv(input, {
+      fileName: "回放交易_SSE_600330_2026-09-03.csv",
+      sourceFileId: "two-pairs-tail",
+    });
+    expect(parsed).toMatchObject({ blocked: false, tradeNature: "simulation" });
+    expect(parsed.diagnostics).toEqual([
+      expect.objectContaining({ code: "incomplete-tradingview-trade", instrumentSymbol: "3" }),
+    ]);
+    expect(parsed.exclusions).toEqual([]);
+    expect(parsed.records).toHaveLength(5);
+    // TradingView reports one pair fee on each side. The importer stores it
+    // once on the closing fill, while an unmatched entry keeps its own fee.
+    expect(parsed.records.map((record) => record.fee)).toEqual(["0", "1", "0", "2", "3"]);
+
+    const directory = mkdtempSync(join(process.cwd(), ".data/tradingview-csv-"));
+    const db = new DatabaseSync(join(directory, "test.sqlite"));
+    try {
+      initializeSqlite(db);
+      const store = new SqliteStore(db);
+      expect(store.mergeExecutions(parsed.records)).toMatchObject({ inserted: 5, duplicate: 0, conflict: 0 });
+      expect(store.getExecutions()).toHaveLength(5);
+
+      const projection = createBusinessProjectionStore(db);
+      expect(projection.publish(projection.capturePending())).toBe("published");
+      const port = createBusinessProjectionReadPort(db);
+      const context = { signal: new AbortController().signal };
+      const page = await port.readPracticePage({
+        from: "", to: "", accountId: "all", market: "all", search: "",
+        sort: "date-asc", pageIndex: 1, pageSize: 6,
+      }, context);
+      expect(page.totalCount).toBe(1);
+      const detail = await port.readPracticeDetail(page.rows[0]!.key, context);
+      expect(detail.pairs).toMatchObject({
+        totalCount: 2,
+        completeness: { state: "known", value: "partial" },
+      });
+      expect(detail.pairs.rows.map((pair) => pair.net)).toEqual([
+        { state: "known", value: { amount: "9", currency: "CNY" } },
+        { state: "known", value: { amount: "4", currency: "CNY" } },
+      ]);
+      expect(detail.practice.openQuantity).toEqual({ state: "known", value: "4" });
+      expect(detail.financial.realizedGross).toEqual({ state: "known", value: { amount: "16", currency: "CNY" } });
+      expect(detail.financial.closedNet).toEqual({ state: "known", value: { amount: "13", currency: "CNY" } });
+      expect(detail.financial.closedFees).toEqual({ state: "known", value: { amount: "3", currency: "CNY" } });
+      expect(detail.financial.retainedOpenFees).toEqual({ state: "known", value: { amount: "3", currency: "CNY" } });
+      expect(detail.financial.totalFees).toEqual({ state: "known", value: { amount: "6", currency: "CNY" } });
+      expect(detail.financial.practiceNet).toMatchObject({ state: "unknown", reasonCode: "open-position" });
+      expect(detail.financial.unrealizedGross).toMatchObject({ state: "unknown", reasonCode: "missing-end-price" });
+      expect(detail.capital.value).toEqual({ state: "known", value: { amount: "100000", currency: "CNY" } });
+      expect(detail.actions.find((action) => action.id === "save-capital")).toMatchObject({ available: true, reason: "", reasonCode: "" });
+    } finally {
+      db.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

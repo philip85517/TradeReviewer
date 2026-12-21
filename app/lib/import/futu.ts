@@ -1,5 +1,4 @@
 import Decimal from "decimal.js";
-import * as XLSX from "xlsx";
 
 import type { TradeExecution, TradeSide } from "../trades/types";
 import {
@@ -171,10 +170,11 @@ function addExclusion(
   else exclusions.push({ category, label, count: 1, instrumentSymbol });
 }
 
-export function detectFutuWorkbook(
+export async function detectFutuWorkbook(
   input: ArrayBuffer | Uint8Array,
-): DetectionResult {
+): Promise<DetectionResult> {
   try {
+    const XLSX = await import("xlsx");
     const workbook = XLSX.read(input, { type: "array", cellDates: false });
     const sheetName = resolveFutuTradeSheetName(workbook.SheetNames);
     const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
@@ -206,14 +206,15 @@ export function detectFutuWorkbook(
   }
 }
 
-export function parseFutuWorkbook(
+export async function parseFutuWorkbook(
   input: ArrayBuffer | Uint8Array,
   options: ParseFutuOptions = {},
-): StatementParseResult {
+): Promise<StatementParseResult> {
   const sourceTimezone = options.sourceTimezone ?? "Asia/Shanghai";
   const sourceFileName = options.fileName ?? "futu-workbook.xlsx";
   const sourceFileId =
     options.sourceFileId ?? fingerprintBytes(input);
+  const XLSX = await import("xlsx");
   const workbook = XLSX.read(input, { type: "array", cellDates: false });
   const sheetName = resolveFutuTradeSheetName(workbook.SheetNames);
   const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;

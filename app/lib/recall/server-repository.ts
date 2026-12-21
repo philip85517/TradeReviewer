@@ -124,29 +124,62 @@ type CachedAuthoritativeEpisode = {
   episode: TradeEpisode;
 };
 
-// One entry per connection; the transaction lock protects both the version
-// and the instrument snapshot from concurrent writers during qualification.
+// One entry per connection; the facts version is checked again immediately
+// before the write so the expensive qualification can happen outside the lock.
 const authoritativeEpisodeCache = new WeakMap<DatabaseSync, CachedAuthoritativeEpisode>();
 
-function currentEpisode(database: DatabaseSync, episodeId: string): TradeEpisode {
+type EvidenceVersion = { instance: string; factsVersion: number };
+
+function evidenceFactsVersion(database: DatabaseSync): EvidenceVersion | undefined {
   const table = database.prepare("select 1 from sqlite_master where type='table' and name='recall_evidence_head'").get();
-  const head = table ? database.prepare("select instance, rule, facts_version from recall_evidence_head where id=1").get() as Row | undefined : undefined;
-  const usable = head && typeof head.instance === "string" && head.instance.length > 0 &&
-    head.rule === "recall-v1" && typeof head.facts_version === "number" &&
-    Number.isSafeInteger(head.facts_version) && head.facts_version > 0;
+  if (!table) return undefined;
+  const row = database.prepare("select instance, rule, facts_version from recall_evidence_head where id=1").get() as Row | undefined;
+  if (row?.rule !== "recall-v1" || typeof row.instance !== "string" || !row.instance ||
+      typeof row.facts_version !== "number" || !Number.isSafeInteger(row.facts_version) || row.facts_version <= 0) return undefined;
+  return { instance: row.instance, factsVersion: row.facts_version };
+}
+
+function dataVersion(database: DatabaseSync) {
+  return database.prepare("pragma data_version").get()?.data_version;
+}
+
+function currentEpisode(database: DatabaseSync, document: RecallDocument, head: EvidenceVersion | undefined): TradeEpisode {
+  const { episodeId } = document;
   const store = getSqliteStore(database);
-  const instruments = usable ? store.getExecutionInstruments() : undefined;
+  // Keep the instrument projection used by execution reads, including its
+  // JSON validation. Lookup metadata that does not affect a fill is ignored.
+  const instruments = head ? store.getExecutionInstruments() : undefined;
   const cached = authoritativeEpisodeCache.get(database);
-  if (usable && cached && cached.episodeId === episodeId && cached.instance === head.instance &&
-      cached.version === head.facts_version && isDeepStrictEqual(cached.instruments, instruments)) return cached.episode;
+  if (head && cached && cached.episodeId === episodeId && cached.instance === head.instance &&
+      cached.version === head.factsVersion && isDeepStrictEqual(cached.instruments, instruments)) return cached.episode;
   authoritativeEpisodeCache.delete(database);
-  // Match bootstrap's authoritative evidence projection before comparing a
-  // capture. This is a pure read overlay, not a relaxation of capture checks.
-  const executions = applyMonthlyHistoryEvidence(store.getExecutions(), selectMonthlyEvidenceHistory(store.getImportHistory()));
-  const episode = buildTradeEpisodes(executions).find((candidate) => candidate.id === episodeId);
+
+  let episode: TradeEpisode | undefined;
+  const executionIds = [...new Set(document.decisions.flatMap(decision => decision.executionIds))];
+  if (head && executionIds.length) {
+    const scopes = database.prepare(`
+      select distinct e.account, e.instrument_id from executions e
+      where e.id in (select value from json_each(?))
+        and coalesce(json_extract(evidence_json, '$.source.platform'), '') <> 'demo'
+    `).all(JSON.stringify(executionIds)) as Row[];
+    const scope = scopes.length === 1 ? scopes[0] : undefined;
+    if (typeof scope?.account === "string" && typeof scope.instrument_id === "string") {
+      const scoped = store.getLibraryScope({ accountId: scope.account, instrumentId: scope.instrument_id });
+      episode = scoped.evidenceEpisodes.find(candidate => candidate.id === episodeId);
+    }
+  }
+  if (!episode) {
+    // Legacy documents may not retain execution ids. Preserve their behavior,
+    // but keep demo rows out of the authoritative live evidence projection.
+    const executions = applyMonthlyHistoryEvidence(
+      store.getExecutions().filter(execution => execution.source.platform !== "demo"),
+      selectMonthlyEvidenceHistory(store.getImportHistory()),
+    );
+    episode = buildTradeEpisodes(executions).find((candidate) => candidate.id === episodeId);
+  }
   if (!episode) throw new RecallNotFoundError(`Unknown episode: ${episodeId}`);
-  if (usable && instruments !== undefined) authoritativeEpisodeCache.set(database, {
-    episodeId, instance: head.instance as string, version: head.facts_version as number, instruments, episode,
+  if (head && instruments) authoritativeEpisodeCache.set(database, {
+    episodeId, instance: head.instance, version: head.factsVersion, instruments, episode,
   });
   return episode;
 }
@@ -162,29 +195,50 @@ export function saveRecallDocument(
       throw new RecallValidationError("expectedRevision must be a non-negative integer");
     }
 
-    // Acquire SQLite's write lock before reading the revision. A read followed
-    // by a later transaction would let two processes pass the same CAS check.
+    // Qualification is intentionally outside the write transaction. The short
+    // transaction below rechecks both CAS versions before writing.
+    const existingBefore = database
+      .prepare("select episode_id, draft_json, finalized_json, revision, updated_at from recall_documents where episode_id = ?")
+      .get(input.document.episodeId) as Row | undefined;
+    const revisionBefore = existingBefore && typeof existingBefore.revision === "number" ? existingBefore.revision : 0;
+    // Reject an already-stale request before qualifying the episode. This
+    // preserves the CAS contract even when the episode was concurrently
+    // deleted or its evidence is no longer discoverable.
+    if (revisionBefore !== input.expectedRevision) throw new RecallConflictError();
+    const previousBefore = existingBefore ? rowDocument(existingBefore) : undefined;
+    let draft = cloneRecallDocument(input.document);
+    delete draft.lastCompleted;
+    draft = reconcileRecallManualEvaluationAssociations(draft);
+    const needsEpisode = input.finalize === true || Boolean(draft.exitEvaluations?.drafts.length) ||
+      Boolean(draft.manualEvaluations?.drafts.length) || Boolean(draft.plans?.drafts.length) ||
+      (draft.retainedBundles ?? []).some(bundle => !previousBefore?.retainedBundles?.some(old => old.id === bundle.id));
+    const before = needsEpisode ? dataVersion(database) : undefined;
+    const facts = needsEpisode ? evidenceFactsVersion(database) : undefined;
+    const authoritativeEpisode = needsEpisode ? currentEpisode(database, draft, facts) : undefined;
+
     return withSqliteTransaction(database, () => {
       const existing = database
         .prepare("select episode_id, draft_json, finalized_json, revision, updated_at from recall_documents where episode_id = ?")
         .get(input.document.episodeId) as Row | undefined;
       const currentRevision = existing && typeof existing.revision === "number" ? existing.revision : 0;
-      if (currentRevision !== input.expectedRevision) {
+      if (currentRevision !== input.expectedRevision || currentRevision !== revisionBefore) {
         throw new RecallConflictError();
+      }
+      if (needsEpisode) {
+        const current = evidenceFactsVersion(database);
+        // Legacy databases lack an evidence head. Display-name changes also
+        // bypass facts_version. Recheck those only on a concurrent commit.
+        const changed = facts?.instance !== current?.instance || facts?.factsVersion !== current?.factsVersion;
+        if (changed || (before !== dataVersion(database) && (!facts || !isDeepStrictEqual(
+          authoritativeEpisodeCache.get(database)?.instruments, getSqliteStore(database).getExecutionInstruments(),
+        )))) throw new RecallConflictError("Recall evidence changed while the document was being qualified");
       }
 
       // Finalization is an explicit command. An edited completed draft can be
       // autosaved without replacing the last formal version.
       const finalize = input.finalize === true;
-      let draft = cloneRecallDocument(input.document);
       let formal: RecallCompletedVersion | undefined = existing ? formalFromRow(existing) : undefined;
-      // The client cannot replace the formal copy by echoing a different
-      // `lastCompleted` value in an autosave payload.
-      delete draft.lastCompleted;
       const previous = existing ? rowDocument(existing) : undefined;
-      draft = reconcileRecallManualEvaluationAssociations(draft);
-      const needsEpisode = finalize || Boolean(draft.exitEvaluations?.drafts.length) || Boolean(draft.manualEvaluations?.drafts.length) || Boolean(draft.plans?.drafts.length) || (draft.retainedBundles ?? []).some(b => !previous?.retainedBundles?.some(old => old.id === b.id));
-      const authoritativeEpisode = needsEpisode ? currentEpisode(database, draft.episodeId) : undefined;
       validateRecallExitEvaluations(draft, authoritativeEpisode);
       validateRecallManualEvaluations(draft);
       validateRecallManualEvaluationEvidenceChanges(previous, draft);
@@ -193,7 +247,8 @@ export function saveRecallDocument(
       if (finalize) {
         // The server is the authority for closed/open status. The request cannot
         // turn an open episode into a completed record by setting a boolean.
-        const episode = authoritativeEpisode ?? currentEpisode(database, input.document.episodeId);
+        const episode = authoritativeEpisode;
+        if (!episode) throw new RecallNotFoundError(`Unknown episode: ${input.document.episodeId}`);
         draft = completeRecallDocument(draft, episode, draft.completedAt ?? new Date().toISOString());
         formal = asFormal(draft);
       }

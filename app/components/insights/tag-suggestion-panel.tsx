@@ -156,6 +156,8 @@ export function TagSuggestionPanel({
                   <button
                     type="button"
                     disabled={disabled}
+                    data-insight-target={suggestion.episodeId}
+                    data-insight-suggestion-id={suggestion.id}
                     onClick={() =>
                       onOpenEpisode(
                         context?.instrumentId ?? suggestion.instrumentId,

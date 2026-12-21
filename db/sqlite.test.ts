@@ -8,8 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   initializeSqlite,
   openSqliteDatabase,
+  openExistingSqliteDatabase,
+  openReadonlySqliteDatabase,
   withSqliteTransaction,
 } from "./sqlite";
+import { HOME_FULL_SCHEMA } from "./home-full-schema";
 import { SQLITE_MIGRATIONS } from "./sqlite-schema";
 
 const temporaryDirectories: string[] = [];
@@ -208,7 +211,7 @@ describe("SQLite storage foundation", () => {
     expect(() => initializeSqlite(database)).toThrow("checksum does not match");
   });
 
-  it("invalidates only affected simulation scopes once on upgrade from v28", () => {
+  it("applies targeted invalidation before rebuilding all simulation scopes once on upgrade from v28", () => {
     const database = new DatabaseSync(":memory:");
     try {
       database.exec("create table schema_migrations (version integer primary key, name text not null, checksum text not null)");
@@ -238,7 +241,10 @@ describe("SQLite storage foundation", () => {
       const facts = database.prepare("select * from executions order by id");
       const original = facts.all();
       const versions = database.prepare("select account,version,dirty from library_projection_versions order by account");
-      initializeSqlite(database);
+      for (const migration of SQLITE_MIGRATIONS.filter(m => m.version > 28 && m.version < 35)) {
+        database.exec(migration.sql);
+        database.prepare("insert into schema_migrations values (?, ?, ?)").run(migration.version, migration.name, migration.checksum);
+      }
       const updated = versions.all();
       expect(updated).toEqual([
         { account: '""', version: 7, dirty: 0 },
@@ -249,10 +255,71 @@ describe("SQLite storage foundation", () => {
         { account: "null", version: 8, dirty: 1 },
       ]);
       initializeSqlite(database);
-      expect(versions.all()).toEqual(updated);
+      const rebuilt = updated.map(row => ({ ...row, version: Number(row.version) + 1, dirty: 1 }));
+      expect(versions.all()).toEqual(rebuilt);
+      initializeSqlite(database);
+      expect(versions.all()).toEqual(rebuilt);
       expect(facts.all()).toEqual(original);
     } finally {
       database.close();
     }
   });
+});
+
+it("configures the lock timeout on all connections and uses the scope index", () => {
+  const path = tempDatabasePath();
+  vi.stubEnv("TRADEREVIEW_DB_PATH", path);
+  const writer = new DatabaseSync(path);
+  try {
+    initializeSqlite(writer);
+    const readers = [openExistingSqliteDatabase(true), openReadonlySqliteDatabase(path)];
+    const worker = openExistingSqliteDatabase(false);
+    try {
+      for (const db of [writer, worker, ...readers]) {
+        expect(db.prepare("pragma busy_timeout").get()?.timeout).toBe(5000);
+        if (!readers.includes(db)) expect(db.prepare("pragma foreign_keys").get()?.foreign_keys).toBe(1);
+      }
+      const plan = worker.prepare("explain query plan select * from executions where account=? and instrument_id=?").get("a", "i");
+      expect(plan?.detail).toContain("SEARCH executions USING INDEX executions_account_instrument_executed_at");
+      expect(() => withSqliteTransaction(worker, () => {
+        worker.exec("create table conflict (id integer primary key); insert or rollback into conflict values (1),(1)");
+      })).toThrow(/UNIQUE constraint failed/);
+      expect(worker.isTransaction).toBe(false);
+    } finally { for (const db of [...readers, worker]) db.close(); }
+  } finally { writer.close(); vi.unstubAllEnvs(); }
+});
+
+it("requires v38 even when all five home tables already exist and preserves their rows", () => {
+  const path = tempDatabasePath();
+  const db = new DatabaseSync(path);
+  const snapshot = (connection: DatabaseSync) =>
+    ["release", "module", "evidence", "financial", "query"].map(table =>
+      connection.prepare(`select * from home_full_${table}`).all());
+  vi.stubEnv("TRADEREVIEW_DB_PATH", path);
+  try {
+    db.exec("create table schema_migrations (version integer primary key, name text not null, checksum text not null)");
+    for (const { version, name, sql, checksum } of SQLITE_MIGRATIONS.filter(m => m.version <= 37)) {
+      db.exec(sql);
+      db.prepare("insert into schema_migrations values (?, ?, ?)").run(version, name, checksum);
+    }
+    // The v37 initializer created the full-home tables outside the migration log.
+    db.exec(HOME_FULL_SCHEMA);
+    db.exec(`
+      insert into home_full_release values ('release', '{"version":1}', 1700000000000);
+      insert into home_full_module values ('release', 'catalog', '[{"tradeSetId":"trade"}]');
+      insert into home_full_evidence values ('release', 'source', '{"source":"fixture"}', 'hash');
+      insert into home_full_financial values ('release', 'USD', 'algorithm', 'manifest', 'payload', '{"amount":"42.00"}');
+      insert into home_full_query values ('release', 'query', 'artifact', '{"rows":1}');
+    `);
+    const before = snapshot(db);
+    expect(() => openExistingSqliteDatabase(true)).toThrow("Database schema is not current");
+    initializeSqlite(db);
+    initializeSqlite(db);
+    const reader = openExistingSqliteDatabase(true);
+    try {
+      expect(reader.prepare("select name from schema_migrations where version = 38").get())
+        .toEqual({ name: "adopt-home-full-release-schema" });
+      expect(snapshot(reader)).toEqual(before);
+    } finally { reader.close(); }
+  } finally { db.close(); vi.unstubAllEnvs(); }
 });

@@ -1,9 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
-import { StrategyPrototype } from "./components/strategy-prototype/strategy-prototype";
-import { CreationPrototype } from "./components/strategy-prototype/creation-prototype";
-
 export const metadata: Metadata = {
   title: "TradeReview — 历史交易复盘",
   description:
@@ -21,10 +18,12 @@ export default async function Home({
   const variant = Array.isArray(variantParam) ? variantParam[0] : variantParam;
 
   if (process.env.NODE_ENV !== "production" && prototype === "strategy" && (variant === "A" || variant === "B")) {
+    const { StrategyPrototype } = await import("./components/strategy-prototype/strategy-prototype");
     return <StrategyPrototype variant={variant} />;
   }
 
   if (process.env.NODE_ENV !== "production" && prototype === "strategy-create" && variant === "A") {
+    const { CreationPrototype } = await import("./components/strategy-prototype/creation-prototype");
     return <CreationPrototype />;
   }
 

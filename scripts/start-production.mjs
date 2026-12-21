@@ -79,7 +79,7 @@ export async function startProduction(args=process.argv.slice(2)) {
   const port=Number(values.port),host=values.hostname;
   if(!values.port?.trim() || !Number.isInteger(port) || port<1 || port>65535)throw new Error('Invalid production port');
   if(!host?.trim() || host.includes('\0') || host.startsWith('-'))throw new Error('Invalid production hostname');
-  const identity=inspectDatabaseIdentity(runtime.databasePath,runtime.databasePathSource==='environment');
+  const identity=inspectDatabaseIdentity(runtime.databasePath,runtime.databasePathSource==='environment' && runtime.databaseRole!=='deployment');
   const marker=JSON.stringify({path:runtime.databasePath,role:runtime.databaseRole});
   if(inherited.TRADEREVIEW_MANAGED_DATABASE!==marker)console.log('[TradeReview database] '+JSON.stringify({role:runtime.databaseRole,pathSource:runtime.databasePathSource,...identity}));
   Object.assign(process.env,environment);

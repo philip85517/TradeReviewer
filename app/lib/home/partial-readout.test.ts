@@ -9,7 +9,7 @@ import {HomeStore} from './store';
 import {ProjectionCache} from './projection-cache';
 import type {SourceSnapshot} from './source';
 import type {TradeExecution} from '../trades/types';
-import type {HomeRequest} from '../../components/homepage-preview/display-contract';
+import type {HomeRequest} from '../contracts/home-display';
 
 const request:HomeRequest={market:'all',accountId:'all',period:{preset:'custom',from:'2026-01-05',to:'2026-01-07'},query:'',page:1,sort:'name',direction:'asc'};
 function source():SourceSnapshot {

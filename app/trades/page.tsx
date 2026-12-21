@@ -1,9 +1,9 @@
 import { preload } from 'react-dom';
 import { headers } from 'next/headers';
-import { TradingLibraryHost } from '../components/trading-library/host';
+import { TradingLibraryHost } from '../components/simulation-library/host';
 import {LiveWorkspace} from './live-workspace';
 import {getDemoReplayFrame} from '../lib/demo/server-replay-provider';
-import {fullLibraryEntry} from '../components/homepage-preview/full-library';
+import {fullLibraryEntry} from '../components/home/full-library';
 import {readLiveBrowse} from '../components/library/live-browse-url';
 
 type FormalWorkspaceView = 'insights' | 'data' | 'settings';

@@ -27,12 +27,18 @@ export type SourceSnapshot = {
   unclassified?: {accountId:string;accountLabel:string;instrumentId:string;market:string;knownAt:string}[];
   timings?:Record<string,number>;
 };
+// Compaction can remove every published change. AUTOINCREMENT retains the
+// committed high-water mark even when the pending queue is empty.
+export function homeSourceSequence(db: DatabaseSync): number {
+  return Number(db.prepare("SELECT seq FROM sqlite_sequence WHERE name='home_source_change'").get()?.seq ?? 0);
+}
+
 /** One WAL read transaction fixes the source watermark and every input. No full review/Recall bodies. */
 export function readSourceSnapshot(db: DatabaseSync, asOf = new Date().toISOString(), capture?: (source:SourceSnapshot)=>void): SourceSnapshot {
   db.exec('BEGIN');
   try {
     let phaseStart=performance.now();const timings:Record<string,number>={};const phase=(name:string)=>{const now=performance.now();timings[name]=now-phaseStart;phaseStart=now;};
-    const sequence = Number((db.prepare('SELECT coalesce(max(seq),0) n FROM home_source_change').get() as { n: number }).n);
+    const sequence = homeSourceSequence(db);
     const store = new SqliteStore(db);
     const originals = store.getExecutions(), classification = { live: 0, simulation: 0, unknown: 0 };
     const unclassified: NonNullable<SourceSnapshot['unclassified']> = [];

@@ -46,6 +46,7 @@ export function providerSymbolCandidates(
       `us${normalized}.N`,
       `us${normalized}.OQ`,
       `us${normalized}.A`,
+      `us${normalized}.AM`,
     ];
   }
 

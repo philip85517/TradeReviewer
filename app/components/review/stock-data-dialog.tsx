@@ -14,6 +14,7 @@ export type RevisionOutcome = { kind: "verification-failed" };
 type Props = {
  accountLabels?: ReadonlyMap<string, string>;
  instrument: Instrument; initialAccountId: string; executions: TradeExecution[]; cursor?: string;
+ revealedExecutionIds?: ReadonlySet<string>;
  marketSummary: string; marketDetails: string[]; refreshing: boolean;
  onFullDataReveal?: () => boolean;
  onRefresh: () => void; onClose: () => void; onRevise: (input: TradeRevisionRequest) => Promise<void | RevisionOutcome>;
@@ -100,6 +101,10 @@ export function StockDataDialog(props: Props) {
  const accounts = useMemo(() => new Map([[props.initialAccountId, props.executions.find(e=>e.accountId===props.initialAccountId)?.accountLabel ?? props.initialAccountId] as const, ...props.executions.map(e=>[e.accountId,e.accountLabel] as const), ...history.map(revision=>[revision.accountId,(revision.changes[0]?.before ?? revision.changes[0]?.after)?.accountLabel ?? revision.accountId] as const)].filter(([id])=>Boolean(id))), [props.executions,props.initialAccountId,history]);
  const { loadHistory, instrument: { id: historyInstrumentId } } = props;
  const records = props.executions.filter(record=>record.accountId===accountId);
+ const cursor = props.cursor;
+ const revealedCount = !revealed || !cursor ? undefined : records.filter(record =>
+   props.revealedExecutionIds?.has(record.id) ?? (Date.parse(record.executedAt) <= Date.parse(cursor))
+ ).length;
  useEffect(() => {
    if (!revealed) return;
    let active = true;
@@ -137,7 +142,14 @@ export function StockDataDialog(props: Props) {
        const timezone = marketTimeZone(props.instrument.market);
        const originalValue = editing.before ? (editing.before.source.timePrecision === "date-only" ? dateOnlyText(editing.before.source.sourceTimestampText) : localTime(editing.before.executedAt, timezone)) : undefined;
        const timeChanged = !editing.before || form.time !== originalValue || (editing.before.source.timePrecision ?? "second") !== form.precision;
-       const executedAt = timeChanged ? marketLocalTimestampToIso(dateOnly ? `${form.time} 00:00:00` : form.time.replace("T"," "), timezone) : editing.before!.executedAt;
+       // Keep date-only evidence date-only on write.  Converting it through a
+       // local midnight instant would silently invent timezone precision and
+       // change the historical source contract.
+       const executedAt = dateOnly
+         ? form.time
+         : timeChanged
+           ? marketLocalTimestampToIso(form.time.replace("T"," "), timezone)
+           : editing.before!.executedAt;
        const preservedDateSource = dateOnly ? { timePrecision: "date-only" as const, sourceTimestampText: form.time, sourceTimezone: timezone } : { timePrecision: "second" as const, sourceTimestampText: form.time.replace("T"," "), sourceTimezone:timezone };
        after = { id: editing.before?.id ?? `manual:${crypto.randomUUID()}`, instrument: editing.before?.instrument ?? props.instrument, accountId, accountLabel: editing.before?.accountLabel ?? accounts.get(accountId) ?? accountId, source: { ...(editing.before?.source ?? { platform:"manual", row:0 }), ...(timeChanged ? preservedDateSource : {}) }, executedAt, side:form.side === "sell" ? "sell":"buy", quantity:form.quantity,price:form.price,fee:form.feeKnown ? form.fee : (editing.before?.fee || "0") };
        const feeWasUnchanged = Boolean(editing.before && form.fee === editing.before.fee && editing.before.source.feeStatus === undefined);
@@ -157,7 +169,7 @@ export function StockDataDialog(props: Props) {
    {!editing && <section className="stock-data-market"><h3>行情检查</h3><p role="status">{props.marketSummary}</p>{props.marketDetails.length > 0 && <details><summary>查看行情覆盖与技术诊断（{props.marketDetails.length} 项）</summary><div className="stock-data-coverage">{props.marketDetails.filter(Boolean).map((line,index)=><p key={index}>{line}</p>)}</div></details>}<button disabled={props.refreshing} onClick={props.onRefresh}>{props.refreshing?"正在更新行情…":"更新当前股票行情"}</button></section>}
    <p>补充文件只接收当前股票和账户；补充截图的成交将明确归入上方选定账户。</p>
    {!editing && <><div className="stock-data-actions"><button disabled={!accountId || busy || reading} onClick={()=>edit(null)}>补录成交</button><button disabled={!accountId || busy || reading} onClick={()=>props.onSupplement(accountId,"file")}>为本股补充文件</button><button disabled={!accountId || busy || reading} onClick={()=>props.onSupplement(accountId,"screenshot")}>为本股补充截图</button></div>
-   <p>当前账户已存 {records.length} 笔{props.cursor ? `，打开检查时已揭示 ${records.filter(e=>Date.parse(e.executedAt)<=Date.parse(props.cursor!)).length} 笔` : ""}。精确时间按交易所时区显示，并提供北京时间换算；日期级来源保留“仅日期”精度。</p>
+   <p>当前账户已存 {records.length} 笔{revealedCount !== undefined ? `，打开检查时已揭示 ${revealedCount} 笔` : ""}。精确时间按交易所时区显示，并提供北京时间换算；日期级来源保留“仅日期”精度。</p>
    {!records.length && <p>当前账户没有成交，可补录或补充导入。</p>}
    {records.map(record=><article className="stock-data-record" key={record.id}><strong>{describe(record)}</strong><details><summary>查看来源</summary><p>{record.source.platform} · {record.source.fileName ?? "未记录文件名"} · 第 {record.source.row+1} 行</p><p>来源时间文本：{record.source.sourceTimestampText ?? "未保存"}</p><p>来源时区：{record.source.sourceTimezone ?? "未记录"}</p>{record.source.batchId&&<p>批次：{record.source.batchId}</p>}{record.source.sourceBounds&&<p>截图区域：x={record.source.sourceBounds.x}，y={record.source.sourceBounds.y}</p>}<p>原图/原文件未保存在当前数据库，请依据来源信息核对原凭证。修改前的原始字段保留在修订历史中。</p></details><div><button disabled={busy || reading} onClick={()=>void readAndEdit(record)}>编辑成交</button><button disabled={busy || reading} onClick={()=>void readAndEdit(record,true)}>移除此记录</button></div></article>)}</>}
    {reading && <p role="status">正在读取原始成交… <button ref={cancelReadRef} onClick={cancelRead}>取消读取</button></p>}

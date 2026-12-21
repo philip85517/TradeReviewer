@@ -4,13 +4,11 @@ import {encodeSourceEvidence,isStrictExecutionRef,sourceEvidenceDecoder} from '.
 import type {ExecutionContentRef} from './execution-content-ref';
 import {decimal} from './period';
 import type {DatabaseSync} from 'node:sqlite';
-import {FULL_MODULES,FULL_SCHEMA,type FullManifestV1,type FullAllocation} from './full-contracts';
+import {FULL_MODULES,FULL_SCHEMA,type FullManifestV1} from './full-contracts';
 import {fullCanonical,fullHash,type FullBuild,type FullModules} from './full-projection';
-import {HOME_FULL_SCHEMA} from '../../../db/home-full-schema';
 import {HOME_CATALOG_VERSION,HOME_POLICY} from './contracts';
 const persistedJsonHash=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex');
 export function stageFull(db:DatabaseSync,full:FullBuild){
- db.exec(HOME_FULL_SCHEMA);
  const {manifest,modules}=full;
  manifest.scopeRefs=db.prepare('SELECT scope_id,scope_version FROM home_release_scope WHERE release_id=? ORDER BY scope_id').all(manifest.releaseId).map(r=>({id:String(r.scope_id),version:String(r.scope_version)}));
  manifest.versions={native:HOME_POLICY,closeRound:'visible-close-round-v3-flat-net-order',allocation:'source-partition-metrics-v6',effectiveReview:'effective-completion-v1',catalog:HOME_CATALOG_VERSION,query:'full-home-query-v1'};
@@ -28,12 +26,31 @@ export function stageFull(db:DatabaseSync,full:FullBuild){
 }
 type ValidationInputs={manifest:string;modules:[string,string][];release:string;scopes:string;trades:Record<string,unknown>[]};
 type ValidatedRelease={inputs:ValidationInputs;full:FullBuild;revision:string|null};
-/** SQLite counts local writes separately from commits on other connections.
- * A transaction may roll back its validated bytes, so it never supplies a reusable revision. */
+/**
+ * Only the home publication tables own this cache waterline.  Database-wide
+ * `total_changes()` is deliberately not used here: an unrelated review or
+ * setting write on this connection must not force every large home module to
+ * be parsed again.  The migration-owned row is advanced by triggers on the
+ * release and its immutable source tables, so writes from another connection
+ * are observed on the next read as well.
+ *
+ * A transaction may roll back its validated bytes, so it never supplies a
+ * reusable revision.  Missing/invalid waterline state is also non-cacheable;
+ * in particular, it must never turn a missing guard into a cache hit.
+ */
 function validationRevision(db:DatabaseSync):string|null{
  if(db.isTransaction)return null;
- const row=db.prepare('SELECT total_changes() AS local, data_version AS external, schema_version AS schema FROM pragma_data_version, pragma_schema_version').get()!;
- return [row.local,row.external,row.schema].join('/');
+ try{
+  const waterline=db.prepare('SELECT revision FROM home_validation_revision WHERE id=1').get() as {revision?:unknown}|undefined;
+  if(!waterline||!Number.isSafeInteger(Number(waterline.revision)))return null;
+  const schema=db.prepare('SELECT schema_version AS value FROM pragma_schema_version').get() as {value?:unknown}|undefined;
+  if(!schema||!Number.isSafeInteger(Number(schema.value)))return null;
+  return `${String(waterline.revision)}/${String(schema.value)}`;
+ }catch{
+  // Older or partially initialized databases have no waterline.  They may
+  // still be fully validated, but every call must take the complete path.
+  return null;
+ }
 }
 const validatedByConnection=new WeakMap<DatabaseSync,Map<string,ValidatedRelease>>();
 // The WITHOUT ROWID primary key groups complete trade payloads by ordinal.
@@ -63,6 +80,16 @@ export function validateFull(db:DatabaseSync,id:string):FullBuild|null{
   }
  }
  const manifest=JSON.parse(manifestText) as FullManifestV1;
+ // Legacy releases omit the directory. Validate published directories before
+ // either a cached or a newly computed query can expose them.
+ const directory=manifest.accountIdsByMarket;
+ if(directory!==undefined){
+  const markets=['CN','HK','US'] as const;
+  if(!directory||typeof directory!=='object'||Object.keys(directory).length!==markets.length||
+     !markets.every(market=>Array.isArray(directory[market])&&directory[market].every(id=>typeof id==='string'))){
+   throw new Error('invalid full account directory');
+  }
+ }
  if(manifest.schema!==FULL_SCHEMA||manifest.releaseId!==id||!manifest.moduleComplete||['core-v1',FULL_SCHEMA,'catalog-search-v1','fixed-release-detail-v1','global-open-membership-v1','effective-review-unknown-v1'].some(c=>!manifest.capabilities.includes(c))||manifest.fxVersion!==fullHash(manifest.fx))throw new Error('invalid full manifest');
  const byteHash=manifest.versions?.storageHash==='sha256-json-utf8-v1';if(manifest.versions?.storageHash!==undefined&&!byteHash)throw new Error('unsupported full storage hash');
  const modules={} as FullModules;
@@ -116,7 +143,6 @@ export function validateFull(db:DatabaseSync,id:string):FullBuild|null{
     const asOfMs=Date.parse(manifest.asOf),knownAt=(value:string)=>{const ms=Date.parse(value);return Number.isFinite(ms)&&Number.isFinite(asOfMs)&&ms<=asOfMs;};
     for(const q of quantities){const ref=q.executionId===undefined?undefined:refsById.get(q.executionId),trade=q.executionId===undefined?undefined:trades?.get(q.executionId);if((q.executionId!==undefined&&(!seen.has(q.executionId)||!ref))||(!q.executionId&&!q.sourceKey)||!decimal(q.quantity).gt(0)||!['long','ipo','short'].includes(q.category)||!['open-long','close-long','open-short','close-short'].includes(q.role)||(!q.executionId&&q.role.startsWith('close-'))||(q.executionId!==undefined&&(!q.sourceRef||!sameReference(ref,q.sourceRef)||!trade||!sameReference(trade.sourceRef,q.sourceRef)||trade.executedAt!==undefined&&!knownAt(trade.executedAt))))throw new Error('invalid v6 source quantity');}
     for(const id of seen){const total=quantities.filter(q=>q.executionId===id).reduce((v,q)=>v.plus(q.quantity),decimal('0'));const trade=trades?.get(id);if(!trade||!total.eq(trade.quantity))throw new Error('v6 source quantity not conserved');}
-    const openings=new Set([...quantities.filter(q=>q.role.startsWith('open-')).map(q=>q.sourceKey??q.executionId!),...((allocation as FullAllocation & {sourceLots?:{sourceKey:string}[]}).sourceLots??[]).map(l=>l.sourceKey)]);
     if(!lots.length)throw new Error('missing v6 immutable source lots');
     const lotsByKey=new Map<string,typeof lots[number]>();
     for(const lot of lots){
@@ -144,7 +170,7 @@ export function validateFull(db:DatabaseSync,id:string):FullBuild|null{
       }
       usedLots.set(c.openingSourceKey,(usedLots.get(c.openingSourceKey)??decimal('0')).plus(c.quantity));
     }
-    for(const [key,used] of new Map([...lotsByKey].map(([key,lot])=>[key,consumptions.filter(c=>c.openingSourceKey===key).reduce((n,c)=>n.plus(c.quantity),decimal('0'))] as const)))if(used.gt(lotsByKey.get(key)!.quantity))throw new Error('v6 FIFO lot overconsumed');
+    for(const [key,used] of new Map([...lotsByKey].map(([key])=>[key,consumptions.filter(c=>c.openingSourceKey===key).reduce((n,c)=>n.plus(c.quantity),decimal('0'))] as const)))if(used.gt(lotsByKey.get(key)!.quantity))throw new Error('v6 FIFO lot overconsumed');
     const closeByExecution=new Map<string,typeof quantities>();
     for(const q of quantities)if(q.executionId&&q.role.startsWith('close-'))closeByExecution.set(q.executionId,[...(closeByExecution.get(q.executionId)??[]),q]);
     for(const [id,rows] of closeByExecution){for(const category of ['ipo','long','short'] as const){const expected=rows.filter(q=>q.category===category).reduce((n,q)=>n.plus(q.quantity),decimal('0'));const actual=consumptions.filter(c=>c.closingExecutionId===id&&c.category===category).reduce((n,c)=>n.plus(c.quantity),decimal('0'));if(!expected.eq(actual))throw new Error('v6 closing category quantity mismatch');}}

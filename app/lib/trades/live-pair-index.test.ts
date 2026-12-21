@@ -7,7 +7,7 @@ import * as episodes from "./episodes";
 import { buildTradeLibraryEntries } from "./library";
 import { bindPairs, preparedPairs } from "./live-pair-binding";
 import { buildLiveDirectory } from "./live-directory";
-import { prepareLivePairIndex, validateLivePairIndex } from "./live-pair-index";
+import { prepareLivePairIndex, prepareLivePairIndexForWorker, validateLivePairIndex } from "./live-pair-index";
 import type { TradeExecution } from "./types";
 
 function execution(row: number, side: "buy" | "sell", quantity: string, price: string): TradeExecution {
@@ -15,6 +15,22 @@ function execution(row: number, side: "buy" | "sell", quantity: string, price: s
     instrument: { id: "US:AAA", market: "US", symbol: "AAA", name: "AAA", currency: "USD" },
     executedAt: "2026-01-0" + row + "T15:00:00Z", side, quantity, price, fee: "1" };
 }
+
+it("protects the worker handoff without freezing public callers' inputs", () => {
+  const input = { executions: [execution(1, "buy", "10", "10")], importHistory: [] };
+  const owned = structuredClone(input);
+  const ordinary = prepareLivePairIndex(input);
+  const { index, counts } = prepareLivePairIndexForWorker(owned);
+  expect(validateLivePairIndex(owned, index, counts)).toEqual(
+    validateLivePairIndex(input, ordinary.index, ordinary.counts),
+  );
+  expect(() => { owned.executions[0].source.row++; }).toThrow(TypeError);
+  expect(() => { index.groups[0].pairs[0][1]++; }).toThrow(TypeError);
+  expect(() => { counts.executionCount++; }).toThrow(TypeError);
+  expect(() => validateLivePairIndex({ ...owned }, index, counts)).toThrow();
+  input.executions[0].source.row++;
+  expect(() => validateLivePairIndex(input, ordinary.index, ordinary.counts)).toThrow();
+});
 
 it("shares the same unrounded reversal, quote marks and holding state without pairing again", () => {
   const simulation = execution(4, "buy", "10", "4");

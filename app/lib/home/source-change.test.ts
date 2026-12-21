@@ -357,6 +357,20 @@ describe('home source v2 durable events', () => {
     expect(sequence(db)).toBe(start+2); expect(latest(db).event).toMatchObject({before:{instrumentId:'US:X'},after:null,tombstone:true});
   });
 
+  it('keeps identical candle reflushes quiet while invalidating every market-field correction', () => {
+    const db=setup(); instruments(db);
+    db.exec("INSERT INTO daily_candles(instrument_id,date,adjustment_mode,open,high,low,close,volume,currency,provider,provider_symbol,fetched_at)VALUES('US:X','2026-01-05','raw','1','2','0.5','1','10','USD','yahoo','X','2026-01-06T00:00:00Z')");
+    const start=sequence(db);
+    db.exec("UPDATE daily_candles SET instrument_id='US:X',date='2026-01-05',adjustment_mode='raw',open='1',high='2',low='0.5',close='1',volume='10',currency='USD',provider='yahoo',provider_symbol='X',fetched_at='2026-01-06T00:00:00Z'");
+    expect(sequence(db)).toBe(start);
+    db.exec("INSERT INTO live_index_holding_quote(id,format,directory_seal,body,digest)VALUES(1,'fixture','seal','body','digest')");
+    db.exec("UPDATE daily_candles SET close=close, volume=volume");
+    expect(db.prepare('SELECT body FROM live_index_holding_quote WHERE id=1').get()?.body).toBe('body');
+    db.exec("UPDATE daily_candles SET open='1.1'");
+    expect(sequence(db)).toBe(start+1);
+    expect(db.prepare('SELECT 1 FROM live_index_holding_quote WHERE id=1').get()).toBeUndefined();
+  });
+
   it('keeps FX settings and dated history coverage, including key and date corrections', () => {
     const db=setup();
     db.exec("INSERT INTO app_settings(key,value_json)VALUES('unrelated','{}')"); expect(sequence(db)).toBe(0);

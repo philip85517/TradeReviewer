@@ -1,14 +1,16 @@
-import { LIVE_INDEX_HOLDING_QUOTE_SCHEMA } from "./live-index-holding-quote-schema";
+import { LIVE_INDEX_HOLDING_QUOTE_SCHEMA, LIVE_INDEX_HOLDING_QUOTE_GUARDED_TRIGGERS } from "./live-index-holding-quote-schema";
 import { LIVE_MARKET_BADGE_SCHEMA } from "./live-market-badge-schema";
 import { LIVE_INDEX_SCHEMA } from "./live-index-schema";
 import { RECALL_EVIDENCE_SCHEMA } from "../app/lib/recall/evidence-schema";
 import { LIBRARY_PROJECTION_SCHEMA } from "./library-projection-schema";
 import { LEGACY_LIBRARY_SCOPE_INDEX_SCHEMA, LIBRARY_SCOPE_INDEX_SCHEMA } from "./library-scope-schema";
 import { HOME_BUSINESS_PAIRING_SCHEMA } from "./home-business-pairing-schema";
-import { HOME_METRIC_OBJECT_SCHEMA, HOME_SCHEMA, HOME_REFRESH_SCHEMA, HOME_SOURCE_TRIGGERS, HOME_QUOTE_TRIGGER_FIX, HOME_SOURCE_JOBS_SCHEMA, HOME_SOURCE_CHANGE_V2 } from "./home-schema";
+import { HOME_METRIC_OBJECT_SCHEMA, HOME_SCHEMA, HOME_REFRESH_SCHEMA, HOME_SOURCE_TRIGGERS, HOME_QUOTE_TRIGGER_FIX, HOME_SOURCE_JOBS_SCHEMA, HOME_SOURCE_CHANGE_V2, HOME_DAILY_CANDLE_TRIGGER_GUARD_V37 } from "./home-schema";
+import { HOME_FULL_SCHEMA } from "./home-full-schema";
 import { createHash } from "node:crypto";
 
 import { TRADINGVIEW_ACCOUNT_MIGRATION_SCHEMA } from "./tradingview-account-migration-schema";
+import { PRACTICE_CAPITAL_SCHEMA } from "./practice-capital-schema";
 
 export interface SqliteMigration {
   readonly version: number;
@@ -573,4 +575,47 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
         ELSE 0 END
     );
   `),
+  migration(35, "invalidate-library-projection-for-practice-rule-v2", `
+    ${PRACTICE_CAPITAL_SCHEMA}
+    CREATE TABLE library_projection_issues (
+      run_id TEXT NOT NULL, account TEXT NOT NULL, instrument_id TEXT NOT NULL,
+      reason TEXT NOT NULL CHECK (reason IN ('account', 'date')),
+      PRIMARY KEY (run_id, account, instrument_id)
+    ) STRICT;
+    -- Practice source dates and open-tail pairing are interpreted by the v2
+    -- builder. Rebuild every existing bucket without rewriting executions.
+    UPDATE library_projection_head
+    SET rule_version=2,
+        initial_complete=CASE WHEN EXISTS (SELECT 1 FROM library_projection_versions) THEN 0 ELSE 1 END
+    WHERE id=1;
+    UPDATE library_projection_versions
+    SET version=version+1, dirty=1;
+  `),
+  migration(36, "index-scoped-executions-and-review-lookups", `
+    CREATE INDEX executions_account_instrument_executed_at ON executions(account, instrument_id, executed_at, id);
+    CREATE INDEX executions_import_batch_id ON executions(import_batch_id) WHERE import_batch_id IS NOT NULL;
+    CREATE INDEX tag_suggestions_episode_id ON tag_suggestions(episode_id, id);
+    CREATE INDEX market_data_jobs_instrument_id ON market_data_jobs(instrument_id, id);
+
+    -- These objects previously bootstrapped after migrations. Pin their v36
+    -- definitions here so a fresh database can install the same triggers.
+    CREATE TABLE IF NOT EXISTS home_full_release(release_id TEXT PRIMARY KEY,manifest_json TEXT NOT NULL,created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS home_full_module(release_id TEXT NOT NULL,kind TEXT NOT NULL,payload_json TEXT NOT NULL,PRIMARY KEY(release_id,kind));
+    CREATE TABLE home_validation_revision(
+      id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO home_validation_revision VALUES (1, 0);
+    ${["home_full_release", "home_full_module", "home_release", "home_release_scope", "home_trade_set", "home_holding_trade"]
+      .flatMap(table => ["insert", "update", "delete"].map(event => `
+        CREATE TRIGGER ${table}_validation_${event} AFTER ${event} ON ${table}
+        BEGIN
+          UPDATE home_validation_revision SET revision=revision+1 WHERE id=1;
+        END;
+      `)).join("")}
+  `),
+  migration(37, "guard-quote-and-candle-invalidation-triggers", `
+${LIVE_INDEX_HOLDING_QUOTE_GUARDED_TRIGGERS}
+${HOME_DAILY_CANDLE_TRIGGER_GUARD_V37}
+  `),
+  migration(38, "adopt-home-full-release-schema", HOME_FULL_SCHEMA),
 ];

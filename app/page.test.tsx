@@ -23,6 +23,7 @@ vi.mock("./lib/demo/server-replay-provider", () => ({
 }));
 
 import Home from "./page";
+import { proxy } from "../proxy";
 
 it("redirects the ordinary root request to the real homepage", async () => {
   await expect(Home({ searchParams: Promise.resolve({}) })).rejects.toThrow(
@@ -65,4 +66,17 @@ it("keeps the development strategy creation prototype reachable", async () => {
 
   expect(result).toMatchObject({ type: creationPrototypeMock, props: {} });
   expect(redirectMock).not.toHaveBeenCalled();
+});
+
+it("forwards the original query before the page probe, leaving other routes and developer prototypes alone", () => {
+  const query = "?tag=x%20y&state=one&tag=x+y&state=two";
+  const request = (path: string, method = "GET") => new Request(`http://localhost${path}`, { method });
+  for (const method of ["GET", "HEAD"]) {
+    const response = proxy(request(`/${query}`, method));
+    expect(response?.status).toBe(307);
+    expect(response?.headers.get("Location")).toBe(`/home${query}`);
+  }
+  expect(proxy(request("/?prototype=strategy&variant=A"))).toBeUndefined();
+  expect(proxy(request("/home?state=x"))).toBeUndefined();
+  expect(proxy(request("/?state=x", "POST"))).toBeUndefined();
 });

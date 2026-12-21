@@ -103,18 +103,36 @@ describe("review queue", () => {
 
   it("accepts legacy account display labels without making accounts part of summary identity", () => {
     const records = [
-      ...pair("acct-a", "2026-01-02").map((record) => ({ ...record, accountLabel: "富途" })),
-      ...pair("acct-z", "2026-02-02").map((record) => ({ ...record, accountLabel: "富途" })),
-    ];
-    const entries = buildTradeLibraryEntries(buildInstrumentTradeSummaries(records), {}, {});
+      ...pair("acct-a", "2026-01-02"),
+      ...pair("acct-z", "2026-02-02"),
+    ].map((record) => ({
+      ...record,
+      accountLabel: "富途",
+      source: { ...record.source, platform: "futu" as const },
+    }));
     const accountDisplayLabels = stableAccountDisplayLabels([
       { id: "acct-a", label: "富途" },
       { id: "acct-z", label: "富途" },
     ]);
-    const summary = buildReviewQueueSummary(
-      buildReviewQueue(entries, { status: "all" }),
-      { accountDisplayLabels },
-    );
+    function summarize(fills: TradeExecution[]) {
+      const entries = buildTradeLibraryEntries(buildInstrumentTradeSummaries(fills), {}, {});
+      return buildReviewQueueSummary(
+        buildReviewQueue(entries, { status: "all" }),
+        { accountDisplayLabels },
+      );
+    }
+    expect(summarize(records).groups).toMatchObject([
+      { label: "CN-SH · 来源未知 · CNY", sampleCount: 2 },
+    ]);
+    const summary = summarize(records.map((record) => ({
+      ...record,
+      source: {
+        ...record.source,
+        inputKind: "statement" as const,
+        formatRuleId: "futu/xlsx/trades-v1",
+        fileFingerprint: (record.accountId === "acct-a" ? "a" : "b").repeat(64),
+      },
+    })));
     expect(summary.groups).toHaveLength(1);
     expect(summary.groups[0]).toMatchObject({
       label: "CN-SH · 实盘 · CNY",

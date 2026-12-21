@@ -1,15 +1,19 @@
 import { marketBadgesReady } from "./live-market-badges";
+import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { withSqliteTransaction } from "../../../db/sqlite";
 import { RecallEvidenceIndex } from "../recall/evidence-index";
 import { hasResolvedLiveAccount } from "./library-account-directory";
-import type { LiveIndexStatus } from "./live-index-contract";
+import type { LiveIndexCounts, LiveIndexStatus } from "./live-index-contract";
 import type { LiveDirectoryBootstrap } from "./sqlite-contracts";
-import type { LiveFillPage } from "../trades/live-fills";
+import { isLiveCounts, isLiveCatalog, isLiveFillPage } from "./live-projection-guards";
+import { LIVE_FILL_PAGE_SIZE, type LiveFillPage } from "../trades/live-fills";
 
 // Bump when the pairing rules, serialization or raw row mapping change.
-const FORMAT = "live-pairs-v1/bootstrap-v1/effective-v1/directory-v3/source-scope-v6";
+// Rebuild indexes that could have paired tied fills before normalizing
+// overflowing JSON numbers in the execution evidence.
+const FORMAT = "live-pairs-v1/bootstrap-v1/effective-v1/directory-v4/source-scope-v8";
 const LEASE_MS = 120_000;
 export type LiveJob = {
   token: string;
@@ -36,7 +40,9 @@ export function liveIndexRevision(db: DatabaseSync): string {
   return createHash("sha256").update(JSON.stringify([FORMAT, file, identity])).digest("hex");
 }
 
-export function liveDigest(row: Omit<LiveResult, "digest">): string {
+type LiveDigestInput = Omit<LiveResult, "digest" | "body"> & { body: string | Uint8Array };
+
+export function liveDigest(row: LiveDigestInput): string {
   return createHash("sha256")
     .update(JSON.stringify([row.revision, row.updated_at, row.counts, row.bridge]))
     .update(row.body).digest("hex");
@@ -44,8 +50,31 @@ export function liveDigest(row: Omit<LiveResult, "digest">): string {
 
 type DirectoryRow = Pick<LiveResult, "revision" | "bridge" | "body" | "digest">;
 
-export function directoryDigest(revision: string, bridge: string, body: string) {
+export function directoryDigest(revision: string, bridge: string, body: string | Buffer) {
   return createHash("sha256").update(JSON.stringify([revision, bridge])).update(body).digest("hex");
+}
+
+type LiveBridgeTuple = readonly [string, string];
+
+/** Decode the episode/instrument bridge without allocating a lookup map. */
+export function parseLiveBridge(value: string): LiveBridgeTuple[] | null {
+  const parsed = parsePublishedJson(value);
+  if (!Array.isArray(parsed)) return null;
+  for (const pair of parsed) {
+    if (!Array.isArray(pair) || pair.length !== 2 ||
+        typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
+  }
+  return parsed as LiveBridgeTuple[];
+}
+
+/** Treat malformed JSON in a verified publication as a cache miss. */
+export function parsePublishedJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
 }
 
 /** The caller verifies the entire publication seal. Decode only the requested JSON line. */
@@ -58,12 +87,19 @@ export function readLiveFillPage(body: string, page: number): LiveFillPage | nul
     start = newline + 1;
   }
   const end = body.indexOf("\n", start);
-  const result = JSON.parse(body.slice(start, end < 0 ? undefined : end)) as LiveFillPage;
-  return result.page === page ? result : null;
+  const result = parsePublishedJson(body.slice(start, end < 0 ? undefined : end));
+  return isLiveFillPage(result, page) ? result : null;
 }
 
 export function detailDigest(directorySeal: string, instrumentId: string, body: string) {
-  return createHash("sha256").update(JSON.stringify([directorySeal, instrumentId])).update(body).digest("hex");
+  return detailDigestParts(directorySeal, instrumentId, [body]);
+}
+
+/** Hash detail text in the same order as detailDigest without joining chunks. */
+export function detailDigestParts(directorySeal: string, instrumentId: string, parts: readonly string[]) {
+  const digest = createHash("sha256").update(JSON.stringify([directorySeal, instrumentId]));
+  for (const part of parts) digest.update(part);
+  return digest.digest("hex");
 }
 
 // Quote format changes must not invalidate trade or detail revisions.
@@ -109,6 +145,32 @@ export function matchingLiveDetail(db: DatabaseSync, directory: DirectoryRow, in
   return row && detailDigest(directory.digest, instrumentId, row.body) === row.digest ? row.body : null;
 }
 
+// Only completed status checks and worker reuse need every page. Walk the
+// lines once, retaining just one decoded page and the first page's total.
+function completeDirectory(body: string): boolean {
+  const first = body.indexOf("\n");
+  if (first < 0 || !isLiveCatalog(parsePublishedJson(body.slice(0, first)))) return false;
+  let start = first + 1;
+  let total: number | undefined;
+  for (let page = 1; ; page++) {
+    const end = body.indexOf("\n", start);
+    const value = parsePublishedJson(body.slice(start, end < 0 ? undefined : end));
+    if (!isLiveFillPage(value, page)) return false;
+    total ??= value.total;
+    if (total !== value.total) return false;
+    if (end < 0) return page * LIVE_FILL_PAGE_SIZE >= total;
+    start = end + 1;
+  }
+}
+
+type LiveResultMetadata = Pick<LiveResult, "bridge" | "counts">;
+
+export function matchingPublicationCounts(row: LiveResultMetadata, directory: DirectoryRow): LiveIndexCounts | null {
+  if (row.bridge !== directory.bridge || !parseLiveBridge(row.bridge)) return null;
+  const counts = parsePublishedJson(row.counts);
+  return isLiveCounts(counts) && completeDirectory(directory.body) ? counts : null;
+}
+
 // The three single-line JSON objects are sealed together. A literal line
 // break in any user value is escaped by JSON.stringify.
 export function liveBody(body: string, effective: boolean): string {
@@ -122,6 +184,30 @@ export function matchingLiveResult(db: DatabaseSync, revision: string): LiveResu
   const row = db.prepare("SELECT * FROM live_index_result WHERE id=1 AND revision=?")
     .get(revision) as LiveResult | undefined;
   return row && liveDigest(row) === row.digest ? row : undefined;
+}
+
+export function sqliteUsesUtf8(db: DatabaseSync): boolean {
+  return db.prepare("PRAGMA encoding").get()?.encoding === "UTF-8";
+}
+
+/** Status and badge refresh need the verified counts and bridge only.
+ * Hash valid UTF-8 directly without decoding the full result into a JS string. */
+export function matchingLiveResultMetadata(db: DatabaseSync, revision: string): LiveResultMetadata | undefined {
+  if (sqliteUsesUtf8(db)) {
+    const row = db.prepare(`
+      SELECT revision,updated_at,counts,bridge,digest,CAST(body AS BLOB) AS body
+      FROM live_index_result WHERE id=1 AND revision=?
+    `).get(revision) as (Omit<LiveResult, "body"> & { body: Uint8Array }) | undefined;
+    if (!row) return;
+    // node:sqlite truncates TEXT at a literal NUL, even when the bytes are valid UTF-8.
+    const bytes = Buffer.from(row.body.buffer, row.body.byteOffset, row.body.byteLength);
+    if (!bytes.includes(0) && isUtf8(bytes)) {
+      return liveDigest(row) === row.digest ? { bridge: row.bridge, counts: row.counts } : undefined;
+    }
+  }
+  // Preserve SQLite's text decoding for UTF-16, embedded NUL and malformed UTF-8.
+  const row = matchingLiveResult(db, revision);
+  return row && { bridge: row.bridge, counts: row.counts };
 }
 
 export function liveJob(db: DatabaseSync): LiveJob | undefined {
@@ -141,9 +227,12 @@ function status(db: DatabaseSync): LiveIndexStatus {
     return { ...base, state: "running", phase: job.phase === "queued" ? "calculating" : job.phase };
   }
   if (last?.revision === revision) {
-    const row = matchingLiveResult(db, revision);
-    if (row && matchingLiveDirectory(db, revision)) {
-      if (marketBadgesReady(db)) return { ...base, state: "ready", counts: JSON.parse(row.counts) };
+    const row = matchingLiveResultMetadata(db, revision);
+    // Independently sealed rows can still disagree on the episode-to-instrument mapping.
+    const directory = row && matchingLiveDirectory(db, revision);
+    const counts = row && directory && matchingPublicationCounts(row, directory);
+    if (counts) {
+      if (marketBadgesReady(db)) return { ...base, state: "ready", counts };
       return { ...base, marketBadgesOnly: true, state: !job ? "dirty" : job.phase === "stale" ? "stale" : "failed" };
     }
     return { ...base, state: "failed" };
@@ -157,18 +246,32 @@ export function liveIndexStatus(db: DatabaseSync): LiveIndexStatus {
 }
 
 export function requestLiveIndex(db: DatabaseSync): LiveIndexStatus {
-  return withSqliteTransaction(db, () => {
-    const current = status(db);
+  // Hash and decode outside the writer lock. Another connection may have
+  // published or claimed a lease before BEGIN IMMEDIATE. In that case take
+  // a fresh snapshot instead of queuing a repair based on stale evidence.
+  const version = db.prepare("PRAGMA data_version");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const observed = version.get()!.data_version;
+    const current = liveIndexStatus(db);
     if (["running", "ready", "empty"].includes(current.state)) return current;
-    // Repair missing stamps only when requesting a build. A directory GET is read-only.
-    db.exec(`DELETE FROM live_market_badge WHERE stamp='';
-      INSERT OR IGNORE INTO live_market_badge(id)
-      SELECT id FROM market_data_jobs WHERE id IS NOT NULL`);
-    db.prepare("INSERT OR REPLACE INTO live_index_job VALUES(1,?,?,'queued',?)")
-      .run(randomUUID(), current.revision, Date.now() + LEASE_MS);
-    if (current.marketBadgesOnly) return { ...current, state: "running" };
-    return { revision: current.revision, updatedAt: current.updatedAt, state: "running", phase: "calculating" };
-  });
+    const queued = withSqliteTransaction(db, () => {
+      if (version.get()!.data_version !== observed) return null;
+      return enqueueLiveIndex(db, current);
+    });
+    if (queued) return queued;
+  }
+  throw Error("Live index changed during request");
+}
+
+function enqueueLiveIndex(db: DatabaseSync, current: LiveIndexStatus): LiveIndexStatus {
+  // Repair missing stamps only when requesting a build. A directory GET is read-only.
+  db.exec(`DELETE FROM live_market_badge WHERE stamp='';
+    INSERT OR IGNORE INTO live_market_badge(id)
+    SELECT id FROM market_data_jobs WHERE id IS NOT NULL`);
+  db.prepare("INSERT OR REPLACE INTO live_index_job VALUES(1,?,?,'queued',?)")
+    .run(randomUUID(), current.revision, Date.now() + LEASE_MS);
+  if (current.marketBadgesOnly) return { ...current, state: "running" };
+  return { revision: current.revision, updatedAt: current.updatedAt, state: "running", phase: "calculating" };
 }
 
 /** Advance only the job we claimed. A new request can replace a stale/expired lease. */

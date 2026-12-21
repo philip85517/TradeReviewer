@@ -1,0 +1,48 @@
+/* Shared visual tokens for the desktop TradeReview surfaces. */
+:root {
+  color-scheme: dark;
+  --page: #0b1220;
+  --surface: #111a2b;
+  --surface-elevated: #182337;
+  --surface-soft: #182333;
+  --surface-hover: #1c2b42;
+  --surface-selected: #243b5c;
+  --line: #243145;
+  --line-soft: #1c2736;
+  --border-subtle: #44546b;
+  --text: #e7edf6;
+  --muted: #adbbcf;
+  --faint: #9cacc2;
+  --blue: #2f80ed;
+  --blue-soft: rgba(47, 128, 237, 0.14);
+  --green: #26a69a;
+  --red: #ef5350;
+  --gold: #f3ba2f;
+  --font-ui: "Geist", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono", "SFMono-Regular", Consolas, monospace;
+  --font-geist-sans: "Geist", sans-serif;
+  --font-geist-mono: "Geist Mono", sans-serif;
+  --market-up: #26a69a;
+  --market-down: #ef5350;
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-popover: 20;
+  --z-overlay: 90;
+  --z-modal: 100;
+  --z-toast: 150;
+}
+
+:root[data-color-scheme="teal-red"],
+[data-color-scheme="teal-red"] { --market-up: #26a69a; --market-down: #ef5350; }
+:root[data-color-scheme="green-red"],
+[data-color-scheme="green-red"] { --market-up: #22c55e; --market-down: #ef4444; }
+:root[data-color-scheme="blue-orange"],
+[data-color-scheme="blue-orange"] { --market-up: #3b82f6; --market-down: #f97316; }
+:root[data-color-scheme="red-green"],
+[data-color-scheme="red-green"] { --market-up: #ef5350; --market-down: #26a69a; }
+
+.positive { color: var(--market-up) !important; }
+.negative { color: var(--market-down) !important; }
+
+table,
+[role="table"] { font-variant-numeric: tabular-nums; }

@@ -232,6 +232,8 @@ describe("GET /api/instruments/resolve", () => {
   });
 
   it("rate limits repeated requests from one client", async () => {
+    vi.resetModules();
+    const { GET } = await import("./route");
     resolve.mockResolvedValue(SUCCESS);
     const request = () =>
       GET(
@@ -247,6 +249,10 @@ describe("GET /api/instruments/resolve", () => {
     const response = await request();
 
     expect(response.status).toBe(429);
+    const rotated = await GET(new Request("http://localhost/api/instruments/resolve?market=HK&symbol=700", {
+      headers: { "x-forwarded-for": "198.51.100.98", "cf-connecting-ip": "198.51.100.99" },
+    }));
+    expect(rotated.status).toBe(429);
     expect(await response.json()).toMatchObject({
       error: { code: "rate-limited" },
     });
@@ -254,6 +260,8 @@ describe("GET /api/instruments/resolve", () => {
   });
 
   it("does not let sustained rejected requests consume the next rate-limit window", async () => {
+    vi.resetModules();
+    const { GET } = await import("./route");
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-29T00:00:00.000Z"));
     resolve.mockResolvedValue(SUCCESS);

@@ -27,6 +27,7 @@ import type {
 } from "./sqlite-contracts";
 import type { ResolvedInstrument } from "../instruments/metadata-contracts";
 import type { TagSuggestionRecord } from "../insights/types";
+import { createReadRequestCache } from "./read-request-cache";
 
 export class StorageHttpError extends Error {
   constructor(
@@ -67,6 +68,7 @@ export type SqliteHttpClient = Omit<
 >>;
 
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
+type ReadOptions = { force?: boolean };
 
 function errorFromResponse(status: number, body: unknown): StorageHttpError {
   const error = body && typeof body === "object" && "error" in body
@@ -133,8 +135,8 @@ export function createSqliteHttpClient(fetcher: Fetcher = fetch): {
   getRecallEvidence(scope: RecallEvidenceScope, episodeId: string, expectedToken: RecallEvidenceToken, signal?: AbortSignal): Promise<RecallEvidenceSummary>;
   retryRecallEvidence(scope: RecallEvidenceScope, expectedToken: RecallEvidenceToken, signal?: AbortSignal): Promise<{ retried: boolean }>;
   getStatus(): Promise<SqliteStatus>;
-  getBootstrap(signal?: AbortSignal): Promise<StorageBootstrap>;
-  getLiveEntry?(signal: AbortSignal): Promise<LiveEntryRead>;
+  getBootstrap(signal?: AbortSignal, options?: ReadOptions): Promise<StorageBootstrap>;
+  getLiveEntry?(signal: AbortSignal, options?: ReadOptions): Promise<LiveEntryRead>;
   getLibraryScope(scope: LibraryScope, signal?: AbortSignal): Promise<LibraryScopeBootstrap>;
   getInstrumentMetadata(instrumentIds: string[], signal?: AbortSignal): Promise<InstrumentMetadataRead>;
   putInstrumentMetadata(record: ResolvedInstrument): Promise<{ ok: true }>;
@@ -154,48 +156,56 @@ export function createSqliteHttpClient(fetcher: Fetcher = fetch): {
   }, signal?: AbortSignal): Promise<MarketDataRead>;
   putMarketData(input: MarketDataWrite): Promise<{ ok: true }>;
   putMarketDataJob(job: MarketDataJob): Promise<MarketDataJob>;
-  getSettings(): Promise<ChartSettings>;
+  getSettings(options?: ReadOptions): Promise<ChartSettings>;
   putSettings(settings: ChartSettings): Promise<ChartSettings>;
 } {
+  const readCache = createReadRequestCache();
+  const read = <T>(key: string, loader: () => Promise<T>, options?: ReadOptions & { signal?: AbortSignal }) => readCache.read(key, loader, options);
+  const write = async <T>(operation: () => Promise<T>): Promise<T> => {
+    readCache.invalidate();
+    try { return await operation(); }
+    finally { readCache.invalidate(); }
+  };
   return {
     getRecallEvidence: async (scope, episodeId, expectedToken, signal) => {
       if (scope.account !== expectedToken.account || scope.instrument !== expectedToken.instrument || !episodeId) throw new Error("Evidence request mismatch");
       const params = new URLSearchParams({ ...expectedToken, version: String(expectedToken.version), episodeId });
-      const result = await parseResponse<RecallEvidenceSummary>(await fetcher(`/api/storage/recall-evidence?${params}`, { cache: "no-store", ...(signal ? { signal } : {}) }));
+      const key = `GET /api/storage/recall-evidence?${params}`;
+      const result = await read(key, async () => parseResponse<RecallEvidenceSummary>(await fetcher(`/api/storage/recall-evidence?${params}`, { cache: "no-store", ...(signal ? { signal } : {}) })), { signal });
       if (result.token.account !== scope.account || result.token.instrument !== scope.instrument || (result.status === "ready" && (result.episodeId !== episodeId || result.token.instance !== expectedToken.instance || result.token.rule !== expectedToken.rule || result.token.version !== expectedToken.version))) throw new Error("Evidence response mismatch");
       return result;
     },
     retryRecallEvidence: async (scope, expectedToken, signal) => {
       if (scope.account !== expectedToken.account || scope.instrument !== expectedToken.instrument) throw new Error("Evidence request mismatch");
-      return parseResponse<{ retried: boolean }>(await fetcher("/api/storage/recall-evidence", { ...jsonRequest("POST", { scope, expectedToken }), ...(signal ? { signal } : {}) }));
+      return write(() => fetcher("/api/storage/recall-evidence", { ...jsonRequest("POST", { scope, expectedToken }), ...(signal ? { signal } : {}) }).then(parseResponse<{ retried: boolean }>));
     },
-    getStatus: async () => parseResponse<SqliteStatus>(await fetcher("/api/storage/status", { cache: "no-store" })),
-    getLiveEntry: async signal => parseResponse<LiveEntryRead>(await fetcher("/api/storage/bootstrap?live=effective", { cache: "no-store", signal })),
-    getBootstrap: async signal => parseResponse<StorageBootstrap>(await fetcher("/api/storage/bootstrap", { cache: "no-store", ...(signal ? { signal } : {}) })),
+    getStatus: async () => read("GET /api/storage/status", () => fetcher("/api/storage/status", { cache: "no-store" }).then(parseResponse<SqliteStatus>)),
+    getLiveEntry: async (signal, options) => read("GET /api/storage/bootstrap?live=effective", () => fetcher("/api/storage/bootstrap?live=effective", { cache: "no-store", signal }).then(parseResponse<LiveEntryRead>), { ...options, signal }),
+    getBootstrap: async (signal, options) => read("GET /api/storage/bootstrap", () => fetcher("/api/storage/bootstrap", { cache: "no-store", ...(signal ? { signal } : {}) }).then(parseResponse<StorageBootstrap>), { ...options, signal }),
     getLibraryScope: async (scope, signal) => {
       if (!scope?.accountId?.trim() || !scope?.instrumentId?.trim()) throw new Error("Invalid library scope");
       const params = new URLSearchParams({accountId:scope.accountId,instrumentId:scope.instrumentId});
-      const value = await parseResponse<LibraryScopeBootstrap>(await fetcher(`/api/storage/library-scope?${params.toString()}`, {cache:"no-store",...(signal?{signal}:{})}));
+      const value = await read(`GET /api/storage/library-scope?${params}`, () => fetcher(`/api/storage/library-scope?${params.toString()}`, {cache:"no-store",...(signal?{signal}:{})}).then(parseResponse<LibraryScopeBootstrap>), { signal });
       if (value?.scope?.accountId !== scope.accountId || value?.scope?.instrumentId !== scope.instrumentId || typeof value.revision !== "string") throw new Error("Library scope response mismatch");
       return value;
     },
-    getInstrumentMetadata: async (instrumentIds, signal) => parseResponse<InstrumentMetadataRead>(await fetcher(instrumentMetadataUrl(instrumentIds), { cache: "no-store", ...(signal ? { signal } : {}) })),
-    putInstrumentMetadata: async (record) => parseResponse<{ ok: true }>(await fetcher("/api/storage/instruments/metadata", jsonRequest("PUT", record))),
-    migrate: async (payload) => parseResponse<MigrationReport>(await fetcher("/api/storage/migrate", jsonRequest("POST", payload))),
-    mergeExecutions: async (input) => parseResponse<ExecutionMergeReport>(await fetcher("/api/storage/trades", jsonRequest("PUT", input))),
-    putReview: async (record) => parseResponse<EpisodeReviewRecord>(await fetcher("/api/storage/reviews", jsonRequest("PUT", record))),
-    putReviewState: async (state) => parseResponse<EpisodeReviewState>(await fetcher("/api/storage/reviews", jsonRequest("PUT", state))),
-    putTagSuggestion: async (record) => parseResponse<TagSuggestionRecord>(await fetcher("/api/storage/reviews", jsonRequest("PUT", record))),
-    putSuggestionDecision: async (input) => parseResponse<SuggestionDecisionInput>(await fetcher("/api/storage/reviews", jsonRequest("PUT", { kind: "suggestion-decision", ...input }))),
+    getInstrumentMetadata: async (instrumentIds, signal) => { const ids = [...new Set(instrumentIds)], keyIds = [...ids].sort(); return read(`GET ${instrumentMetadataUrl(keyIds)}`, () => fetcher(instrumentMetadataUrl(ids), { cache: "no-store", ...(signal ? { signal } : {}) }).then(parseResponse<InstrumentMetadataRead>), { signal }); },
+    putInstrumentMetadata: async (record) => write(() => fetcher("/api/storage/instruments/metadata", jsonRequest("PUT", record)).then(parseResponse<{ ok: true }>)),
+    migrate: async (payload) => write(() => fetcher("/api/storage/migrate", jsonRequest("POST", payload)).then(parseResponse<MigrationReport>)),
+    mergeExecutions: async (input) => write(() => fetcher("/api/storage/trades", jsonRequest("PUT", input)).then(parseResponse<ExecutionMergeReport>)),
+    putReview: async (record) => write(() => fetcher("/api/storage/reviews", jsonRequest("PUT", record)).then(parseResponse<EpisodeReviewRecord>)),
+    putReviewState: async (state) => write(() => fetcher("/api/storage/reviews", jsonRequest("PUT", state)).then(parseResponse<EpisodeReviewState>)),
+    putTagSuggestion: async (record) => write(() => fetcher("/api/storage/reviews", jsonRequest("PUT", record)).then(parseResponse<TagSuggestionRecord>)),
+    putSuggestionDecision: async (input) => write(() => fetcher("/api/storage/reviews", jsonRequest("PUT", { kind: "suggestion-decision", ...input })).then(parseResponse<SuggestionDecisionInput>)),
     getProviderSymbol: async (instrumentId, provider) => {
       const params = new URLSearchParams({ instrumentId, provider });
-      const result = await parseResponse<{ providerSymbol: string | null }>(await fetcher(`/api/storage/market-data?${params.toString()}`, { cache: "no-store" }));
+      const result = await read(`GET /api/storage/market-data?${params}`, () => fetcher(`/api/storage/market-data?${params.toString()}`, { cache: "no-store" }).then(parseResponse<{ providerSymbol: string | null }>));
       return result.providerSymbol ?? undefined;
     },
-    getMarketData: async (input, signal) => parseResponse<MarketDataRead>(await fetcher(marketDataUrl(input), { cache: "no-store", ...(signal ? { signal } : {}) })),
-    putMarketData: async (input) => parseResponse<{ ok: true }>(await fetcher("/api/storage/market-data", jsonRequest("PUT", input))),
-    putMarketDataJob: async (job) => parseResponse<MarketDataJob>(await fetcher("/api/storage/market-data", jsonRequest("PUT", { kind: "job", job }))),
-    getSettings: async () => parseResponse<ChartSettings>(await fetcher("/api/storage/settings", { cache: "no-store" })),
-    putSettings: async (settings) => parseResponse<ChartSettings>(await fetcher("/api/storage/settings", jsonRequest("PUT", settings))),
+    getMarketData: async (input, signal) => read(`GET ${marketDataUrl(input)}`, () => fetcher(marketDataUrl(input), { cache: "no-store", ...(signal ? { signal } : {}) }).then(parseResponse<MarketDataRead>), { signal }),
+    putMarketData: async (input) => write(() => fetcher("/api/storage/market-data", jsonRequest("PUT", input)).then(parseResponse<{ ok: true }>)),
+    putMarketDataJob: async (job) => write(() => fetcher("/api/storage/market-data", jsonRequest("PUT", { kind: "job", job })).then(parseResponse<MarketDataJob>)),
+    getSettings: async (options) => read("GET /api/storage/settings", () => fetcher("/api/storage/settings", { cache: "no-store" }).then(parseResponse<ChartSettings>), options),
+    putSettings: async (settings) => write(() => fetcher("/api/storage/settings", jsonRequest("PUT", settings)).then(parseResponse<ChartSettings>)),
   };
 }

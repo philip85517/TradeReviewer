@@ -17,7 +17,8 @@ it('upgrades a real version20 database to immutable pairing storage',()=>{
   db.exec(migration.sql);db.prepare('INSERT INTO schema_migrations VALUES(?,?,?)').run(migration.version,migration.name,migration.checksum);
  }
  initializeSqlite(db);
- expect(db.prepare('SELECT max(version) version FROM schema_migrations').get()!.version).toBe(21);
+ expect(db.prepare('SELECT max(version) version FROM schema_migrations').get()!.version).toBe(SQLITE_MIGRATIONS.at(-1)!.version);
+ expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version=21").get()).toBeTruthy();
  expect(db.prepare("SELECT name FROM sqlite_master WHERE name='home_business_pairing_revision'").get()).toBeTruthy();
 });
 

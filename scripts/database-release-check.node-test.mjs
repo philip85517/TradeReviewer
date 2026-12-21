@@ -19,7 +19,6 @@ test('actual CLI checks reviewed source state', () => {
     const snapshot = run('snapshot', '--base', 'HEAD'); assert.equal(snapshot.status, 0);
     const manifest = snapshot.output; assert.equal(manifest.changedFiles.length, 3);
     assert.equal(manifest.changedFiles.find(item => item.path === 'binary').sha256, 'a6f3fa4833c02e761f99418f10e496b6733318ccc74afe9edbce925ddc290f66');
-    const save = () => writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
     // Keep the manifest outside the captured scope.
     mkdirSync(join(dir, 'conf', 'database-iterations'), { recursive: true });
     const path = join(dir, 'conf', 'database-iterations', 'manifest.json');

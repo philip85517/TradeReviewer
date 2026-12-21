@@ -1,6 +1,6 @@
 import { DatabaseSync, backup as sqliteBackup } from "node:sqlite";
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,7 +36,7 @@ function lsofHas(args) {
   catch (error) { if (error?.status === 1) return false; throw new Error(`lsof safety check failed: ${error.message}`); }
 }
 
-function defaultPortOccupied(port, hostname) {
+function defaultPortOccupied(port) {
   return lsofHas([`-iTCP:${port}`, "-sTCP:LISTEN"]);
 }
 
@@ -44,7 +44,6 @@ function defaultPathOpen(path) { return lsofHas(["--", path]); }
 
 function sameFile(a, b, fs = {}) {
   const lstat = fs.lstat ?? lstatSync;
-  const stat = fs.stat ?? statSync;
   const realpath = fs.realpath ?? realpathSync;
   let sa, sb;
   try { sa = lstat(a); sb = lstat(b); } catch { return false; }
@@ -238,6 +237,13 @@ export async function startDebugServer(options = {}) {
   rejectRedirects(argv, env);
   const assertNative = options.assertNativeEnvironment ?? await loadNativeAssertion();
   assertNative(options.nativeOptions ?? {});
+  const root = resolve(options.root ?? projectRoot());
+  // Development workers must follow the current source tree. Refresh both
+  // immutable bundles before touching the isolated test database; production
+  // startup never reaches this path and therefore never invokes Vite.
+  if (root === projectRoot() && options.skipWorkerBuild !== true) {
+    execFileSync(process.execPath, [join(root, "scripts", "build-workers.mjs")], { cwd: root, stdio: "inherit" });
+  }
   const controller = new AbortController();
   let child;
   let shutdown;

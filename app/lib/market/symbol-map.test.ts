@@ -27,7 +27,7 @@ describe("providerSymbolCandidates", () => {
     ["HK", "1810", ["hk01810"]],
     ["CN-SH", "600519", ["sh600519"]],
     ["CN-SZ", "000001", ["sz000001"]],
-    ["US", "XPEV", ["usXPEV.N", "usXPEV.OQ", "usXPEV.A"]],
+    ["US", "XPEV", ["usXPEV.N", "usXPEV.OQ", "usXPEV.A", "usXPEV.AM"]],
   ] as const)("maps %s %s to Tencent candidates", (market, symbol, expected) => {
     expect(providerSymbolCandidates("tencent", market, symbol)).toEqual(
       expected,

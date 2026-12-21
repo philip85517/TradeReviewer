@@ -1,0 +1,1579 @@
+.dashboard {
+  --dashboard-page: var(--page, #f4f7f8);
+  --dashboard-ink: var(--text, #17202b);
+  --dashboard-muted: var(--muted, #6b7785);
+  --dashboard-line: var(--line, #e4e9ee);
+  --dashboard-line-soft: var(--line-soft, #edf0f2);
+  --dashboard-soft: var(--surface-soft, #f6f8fa);
+  --dashboard-card: var(--surface, #ffffff);
+  --dashboard-card-elevated: var(--surface-elevated, #ffffff);
+  --dashboard-positive: var(--green, #0d806d);
+  --dashboard-negative: var(--red, #bc4b4b);
+  min-height: 100%;
+  width: 100%;
+  max-width: 1420px;
+  margin: 0 auto;
+  padding: 10px clamp(18px, 3vw, 48px) 36px;
+  color: var(--dashboard-ink);
+  background: var(--dashboard-page);
+  box-sizing: border-box;
+}
+
+.header,
+.sectionHeading,
+.filterHeading,
+.scopeNotice,
+.drilldown > div,
+.calendarControls,
+.groupRow,
+.periodRow,
+.drilldownRow {
+  display: flex;
+  align-items: center;
+}
+
+.header {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.eyebrow {
+  display: block;
+  color: var(--dashboard-muted);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.header h1,
+.sectionHeading h2,
+.drilldown h3 {
+  margin: 4px 0 0;
+  letter-spacing: -.025em;
+}
+
+.header h1 {
+  font-size: clamp(22px, 2.2vw, 28px);
+}
+
+.compactSectionTitle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.header p,
+.sectionHeading p {
+  margin: 8px 0 0;
+  color: var(--dashboard-muted);
+  font-size: 13px;
+}
+
+.headerMeta {
+  display: grid;
+  gap: 4px;
+  text-align: right;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+}
+
+.headerMeta strong {
+  color: var(--dashboard-ink);
+  font-size: 15px;
+}
+
+.filters,
+.roomScopeSection,
+.metricsSection,
+.calendarSection,
+.groupSection {
+  border: 1px solid var(--dashboard-line);
+  border-radius: 18px;
+  background: var(--dashboard-card);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .08);
+}
+
+.filters {
+  padding: 17px;
+  margin-bottom: 17px;
+}
+
+.roomScopeSection {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+}
+
+.roomScopeHeading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: flex-start;
+  gap: 15px;
+  margin-bottom: 7px;
+}
+
+.roomScopeHeading h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+  letter-spacing: -.025em;
+}
+
+.roomScopeHeading p {
+  margin: 4px 0 0;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+}
+
+.roomScopeBadge {
+  color: var(--dashboard-muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.roomScopeBadgeGroup {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  order: -1;
+}
+
+.scopeViewControl {
+  display: flex;
+  gap: 3px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 10px;
+  padding: 3px;
+  background: var(--dashboard-soft);
+}
+
+.roomIdentityBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.identityLive {
+  color: #247b88;
+  background: #e9f7f8;
+}
+
+.identitySimulation {
+  color: #7753a5;
+  background: #f1ebff;
+}
+
+.identityUnknown {
+  color: #65717e;
+  background: #eef1f3;
+}
+
+.roomScopeControls,
+.roomCustomPeriod,
+.roomAdvancedGrid {
+  display: grid;
+  gap: 10px;
+}
+
+.roomScopeControls {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+.roomNatureControl,
+.roomPeriodControl,
+.roomScopeControls > .filterField {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  align-content: start;
+}
+
+.roomNatureControl > span,
+.roomPeriodControl > span,
+.roomScopeControls > .filterField > span {
+  display: flex;
+  min-height: 15px;
+  align-items: center;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.segmentedControl {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 3px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 10px;
+  padding: 3px;
+  background: var(--dashboard-soft);
+}
+
+.segmentedButton,
+.customPeriodButton {
+  min-height: 44px;
+  border: 0;
+  border-radius: 7px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--dashboard-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.segmentedButton[aria-pressed="true"] {
+  background: var(--dashboard-card-elevated);
+  color: var(--dashboard-ink);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, .1);
+}
+
+.segmentedButton:focus-visible,
+.customPeriodButton:focus-visible {
+  outline: 2px solid var(--blue, #32758b);
+  outline-offset: 1px;
+}
+
+.radioField {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.radioField legend {
+  margin-bottom: 5px;
+  color: var(--dashboard-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.radioOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+
+.radioOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  color: var(--dashboard-ink);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.radioOption input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--blue, #32758b);
+}
+
+.scopeViewControl > .radioField {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 8px;
+  border-left: 1px solid var(--dashboard-line);
+}
+
+.scopeViewControl > .radioField legend { margin: 0; }
+
+.roomPeriodControl {
+  grid-column: span 2;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.roomPeriodControl > span {
+  grid-column: 1 / -1;
+}
+
+.roomPeriodControl > span { align-self: center; }
+
+.roomAncillaryRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 6px 10px;
+}
+
+.roomAncillaryRow > .roomAdvancedDetails,
+.roomAncillaryRow > .filterChips,
+.roomAncillaryRow > .roomScopeStatus,
+.roomAncillaryRow > .roomScopeWarning,
+.roomAncillaryRow > .emptyCalendar { grid-column: 1 / -1; }
+
+.roomAncillaryRow > .roomAdvancedDetails,
+.roomAncillaryRow > .filterChips,
+.roomAncillaryRow > .roomScopeNotes,
+.roomAncillaryRow > .roomMoneyDetails { order: 2; }
+
+.roomAncillaryRow > .roomAdvancedDetails { grid-column: span 1; }
+.roomAncillaryRow > .roomAdvancedDetails[open] { grid-column: 1 / -1; }
+.roomAncillaryRow > details[open] { grid-column: 1 / -1; }
+
+.roomAncillaryRow > .roomSummaryGrid { grid-column: 1 / -1; order: 1; }
+.roomAncillaryRow > .qualitySummary { grid-column: 1 / -1; order: 3; }
+.roomAncillaryRow > .roomScopeStatus,
+.roomAncillaryRow > .roomScopeWarning,
+.roomAncillaryRow > .emptyCalendar { order: 3; }
+
+.roomAncillaryRow > .roomScopeNotes,
+.roomAncillaryRow > .roomMoneyDetails,
+.roomAncillaryRow > .qualitySummary { min-width: 0; margin-top: 0 !important; }
+.roomAncillaryRow > .roomAdvancedDetails,
+.roomAncillaryRow > .roomScopeNotes,
+.roomAncillaryRow > .roomMoneyDetails { margin-top: 0 !important; }
+.roomAncillaryRow > details { padding-top: 0; }
+.roomAncillaryRow > .roomAdvancedDetails > summary,
+.roomAncillaryRow > .roomScopeNotes > summary,
+.roomAncillaryRow > .roomMoneyDetails > summary { display: flex; align-items: center; min-height: 44px; font-size: 14px; }
+.roomAncillaryRow > .roomScopeNotes[open],
+.roomAncillaryRow > .roomMoneyDetails[open] { grid-column: 1 / -1; }
+
+.customPeriodButton {
+  border: 1px solid var(--dashboard-line);
+  background: var(--dashboard-card-elevated);
+  color: var(--blue, #32758b);
+}
+
+.customPeriodButton[aria-pressed="true"] {
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--blue, #32758b) 10%, var(--dashboard-card));
+}
+
+.roomCustomPeriod {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 520px;
+  grid-column: 1 / -1;
+}
+
+.roomCustomPeriodEditor {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--dashboard-line-soft);
+  padding-top: 10px;
+}
+
+.roomCustomPeriodEditor .filterField input { height: 36px; }
+
+.roomCustomPeriodActions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+}
+
+.customPeriodApply,
+.customPeriodCancel {
+  min-height: 36px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  padding: 0 10px;
+  background: var(--dashboard-card-elevated);
+  color: var(--dashboard-ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.customPeriodApply {
+  border-color: var(--blue, #32758b);
+  background: var(--blue-soft, #eef8fa);
+  color: var(--blue, #32758b);
+}
+
+.customPeriodApply:focus-visible,
+.customPeriodCancel:focus-visible {
+  outline: 2px solid var(--blue, #32758b);
+  outline-offset: 1px;
+}
+
+.roomAdvancedDetails {
+  margin-top: 4px;
+  border-top: 1px solid var(--dashboard-line-soft);
+  padding-top: 12px;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+}
+
+.roomAdvancedDetails summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.roomAdvancedGrid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px 12px;
+  margin-top: 11px;
+}
+
+.roomAdvancedGrid .radioField,
+.roomAdvancedGrid :global([data-scope-field="currency"]),
+.roomAdvancedGrid .searchField {
+  align-self: start;
+}
+
+.roomAdvancedGrid .radioField {
+  display: block;
+}
+
+.roomAdvancedGrid .radioField legend,
+.roomAdvancedGrid .searchField,
+.roomAdvancedGrid :global([data-scope-field="currency"]) {
+  gap: 6px;
+}
+
+.roomAdvancedGrid :global([data-scope-field="currency"]) > span {
+  min-height: 18px;
+  line-height: 18px;
+}
+
+.roomAdvancedActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.roomAdvancedActions .roomClearButton {
+  padding: 0 12px;
+}
+
+.sharedToolbar .roomAdvancedDetails[open] .radioField legend {
+  margin-bottom: 6px;
+}
+
+.roomClearButton {
+  min-height: 44px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 9px;
+  background: var(--dashboard-card-elevated);
+  color: var(--blue, #32758b);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+}
+
+.customPeriodActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  grid-column: 1 / -1;
+}
+
+.customPeriodActions button,
+.filterChips button,
+.qualitySummary button {
+  min-height: 44px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  padding: 0 12px;
+  background: var(--dashboard-card-elevated);
+  color: var(--blue, #32758b);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+}
+
+.customPeriodActions button:first-child {
+  background: var(--blue-soft, #eef8fa);
+  border-color: var(--blue, #32758b);
+}
+
+.filterChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filterChips li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 999px;
+  padding-left: 11px;
+  background: var(--dashboard-soft);
+  color: var(--dashboard-ink);
+  font-size: 12px;
+}
+
+.filterChips button {
+  width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.qualitySummary {
+  margin-top: 8px;
+  border-top: 1px solid var(--dashboard-line);
+  padding-top: 8px;
+  background: var(--dashboard-soft);
+}
+
+.qualitySummaryHeading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.qualitySummaryHeading strong { font-size: 14px; }
+.qualitySummaryHeading span { min-width: 0; flex: 1; color: var(--dashboard-muted); font-size: 12px; line-height: 1.35; }
+.qualitySummaryHeading button { min-height: 44px; font-size: 14px; }
+
+.roomMoneyDetails,
+.roomSummarySectionDetails {
+  margin-top: 8px;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+}
+
+.roomMoneyDetails summary,
+.roomSummarySectionDetails summary { cursor: pointer; }
+.roomMoneyDetails p { margin: 6px 0 0; }
+
+.customPeriodPanel {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--dashboard-soft);
+}
+
+.roomScopeNotes {
+  margin-top: 8px;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+}
+
+.roomScopeNotes summary { cursor: pointer; }
+.roomScopeNotes p { margin: 6px 0 0; }
+
+.roomScopeHint {
+  margin: 11px 0 0;
+  color: var(--dashboard-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.roomScopeStatus {
+  margin: 10px 0 0;
+  color: var(--gold, #a56e14);
+  font-size: 11px;
+}
+
+.roomDataStatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: var(--dashboard-soft);
+  color: var(--dashboard-muted);
+  font-size: 11px;
+}
+
+.roomDataStatus button {
+  border: 0;
+  background: transparent;
+  color: var(--blue, #32758b);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.roomSummaryGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+
+@media (min-width: 1101px) {
+  .roomScopeHeading { gap: 7px; }
+  .roomScopeBadgeGroup { align-items: center; }
+  .scopeViewControl { width: fit-content; }
+  .roomCustomPeriodEditor { margin-top: 5px; padding-top: 5px; }
+}
+
+.roomScopeWarning {
+  margin: 11px 0 0;
+  color: var(--gold, #a56e14);
+  font-size: 11px;
+}
+
+.filterHeading {
+  justify-content: space-between;
+  gap: 15px;
+  margin-bottom: 13px;
+}
+
+.filterHeading > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.filterHeading > div span {
+  color: var(--dashboard-muted);
+  font-size: 12px;
+}
+
+.filterHeading button,
+.textButton {
+  border: 0;
+  background: transparent;
+  color: var(--blue, #32758b);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.filterGrid {
+  display: grid;
+  grid-template-columns: minmax(190px, 1.5fr) repeat(4, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.filterField,
+.searchField {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.filterField select,
+.filterField input,
+.searchField input {
+  min-width: 0;
+  height: 44px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 9px;
+  padding: 0 10px;
+  color: var(--dashboard-ink);
+  background: var(--dashboard-card-elevated);
+  font: inherit;
+  font-size: 14px;
+}
+
+.roomScopeControls > .filterField select {
+  width: 100%;
+  max-width: 100%;
+}
+
+.searchField > div {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 9px;
+  padding: 0 9px;
+  color: var(--dashboard-muted);
+  background: var(--dashboard-card-elevated);
+}
+
+.searchField input {
+  width: 100%;
+  height: 40px;
+  border: 0;
+  outline: 0;
+  padding-left: 7px;
+}
+
+.filterHint {
+  display: block;
+  margin-top: 11px;
+  color: var(--dashboard-muted);
+  font-size: 11px;
+}
+
+.scopeNotice {
+  justify-content: space-between;
+  gap: 15px;
+  margin-bottom: 17px;
+  border: 1px solid rgba(243, 186, 47, .35);
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: rgba(243, 186, 47, .08);
+}
+
+.scopeNotice > div {
+  display: grid;
+  gap: 3px;
+}
+
+.scopeNotice span,
+.scopeNotice label {
+  color: var(--gold, #c49c3d);
+  font-size: 14px;
+}
+
+.scopeNotice label {
+  display: grid;
+  gap: 4px;
+}
+
+.scopeNotice select {
+  min-width: 240px;
+  height: 32px;
+  border: 1px solid rgba(243, 186, 47, .35);
+  border-radius: 8px;
+  background: var(--dashboard-card-elevated);
+  padding: 0 8px;
+  color: var(--dashboard-ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.countGrid,
+.metricGrid {
+  display: grid;
+  gap: 12px;
+}
+
+.countHeading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 15px;
+  margin-bottom: 9px;
+}
+
+.countHeading > div {
+  display: grid;
+  gap: 3px;
+}
+
+.countHeading strong {
+  font-size: 18px;
+}
+
+.countHeading small {
+  color: var(--dashboard-muted);
+  font-size: 11px;
+  text-align: right;
+}
+
+.countGrid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 17px;
+}
+
+.metricGrid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.metricCard {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 13px;
+  padding: 8px 10px;
+  background: var(--dashboard-soft);
+}
+
+.countGrid .metricCard {
+  border: 0;
+  background: var(--dashboard-soft);
+}
+
+.metricCard > span {
+  color: var(--dashboard-muted);
+  font-size: 11px;
+}
+
+.metricCard > strong {
+  min-height: 24px;
+  overflow-wrap: anywhere;
+  color: var(--dashboard-ink);
+  font-size: clamp(17px, 2vw, 23px);
+  letter-spacing: -.02em;
+}
+
+.metricCard > small {
+  display: -webkit-box;
+  min-height: 15px;
+  overflow: hidden;
+  color: var(--dashboard-muted);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.metricDetails {
+  min-width: 0;
+  color: var(--dashboard-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.metricDetails summary {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  color: var(--blue, #32758b);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.metricDetails summary:focus-visible {
+  outline: 2px solid var(--blue, #32758b);
+  outline-offset: 1px;
+}
+
+.metricDetails > div {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.metricCard > span { font-size: 12px; }
+.metricCard > small { font-size: 12px; }
+
+.positive { color: var(--dashboard-positive) !important; }
+.negative { color: var(--dashboard-negative) !important; }
+.neutral { color: var(--dashboard-muted) !important; }
+
+.metricsSection,
+.calendarSection,
+.groupSection {
+  margin-bottom: 17px;
+  padding: 20px;
+}
+
+.sectionHeading {
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 15px;
+  margin-bottom: 17px;
+}
+
+.sectionHeading > span {
+  max-width: 55%;
+  color: var(--dashboard-muted);
+  font-size: 11px;
+  text-align: right;
+}
+
+.sectionHeading h2 {
+  font-size: 20px;
+}
+
+.exclusionDetails {
+  margin-top: 13px;
+  color: var(--dashboard-muted);
+  font-size: 11px;
+}
+
+.exclusionDetails summary {
+  cursor: pointer;
+}
+
+.exclusionDetails > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 15px;
+  margin-top: 10px;
+}
+
+.calendarControls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.calendarControls > button:not(.textButton) {
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  background: var(--dashboard-card-elevated);
+  color: var(--dashboard-ink);
+  cursor: pointer;
+  font: inherit;
+}
+
+.calendarControls > button:not(.textButton) {
+  width: 30px;
+  height: 30px;
+}
+
+.calendarControls strong {
+  min-width: 100px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.weekdayRow,
+.calendarGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.weekdayRow {
+  margin-bottom: 5px;
+  color: var(--dashboard-muted);
+  font-size: 10px;
+  text-align: center;
+}
+
+.calendarCell,
+.calendarBlank {
+  min-width: 0;
+  min-height: 74px;
+}
+
+.calendarCell {
+  display: grid;
+  align-content: space-between;
+  gap: 3px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 9px;
+  padding: 8px;
+  background: var(--dashboard-card-elevated);
+  color: var(--dashboard-ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.calendarCell > span {
+  color: var(--dashboard-muted);
+  font-size: 11px;
+}
+
+.calendarCell > strong {
+  overflow: hidden;
+  color: var(--dashboard-ink);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendarCell > small {
+  color: var(--dashboard-muted);
+  font-size: 9px;
+}
+
+.calendarCell.statepositive,
+.periodRow.statepositive { background: color-mix(in srgb, var(--dashboard-positive) 12%, var(--dashboard-card)); }
+.calendarCell.statenegative,
+.periodRow.statenegative { background: color-mix(in srgb, var(--dashboard-negative) 12%, var(--dashboard-card)); }
+.calendarCell.statebreak-even,
+.periodRow.statebreak-even { background: var(--dashboard-soft); }
+.calendarCell.stateunavailable,
+.periodRow.stateunavailable { background: color-mix(in srgb, var(--gold, #f3ba2f) 12%, var(--dashboard-card)); }
+.calendarCell.selected,
+.periodRow.selected,
+.groupRow.selected { border-color: var(--blue, #4e9bab); box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue, #4e9bab) 25%, transparent); }
+
+.periodList {
+  display: grid;
+  gap: 7px;
+}
+
+.periodRow {
+  width: 100%;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 10px;
+  padding: 11px 13px;
+  background: var(--dashboard-card-elevated);
+  color: var(--dashboard-ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.periodRow > span:first-child,
+.periodRow > small {
+  display: grid;
+  gap: 3px;
+}
+
+.periodRow strong { font-size: 12px; }
+.periodRow small { color: var(--dashboard-muted); font-size: 10px; }
+
+.emptyCalendar,
+.emptyState {
+  margin: 0;
+  color: var(--dashboard-muted);
+  font-size: 12px;
+}
+
+.emptyCalendar { padding: 15px 4px; }
+
+.drilldown {
+  margin-top: 15px;
+  border-top: 1px solid var(--dashboard-line);
+  padding-top: 15px;
+}
+
+.drilldown > div:first-child {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.drilldown h3 { font-size: 15px; }
+.drilldown > div:first-child > span { font-size: 15px; font-weight: 750; }
+.drilldown > p { color: var(--gold, #c49c3d); font-size: 11px; }
+.warning,
+.warningText { color: var(--gold, #a56e14) !important; }
+
+.drilldownRows {
+  display: grid;
+  gap: 6px;
+  margin-top: 11px;
+}
+
+.drilldownRow {
+  justify-content: space-between;
+  gap: 15px;
+  border-bottom: 1px solid var(--dashboard-line);
+  padding: 8px 0;
+}
+
+.drilldownRow > div:first-child,
+.drilldownRow > div:last-child {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+}
+
+.drilldownRow > div:last-child {
+  grid-template-columns: auto auto;
+  justify-items: end;
+}
+
+.drilldownRow strong { font-size: 12px; }
+.drilldownRow small { color: var(--dashboard-muted); font-size: 10px; }
+.drilldownRow button { border: 0; background: transparent; color: var(--blue, #32758b); cursor: pointer; font: inherit; font-size: 11px; }
+
+.groupList { display: grid; gap: 7px; }
+
+.groupRow {
+  width: 100%;
+  gap: 15px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 10px;
+  padding: 11px 13px;
+  background: var(--dashboard-card-elevated);
+  color: var(--dashboard-ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.groupRow > span:first-child {
+  display: grid;
+  flex: 1 1 28%;
+  gap: 3px;
+}
+
+.groupRow > span:nth-child(2),
+.groupRow > span:nth-child(4) {
+  color: var(--dashboard-muted);
+  font-size: 10px;
+}
+
+.groupRow > strong { min-width: 100px; font-size: 12px; }
+.groupRow small { color: var(--dashboard-muted); font-size: 10px; }
+
+@media (max-width: 1000px) {
+  .filterGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .roomScopeControls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .roomPeriodControl { grid-column: span 2; }
+  .roomAdvancedGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .roomSummaryGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metricGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .groupRow { flex-wrap: wrap; }
+  .groupRow > span:first-child { flex-basis: 45%; }
+}
+
+@media (max-width: 620px) {
+  .dashboard { padding: 20px 13px 40px; }
+  .header { align-items: flex-start; }
+  .headerMeta { display: none; }
+  .filters,
+  .roomScopeSection,
+  .metricsSection,
+  .calendarSection,
+  .groupSection { border-radius: 13px; padding: 14px; }
+  .filterGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .roomScopeHeading { display: grid; }
+  .roomScopeBadgeGroup { justify-content: flex-start; flex-wrap: wrap; }
+  .roomScopeBadge { text-align: left; }
+  .roomDataStatus { align-items: flex-start; flex-direction: column; }
+  .roomScopeControls,
+  .roomAdvancedGrid,
+  .roomCustomPeriod,
+  .roomCustomPeriodEditor,
+  .roomSummaryGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .roomAncillaryRow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .roomAncillaryRow > .roomAdvancedDetails[open],
+  .roomAncillaryRow > .filterChips,
+  .roomAncillaryRow > .roomScopeStatus,
+  .roomAncillaryRow > .roomScopeWarning,
+  .roomAncillaryRow > .emptyCalendar,
+  .roomAncillaryRow > .roomSummaryGrid,
+  .roomAncillaryRow > .qualitySummary { grid-column: 1 / -1; }
+  .roomPeriodControl { grid-column: 1 / -1; grid-template-columns: 1fr; }
+  .roomPeriodControl > span { grid-column: auto; }
+  .periodTabs { width: 100%; }
+  .customPeriodButton { justify-self: start; }
+  .roomCustomPeriodActions { grid-column: 1 / -1; justify-content: flex-start; }
+  .scopeViewControl { width: 100%; overflow-x: auto; justify-content: flex-start; }
+  .scopeViewControl .segmentedButton { flex: 0 0 auto; }
+  .searchField { grid-column: 1 / -1; }
+  .countGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .countHeading { align-items: flex-start; flex-direction: column; gap: 5px; }
+  .countHeading small { text-align: left; }
+  .metricGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .metricCard { padding: 11px; }
+  .metricCard > strong { font-size: 16px; }
+  .scopeNotice { align-items: flex-start; flex-direction: column; }
+  .scopeNotice select { min-width: min(100%, 320px); }
+  .sectionHeading { display: grid; }
+  .sectionHeading > span { max-width: 100%; text-align: left; }
+  .calendarControls { justify-content: flex-start; }
+  .calendarCell { min-height: 62px; padding: 6px; }
+  .calendarCell > strong { font-size: 9px; }
+  .calendarCell > small { font-size: 8px; }
+  .periodRow { display: grid; grid-template-columns: 1fr auto auto; }
+  .groupRow { align-items: flex-start; display: grid; grid-template-columns: 1fr auto; }
+  .groupRow > span:first-child { grid-column: 1 / -1; }
+  .groupRow > span:nth-child(2) { grid-column: 1; }
+  .groupRow > strong { grid-column: 2; grid-row: 2 / span 2; min-width: 0; }
+  .groupRow > span:nth-child(4) { grid-column: 1 / -1; }
+  .groupRow > svg { grid-column: 2; grid-row: 1; }
+  .qualitySummaryHeading { align-items: flex-start; flex-direction: column; }
+}
+
+.workspace {
+  margin-top: 18px;
+  padding: 20px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 12px;
+  background: linear-gradient(135deg, color-mix(in srgb, #147d96 5%, var(--dashboard-card)), var(--dashboard-card));
+  min-width: 0;
+}
+.workspaceHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.workspaceHeading h2 { margin: 0; font-size: 21px; letter-spacing: -.02em; }
+.workspaceHeading p, .workspaceHeading > span, .workspaceHint { color: var(--dashboard-muted); font-size: 12px; margin: 6px 0 0; }
+.observationControls { margin-bottom: 16px; }
+@media (max-width: 720px) {
+  .workspace { padding: 12px; margin-top: 12px; }
+  .workspaceHeading { align-items: flex-start; flex-direction: column; }
+}
+
+.holdingsOverviewGrid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 14px; margin: 16px 0; align-items: start; }
+.holdingsOverviewGrid > * { min-width: 0; }
+.returnDetails { margin: 8px 0; color: var(--dashboard-muted); font-size: 12px; }
+.returnDetails summary { cursor: pointer; }
+.returnGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.roomSummaryGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .holdingsOverviewGrid { grid-template-columns: minmax(0, 1fr); } .roomSummaryGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .roomSummaryGrid, .returnGrid { grid-template-columns: minmax(0, 1fr); } }
+
+.sharedToolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; padding: 8px 12px; }
+.sharedToolbar .roomScopeHeading { display: contents; }
+.sharedToolbar .roomScopeHeading > div:first-child, .sharedToolbar .roomScopeBadge { display: none; }
+.sharedToolbar .roomScopeBadgeGroup { order: 0; }
+.sharedToolbar .roomScopeControls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.sharedToolbar .roomAncillaryRow { display: contents; }
+.sharedToolbar .roomAdvancedDetails > summary { min-height: 32px; }
+.sharedToolbar .roomAdvancedDetails[open] { flex-basis: 100%; }
+.sharedToolbar .filterChips { flex-basis: 100%; }
+.sharedToolbar .radioField legend { margin-bottom: 2px; }
+.observationControls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0; }
+.observationControls .roomPeriodControl { display: flex; align-items: center; gap: 10px; }
+.observationControls .workspaceHint { flex-basis: 100%; margin: 0; }
+.dateDetails { color: var(--dashboard-muted); font-size: 12px; margin: 6px 0; }
+.dateDetails summary { display: flex; align-items: center; min-height: 36px; cursor: pointer; padding: 6px 0; font-size: 14px; }
+.dateDetails[open] { flex-basis: 100%; }
+@media (max-width: 720px) {
+  .sharedToolbar { gap: 8px; }
+  .sharedToolbar .scopeViewControl { flex-wrap: wrap; }
+  .observationControls .roomPeriodControl { align-items: flex-start; flex-direction: column; }
+}
+
+/* B2 reference shell. The first viewport carries identity controls, compact
+   summary cards, then the two-column holdings view without the old stacked
+   page header consuming a full row. */
+.dashboard {
+  max-width: none;
+  min-height: 100%;
+  padding: 0 24px 34px;
+  color: #e7edf6;
+  background:
+    radial-gradient(circle at 64% -18%, rgba(47, 128, 237, .10), transparent 42%),
+    #0b1220;
+}
+
+.dashboardHeader {
+  width: calc(100% + 48px);
+  margin-inline: -24px;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #243145;
+  padding: 0 0 10px;
+}
+
+.topbarTitle { min-width: 172px; }
+.topbarEyebrow { display: block; color: #8092ab; font-size: 9px; letter-spacing: .08em; white-space: nowrap; }
+.topbarTitle h1 { margin: 3px 0 0; color: #f1f5fb; font-size: 19px; letter-spacing: -.03em; line-height: 1.1; }
+.topbarTitle p { margin: 3px 0 0; color: #8fa0b7; font-size: 10px; }
+.topbarRight { display: flex; align-items: center; justify-content: flex-end; gap: 9px; min-width: 0; }
+.topbarScope { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.topbarSelect { min-width: 0; }
+.topbarFilterToggle {
+  align-self: end;
+  min-height: 36px;
+  border: 1px solid #34445b;
+  border-radius: 6px;
+  padding: 0 9px;
+  color: #91a9c9;
+  background: #111a2b;
+  cursor: pointer;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.topbarFilterToggle:hover,
+.topbarFilterToggle[aria-expanded="true"] { color: #e7edf6; border-color: #4b79ad; background: #203b63; }
+.topbarFilterToggle:focus-visible { outline-offset: 1px; }
+@media (pointer: coarse) {
+  .topbarFilterToggle { min-height: 44px; }
+  .roomCustomPeriodEditor .filterField input[type="date"] { min-height: 44px; height: 44px; }
+  .roomCustomPeriodActions > button { min-height: 44px; }
+  .dateDetails summary { display: flex; align-items: center; min-height: 44px; }
+}
+.topbarUpdated {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: #9ab0ca;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.topbarUpdated time { color: #b9cbe0; font-variant-numeric: tabular-nums; }
+.topbarUpdatedDot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #00d5b6; box-shadow: 0 0 0 2px rgba(0, 213, 182, .12); }
+
+.sharedToolbar.roomScopeSection {
+  margin: 0 0 8px;
+  border-color: #243145;
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: rgba(17, 26, 43, .72);
+  box-shadow: none;
+}
+.sharedToolbar .roomScopeControls { gap: 7px; }
+.sharedToolbar .radioField { display: flex; align-items: center; gap: 6px; }
+.sharedToolbar .radioField legend { margin: 0; font-size: 12px; white-space: nowrap; }
+.sharedToolbar .radioOptions { gap: 2px; }
+.sharedToolbar .radioOption { min-height: 36px; padding: 0 6px; font-size: 14px; }
+.sharedToolbar .roomAdvancedDetails { border-top: 0; padding-top: 0; margin: 0; }
+.sharedToolbar .roomAdvancedDetails > summary { min-height: 36px; padding: 0 9px; border: 1px solid #34445b; border-radius: 6px; color: #91a9c9; background: #111a2b; font-size: 14px; line-height: 34px; }
+.sharedToolbar .filterChips {
+  flex-basis: auto;
+  gap: 4px;
+  margin: 0;
+}
+.sharedToolbar .filterChips li {
+  min-height: 36px;
+  padding-left: 7px;
+  border-color: #34445b;
+  font-size: 12px;
+}
+.sharedToolbar .filterChips button {
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  font-size: 16px;
+}
+.sharedToolbar .roomScopeBadge {
+  display: inline-flex;
+  align-items: center;
+  color: #91a9c9;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.workspace {
+  margin-top: 16px;
+  padding: 12px;
+  border-color: #243145;
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(20, 125, 150, .07), #111a2b 55%);
+}
+.workspaceHeading { gap: 8px; margin-bottom: 9px; }
+.workspaceHeading h2 { color: #f0f4fb; font-size: 19px; letter-spacing: -.02em; }
+.workspaceHeading p, .workspaceHeading > span, .workspaceHint { margin-top: 3px; color: #8fa0b7; font-size: 12px; }
+.historyLibraryButton {
+  min-height: 36px;
+  border: 1px solid #2d78b5;
+  border-radius: 6px;
+  padding: 0 8px;
+  color: #b9e7ff;
+  background: #102b47;
+  cursor: pointer;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.historyLibraryButton:hover { border-color: #54b7e9; background: #163b5e; }
+.historyLibraryButton:focus-visible { outline: 2px solid #53bbb4; outline-offset: 1px; }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.observationControls { gap: 6px 10px; margin: 7px 0; }
+.observationControls .roomPeriodControl { gap: 7px; }
+.observationControls .roomPeriodControl > span { font-size: 12px; }
+.periodTabs { flex-wrap: nowrap; }
+.dateDetails { margin: 0; font-size: 12px; }
+.dateDetails summary { padding: 5px 0; }
+.holdingsOverviewGrid { grid-template-columns: minmax(0, 2fr) minmax(190px, 1fr); gap: 8px; margin: 8px 0; }
+.roomSummaryGrid { gap: 6px; margin-top: 3px; }
+.roomMoneyDetails, .returnDetails, .roomScopeNotes { font-size: 10px; }
+.roomMoneyDetails summary, .roomSummarySectionDetails summary { min-height: 26px; }
+
+@media (max-width: 980px) and (min-width: 760px) {
+  .topbar { align-items: flex-start; }
+  .topbarRight { flex-wrap: wrap; }
+  .topbarScope { flex-wrap: wrap; justify-content: flex-end; }
+  .topbarScope .topbarSelect { min-width: 70px; }
+  .topbarRight :global(.trading-room-global-tools) { order: -1; flex-basis: 100%; justify-content: flex-end; }
+}
+
+@media (max-width: 759px) {
+  .dashboard { padding: 0 16px 30px; }
+  .dashboardHeader { width: calc(100% + 32px); margin-inline: -16px; }
+  .topbar { align-items: flex-start; flex-direction: column; }
+  .topbarRight { width: 100%; align-items: flex-start; flex-wrap: wrap; justify-content: flex-start; }
+  .topbarScope { flex-wrap: wrap; }
+  .topbarRight :global(.trading-room-global-tools) { width: 100%; order: -1; }
+  .topbarSelect { min-width: 94px; }
+  .topbarSelect select { height: 44px; min-height: 44px; }
+  .workspace { padding: 10px; }
+  .holdingsOverviewGrid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 320px) {
+  .dashboard { padding-inline: 12px; }
+  .dashboardHeader { width: calc(100% + 24px); margin-inline: -12px; }
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .topbarFilterToggle,
+  .historyLibraryButton,
+  .customPeriodApply,
+  .customPeriodCancel,
+  .dateDetails summary { min-height: 44px; }
+  .roomCustomPeriodEditor .filterField input { height: 44px; }
+}
+
+/* Keep the financial state palette readable on touch widths as well. The
+   chart preference remains available through the real control, while the
+   homepage's positive/negative states retain the reference contrast. */
+@media (max-width: 820px) {
+  .dashboard {
+    --dashboard-positive: #00d5b6 !important;
+    --dashboard-negative: #ff6b78 !important;
+  }
+}
+
+/* The desktop homepage keeps the history range beside its heading.  This
+   leaves the four summary cards at the top of the section while the full
+   date editor and accounting notes remain discoverable on demand. */
+@media (min-width: 821px) {
+  .topbar {
+    position: relative;
+    margin-bottom: 16px;
+  }
+  .topbarUpdated {
+    position: absolute;
+    right: 4px;
+    bottom: -11px;
+    z-index: 1;
+  }
+  .dashboard {
+    /* The dashboard root receives chart-theme variables through an inline
+       style. Keep the desktop reference palette authoritative for financial
+       states so the inline theme does not wash positive values into gray. */
+    --dashboard-positive: #00d5b6 !important;
+    --dashboard-negative: #ff6b78 !important;
+    --dashboard-ink: #edf5ff;
+    --dashboard-muted: #9ab0ca;
+    --dashboard-line: #2a4667;
+    --dashboard-line-soft: #203955;
+    --dashboard-soft: #172b44;
+    --dashboard-card: #101d31;
+    --dashboard-card-elevated: #142740;
+    --blue: #168dff;
+    --link: #53a9ff;
+  }
+  .workspace {
+    border-color: #2a4d73;
+    background: linear-gradient(135deg, rgba(18, 116, 152, .12), #101d31 58%);
+    box-shadow: inset 0 1px rgba(103, 188, 220, .08);
+  }
+  .workspaceHeading { gap: 6px; margin-bottom: 6px; }
+  .historyPeriodControl { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; }
+  .historyPeriodControl > span { color: #8fa0b7; font-size: 12px; white-space: nowrap; }
+  .historyPeriodControl .periodTabs { flex-wrap: nowrap; gap: 1px; }
+  .workspaceHeading > .dateDetails { flex: 0 0 auto; margin: 0; font-size: 12px; }
+  .workspaceHeading > .dateDetails summary { min-height: 36px; padding: 5px 0; white-space: nowrap; }
+  .workspaceHeading > .dateDetails[open] { flex-basis: 100%; }
+  .workspace > .roomPeriodControl,
+  .workspace > .dateDetails { margin: 0; }
+  .workspace .roomAncillaryRow { gap: 2px 7px; }
+  .workspace .roomAncillaryRow > details > summary { min-height: 24px; font-size: 9px; }
+  .workspace .roomSummaryGrid { gap: 5px; margin-top: 0; }
+  .workspace .metricCard { gap: 3px; min-height: 76px; padding: 7px 8px; }
+  .workspace .metricCard > span { font-size: 9px; }
+  .workspace .metricCard > strong { min-height: 20px; font-size: 18px; }
+  .workspace .metricCard > small { min-height: 12px; font-size: 9px; line-height: 1.25; }
+  .workspace .returnDetails,
+  .workspace .roomMoneyDetails,
+  .workspace .roomScopeNotes { font-size: 9px; }
+  .workspace .returnDetails > summary,
+  .workspace .roomMoneyDetails > summary,
+  .workspace .roomScopeNotes > summary { min-height: 24px; }
+
+  /* The history cards form one scan row. Closed accounting details stay
+     discoverable in the same row instead of adding three stacked bands. */
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px 7px;
+  }
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow > .roomSummaryGrid {
+    grid-column: 1 / -1;
+  }
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow > .roomScopeNotes,
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow > .roomMoneyDetails,
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow > .returnDetails {
+    min-width: 0;
+  }
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow > .roomScopeNotes > summary,
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow > .roomMoneyDetails > summary,
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow > .returnDetails > summary {
+    min-height: 20px;
+    padding: 1px 4px;
+    border: 1px solid #2b405c;
+    border-radius: 5px;
+    color: #9eb5d2;
+    background: rgba(16, 29, 48, .78);
+    font-size: 9px;
+    line-height: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .workspace[aria-label="历史交易与复盘"] .roomAncillaryRow > .roomDetailsSummary {
+    grid-column: 1 / -1;
+    order: 2;
+    min-width: 0;
+    margin: 0;
+    color: #9eb5d2;
+    font-size: 9px;
+  }
+  .workspace[aria-label="历史交易与复盘"] .roomDetailsSummary > summary {
+    display: flex;
+    align-items: center;
+    min-height: 20px;
+    padding: 1px 6px;
+    border: 1px solid #2b4f75;
+    border-radius: 5px;
+    color: #b9d8f8;
+    background: rgba(17, 39, 66, .86);
+    cursor: pointer;
+    font-size: 9px;
+    line-height: 18px;
+  }
+  .workspace[aria-label="历史交易与复盘"] .roomDetailsBody {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .workspace[aria-label="历史交易与复盘"] .roomDetailsBody > details { min-width: 0; }
+  .workspace[aria-label="历史交易与复盘"] .roomDetailsBody > details > summary {
+    min-height: 18px;
+    padding: 1px 4px;
+    color: #9eb5d2;
+    cursor: pointer;
+    font-size: 9px;
+    line-height: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .workspace[aria-label="历史交易与复盘"] .roomDetailsBody .roomScopeHint,
+  .workspace[aria-label="历史交易与复盘"] .roomDetailsBody .roomMoneyDetails p { margin: 4px 0 0; font-size: 9px; line-height: 1.3; }
+  .workspace[aria-label="历史交易与复盘"] .roomDetailsBody .returnGrid { gap: 4px; margin-top: 4px; }
+}
+
+@media (min-width: 821px) and (pointer: coarse) {
+  .workspaceHeading > .dateDetails summary { min-height: 44px; }
+}
+
+/* Between the reference desktop and the narrow touch layout the content rail
+   is too small for the donut, legend, and chart controls to share a row. Keep
+   the surfaces in one readable column until the 1055px composition has room
+   for its two-column scan layout. */
+@media (max-width: 1054px) {
+  .holdingsOverviewGrid { grid-template-columns: minmax(0, 1fr); }
+}

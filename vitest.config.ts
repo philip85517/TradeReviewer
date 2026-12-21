@@ -14,7 +14,7 @@ export default defineConfig({
     // contention; preserve existing assertions and timeout budgets.
     maxWorkers: 1,
     setupFiles: ["./tests/setup.ts"],
-    include: ["app/**/*.test.{ts,tsx}", "db/**/*.test.ts", "scripts/**/*.test.mjs", "scripts/on-demand-rsc-vite-plugin.test.ts"],
+    include: ["app/**/*.test.{ts,tsx}", "tests/legacy-dashboard/**/*.test.{ts,tsx}", "db/**/*.test.ts", "scripts/**/*.test.mjs", "scripts/on-demand-rsc-vite-plugin.test.ts"],
     // These operational integration tests use Node's native test runner.
     // Run them with `make deploy-test` alongside the Vitest regression suite.
     exclude: [

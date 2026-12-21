@@ -1,6 +1,7 @@
 import { openSqliteDatabase } from "../../../../db/sqlite";
 import { isReviewSummaryNote } from "../../../lib/reviews/review-summary";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, DEFAULT_JSON_BODY_LIMIT } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -38,11 +39,12 @@ export async function GET(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
-    return error("invalid-request", 400);
+    body = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT);
+  } catch (error) {
+    return apiErrorResponse(error);
   }
   if (!isReviewSummaryNote(body)) return error("invalid-request", 400);
   try {

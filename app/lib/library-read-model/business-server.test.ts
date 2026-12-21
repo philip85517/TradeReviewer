@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { handleLibraryRead } from './business-server';
 it('reports a missing projection as initializing', async () => {
@@ -15,7 +15,7 @@ it('serves published SQLite projection and observes dirty, failed, recovery and 
   const { initializeSqlite } = await import('../../../db/sqlite');
   const { SqliteStore } = await import('../storage/sqlite-store');
   const { createBusinessProjectionStore } = await import('./business-projection-store');
-  const { createBusinessReadPort } = await import('./business-read-port');
+  const { createBusinessReadPort } = await import('./test-support/business-read-port');
   const dir=mkdtempSync(join(process.cwd(),'.data/library-http-')); const path=join(dir,'test.sqlite'); const db=new DatabaseSync(path); initializeSqlite(db);
   const old=process.env.TRADEREVIEW_DB_PATH; process.env.TRADEREVIEW_DB_PATH=path;
   try {
@@ -48,4 +48,34 @@ it('serves published SQLite projection and observes dirty, failed, recovery and 
     const before=store.getExecutions()[0];store.reviseTrades({id:'rev',instrumentId:before.instrument.id,accountId:before.accountId,reason:'fee',changes:[{before,after:{...before,fee:'2'}}]});
     expect((await request(params)).status).toBe(503);projection.publish(projection.capturePending());expect((await request(params+'&snapshotVersion='+body.snapshotVersion)).status).toBe(409);expect((await request(params)).status).toBe(200);
   } finally { db.close(); if(old===undefined) delete process.env.TRADEREVIEW_DB_PATH; else process.env.TRADEREVIEW_DB_PATH=old; rmSync(dir,{recursive:true,force:true}); }
+});
+
+it('reads under a reserved lock and refreshes the cached projection after atomic replacement', async () => {
+  const { initializeSqlite } = await import('../../../db/sqlite');
+  const dir = mkdtempSync(join(process.cwd(), '.data/library-http-'));
+  const path = join(dir, 'live.sqlite'), next = join(dir, 'next.sqlite');
+  const old = process.env.TRADEREVIEW_DB_PATH;
+  process.env.TRADEREVIEW_DB_PATH = path;
+  const request = () => handleLibraryRead(new Request('http://localhost/?mode=simulation&from=&to='), 'options');
+  const writer = new DatabaseSync(path);
+  try {
+    initializeSqlite(writer);
+    writer.exec('pragma journal_mode=delete; begin immediate');
+    const [response] = await Promise.all([request(), new Promise(resolve => setTimeout(resolve, 300))]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).not.toHaveProperty('excluded');
+    writer.exec('rollback');
+    const replacement = new DatabaseSync(next);
+    try {
+      initializeSqlite(replacement);
+      replacement.exec("pragma journal_mode=delete; insert into library_projection_issues values ('run','a','i','date')");
+    } finally { replacement.close(); }
+    renameSync(next, path);
+    expect(await (await request()).json()).toMatchObject({ excluded: { account: 0, date: 1 } });
+  } finally {
+    writer.close();
+    if (old === undefined) delete process.env.TRADEREVIEW_DB_PATH;
+    else process.env.TRADEREVIEW_DB_PATH = old;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

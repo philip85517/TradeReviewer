@@ -11,7 +11,7 @@ import {
   Upload,
 } from "lucide-react";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { MarketDataSyncStatus } from "../../lib/market/sync-status";
 import { formatBeijingDate } from "../../lib/replay/format-time";
@@ -65,6 +65,158 @@ function shortDate(value: string) {
   return formatBeijingDate(value);
 }
 
+const MAX_VISIBLE_STOCK_CARDS = 80;
+
+type BoundedEpisodeListProps = {
+  importedInstruments: InstrumentTradeSummary[];
+  demoVisible: boolean;
+  selectedInstrumentId: string;
+  initialPage: number;
+  pageSize: number;
+  revealedDemoExecutions: TradeExecution[];
+  onSelectInstrument: (instrumentId: string) => void;
+  marketDataStatuses: Record<string, MarketDataSyncStatus>;
+  marketDataLabels?: Record<string, string>;
+  onUpdateMarketData: (instrumentId: string) => void;
+};
+
+function BoundedEpisodeList({
+  importedInstruments,
+  demoVisible,
+  selectedInstrumentId,
+  initialPage,
+  pageSize,
+  revealedDemoExecutions,
+  onSelectInstrument,
+  marketDataStatuses,
+  marketDataLabels,
+  onUpdateMarketData,
+}: BoundedEpisodeListProps) {
+  const [stockPage, setStockPage] = useState(initialPage);
+  const selectedCardRef = useRef<HTMLButtonElement>(null);
+  const pagerRef = useRef<HTMLElement>(null);
+  const previousPage = useRef(initialPage);
+  const pageCount = Math.max(1, Math.ceil(importedInstruments.length / pageSize));
+  const currentPage = Math.min(stockPage, pageCount);
+  const visibleInstruments = importedInstruments.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+  const selectableIds = [
+    ...(demoVisible ? ["demo"] : []),
+    ...importedInstruments.map((item) => item.instrument.id),
+  ];
+  const moveSelection = (instrumentId: string, offset: number) => {
+    const index = selectableIds.findIndex((id) => id === instrumentId);
+    const nextIndex = Math.max(0, Math.min(selectableIds.length - 1, (index < 0 ? 0 : index) + offset));
+    const nextId = selectableIds[nextIndex];
+    if (nextId) onSelectInstrument(nextId);
+  };
+  useEffect(() => {
+    if (previousPage.current !== currentPage) {
+      previousPage.current = currentPage;
+      const list = pagerRef.current?.closest(".episode-list");
+      const first = list?.querySelector<HTMLButtonElement>(".stock-card-select, button.stock-card");
+      first?.focus({ preventScroll: true });
+      list?.scrollIntoView?.({ block: "start" });
+      return;
+    }
+    const selectedCard = selectedCardRef.current;
+    // A filter can remount the list. Keep the search field in view while typing.
+    if (!selectedCard || document.activeElement instanceof HTMLInputElement) return;
+    selectedCard.closest(".stock-card")?.scrollIntoView?.({ block: "nearest" });
+    if (document.activeElement === document.body) selectedCard.focus({ preventScroll: true });
+  }, [selectedInstrumentId, currentPage]);
+  const revealedBuys = revealedDemoExecutions.filter((execution) => execution.side === "buy").length;
+  const revealedSells = revealedDemoExecutions.filter((execution) => execution.side === "sell").length;
+  return (
+    <>
+      {demoVisible && (
+        <button
+          className={`stock-card ${selectedInstrumentId === "demo" ? "active" : ""}`}
+          aria-pressed={selectedInstrumentId === "demo"}
+          ref={selectedInstrumentId === "demo" ? selectedCardRef : undefined}
+          onClick={() => onSelectInstrument("demo")}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            moveSelection("demo", event.key === "ArrowDown" ? 1 : -1);
+          }}
+        >
+          <div className="stock-card-title">
+            <span className="market-chip">US</span>
+            <div>
+              <strong>小鹏汽车</strong>
+              <span>XPEV</span>
+            </div>
+            <span className="episode-status">
+              <Clock3 size={12} />
+              回放中
+            </span>
+          </div>
+          <div className="stock-card-meta">
+            <span>演示交易</span>
+            <b>
+              {revealedBuys + revealedSells === 0
+                ? "尚未成交"
+                : `${revealedBuys} 买 / ${revealedSells} 卖`}
+            </b>
+          </div>
+        </button>
+      )}
+      {visibleInstruments.map((item) => {
+        const status = marketDataStatuses[item.instrument.id] ?? "needs-provider";
+        return (
+          <div className={`stock-card imported ${selectedInstrumentId === item.instrument.id ? "active" : ""}`} key={item.instrument.id}>
+            <button
+              className="stock-card-select"
+              ref={selectedInstrumentId === item.instrument.id ? selectedCardRef : undefined}
+              aria-pressed={selectedInstrumentId === item.instrument.id}
+              onClick={() => onSelectInstrument(item.instrument.id)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                event.preventDefault();
+                moveSelection(item.instrument.id, event.key === "ArrowDown" ? 1 : -1);
+              }}
+            >
+              <div className="stock-card-title">
+                <span className="market-chip">{item.instrument.market}</span>
+                <div>
+                  <strong title={item.instrument.name}>{item.instrument.name}</strong>
+                  <span>{item.instrument.symbol}</span>
+                </div>
+              </div>
+              <div className="stock-card-meta">
+                <span>最近 {shortDate(item.lastTradeAt)}</span>
+                <b>{item.tradeCount} 笔成交</b>
+              </div>
+              <div className={`market-data-state ${status}`}>
+                <Database size={11} />
+                {marketDataLabels?.[item.instrument.id] ?? marketDataStatusLabel(status)}
+              </div>
+            </button>
+            <button
+              className="stock-refresh"
+              aria-label={`更新${item.instrument.name}行情`}
+              disabled={status === "syncing"}
+              onClick={() => onUpdateMarketData(item.instrument.id)}
+            >
+              <RefreshCw size={13} className={status === "syncing" ? "spinning" : ""} />
+            </button>
+          </div>
+        );
+      })}
+      {pageCount > 1 && (
+        <nav ref={pagerRef} className="stock-filter-empty stock-list-pager" aria-label="复盘股票列表分页">
+          <button type="button" disabled={currentPage <= 1} onClick={() => setStockPage((page) => Math.max(1, page - 1))}>上一页</button>
+          <span>第 {currentPage} / {pageCount} 页</span>
+          <button type="button" disabled={currentPage >= pageCount} onClick={() => setStockPage((page) => Math.min(pageCount, page + 1))}>下一页</button>
+        </nav>
+      )}
+    </>
+  );
+}
+
 export function EpisodeSidebar({
   hideImportActions = false,
   visible = true,
@@ -106,14 +258,13 @@ export function EpisodeSidebar({
       (!needle || `${item.instrument.name} ${item.instrument.symbol}`.toLocaleLowerCase().includes(needle))
     ).sort((a, b) => b.lastTradeAt.localeCompare(a.lastTradeAt) || a.instrument.id.localeCompare(b.instrument.id));
   }, [importedInstruments, pendingIds, pendingOnly, query, visible]);
+  const demoVisible = showDemo && !pendingOnly &&
+    (!query || "小鹏汽车 XPEV".toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const pageSize = MAX_VISIBLE_STOCK_CARDS - (demoVisible ? 1 : 0);
+  const selectedIndex = filteredInstruments.findIndex((item) => item.instrument.id === selectedInstrumentId);
+  const selectedPage = selectedIndex < 0 ? 1 : Math.floor(selectedIndex / pageSize) + 1;
   if (!visible) return null;
   const clearFilters = () => { setQuery(""); setPendingOnly(false); };
-  const revealedBuys = revealedDemoExecutions.filter(
-    (execution) => execution.side === "buy",
-  ).length;
-  const revealedSells = revealedDemoExecutions.filter(
-    (execution) => execution.side === "sell",
-  ).length;
   const importSteps: Array<{
     phase: Exclude<ImportPhase, "idle">;
     label: string;
@@ -322,33 +473,6 @@ export function EpisodeSidebar({
         </details>
       )}
       <div className="episode-list">
-        {showDemo && (!query || "小鹏汽车 XPEV".toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) && !pendingOnly && (
-          <button
-            className={`stock-card ${selectedInstrumentId === "demo" ? "active" : ""}`}
-            aria-pressed={selectedInstrumentId === "demo"}
-            onClick={() => onSelectInstrument("demo")}
-          >
-            <div className="stock-card-title">
-              <span className="market-chip">US</span>
-              <div>
-                <strong>小鹏汽车</strong>
-                <span>XPEV</span>
-              </div>
-              <span className="episode-status">
-                <Clock3 size={12} />
-                回放中
-              </span>
-            </div>
-            <div className="stock-card-meta">
-              <span>演示交易</span>
-              <b>
-                {revealedBuys + revealedSells === 0
-                  ? "尚未成交"
-                  : `${revealedBuys} 买 / ${revealedSells} 卖`}
-              </b>
-            </div>
-          </button>
-        )}
         {!showDemo && importedInstruments.length === 0 && (
           <p className="episode-list-empty">
             暂无导入股票，请先导入交易记录。
@@ -356,51 +480,19 @@ export function EpisodeSidebar({
         )}
 
         {filteredInstruments.length === 0 && importedInstruments.length > 0 && <div className="stock-filter-empty"><p>没有符合条件的股票</p><button type="button" onClick={clearFilters}>清除筛选</button></div>}
-        {filteredInstruments.map((item) => {
-          const status =
-            marketDataStatuses[item.instrument.id] ?? "needs-provider";
-          return (
-            <div
-              className={`stock-card imported ${selectedInstrumentId === item.instrument.id ? "active" : ""}`}
-              key={item.instrument.id}
-            >
-              <button
-                className="stock-card-select"
-                aria-pressed={selectedInstrumentId === item.instrument.id}
-                onClick={() => onSelectInstrument(item.instrument.id)}
-              >
-                <div className="stock-card-title">
-                  <span className="market-chip">{item.instrument.market}</span>
-                  <div>
-                    <strong title={item.instrument.name}>{item.instrument.name}</strong>
-                    <span>{item.instrument.symbol}</span>
-                  </div>
-                </div>
-                <div className="stock-card-meta">
-                  <span>
-                    最近 {shortDate(item.lastTradeAt)}
-                  </span>
-                  <b>{item.tradeCount} 笔成交</b>
-                </div>
-                <div className={`market-data-state ${status}`}>
-                  <Database size={11} />
-                  {marketDataLabels?.[item.instrument.id] ?? marketDataStatusLabel(status)}
-                </div>
-              </button>
-              <button
-                className="stock-refresh"
-                aria-label={`更新${item.instrument.name}行情`}
-                disabled={status === "syncing"}
-                onClick={() => onUpdateMarketData(item.instrument.id)}
-              >
-                <RefreshCw
-                  size={13}
-                  className={status === "syncing" ? "spinning" : ""}
-                />
-              </button>
-            </div>
-          );
-        })}
+        <BoundedEpisodeList
+          key={`${selectedInstrumentId}|${query}|${pendingOnly}|${demoVisible}|${selectedPage}`}
+          importedInstruments={filteredInstruments}
+          demoVisible={demoVisible}
+          selectedInstrumentId={selectedInstrumentId}
+          initialPage={selectedPage}
+          pageSize={pageSize}
+          revealedDemoExecutions={revealedDemoExecutions}
+          onSelectInstrument={onSelectInstrument}
+          marketDataStatuses={marketDataStatuses}
+          marketDataLabels={marketDataLabels}
+          onUpdateMarketData={onUpdateMarketData}
+        />
       </div>
 
       <button className="import-history-link" onClick={onOpenHistory}>

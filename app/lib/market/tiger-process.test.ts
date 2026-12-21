@@ -264,6 +264,23 @@ describe("runTigerBars", () => {
     });
   });
 
+  it("stops the child on cancellation and skips a pre-cancelled request", async () => {
+    const controller = new AbortController();
+    const child = createFakeChild();
+    let killed = 0;
+    let spawned = 0;
+    child.kill = () => { killed++; return true; };
+    const options = {
+      signal: controller.signal,
+      spawn: () => { spawned++; return child; },
+    };
+    const active = runTigerBars(sampleRequest(), options);
+    controller.abort();
+    await expect(active).rejects.toBe(controller.signal.reason);
+    await expect(runTigerBars(sampleRequest(), options)).rejects.toBe(controller.signal.reason);
+    expect({ spawned, killed }).toEqual({ spawned: 1, killed: 1 });
+  });
+
   it("maps helper timeouts to source-timeout and stops the child", async () => {
     const child = createFakeChild();
     let killed = false;

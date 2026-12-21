@@ -244,10 +244,9 @@ export function buildReviewQueue(entries: TradeLibraryEntry[], filter: ReviewQue
       const accountMatches = filter.accounts === undefined
         ? matches(filter.account, episode.accountId)
         : matchesAny(filter.accounts, [episode.accountId]);
-      const brokerMatches = matchesAny(
-        filter.brokers,
-        reviewQueueBrokerTags({ entry, item }).map(({ id }) => id),
-      );
+      const brokers = filter.brokers;
+      const brokerMatches = !brokers?.length ||
+        reviewQueueBrokerTags({ entry, item }).some(({ id }) => brokers.includes(id));
       return matches(filter.status, reviewState(item)) &&
         accountMatches && brokerMatches && marketFilterMatchesRow({ entry, item }, filter.market) &&
         matches(filter.nature, reviewQueueTradeNature({ entry, item })) &&

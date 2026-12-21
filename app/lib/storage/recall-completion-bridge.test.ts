@@ -124,6 +124,17 @@ afterEach(() => {
 });
 
 describe("formal Recall completion bridge", () => {
+  it("checks the current opening before projecting a legacy completion marker", () => {
+    const store = new SqliteStore(database!);
+    completedRecallDocument(store);
+    const episodeId = store.getReviews()[0]!.episodeId;
+    database!.prepare("update recall_documents set finalized_json = json_remove(finalized_json, '$.decisions') where episode_id = ?").run(episodeId);
+    expect(store.getReview(episodeId)).toEqual(store.getReviews()[0]);
+    database!.prepare("update executions set price = '9' where id = 'recall-bridge-buy'").run();
+    expect(store.getReviews()).toEqual([]);
+    expect(store.getReview(episodeId)).toBeUndefined();
+  });
+
   it("projects a newly finalized Recall into the library and both status consumers after reload", () => {
     const store = new SqliteStore(database!);
     const finalized = completedRecallDocument(store);

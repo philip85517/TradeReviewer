@@ -106,6 +106,24 @@ with different drawing ids remain separate; inherited copies of one revision
 are associated with every snapshot but appear once in the Markdown. A changed
 revision or owner appears as a new entry.
 
+Each retained snapshot may also carry the optional persisted
+`exportTextOrder` list of text drawing ids. If `RecallExportOptions.order` does
+not provide `textIdsBySnapshot`, that saved per-snapshot order is used for both
+the manifest and Markdown. Legacy snapshots without the field keep their
+natural drawing order. An explicit `textIdsBySnapshot` entry always wins over
+the saved order. Explicit and persisted orders must be complete permutations of
+the snapshot's text drawings. Stale, duplicate, missing, or unknown ids are
+rejected. Ordering changes only export traversal and leaves retained drawings
+and their digest inputs intact.
+
+The dialog sends drawing ids to the draft owner. They must be unique within
+each snapshot. A source with ambiguous ids cannot persist a reordered list.
+An explicit edit supplies a replacement snapshot to `updateRecallSnapshot`.
+The capture path carries forward surviving ids, drops removed text and appends
+new text in drawing order. Returning to natural order omits the optional field.
+The saved list applies to the Markdown and image export manifest. The separate
+storyboard presentation uses its stage and bundle selections.
+
 ## Browser directory API
 
 ```ts

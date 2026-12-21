@@ -92,10 +92,12 @@ export async function parseBrokerStatement(
       context: options.tradingViewContext,
     });
   }
-  const workbookDetections = adaptersFor("xlsx").map((adapter) => ({
-    adapter,
-    detection: adapter.detect(bytes),
-  }));
+  const workbookDetections = await Promise.all(
+    adaptersFor("xlsx").map(async (adapter) => ({
+      adapter,
+      detection: await adapter.detect(bytes),
+    })),
+  );
   const workbookMatches = workbookDetections.filter(
     ({ detection }) =>
       detection.matched &&

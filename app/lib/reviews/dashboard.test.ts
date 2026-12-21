@@ -229,9 +229,9 @@ describe("dashboard statistics", () => {
 
   it("groups Shanghai and Shenzhen A shares while isolating currency, nature, and simulation run", () => {
     const rows = [
-      row("sh", "100", "2026-01-02T02:00:00.000Z", { instrument: { market: "CN-SH" } }),
-      row("sz", "200", "2026-01-03T02:00:00.000Z", { instrument: { market: "CN-SZ" } }),
-      row("hkd", "300", "2026-01-04T02:00:00.000Z", { instrument: { market: "HK", currency: "HKD" } }),
+      row("sh", "100", "2026-01-02T02:00:00.000Z", { tradeNature: "live", instrument: { market: "CN-SH" } }),
+      row("sz", "200", "2026-01-03T02:00:00.000Z", { tradeNature: "live", instrument: { market: "CN-SZ" } }),
+      row("hkd", "300", "2026-01-04T02:00:00.000Z", { tradeNature: "live", instrument: { market: "HK", currency: "HKD" } }),
       row("sim-a", "400", "2026-01-05T02:00:00.000Z", { tradeNature: "simulation", simulationRunId: "run-a" }),
       row("sim-b", "500", "2026-01-06T02:00:00.000Z", { tradeNature: "simulation", simulationRunId: "run-b" }),
     ];

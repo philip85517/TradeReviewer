@@ -16,7 +16,7 @@ export function useFullscreen(
     typeof HTMLElement !== "undefined" &&
     typeof HTMLElement.prototype.requestFullscreen === "function";
   // eslint-disable-next-line react-hooks/refs -- native fullscreen state must be accurate on the first mounted frame.
-  const [isFullscreen, setIsFullscreen] = useState(() => typeof document !== "undefined" && document.fullscreenElement === targetRef.current);
+  const [isFullscreen, setIsFullscreen] = useState(() => typeof document !== "undefined" && targetRef.current !== null && document.fullscreenElement === targetRef.current);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {

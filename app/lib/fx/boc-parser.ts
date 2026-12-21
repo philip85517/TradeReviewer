@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 
 import type { RequiredForeignCurrency } from "./room-contracts";
+import { normalizeFxCurrency } from "./shared";
 
 export type ParsedBocRate = {
   currency: RequiredForeignCurrency;
@@ -14,16 +15,6 @@ export class BocParseError extends Error {
     this.name = "BocParseError";
   }
 }
-
-const CURRENCY_NAMES: Readonly<Record<string, RequiredForeignCurrency>> = {
-  美元: "USD",
-  "美元(USD)": "USD",
-  USD: "USD",
-  港币: "HKD",
-  港元: "HKD",
-  "港币(HKD)": "HKD",
-  HKD: "HKD",
-};
 
 function decodeEntities(value: string): string {
   return value
@@ -132,8 +123,9 @@ export function parseBocRates(source: string): Map<string, ParsedBocRate> {
     const cells = extractCells(row, "td");
     const requiredCellCount = Math.max(currencyIndex, rateIndex, dateIndex, timeIndex) + 1;
     if (cells.length < requiredCellCount) continue;
-    const currency = CURRENCY_NAMES[cells[currencyIndex]];
-    if (!currency) continue;
+    const normalizedCurrency = normalizeFxCurrency(cells[currencyIndex]);
+    if (!normalizedCurrency || normalizedCurrency === "CNY") continue;
+    const currency = normalizedCurrency as RequiredForeignCurrency;
     const rate = numericRate(cells[rateIndex]);
     const publishedAt = timestamp(cells[dateIndex], cells[timeIndex]);
     if (!rate || !publishedAt) continue;

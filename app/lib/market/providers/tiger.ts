@@ -36,7 +36,7 @@ export type TigerRunBars = (
     beginTime: string;
     endTime: string;
   },
-  options?: Pick<TigerProcessOptions, "configPath">,
+  options?: Pick<TigerProcessOptions, "configPath" | "signal">,
 ) => Promise<TigerBar[]>;
 
 function normalizeTigerSymbol(
@@ -155,6 +155,7 @@ export class TigerProvider implements MarketDataProvider {
   async fetchDaily(
     request: DailyCandleRequest,
     _fetcher?: typeof fetch,
+    signal?: AbortSignal,
   ): Promise<ProviderResult> {
     if (!supportsTigerMarket(request.market)) {
       throw new MarketDataProviderError(
@@ -176,7 +177,7 @@ export class TigerProvider implements MarketDataProvider {
             beginTime: request.startDate,
             endTime: exclusiveEnd.toISOString().slice(0, 10),
           },
-          { configPath: this.config.configPath },
+          { configPath: this.config.configPath, signal },
         ),
         { ...request, providerSymbol },
       );
@@ -202,6 +203,7 @@ export class TigerProvider implements MarketDataProvider {
   async fetchIntraday(
     request: IntradayCandleRequest,
     _fetcher?: typeof fetch,
+    signal?: AbortSignal,
   ): Promise<IntradayProviderResult> {
     if (!supportsTigerMarket(request.market) || request.interval !== "1h") {
       throw new MarketDataProviderError(
@@ -220,7 +222,7 @@ export class TigerProvider implements MarketDataProvider {
             beginTime: tigerUtcTimestamp(request.startTime),
             endTime: tigerUtcTimestamp(request.endTime),
           },
-          { configPath: this.config.configPath },
+          { configPath: this.config.configPath, signal },
         ),
         { ...request, providerSymbol },
       );

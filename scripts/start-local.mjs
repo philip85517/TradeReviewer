@@ -1,4 +1,4 @@
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -95,19 +95,72 @@ function prepareNewDatabase(path) {
   } finally { rmSync(staging, { recursive: true, force: true }); }
 }
 
+/** Create only an explicitly requested deployment database. Normal startup
+ * never calls this for a missing deployment target, so a bad mount cannot be
+ * hidden by an empty replacement database. Schema migration remains in the
+ * normal startup path after this atomic seed exists. */
+export function initializeDeploymentDatabase(runtime, args = []) {
+  if (!args.includes("--init-deployment-database")) return false;
+  if (args.length !== 1) {
+    throw new Error("--init-deployment-database must be used alone");
+  }
+  if (runtime.databaseRole !== "deployment") {
+    throw new Error("--init-deployment-database requires TRADEREVIEW_DB_ROLE=deployment");
+  }
+  if (runtime.databasePathSource !== "environment" && runtime.databasePathSource !== "config") {
+    throw new Error("--init-deployment-database requires an explicit deployment database configuration");
+  }
+  if (lstatSync(runtime.databasePath, { throwIfNoEntry: false })) {
+    throw new Error(`Refusing to initialize an existing deployment database: ${runtime.databasePath}`);
+  }
+  prepareNewDatabase(runtime.databasePath);
+  return true;
+}
+
+function processGroupsFromProc() {
+  if (process.platform !== "linux") return [];
+  const groups = [];
+  for (const entry of readdirSync("/proc", { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^\d+$/.test(entry.name)) continue;
+    try {
+      const stat = readFileSync(`/proc/${entry.name}/stat`, "utf8");
+      const close = stat.lastIndexOf(")");
+      if (close < 0) continue;
+      const fields = stat.slice(close + 1).trim().split(/\s+/);
+      const group = Number(fields[2]); // state, ppid, pgrp
+      if (Number.isSafeInteger(group) && group > 0) groups.push(group);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "EACCES") throw error;
+    }
+  }
+  return groups;
+}
+
+function processGroups() {
+  if (process.platform === "linux" && !existsSync("/bin/ps")) {
+    return processGroupsFromProc();
+  }
+  const output = execFileSync("/bin/ps", ["-axo", "pgid="], { encoding: "utf8", timeout: 1000 });
+  const groups = output.trim().split(/\s+/);
+  if (!groups.every(group => /^\d+$/.test(group) && Number.isSafeInteger(Number(group)))) throw new Error("Cannot read process-group membership");
+  return groups.map(Number);
+}
+
 export function startLocalServer(args = process.argv.slice(2)) {
   const command = process.platform === "win32" ? "vinext.cmd" : "vinext";
   const runtime = resolveRuntimeConfig();
+  // Initialization is a one-shot operation, separate from help or launch.
+  if (initializeDeploymentDatabase(runtime, args)) return;
+  const launchArguments = buildVinextArguments(args, { runtime });
   const environment = buildStartEnvironment({ runtime });
   // Complete all configuration and argument validation before either spawn.
-  const launchArguments = buildVinextArguments(args, { runtime });
   if (!launchArguments.includes('--help')) {
     const explicit = runtime.databasePathSource === "environment";
     const needsFile = environment.TRADEREVIEW_LIBRARY_WORKER === "1";
     if (explicit && needsFile && runtime.databaseRole !== "deployment") {
       prepareNewDatabase(runtime.databasePath);
     }
-    const identity = inspectDatabaseIdentity(runtime.databasePath, explicit && !needsFile);
+    const identity = inspectDatabaseIdentity(runtime.databasePath, explicit && !needsFile && runtime.databaseRole !== "deployment");
     console.log('[TradeReview database] ' + JSON.stringify({ role: runtime.databaseRole, pathSource: runtime.databasePathSource, ...identity }));
     environment.TRADEREVIEW_MANAGED_DATABASE = JSON.stringify({ path: runtime.databasePath, role: runtime.databaseRole });
   }
@@ -115,10 +168,7 @@ export function startLocalServer(args = process.argv.slice(2)) {
   const grouped = process.platform !== 'win32', owned = [];
   let stopping = false, failure = null;
   const groupHasMembers = child => {
-    const output=execFileSync('/bin/ps',['-axo','pgid='],{encoding:'utf8',timeout:1000});
-    const groups=output.trim().split(/\s+/);
-    if(!groups.every(group=>/^\d+$/.test(group)&&Number.isSafeInteger(Number(group))))throw new Error('Cannot read process-group membership');
-    return groups.some(group=>Number(group)===child.pid);
+    return processGroups().some(group => group === child.pid);
   };
   const signalGroup = (child, signal) => {
     if (!child.pid) return;

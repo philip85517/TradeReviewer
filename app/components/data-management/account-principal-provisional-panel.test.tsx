@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,7 +8,7 @@ import {
 } from "../../lib/principal/account-principal-provisional-client";
 import type { AccountPrincipalProvisional } from "../../lib/principal/account-principal-provisional-contracts";
 import { TRADINGVIEW_CANONICAL_ACCOUNT_ID } from "../../lib/trades/tradingview-account-identity";
-import { AccountPrincipalProvisionalPanel } from "./account-principal-provisional-panel";
+import { AccountPrincipalProvisionalPanel, useAccountPrincipalProvisionalPanel } from "./account-principal-provisional-panel";
 
 afterEach(cleanup);
 
@@ -95,6 +95,68 @@ describe("AccountPrincipalProvisionalPanel", () => {
     expect(screen.getByRole("spinbutton", { name: "本金金额" })).toHaveValue(102000);
     expect(screen.getByLabelText("本金来源")).toHaveValue("user-confirmed");
     expect(screen.getByText("当前版本 1")).toBeVisible();
+  });
+
+  it("keeps an absent editor in the same scope and drops it when the selection changes", async () => {
+    const user = userEvent.setup();
+    const principalClient = client();
+    function Session({ active, selection }: { active: boolean; selection: string }) {
+      return useAccountPrincipalProvisionalPanel({ client: principalClient }, active, selection);
+    }
+    const view = render(<Session active selection="all" />);
+    await screen.findByText("CNY 100000");
+    await user.click(screen.getByRole("button", { name: "编辑暂定本金" }));
+    await user.type(screen.getByLabelText("本金来源"), "-draft");
+    view.rerender(<Session active={false} selection="all" />);
+    expect(view.container).toBeEmptyDOMElement();
+    view.rerender(<Session active selection="all" />);
+    expect(screen.getByLabelText("本金来源")).toHaveValue("user-default-draft");
+    expect(principalClient.read).toHaveBeenCalledTimes(1);
+    view.rerender(<Session active={false} selection="canonical" />);
+    view.rerender(<Session active selection="all" />);
+    await screen.findByText("CNY 100000");
+    expect(screen.queryByLabelText("本金来源")).not.toBeInTheDocument();
+    expect(principalClient.revise).not.toHaveBeenCalled();
+  });
+
+  it("isolates a late save when switching accounts so the new editor stays usable", async () => {
+    const user = userEvent.setup();
+    const recordA = { ...record, accountId: "A" };
+    const saveA = Promise.withResolvers<AccountPrincipalProvisional>();
+    const readB = Promise.withResolvers<undefined>();
+    const principalClient = client({
+      read: vi.fn((accountId?: string) => accountId === "A" ? Promise.resolve(recordA) : readB.promise),
+      revise: vi.fn().mockReturnValue(saveA.promise),
+    });
+    const onSaved = vi.fn();
+    const { rerender } = render(
+      <AccountPrincipalProvisionalPanel accountId="A" client={principalClient} onSaved={onSaved} />,
+    );
+
+    await screen.findByText("CNY 100000");
+    await user.click(screen.getByRole("button", { name: "编辑暂定本金" }));
+    const amount = screen.getByRole("spinbutton", { name: "本金金额" });
+    await user.clear(amount);
+    await user.type(amount, "101000");
+    await user.click(screen.getByRole("button", { name: "保存暂定本金" }));
+    expect(principalClient.revise).toHaveBeenCalledWith(expect.objectContaining({ accountId: "A", amount: "101000" }));
+
+    rerender(<AccountPrincipalProvisionalPanel accountId="B" client={principalClient} onSaved={onSaved} />);
+    expect(screen.getByText("账户参考数据 · B")).toBeVisible();
+    expect(screen.queryByText("CNY 100000")).not.toBeInTheDocument();
+    await act(async () => readB.resolve(undefined));
+    await waitFor(() => expect(screen.getByRole("button", { name: "填写暂定本金" })).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "填写暂定本金" }));
+    const draftB = screen.getByRole("spinbutton", { name: "本金金额" });
+    await user.type(draftB, "2500");
+
+    await act(async () => saveA.resolve({ ...recordA, amount: "101000", revision: 1 }));
+    expect(draftB).toBeEnabled();
+    expect(draftB).toHaveValue(2500);
+    expect(screen.getByRole("button", { name: "取消编辑" })).toBeEnabled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByText("账户参考数据 · B")).toBeVisible();
   });
 
   it("does not fabricate the default amount when the canonical record is missing", async () => {

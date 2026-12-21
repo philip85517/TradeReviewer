@@ -141,9 +141,11 @@ export interface MarketDataProvider {
   fetchDaily(
     request: DailyCandleRequest,
     fetcher?: typeof fetch,
+    signal?: AbortSignal,
   ): Promise<ProviderResult>;
   fetchIntraday(
     request: IntradayCandleRequest,
     fetcher?: typeof fetch,
+    signal?: AbortSignal,
   ): Promise<IntradayProviderResult>;
 }

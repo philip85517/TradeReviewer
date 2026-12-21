@@ -10,6 +10,7 @@ import {
   type TradingViewMigrationRollbackPreviewRequest,
   type TradingViewMigrationRollbackRequest,
 } from "../../../lib/storage/tradingview-account-migration-contracts";
+import { ApiDomainError, assertSameOriginMutation, readBoundedJson, apiErrorResponse, LARGE_JSON_BODY_LIMIT } from "../../../lib/http";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -59,11 +60,8 @@ function parseStringArray(value: unknown): string[] | undefined {
 }
 
 async function body(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new Error("invalid-json");
-  }
+  assertSameOriginMutation(request);
+  return readBoundedJson(request, LARGE_JSON_BODY_LIMIT);
 }
 
 function parsePreview(value: unknown): { input: TradingViewMigrationPreviewRequest; sourceAccountIds?: string[]; canonicalAccountId?: string } | undefined {
@@ -156,7 +154,8 @@ export async function postPreview(request: Request): Promise<Response> {
   let parsed: unknown;
   try {
     parsed = await body(request);
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiDomainError) return apiErrorResponse(error);
     return invalid("Migration request must be valid JSON");
   }
   const input = parsePreview(parsed);
@@ -176,7 +175,8 @@ export async function postCommit(request: Request): Promise<Response> {
   let parsed: unknown;
   try {
     parsed = await body(request);
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiDomainError) return apiErrorResponse(error);
     return invalid("Migration request must be valid JSON");
   }
   const input = parseCommit(parsed);
@@ -193,7 +193,8 @@ export async function postRollbackPreview(request: Request): Promise<Response> {
   let parsed: unknown;
   try {
     parsed = await body(request);
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiDomainError) return apiErrorResponse(error);
     return invalid("Migration request must be valid JSON");
   }
   const input = parseRollbackPreview(parsed);
@@ -213,7 +214,8 @@ export async function postRollback(request: Request): Promise<Response> {
   let parsed: unknown;
   try {
     parsed = await body(request);
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiDomainError) return apiErrorResponse(error);
     return invalid("Migration request must be valid JSON");
   }
   const input = parseRollback(parsed);

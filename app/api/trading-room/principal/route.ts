@@ -14,12 +14,13 @@ import {
 } from "../../../lib/principal/principal-model";
 import { TRADINGVIEW_CANONICAL_ACCOUNT_ID } from "../../../lib/trades/tradingview-account-identity";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, DEFAULT_JSON_BODY_LIMIT } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
 export type PrincipalSettingsStore = {
   getSettings: () => Record<string, unknown>;
-  putSettings: (settings: Record<string, unknown>) => void;
+  updateSetting: (key: string, update: (current: unknown) => PrincipalState) => PrincipalState;
 };
 
 function json(body: unknown, status = 200): Response {
@@ -88,19 +89,20 @@ export function createPrincipalHandlers(store: PrincipalSettingsStore) {
       }
     },
     async PUT(request: Request): Promise<Response> {
+      try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
       let body: unknown;
       try {
-        body = await request.json();
-      } catch {
-        return invalidRequest();
+        body = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT);
+      } catch (error) {
+        return apiErrorResponse(error);
       }
       const mutation = parseMutation(body);
       if (!mutation) return invalidRequest();
       try {
-        const current = readState(store);
-        const next = setPrincipalValue(current, mutation.scope, mutation.category, mutation.value);
         if (principalScopeKey(mutation.scope) === "unknown") return invalidRequest();
-        store.putSettings({ [PRINCIPAL_SETTINGS_KEY]: next });
+        const next = store.updateSetting(PRINCIPAL_SETTINGS_KEY, current =>
+          setPrincipalValue(normalizePrincipalState(current ?? emptyPrincipalState()), mutation.scope, mutation.category, mutation.value),
+        );
         return json(next);
       } catch {
         return storageError();
@@ -122,6 +124,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function PUT(request: Request): Promise<Response> {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   try {
     return await createPrincipalHandlers(getDefaultStore()).PUT(request);
   } catch {

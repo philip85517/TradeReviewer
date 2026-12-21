@@ -51,7 +51,11 @@ function checkInterval(
   if (unfinished) {
     return { status: "unfinished", message: unfinished.message ?? "行情更新未完成或未开始，请查看数据状态后重试" };
   }
-  const failed = relevant.find(item => failedStatuses.has(item.status));
+  // A partial interval can retain usable cached candles while still carrying
+  // an explicit refresh error. The relevant interval must surface that error
+  // instead of being treated as ready; unrelated interval errors stay scoped
+  // out by the `relevant` selection above.
+  const failed = relevant.find(item => failedStatuses.has(item.status) || item.error !== undefined);
   if (failed) {
     return { status: "failed", message: failed.error?.message ?? failed.message ?? "行情更新失败，请查看数据状态后重试" };
   }

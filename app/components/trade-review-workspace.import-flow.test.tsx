@@ -23,15 +23,18 @@ import {
   loadImportedExecutions,
   saveImportedExecutions,
 } from "../lib/storage/import-library";
+import { exportLegacyBrowserState } from "../lib/storage/browser-state-export";
 import type { StoredInstrument, StorageMigrationStatus } from "../lib/storage/sqlite-contracts";
 import { loadImportHistory } from "../lib/storage/import-history";
 import { loadMarketDataJobs } from "../lib/storage/market-data-jobs";
-import { IndexedDbMarketDataRepository } from "../lib/storage/indexeddb-market-data-repository";
+import { IndexedDbMarketDataRepository } from "../lib/storage/legacy-indexeddb/indexeddb-market-data-repository";
 import { buildTradeEpisodes } from "../lib/trades/episodes";
 import type { TradeExecution } from "../lib/trades/types";
 import { tradeRepairClient } from "../lib/storage/trade-repair-client";
 import { TradeReviewWorkspace } from "./trade-review-workspace";
+import { UnexpectedDashboard } from "./test-support/unexpected-dashboard";
 import { createLegacySqliteClient } from "./test-support/legacy-sqlite-client";
+import { openLiveWorkspaceEntry } from "./test-support/live-workspace-entry";
 
 const mockSqliteClient = vi.hoisted(() => ({ current: undefined as unknown }));
 
@@ -240,7 +243,7 @@ const cmsEnrichedResult: EnrichedImportResult = {
 // The legacy fixture replaces the entire instrument list on each merge and
 // always reports an unmigrated database. Model SQLite upserts and the migration
 // receipt separately so remounts read the committed names and original fills.
-function createInstrumentStorageFixture() {
+async function createInstrumentStorageFixture() {
   const client = createLegacySqliteClient();
   const instruments = new Map<string, StoredInstrument>();
   let migration: StorageMigrationStatus = null;
@@ -270,6 +273,10 @@ function createInstrumentStorageFixture() {
     },
     mergeExecutions,
   };
+  // Demo entry does not migrate browser storage. Seed the canonical SQLite fixture first.
+  const seed = await exportLegacyBrowserState({ excludeDemo: true });
+  if (!seed) throw new Error("Missing import fixture");
+  await storage.migrate(seed);
   mockSqliteClient.current = storage;
   return storage;
 }
@@ -318,7 +325,7 @@ describe("TradeReviewWorkspace", () => {
     const user = userEvent.setup();
     const monthly = { documentId: "monthly-test", month: "2025-06", templateIds: ["futu-combined"], positions: [], events: [], reviewRequired: true };
     mockDispatcher.mockResolvedValue({ ...cmsParsedResult, broker: "futu", monthly, diagnostics: [{ severity: "warning", code: "zone", message: "请核对来源时区" }] });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "2025-06.pdf", { type: "application/pdf" }));
     expect(await screen.findByRole("heading", { name: "核对月结单与时间口径" })).toBeInTheDocument();
     expect(mockEnrichment).not.toHaveBeenCalled();
@@ -334,7 +341,7 @@ describe("TradeReviewWorkspace", () => {
     mockDispatcher.mockResolvedValueOnce({ ...cmsParsedResult, broker: "futu", blocked: true, monthly, diagnostics: [{ severity: "error", code: "missing-statement-timezone", message: "时区缺失" }] })
       .mockResolvedValueOnce({ ...cmsParsedResult, broker: "futu", monthly, diagnostics: [] });
     mockEnrichment.mockResolvedValue({ ...cmsEnrichedResult, broker: "futu", monthly });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "2025-06.pdf", { type: "application/pdf" }));
     await screen.findByRole("heading", { name: "核对月结单与时间口径" });
     await user.selectOptions(screen.getByLabelText("月结单来源时区"), "Asia/Hong_Kong");
@@ -357,7 +364,7 @@ describe("TradeReviewWorkspace", () => {
     const monthly = { documentId: "new-doc", month: "2026-03", templateIds: ["F4"], positions: [], events: [], reviewRequired: false };
     mockDispatcher.mockResolvedValue({ ...cmsParsedResult, broker: "futu", records: [incoming], monthly, diagnostics: [] });
     mockEnrichment.mockResolvedValue({ ...cmsEnrichedResult, broker: "futu", importable: [incoming], monthly, unresolved: [], exclusions: [] });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "2026-03.pdf", { type: "application/pdf" }));
     await user.click(await screen.findByRole("button", { name: "继续核对并导入" }));
     const save = await screen.findByRole("button", { name: "确认导入并开始更新行情" });
@@ -376,7 +383,7 @@ describe("TradeReviewWorkspace", () => {
     const monthly = { documentId: "futu:same-doc", month: "2026-03", templateIds: ["F4"], positions: [], events: [], reviewRequired: false };
     mockDispatcher.mockResolvedValue({ ...cmsParsedResult, broker: "futu", records: [incoming], monthly, diagnostics: [] });
     mockEnrichment.mockResolvedValue({ ...cmsEnrichedResult, broker: "futu", importable: [incoming], monthly, unresolved: [], exclusions: [] });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "2026-03.pdf", { type: "application/pdf" }));
     await user.click(await screen.findByRole("button", { name: "继续核对并导入" }));
     await user.click(await screen.findByRole("button", { name: "确认导入并开始更新行情" }));
@@ -391,7 +398,7 @@ describe("TradeReviewWorkspace", () => {
     const monthly = { documentId: "futu:same-doc", month: "2026-03", templateIds: ["F4"], positions: [], events: [], reviewRequired: false };
     mockDispatcher.mockResolvedValue({ ...cmsParsedResult, broker: "futu", monthly, diagnostics: [] });
     mockEnrichment.mockResolvedValue({ ...cmsEnrichedResult, broker: "futu", importable: [], monthly, unresolved: [{ market: "CN-SH", symbol: "600938", attempts: [] }] });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "2026-03.pdf", { type: "application/pdf" }));
     await user.click(await screen.findByRole("button", { name: "继续核对并导入" }));
     expect(await screen.findByRole("button", { name: "确认导入并开始更新行情" })).toBeDisabled();
@@ -444,7 +451,7 @@ describe("TradeReviewWorkspace", () => {
       cacheHits: 0,
     });
     saveImportedExecutions([existing]);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "2020-12.pdf", { type: "application/pdf" }));
     await user.click(await screen.findByRole("button", { name: "继续核对并导入" }));
@@ -465,7 +472,7 @@ describe("TradeReviewWorkspace", () => {
     const monthly = { documentId: "futu:cash-only", month: "2025-12", templateIds: ["cash-only"], positions: [], events: [], reviewRequired: false };
     mockDispatcher.mockResolvedValue({ ...cmsParsedResult, broker: "futu", records: [], candidates: [], monthly });
     mockEnrichment.mockResolvedValue({ ...cmsEnrichedResult, broker: "futu", importable: [], unresolved: [], exclusions: [], monthly });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "2025-12.pdf", { type: "application/pdf" }));
     await user.click(await screen.findByRole("button", { name: "继续核对并导入" }));
     await user.click(await screen.findByRole("button", { name: "确认导入并开始更新行情" }));
@@ -484,7 +491,7 @@ describe("TradeReviewWorkspace", () => {
     const monthly = { documentId: "new-balance-doc", accountId: existing.accountId, month: "2026-03", templateIds: ["balance"], positions: [{ documentId: "new-balance-doc", accountId: existing.accountId, market: "CN-SH" as const, symbol: "600938", date: "2026-03-01", quantity: "100", phase: "opening" as const, source: [{ page: 1, row: 1 }] }], events: [], reviewRequired: false };
     mockDispatcher.mockResolvedValue({ ...cmsParsedResult, records: [], candidates: [], monthly });
     mockEnrichment.mockResolvedValue({ ...cmsEnrichedResult, importable: [], unresolved: [], exclusions: [], monthly });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await user.upload(await screen.findByLabelText("导入交易记录"), new File(["pdf"], "balance.pdf", { type: "application/pdf" }));
     await user.click(await screen.findByRole("button", { name: "继续核对并导入" }));
     await user.click(await screen.findByRole("button", { name: "确认导入并开始更新行情" }));
@@ -569,7 +576,14 @@ describe("TradeReviewWorkspace", () => {
       ...options,
       resolver:async () => ({resolved:new Map([['CN-SH:123456',{market:'CN-SH',symbol:'123456',name:'示例标的',assetType:'stock',source:'tencent',confidence:'portal',resolvedAt:'2026-09-07T00:00:00Z'}]]),unresolved:new Map(),cacheHits:0,backgroundRefresh:Promise.resolve()}),
     }));
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
     const file=new File([csv],'演示回放_SSE_123456_2099-01-15.csv',{type:'text/csv'});
     Object.defineProperty(file,'arrayBuffer',{value:async()=>new TextEncoder().encode(csv).buffer});
     await user.upload(await screen.findByLabelText('导入 TradingView 模拟交易'),file);
@@ -595,7 +609,15 @@ describe("TradeReviewWorkspace", () => {
       await pending.promise;
       return { source: "cache", status: "complete", candles: [], requestedRanges: [] };
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} initialView="data" />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry({ view: "data" })}
+        initialFrame={initialFrame}
+        showDemo={false}
+        initialView="data"
+      />,
+    );
     const file = new File([csv], "演示回放_SSE_123456_2099-01-15.csv", { type: "text/csv" });
     Object.defineProperty(file, "arrayBuffer", { value: async () => new TextEncoder().encode(csv).buffer });
     await user.upload(await screen.findByLabelText("导入 TradingView 模拟交易"), file);
@@ -635,11 +657,9 @@ describe("TradeReviewWorkspace", () => {
       sourceFileId: fileFingerprint,
     });
     const migratedExecutions = parsed.records.map((record) => {
-      const {
-        tradeNature: _tradeNature,
-        sourceTradeId: _sourceTradeId,
-        ...legacySource
-      } = record.source;
+      const legacySource = { ...record.source };
+      Reflect.deleteProperty(legacySource, "tradeNature");
+      Reflect.deleteProperty(legacySource, "sourceTradeId");
       const role = record.source.row === 3 ? "entry" : "exit";
       return {
         ...record,
@@ -686,7 +706,14 @@ describe("TradeReviewWorkspace", () => {
       }),
     );
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
     const file = new File([csv], fileName, { type: "text/csv" });
     Object.defineProperty(file, "arrayBuffer", {
       value: async () => bytes.buffer,
@@ -726,7 +753,14 @@ describe("TradeReviewWorkspace", () => {
     mockSqliteClient.current = client;
     saveImportedExecutions(historicalRows);
     await configureCurrentTradingViewCsvImport();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
     const file = new File([csv], fileName, { type: "text/csv" });
     Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
     await user.upload(await screen.findByLabelText("导入 TradingView 模拟交易"), file);
@@ -764,7 +798,14 @@ describe("TradeReviewWorkspace", () => {
     mockSqliteClient.current = client;
     saveImportedExecutions(historicalRows);
     await configureCurrentTradingViewCsvImport();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
     const file = new File([csv], fileName, { type: "text/csv" });
     Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
     await user.upload(await screen.findByLabelText("导入 TradingView 模拟交易"), file);
@@ -784,7 +825,7 @@ describe("TradeReviewWorkspace", () => {
     const user = userEvent.setup();
     mockDispatcher.mockResolvedValue(cmsParsedResult);
     mockEnrichment.mockResolvedValue(cmsEnrichedResult);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await uploadStatement(
       user,
@@ -815,7 +856,7 @@ describe("TradeReviewWorkspace", () => {
     mockSqliteClient.current = client;
     mockDispatcher.mockResolvedValue(cmsParsedResult);
     mockEnrichment.mockResolvedValue(cmsEnrichedResult);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await user.upload(
       await screen.findByLabelText("导入交易记录"),
@@ -859,7 +900,7 @@ describe("TradeReviewWorkspace", () => {
         },
       ],
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await uploadStatement(
       user,
@@ -932,7 +973,7 @@ describe("TradeReviewWorkspace", () => {
     mockEnrichment
       .mockResolvedValueOnce(firstEnriched)
       .mockResolvedValueOnce(cmsEnrichedResult);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await uploadStatement(
       user,
@@ -1028,9 +1069,14 @@ describe("TradeReviewWorkspace", () => {
       revision: { ...request, recordedAt: "2026-09-29T00:00:00.000Z" },
     }));
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    await screen.findByRole("region", { name: "我的交易室" });
-    await user.click(screen.getByRole("button", { name: "交易库" }));
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
     const library = await screen.findByRole("region", { name: "交易库" });
     await user.click(within(library).getByRole("tab", { name: "按标的浏览" }));
     await user.click(
@@ -1085,7 +1131,7 @@ describe("TradeReviewWorkspace", () => {
         ],
       })
       .mockReturnValueOnce(pendingRetry.promise);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await uploadStatement(
       user,
       new File(["pdf"], "招商证券.pdf", { type: "application/pdf" }),
@@ -1117,7 +1163,7 @@ describe("TradeReviewWorkspace", () => {
         ],
       })
       .mockReturnValueOnce(pendingRetry.promise);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await uploadStatement(
       user,
       new File(["pdf"], "招商证券.pdf", { type: "application/pdf" }),
@@ -1145,7 +1191,7 @@ describe("TradeReviewWorkspace", () => {
     saveImportedExecutions(cmsEnrichedResult.importable);
     mockDispatcher.mockResolvedValue(cmsParsedResult);
     mockEnrichment.mockResolvedValue(cmsEnrichedResult);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /中国海油/ });
     await uploadStatement(
       user,
@@ -1193,7 +1239,7 @@ describe("TradeReviewWorkspace", () => {
       ...cmsEnrichedResult,
       importable: incoming,
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await uploadStatement(
       user,
       new File(["pdf"], "重叠区间.pdf", { type: "application/pdf" }),
@@ -1219,7 +1265,7 @@ describe("TradeReviewWorkspace", () => {
     mockMarketDataSync.mockRejectedValueOnce(
       new Error("公开行情暂不可用"),
     );
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await uploadStatement(
       user,
       new File(["pdf"], "招商证券.pdf", { type: "application/pdf" }),
@@ -1239,7 +1285,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("advances one candle without revealing the future and preserves the cursor across periods", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     const cursorBefore = (await screen.findByTestId("replay-cursor")).textContent;
 
@@ -1278,7 +1324,7 @@ describe("TradeReviewWorkspace", () => {
   it("stops replay and reports a recoverable message when a step fails", async () => {
     const user = userEvent.setup();
     rejectNextDemoReplayRequest();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await user.click(
       await screen.findByRole("button", { name: "下一根 K 线" }),
@@ -1311,7 +1357,7 @@ describe("TradeReviewWorkspace", () => {
     saveImportedExecutions([imported]);
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     expect(
       await screen.findByRole("heading", { name: /小米集团-W/ }),
@@ -1421,7 +1467,7 @@ describe("TradeReviewWorkspace", () => {
       requestedRanges: [],
     });
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小米集团-W/ });
     await screen.findByLabelText("图表工具栏");
     expect(document.querySelector(".chart-stage")).toBeInTheDocument();
@@ -1469,7 +1515,7 @@ describe("TradeReviewWorkspace", () => {
       },
     ];
     saveImportedExecutions(raw);
-    const storage = createInstrumentStorageFixture();
+    const storage = await createInstrumentStorageFixture();
     const fallbackFetch = vi.mocked(fetch).getMockImplementation();
     vi.mocked(fetch).mockImplementation((input, init) =>
       String(input) === "/api/instruments/resolve?market=HK&symbol=1810"
@@ -1489,7 +1535,7 @@ describe("TradeReviewWorkspace", () => {
     );
 
     const view = render(
-      <TradeReviewWorkspace initialFrame={initialFrame} />,
+      <TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />,
     );
     await screen.findByRole("heading", { name: /旧证券名称/ });
     await screen.findByLabelText("图表工具栏");
@@ -1529,7 +1575,7 @@ describe("TradeReviewWorkspace", () => {
 
     view.unmount();
     vi.mocked(fetch).mockClear();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     expect(
       (await screen.findAllByRole("heading", {
         name: /小米集团-W（更新）/,
@@ -1565,7 +1611,7 @@ describe("TradeReviewWorkspace", () => {
       fee: "10",
     };
     saveImportedExecutions([existing]);
-    const storage = createInstrumentStorageFixture();
+    const storage = await createInstrumentStorageFixture();
     const fallbackFetch = vi.mocked(fetch).getMockImplementation();
     vi.mocked(fetch).mockImplementation((input, init) =>
       String(input) === "/api/instruments/resolve?market=HK&symbol=1810"
@@ -1574,7 +1620,7 @@ describe("TradeReviewWorkspace", () => {
     );
     mockDispatcher.mockResolvedValue(cmsParsedResult);
     mockEnrichment.mockResolvedValue(cmsEnrichedResult);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小米旧名称/ });
     await screen.findByLabelText("图表工具栏");
 
@@ -1652,7 +1698,7 @@ describe("TradeReviewWorkspace", () => {
       fee: "10",
     };
     saveImportedExecutions([existing]);
-    const storage = createInstrumentStorageFixture();
+    const storage = await createInstrumentStorageFixture();
     const fallbackFetch = vi.mocked(fetch).getMockImplementation();
     vi.mocked(fetch).mockImplementation((input, init) =>
       String(input) === "/api/instruments/resolve?market=HK&symbol=1810"
@@ -1675,7 +1721,7 @@ describe("TradeReviewWorkspace", () => {
       }
       return persist(input);
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findAllByRole("heading", { name: /保存前名称/ });
     await screen.findByLabelText("图表工具栏");
 
@@ -1769,7 +1815,7 @@ describe("TradeReviewWorkspace", () => {
     ];
     saveImportedExecutions(imported);
     vi.mocked(fetch).mockClear();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await screen.findByRole("heading", {
       name: /小鹏汽车/,
@@ -1885,7 +1931,7 @@ describe("TradeReviewWorkspace", () => {
     }
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小米集团-W/ });
     await user.click(screen.getByRole("button", { name: "交易库" }));
     await user.click(await screen.findByRole("tab", { name: "按标的浏览" }));
@@ -1944,7 +1990,7 @@ describe("TradeReviewWorkspace", () => {
     saveImportedExecutions(executions);
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小鹏汽车/ });
     await user.click(screen.getByRole("button", { name: "交易库" }));
     await user.click(await screen.findByRole("tab", { name: "按标的浏览" }));
@@ -2073,10 +2119,10 @@ describe("TradeReviewWorkspace", () => {
       putSuggestionDecision,
     };
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小鹏汽车/ });
     await user.click(screen.getByRole("button", { name: "分析" }));
-    await user.click(screen.getByRole("tab", { name: "模式分析" }));
+    await user.click(await screen.findByRole("tab", { name: "模式分析" }));
     await user.click(await screen.findByText(/待确认规则建议（/));
 
     expect(
@@ -2099,8 +2145,11 @@ describe("TradeReviewWorkspace", () => {
     expect(document.querySelector(".recall-selected-fill")).toHaveTextContent(
       "买 50 @ 10",
     );
+    // Revealing the position changes the recall draft. Let autosave finish
+    // before navigating so the unsaved-review dialog does not intercept it.
+    await waitFor(() => expect(mockRecallRepository.documents.has(episode.id)).toBe(true));
     await user.click(screen.getByRole("button", { name: "分析" }));
-    await user.click(screen.getByRole("tab", { name: "模式分析" }));
+    await user.click(await screen.findByRole("tab", { name: "模式分析" }));
     await user.click(await screen.findByText(/待确认规则建议（/));
     await user.selectOptions(
       screen.getByRole("combobox", {

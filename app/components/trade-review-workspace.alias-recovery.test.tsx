@@ -11,6 +11,7 @@ import type { TradingViewAccountMigrationAlias } from "../lib/storage/tradingvie
 import type { TradingViewMigrationPreview } from "../lib/storage/tradingview-account-migration-contracts";
 import type { TradeExecution } from "../lib/trades/types";
 import { TradeReviewWorkspace } from "./trade-review-workspace";
+import { openLiveWorkspaceEntry } from "./test-support/live-workspace-entry";
 
 const migrationClient = vi.hoisted(() => ({
   preview: vi.fn(),
@@ -132,6 +133,8 @@ describe("TradeReviewWorkspace alias recovery", () => {
     window.localStorage.setItem(sharedScopeStorageKey(), JSON.stringify({ nature: "simulation", accountIds: ["tv-old"], reportCurrency: "CNY", simulationRunId: "source-run-1" }));
 
     render(<TradeReviewWorkspace
+      formalSimulationEntry
+      homeLibraryEntry={openLiveWorkspaceEntry()}
       initialFrame={frame}
       showDemo={false}
       storageClient={storageClient()}
@@ -144,7 +147,7 @@ describe("TradeReviewWorkspace alias recovery", () => {
     resolve(aliases());
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: "交易性质" })).toHaveValue("simulation");
-      expect(screen.getByRole("combobox", { name: "账户范围" })).toHaveValue("tradingview:simulation:default");
+      expect(screen.getByRole("combobox", { name: "共享账户" })).toHaveValue("tradingview:simulation:default");
       expect(screen.getByRole("combobox", { name: "报告计价" })).toHaveValue("CNY");
     });
     await waitFor(() => {
@@ -166,6 +169,8 @@ describe("TradeReviewWorkspace alias recovery", () => {
     window.localStorage.setItem(sharedScopeStorageKey(), oldPreference);
 
     render(<TradeReviewWorkspace
+      formalSimulationEntry
+      homeLibraryEntry={openLiveWorkspaceEntry()}
       initialFrame={frame}
       showDemo={false}
       storageClient={client}
@@ -188,11 +193,11 @@ describe("TradeReviewWorkspace alias recovery", () => {
     expect(window.localStorage.getItem(sharedScopeV2StorageKey())).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "重试账户范围恢复" }));
-    expect(await screen.findByRole("combobox", { name: "账户范围" })).toHaveValue("tradingview:simulation:default");
+    expect(await screen.findByRole("combobox", { name: "共享账户" })).toHaveValue("tradingview:simulation:default");
     expect(screen.getByRole("combobox", { name: "报告计价" })).toHaveValue("original");
-    expect(JSON.parse(window.localStorage.getItem(sharedScopeV2StorageKey())!)).toEqual({
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(sharedScopeV2StorageKey())!)).toEqual({
       nature: "simulation", accountIds: ["tradingview:simulation:default"], reportCurrency: "original", simulationRunId: null,
-    });
+    }));
     expect(window.localStorage.getItem(sharedScopeStorageKey())).toBe(oldPreference);
     expect(loader).toHaveBeenCalledTimes(3);
     expect(migrate).not.toHaveBeenCalled();
@@ -238,6 +243,8 @@ describe("TradeReviewWorkspace alias recovery", () => {
     migrationClient.preview.mockResolvedValue(migrationPreview);
     migrationClient.commit.mockResolvedValue(migrationCommitResult);
     render(<TradeReviewWorkspace
+      formalSimulationEntry
+      homeLibraryEntry={openLiveWorkspaceEntry()}
       initialFrame={frame}
       showDemo={false}
       storageClient={client}
@@ -264,6 +271,8 @@ describe("TradeReviewWorkspace alias recovery", () => {
     Object.defineProperty(window, "localStorage", { configurable: true, get: () => { throw new Error("storage disabled"); } });
     try {
       render(<TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={frame}
         showDemo={false}
         storageClient={storageClient()}

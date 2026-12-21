@@ -45,6 +45,7 @@ type ProviderCandleResult = {
 };
 
 type ProviderRouterOptions = {
+  signal?: AbortSignal;
   environment?: Readonly<Record<string, string | undefined>>;
   tigerConfig?: Pick<TigerOpenApiConfig, "configPath">;
   tigerProvider?: MarketDataProvider;
@@ -80,17 +81,20 @@ async function fetchWithProviderFallback<
   providers: MarketDataProvider[],
   request: Request,
   run: (provider: MarketDataProvider, request: Request) => Promise<Result>,
+  signal?: AbortSignal,
   shouldTryNext?: (result: Result, request: Request) => boolean,
 ) {
   const failures: string[] = [];
   const providerErrors: MarketDataProviderError[] = [];
   let bestPartial: Result | undefined;
   for (const [index, provider] of providers.entries()) {
+    signal?.throwIfAborted();
     if (!provider.supports(request.market as DailyCandleRequest["market"])) {
       continue;
     }
     try {
       const result = await run(provider, request);
+      signal?.throwIfAborted();
       const hasNextProvider = providers
         .slice(index + 1)
         .some((candidate) =>
@@ -118,6 +122,7 @@ async function fetchWithProviderFallback<
       }
       return result;
     } catch (error) {
+      signal?.throwIfAborted();
       providerErrors.push(
         error instanceof MarketDataProviderError
           ? error
@@ -163,7 +168,7 @@ export function createProviderRouter(
 
   return {
     fetchDaily: (request) =>
-      fetchDailyWithCoverage(dailyProviders, request, fetcher),
+      fetchDailyWithCoverage(dailyProviders, request, fetcher, options.signal),
     fetchIntraday: (request) =>
       fetchWithProviderFallback(
         request.interval === "1h"
@@ -193,7 +198,8 @@ export function createProviderRouter(
           : providers,
         request,
         (provider, nextRequest) =>
-          provider.fetchIntraday(nextRequest, fetcher),
+          provider.fetchIntraday(nextRequest, fetcher, options.signal),
+        options.signal,
         (result, nextRequest) =>
           shouldFallBackOnEmptyTigerResult(result) ||
           likelySparseHourlyResult(nextRequest, result),

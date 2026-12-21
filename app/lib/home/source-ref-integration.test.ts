@@ -170,7 +170,7 @@ it('pins production snapshot watermark and refs when a WAL writer commits immedi
     let injected = false;
     const spy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
       const statement = prepare(sql);
-      if (sql === 'SELECT coalesce(max(seq),0) n FROM home_source_change') {
+      if (sql.includes("FROM sqlite_sequence WHERE name='home_source_change'")) {
         const get = statement.get.bind(statement);
         vi.spyOn(statement, 'get').mockImplementation(() => {
           const value = get();

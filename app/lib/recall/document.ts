@@ -1,3 +1,4 @@
+import { isSnapshotTextOrder } from "./snapshot-text-order";
 import { validateRecallExitEvaluations, reconcileRecallExitEvaluationAssociations, getRecallExitEvaluationConflicts } from "./exit-evaluations";
 import { reconcileRecallManualEvaluationAssociations, validateRecallManualEvaluations } from "./manual-evaluations";
 import { validateRecallPlans, recallPlanAssociationBoundary } from "./plans";
@@ -233,6 +234,9 @@ function validateSnapshot(value: unknown, index: number): asserts value is Recal
   const candles = array(snapshot.candles, `snapshot ${index}.candles`);
   candles.forEach((candle, candleIndex) => validateCandle(candle, candleIndex));
   validateDrawings(snapshot.drawings, `snapshot ${index}.drawings`);
+  if (snapshot.exportTextOrder !== undefined && !isSnapshotTextOrder(snapshot.drawings, snapshot.exportTextOrder)) {
+    invalid(`snapshot ${index}.exportTextOrder must include each text drawing exactly once`);
+  }
   if (snapshot.viewport !== undefined) validateViewport(snapshot.viewport);
   validateImageDataUrl(snapshot.imageDataUrl, `snapshot ${index}.imageDataUrl`);
   nonEmptyString(snapshot.createdAt, `snapshot ${index}.createdAt`);
@@ -878,21 +882,36 @@ export function splitRecallDecision(
     if (!sourceSnapshotSet.has(snapshot.id)) return snapshot;
     return { ...snapshot, decisionId: targetBySnapshot.get(snapshot.id) ?? "unassigned" };
   });
+  const sourceIds = new Set([decisionId]);
+  const splitContext = (context: RecallWorkingContext) => {
+    if (context.mode !== "decision" || context.decisionId !== decisionId) return context;
+    const group = normalizedGroups.find(candidate => candidate.executionIds.includes(context.executionCursor));
+    if (!group) return undefined;
+    return remapWorkingContext(context, sourceIds, group.id!,
+      drawing => drawing.recallOwnerId === decisionId ? { ...drawing, recallOwnerId: group.id! } : drawing);
+  };
   let ambiguousPhase = false;
   for (const phase of RECALL_PHASES) {
     const context = next.working.phaseContexts?.[phase];
-    if (!context || context.mode !== "decision" || context.decisionId !== decisionId) continue;
-    const group = normalizedGroups.find((candidate) => candidate.executionIds.includes(context.executionCursor));
-    if (!group) {
+    if (!context) continue;
+    const remapped = splitContext(context);
+    if (!remapped) {
       ambiguousPhase = true;
       continue;
     }
-    next.working.phaseContexts![phase] = remapWorkingContext(context, new Set([decisionId]), group.id!,
-      (drawing) => drawing.recallOwnerId === decisionId ? { ...drawing, recallOwnerId: group.id! } : drawing);
+    next.working.phaseContexts![phase] = remapped;
   }
+  // Each working copy follows its own execution boundary. A different phase
+  // or a retained snapshot must not inherit the active decision's allocation.
+  const { working } = next;
+  if (working.editingContext) working.editingContext = splitContext(working.editingContext) ?? working.editingContext;
+  if (working.decisionDrafts) working.decisionDrafts = working.decisionDrafts.map(draft => splitContext(draft) ?? draft);
+  const phase = working.phase ?? "holding";
+  const active = working.phaseContexts?.[phase] ?? working.editingContext;
+  const previous = document.working.phaseContexts?.[phase] ?? document.working.editingContext;
+  if (previous?.decisionId === decisionId && active) working.selectedDecisionId = active.decisionId;
   next.exitEvaluations = reconcileRecallExitEvaluationAssociations(next).exitEvaluations;
   if (ambiguousPhase) return markNeedsConfirmation(next);
-  if (next.working.selectedDecisionId === decisionId) next.working.selectedDecisionId = decisionId;
   return document.status === "completed" ? markNeedsConfirmation(next) : touch(next);
 }
 

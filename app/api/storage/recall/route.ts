@@ -7,6 +7,7 @@ import {
 } from "../../../lib/recall/server-repository";
 import { RecallValidationError } from "../../../lib/recall/document";
 import type { RecallDocument, RecallSaveInput } from "../../../lib/recall/types";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, LARGE_JSON_BODY_LIMIT } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -68,11 +69,12 @@ function parseSaveBody(value: unknown): RecallSaveInput {
 }
 
 export async function PUT(request: Request): Promise<Response> {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
-    return failure("invalid-request", "request body must be valid JSON", 400);
+    body = await readBoundedJson(request, LARGE_JSON_BODY_LIMIT);
+  } catch (error) {
+    return apiErrorResponse(error);
   }
   try {
     const saved = saveRecallDocument(openSqliteDatabase(), parseSaveBody(body));

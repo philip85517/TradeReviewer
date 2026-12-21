@@ -11,6 +11,7 @@ export type LibraryOptions = {
   defaultScope: Scope;
   markets: readonly { id: string; label: string }[];
   accounts: readonly { id: string; label: string }[];
+  excluded?: { account: number; date: number };
 };
 export type PracticeRow = {
   key: PracticeKey;

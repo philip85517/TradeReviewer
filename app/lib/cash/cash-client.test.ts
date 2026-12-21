@@ -48,7 +48,7 @@ describe("cash client", () => {
       source: "user-confirmed",
       revision: 1,
     };
-    const client = createCashClient(async (_input, _init) => new Response(JSON.stringify({
+    const client = createCashClient(async () => new Response(JSON.stringify({
       error: { code: "revision-conflict", message: "stale" },
       current,
       currentRecord: current,

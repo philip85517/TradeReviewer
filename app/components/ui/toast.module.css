@@ -1,0 +1,116 @@
+.region {
+  position: fixed;
+  inset: auto 20px 20px;
+  z-index: var(--z-toast);
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+/* Keep the replay controls usable while feedback is visible. */
+:global(body:has(.recall-workspace)) .region {
+  bottom: 116px;
+}
+
+/* The wrapped replay bar and the plan panel have no fixed shared height.
+   Keep feedback inside the chart edges, clear of both control groups. */
+@media (min-width: 1080px) {
+  :global(.recall-workspace .recall-chart-column) {
+    anchor-name: --recall-plot;
+  }
+
+  :global(body:has(.recall-workspace)) .region {
+    left: 34%;
+    right: auto;
+    bottom: 190px;
+    justify-items: start;
+  }
+
+  @supports (bottom: anchor(bottom)) {
+    :global(body:has(.recall-workspace)) .region {
+      position-anchor: --recall-plot;
+      left: calc(anchor(left, 30%) + 16px);
+      bottom: calc(anchor(bottom, 160px) + 32px);
+    }
+  }
+
+  :global(body:has(.recall-workspace)) .toast {
+    width: fit-content;
+    max-width: 420px;
+  }
+
+  /* With the plan open the compact plot is only 220px tall. */
+  :global(body:has(.recall-workspace)) .region:has(> :nth-child(3)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: max-content;
+    max-width: 600px;
+  }
+
+  :global(body:has(.recall-workspace)) .region:has(> :nth-child(3)) .toast {
+    max-width: 100%;
+  }
+}
+
+/* A modal owns input and focus until it closes. */
+:global(body:has([aria-modal="true"])) .region {
+  visibility: hidden;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(420px, calc(100vw - 40px));
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-elevated);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 35%);
+  pointer-events: auto;
+  animation: toast-in 160ms ease-out;
+}
+
+.toast > span:first-child {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.toast button {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.toast button:hover,
+.toast button:focus-visible {
+  border-color: var(--border-subtle);
+  background: var(--blue-soft);
+}
+
+.status { border-color: color-mix(in srgb, var(--green) 55%, var(--border-subtle)); }
+.alert { border-color: color-mix(in srgb, var(--red) 65%, var(--border-subtle)); }
+.pausedHint {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.pausedHint[aria-hidden="true"] { visibility: hidden; }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation: none; }
+}

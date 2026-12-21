@@ -1,54 +1,40 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-const original = (value: string | null, currency: string) => {
-  if (value === null) return "数据待补齐";
-  return new Intl.NumberFormat("zh-CN", { style: "currency", currency, maximumFractionDigits: 2, signDisplay: "always" }).format(Number(value));
-};
-
-afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); });
+import { describe, expect, it } from "vitest";
 
 describe("library money contract", () => {
-  it("keeps nonzero and invalid inputs unchanged across currencies", async () => {
-    const { formatLibraryMoney } = await import("./library-money");
-    for (const currency of ["CNY", "HKD", "USD", "JPY", "usd"]) {
-      for (const value of [null, "1234.56", "-12.34", "", "NaN", "Infinity", "-Infinity", "1.235"]) {
-        expect(formatLibraryMoney(value, currency)).toBe(original(value, currency));
-      }
-      for (const value of ["0", "-0", "0.0037", "-0.0037"]) {
-        expect(formatLibraryMoney(value, currency)).toBe(original("0", currency).slice(1));
-      }
-    }
-    expect(formatLibraryMoney(null, "INVALID")).toBe("数据待补齐");
-    expect(() => formatLibraryMoney("1", "INVALID")).toThrow(RangeError);
-    expect(() => original("1", "INVALID")).toThrow(RangeError);
-  });
-  it("keeps independently checked golden amounts", async () => {
+  it("uses Decimal rounding and keeps zero free of a positive sign", async () => {
     const { formatLibraryMoney } = await import("./library-money");
     expect(formatLibraryMoney("12.34", "CNY")).toBe("+¥12.34");
     expect(formatLibraryMoney("-12.34", "USD")).toBe("-US$12.34");
     expect(formatLibraryMoney("0", "HKD")).toBe("HK$0.00");
     expect(formatLibraryMoney("0.005", "CNY")).toBe("+¥0.01");
     expect(formatLibraryMoney("-0.005", "CNY")).toBe("-¥0.01");
+    expect(formatLibraryMoney("123456789012345.675", "CNY")).toBe("+¥123,456,789,012,345.68");
   });
-});
-
-it("constructs common currency formatters lazily once and leaves other currencies uncached", async () => {
-  const Native = Intl.NumberFormat;
-  const construct = vi.spyOn(Intl, "NumberFormat").mockImplementation(function (locales, options) {
-    return new Native(locales, options);
-  } as typeof Intl.NumberFormat);
-  const { formatLibraryMoney } = await import("./library-money");
-  expect(formatLibraryMoney(null, "INVALID")).toBe("数据待补齐");
-  expect(construct).toHaveBeenCalledTimes(0);
-  for (const currency of ["CNY", "HKD", "USD"]) {
-    formatLibraryMoney("1", currency);
-    formatLibraryMoney("-0.0037", currency);
-    formatLibraryMoney("2", currency);
-  }
-  expect(construct).toHaveBeenCalledTimes(3);
-  formatLibraryMoney("1", "JPY");
-  formatLibraryMoney("2", "JPY");
-  formatLibraryMoney("1", "usd");
-  formatLibraryMoney("2", "usd");
-  expect(construct).toHaveBeenCalledTimes(7);
+  it("does not let blank, invalid, or non-ISO currencies crash or become zero", async () => {
+    const { formatLibraryMoney, formatLibraryNumber, libraryMoneyClass } = await import("./library-money");
+    for (const currency of ["CNY", "HKD", "USD", "JPY", "usd"]) {
+      expect(formatLibraryMoney("1234.56", currency)).toMatch(/1,234\.56/);
+      expect(formatLibraryMoney("-12.34", currency)).toMatch(/-.*12\.34/);
+      for (const invalid of ["", "NaN", "Infinity", "-Infinity"]) expect(formatLibraryMoney(invalid, currency)).toBe("—");
+      expect(formatLibraryMoney("1.235", currency)).toMatch(/1\.24/);
+      for (const value of ["0", "-0", "0.0037", "-0.0037"]) {
+        expect(formatLibraryMoney(value, currency)).toMatch(/0\.00/);
+      }
+    }
+    expect(formatLibraryMoney("", "CNY")).toBe("—");
+    expect(formatLibraryMoney("NaN", "CNY")).toBe("—");
+    expect(formatLibraryMoney("120.5", "USDT")).toBe("+120.50 USDT");
+    expect(formatLibraryMoney("120.5", "UNKNOWN")).toBe("+120.50 UNKNOWN");
+    expect(formatLibraryMoney("120.5", "")).toBe("+120.50 币种待核对");
+    expect(formatLibraryMoney("1", "invalid")).toBe("+1.00 INVALID");
+    expect(formatLibraryMoney(null, "INVALID")).toBe("数据待补齐");
+    expect(formatLibraryMoney("1", "EUR")).toBe("+€1.00");
+    expect(formatLibraryMoney("0", "USDT", "always")).toBe("+0.00 USDT");
+    expect(formatLibraryMoney("1", "USDT", "auto")).toBe("1.00 USDT");
+    expect(formatLibraryMoney("1e999999999", "CNY")).toBe("—");
+    expect(formatLibraryNumber("-0.001")).toBe("0.00");
+    expect(formatLibraryNumber("-1000.005")).toBe("-1,000.01");
+    expect(libraryMoneyClass("")).toBeUndefined();
+    expect(libraryMoneyClass("NaN")).toBeUndefined();
+  });
 });

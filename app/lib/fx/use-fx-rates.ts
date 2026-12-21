@@ -94,6 +94,55 @@ async function fetchFxState(method: "GET" | "POST", signal: AbortSignal): Promis
   return body;
 }
 
+type SharedFxGet = {
+  controller: AbortController;
+  promise: Promise<FxState>;
+  subscribers: number;
+  settled: boolean;
+};
+
+let sharedFxGet: SharedFxGet | null = null;
+
+function acquireSharedFxGet() {
+  let entry = sharedFxGet;
+  if (!entry) {
+    const controller = new AbortController();
+    const promise = fetchFxState("GET", controller.signal);
+    entry = { controller, promise, subscribers: 0, settled: false };
+    sharedFxGet = entry;
+    void promise.then(
+      () => {
+        entry!.settled = true;
+        if (sharedFxGet === entry) sharedFxGet = null;
+      },
+      () => {
+        entry!.settled = true;
+        if (sharedFxGet === entry) sharedFxGet = null;
+      },
+    );
+  }
+  entry.subscribers += 1;
+  let released = false;
+  return {
+    promise: entry.promise,
+    release: () => {
+      if (released) return;
+      released = true;
+      entry!.subscribers -= 1;
+      if (entry!.subscribers === 0 && !entry!.settled) {
+        if (sharedFxGet === entry) sharedFxGet = null;
+        entry!.controller.abort();
+      }
+    },
+  };
+}
+
+function invalidateSharedFxGet() {
+  const entry = sharedFxGet;
+  sharedFxGet = null;
+  if (entry && entry.subscribers === 0 && !entry.settled) entry.controller.abort();
+}
+
 export function useFxRates({ enabled = true, shouldTransitionInitialGet }: UseFxRatesOptions = {}): UseFxRatesResult {
   const [rates, setRates] = useState<Rates>({
     state: null, libraryFx: null, apiSnapshot: null, loading: enabled, refreshing: false, error: null,
@@ -104,6 +153,7 @@ export function useFxRates({ enabled = true, shouldTransitionInitialGet }: UseFx
   // Capture the entry once. Later navigation must not restart the request.
   const initialGetPolicy = useRef(enabled ? shouldTransitionInitialGet : undefined);
   const requestRef = useRef<AbortController | null>(null);
+  const getLeaseRef = useRef<(() => void) | null>(null);
 
   // Bootstrap provides an estimate for the live library only. The dashboard
   // and the data panel continue to receive just the API response.
@@ -129,8 +179,12 @@ export function useFxRates({ enabled = true, shouldTransitionInitialGet }: UseFx
       setRates(current => current.loading === loading && current.refreshing === !loading && !current.error
         ? current : { ...current, loading, refreshing: !loading, error: null });
     }
+    let releaseGet: (() => void) | undefined;
     try {
-      const state = await fetchFxState(method, controller.signal);
+      const getLease = loading ? acquireSharedFxGet() : null;
+      releaseGet = getLease?.release;
+      if (releaseGet) getLeaseRef.current = releaseGet;
+      const state = await (getLease ? getLease.promise : fetchFxState(method, controller.signal));
       if (requestRef.current !== controller) return;
       publish(current => {
         const saved = current.libraryFx;
@@ -156,6 +210,8 @@ export function useFxRates({ enabled = true, shouldTransitionInitialGet }: UseFx
       const error = errorMessage(caught);
       publish(current => ({ ...current, loading: false, refreshing: false, error }));
     } finally {
+      releaseGet?.();
+      if (getLeaseRef.current === releaseGet) getLeaseRef.current = null;
       if (requestRef.current === controller) requestRef.current = null;
     }
   }, []);
@@ -175,6 +231,8 @@ export function useFxRates({ enabled = true, shouldTransitionInitialGet }: UseFx
       initialLoading.current = false;
       requestRef.current?.abort();
       requestRef.current = null;
+      getLeaseRef.current?.();
+      getLeaseRef.current = null;
       setRates(current => current.loading || current.refreshing
         ? { ...current, loading: false, refreshing: false } : current);
     };
@@ -183,9 +241,16 @@ export function useFxRates({ enabled = true, shouldTransitionInitialGet }: UseFx
   const refresh = useCallback(async () => {
     if (!enabled) return;
     requestRef.current?.abort();
+    getLeaseRef.current?.();
+    getLeaseRef.current = null;
+    invalidateSharedFxGet();
     const controller = new AbortController();
     requestRef.current = controller;
-    await request("POST", controller);
+    try {
+      await request("POST", controller);
+    } finally {
+      invalidateSharedFxGet();
+    }
   }, [enabled, request]);
 
   return { ...rates, acceptLibraryFx, refresh };

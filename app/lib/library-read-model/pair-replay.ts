@@ -8,6 +8,8 @@ export type PairReplayFrame = {
   target: PairReplayTarget;
   step: number;
   candles: Candle[];
+  /** Exchange sessions without an observed bar up to the last revealed bar. */
+  missingSessions: number;
   executions: TradeExecution[];
   canBar: boolean;
   canTrade: boolean;

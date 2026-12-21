@@ -10,6 +10,7 @@ import {
   type FxState,
 } from "./room-contracts";
 import { parseBocRates, type ParsedBocRate } from "./boc-parser";
+import { FX_ROOM_TIMEOUT_MS } from "./shared";
 
 export type FxSettingsStore = {
   getSettings: () => Record<string, unknown>;
@@ -34,7 +35,6 @@ export type FxService = {
 };
 
 const SHANGHAI_TIME_ZONE = "Asia/Shanghai";
-const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_ATTEMPTS = 2;
 
 function storedState(store: FxSettingsStore): FxState {
@@ -130,7 +130,7 @@ export function createFxService(options: FxServiceOptions): FxService {
   const fetcher = options.fetcher ?? fetch;
   const now = options.now ?? (() => new Date());
   const sleep = options.sleep ?? ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? FX_ROOM_TIMEOUT_MS;
   const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS));
   let inFlight: Promise<FxState> | null = null;
 

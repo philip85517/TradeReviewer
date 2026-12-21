@@ -23,7 +23,7 @@ import {
   REVIEWS,
   TAG_SUGGESTIONS,
   transactionDone,
-} from "./indexeddb-schema";
+} from "./legacy-indexeddb/indexeddb-schema";
 import { SqliteStore } from "./sqlite-store";
 
 const DATABASE = "trade-reviewer";

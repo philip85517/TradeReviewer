@@ -36,6 +36,7 @@ export type TigerProcessOptions = {
   pythonCommand?: string;
   helperPath?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 };
 
 type TigerReadable = Readable & {
@@ -135,6 +136,8 @@ export async function runTigerBars(
   request: TigerBarRequest,
   options: TigerProcessOptions = {},
 ): Promise<TigerBar[]> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const configPath =
     options.configPath?.trim() || process.env.TIGER_OPENAPI_CONFIG?.trim();
   if (!configPath) {
@@ -170,16 +173,23 @@ export async function runTigerBars(
       }
       settled = true;
       clearTimeout(timeout);
+      signal?.removeEventListener("abort", cancel);
       child.stdout.removeAllListeners();
       child.stderr.removeAllListeners();
       child.removeAllListeners();
+      // A killed child can emit a late error before its close event.
+      child.on("error", () => {});
       if (!result.ok) {
-        reject(result.error);
+        reject(signal?.aborted ? signal.reason : result.error);
         return;
       }
       resolve(result.bars);
     };
 
+    const cancel = () => {
+      child.kill();
+      finish({ ok: false, error: unavailableError() });
+    };
     const timeout = setTimeout(() => {
       child.kill();
       finish({ ok: false, error: timeoutError() });
@@ -220,6 +230,8 @@ export async function runTigerBars(
     child.stdin.on("error", () => {
       finish({ ok: false, error: unavailableError() });
     });
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) return cancel();
     child.stdin.end(`${JSON.stringify(request)}\n`);
   });
 }

@@ -88,6 +88,7 @@ export function projectLiveDirectory(directory: LiveDirectory, input: Inputs) {
       prices.set(row.instrument, candle && { ...candle });
     }
     return { instrument, episodeId: row.episodeId, accountId: row.accountId, state,
+      closeDate: row.closeDate, metrics: row.metrics,
       ...valueRow(row, prices.get(row.instrument), review, instrument), tags: review?.confirmedTagIds ?? [] };
   });
   const pending: typeof rows = [];

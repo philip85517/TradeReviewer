@@ -7,7 +7,7 @@ import type { LibraryScopeBootstrap, StorageBootstrap } from "../lib/storage/sql
 import type { TradeExecution } from "../lib/trades/types";
 import { TradeReviewWorkspace } from "./trade-review-workspace";
 import { createLegacySqliteClient } from "./test-support/legacy-sqlite-client";
-import { fullLibraryEntry } from "./homepage-preview/full-library";
+import { fullLibraryEntry } from "./home/full-library";
 const frame = { cursorIndex: 0, cursor: "2026-11-20T14:30:00.000Z", candles15m: [], executions: [], canGoBack: false, canGoForward: false };
 const execution: TradeExecution = { id: "a-buy", source: { platform: "futu", tradeNature: "live", row: 2 }, accountId: "acct", accountLabel: "账户 A", instrument: { id: "US:A", symbol: "A", name: "Alpha", market: "US", currency: "USD" }, side: "buy", executedAt: "2016-01-02T14:30:00.000Z", quantity: "1", price: "10", fee: "0" };
 const bootstrap: StorageBootstrap = { schemaVersion: 1, migration: null, executions: [execution], importHistory: [], instruments: [], reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [], settings: {} };
@@ -23,6 +23,19 @@ function setup(scopeRead = vi.fn(async()=>scoped), from: string | null = null) {
 beforeEach(()=>{window.localStorage.clear();vi.stubGlobal("fetch",vi.fn(async()=>Response.json({})));});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe("real workspace scoped library lifecycle",()=>{
+  it("keeps each typed stock-search character while scoped full read is pending", async () => {
+    const { client, full } = setup();
+    const user = userEvent.setup();
+    await waitFor(() => expect(document.querySelector(".library-stock-row")).not.toBeNull());
+    const input = screen.getByRole("searchbox", { name: "搜索股票" });
+    await user.type(input, "Alpha");
+    expect(client.getBootstrap).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue("Alpha");
+    expect(screen.getByRole("button", { name: "清除交易库搜索" })).toBeVisible();
+    await act(async () => full.resolve(bootstrap));
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "搜索股票" })).toHaveValue("Alpha"));
+  });
+
   it("renders real security rows without full/bootstrap/alias reads and retains search draft during upgrade",async()=>{
     const {client,full,alias}=setup();
     await waitFor(()=>expect(document.querySelector(".library-stock-row")?.textContent).toContain("Alpha"));

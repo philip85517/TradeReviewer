@@ -48,11 +48,11 @@ export type StatementWorkbookAdapter = {
   kind: "xlsx";
   id: string;
   broker: StatementBroker;
-  detect: (bytes: Uint8Array) => DetectionResult;
+  detect: (bytes: Uint8Array) => Promise<DetectionResult>;
   parse: (
     bytes: Uint8Array,
     options: StatementAdapterOptions,
-  ) => StatementParseResult;
+  ) => Promise<StatementParseResult>;
 };
 
 export type StatementAdapter = StatementPdfAdapter | StatementWorkbookAdapter;

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -55,6 +55,24 @@ describe("ReferenceCapitalPanel", () => {
     await user.type(screen.getByLabelText("金额"), "2500");
     await user.click(screen.getByRole("button", { name: "保存参考资本" }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ accountId: "acct-b", amount: "2500" }));
+  });
+
+  it("ignores a late edit receipt after switching away and back to the same account", async () => {
+    const user = userEvent.setup();
+    const pending = Promise.withResolvers<boolean>();
+    const props = { state, nature: "live" as const, simulationRunId: null, onSave: vi.fn(() => pending.promise), onRemove: vi.fn() };
+    const panel = (id: string) => <ReferenceCapitalPanel {...props} accounts={[{ id, label: id }]} />;
+    const view = render(panel("acct-a"));
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    await user.click(screen.getByRole("button", { name: "保存修改" }));
+    expect(props.onSave).toHaveBeenCalledTimes(1);
+    view.rerender(panel("acct-b"));
+    view.rerender(panel("acct-a"));
+    expect(screen.getByLabelText("金额")).toHaveValue("");
+    await user.type(screen.getByLabelText("金额"), "781");
+    await act(async () => pending.resolve(true));
+    expect(screen.getByLabelText("金额")).toHaveValue("781");
+    expect(screen.queryByText("已更新参考分配资本")).not.toBeInTheDocument();
   });
 
   it("edits by id and cancel returns to a clean new configuration", async () => {

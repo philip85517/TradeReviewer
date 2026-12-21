@@ -385,6 +385,28 @@ describe("provider routing", () => {
     expect(requested.length).toBeGreaterThan(2);
   });
 
+  it("reads Tencent US ETF daily candles under the .AM symbol after empty candidates", async () => {
+    const result = await new TencentProvider().fetchDaily(
+      {
+        instrumentId: "US:SPY",
+        symbol: "SPY",
+        market: "US",
+        startDate: "2025-08-06",
+        endDate: "2025-08-06",
+      },
+      async (input) => {
+        const symbol = new URL(String(input)).searchParams.get("param")!.split(",")[0];
+        const day = symbol === "usSPY.AM"
+          ? [["2025-08-06", "10", "11", "12", "9", "100"]]
+          : [];
+        return Response.json({ data: { [symbol]: { day } } });
+      },
+    );
+
+    expect(result.providerSymbol).toBe("usSPY.AM");
+    expect(result.candles).toMatchObject([{ tradingDate: "2025-08-06", close: "11" }]);
+  });
+
   it("falls back to Eastmoney when Tencent is unavailable for A shares", async () => {
     const fetcher: typeof fetch = async (input) => {
       const url = String(input);
@@ -660,7 +682,15 @@ describe("provider routing", () => {
       },
     );
 
-    const result = await createProviderRouter(fetch, {
+    // Tiger only covered Jan 2. Exercise the public fallback for Jan 3 offline.
+    const fetcher: typeof fetch = async (input) => {
+      const [symbol, , start, end] = new URL(String(input)).searchParams.get("param")!.split(",");
+      calls.push(`${symbol}:${start}:${end}`);
+      return Response.json({
+        data: { [symbol]: { day: [["2025-01-03", "101", "102", "104", "99", "800"]] } },
+      });
+    };
+    const result = await createProviderRouter(fetcher, {
       tigerConfig: { configPath: "/tmp/tiger.properties" },
       tigerProvider: tiger,
     }).fetchDaily({
@@ -671,8 +701,10 @@ describe("provider routing", () => {
       endDate: "2025-01-03",
     });
 
-    expect(calls).toEqual(["tiger:day"]);
+    expect(calls).toEqual(["tiger:day", "usAAPL.N:2025-01-03:2025-01-03"]);
     expect(result.provider).toBe("tiger");
+    expect(result.candleSources?.["2025-01-02"].provider).toBe("tiger");
+    expect(result.candleSources?.["2025-01-03"].provider).toBe("tencent");
   });
 
   it("tries Tiger before public providers for HK hourly when configured", async () => {

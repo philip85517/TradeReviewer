@@ -199,7 +199,7 @@ describe("localized metadata hydration selection", () => {
           signal: controller.signal,
           reload: async (ids) => {
             reloadIds.push(ids);
-            return current;
+            return instruments;
           },
           onProgress: setCurrent,
           resolver,
@@ -347,10 +347,14 @@ describe("localized metadata hydration selection", () => {
         backgroundRefresh: Promise.resolve(),
       };
     });
+    let persisted = initial;
     let addExtra!: () => void;
     function EffectHarness() {
       const [current, setCurrent] = useState(initial);
-      addExtra = () => setCurrent([...initial, extra]);
+      addExtra = () => {
+        persisted = [...initial, extra];
+        setCurrent(persisted);
+      };
       useEffect(() => {
         queue.enqueue(current);
       }, [current]);
@@ -359,7 +363,7 @@ describe("localized metadata hydration selection", () => {
         void queue.run({
           repository: {} as never,
           signal: controller.signal,
-          reload: async () => current,
+          reload: async () => persisted,
           onProgress: setCurrent,
           resolver,
         });

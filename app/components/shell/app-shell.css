@@ -1,0 +1,142 @@
+.app-shell {
+  min-width: 0;
+  min-height: 100dvh;
+}
+
+.app-shell-content {
+  min-width: 0;
+  min-height: 100dvh;
+}
+
+.app-shell-desktop {
+  display: flex;
+  width: 100%;
+}
+
+.app-shell-desktop > .app-shell-content {
+  width: calc(100% - 72px);
+  margin-left: 72px;
+  flex: 1 1 auto;
+}
+
+.app-shell-rail {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 40;
+  width: 72px;
+  height: 100dvh;
+  min-height: 100dvh;
+  padding: 16px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  overflow-y: auto;
+  color: #a8b6cb;
+  background: #0e1622;
+  border-right: 1px solid #283448;
+}
+
+.app-shell-rail .room-logo {
+  width: 56px;
+  height: 48px;
+  flex: 0 0 48px;
+  display: grid;
+  place-items: center;
+  color: #6ca8ff;
+  font: 700 20px/26px system-ui, sans-serif;
+}
+
+.room-rail-items {
+  width: 56px;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.room-rail-items .room-settings {
+  margin-top: auto;
+}
+
+.app-shell-rail .room-item {
+  width: 56px;
+  height: 56px;
+  min-height: 56px;
+  flex: 0 0 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: #a8b6cb;
+  background: transparent;
+  font: 400 12px/16px system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.app-shell-rail .room-item svg {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: inherit;
+}
+
+.app-shell-rail[aria-busy='true'] .room-item:not(.room-strategy) {
+  cursor: wait;
+}
+
+.app-shell-rail .room-item:hover:not(:disabled):not([aria-current='page']) {
+  color: #b7d0ff;
+  background: #1c2b42;
+}
+
+.app-shell-rail .room-item:active:not(:disabled) {
+  background: #243b5c;
+}
+
+.app-shell-rail .room-item[aria-current='page'] {
+  color: #6ca8ff;
+  background: #162233;
+}
+
+.app-shell-rail .room-item:focus-visible {
+  outline: 2px solid #a9c8ff;
+  outline-offset: 2px;
+}
+
+.app-shell-rail .room-strategy {
+  color: #53647b;
+  cursor: not-allowed;
+  gap: 1px;
+}
+
+.app-shell-rail .room-strategy small {
+  color: #899bb6;
+  font: 400 10px/12px system-ui, sans-serif;
+}
+
+@media (max-width: 1039px) {
+  .app-shell-desktop {
+    display: block;
+  }
+
+  .app-shell-desktop > .app-shell-content {
+    width: auto;
+    margin-left: 0;
+  }
+}
+
+@media (min-width: 1040px) {
+  .app-shell-desktop .trade-review-app {
+    min-width: 0;
+  }
+
+  .app-shell-desktop .library-preview {
+    inset: 0 0 0 72px;
+  }
+}

@@ -1,5 +1,4 @@
 import Decimal from "decimal.js";
-import * as XLSX from "xlsx";
 
 import {
   canonicalInstrumentId,
@@ -49,14 +48,58 @@ type TradingViewRow = Record<string, string | number | null | undefined>;
 type RowWithNumber = { row: TradingViewRow; sourceRow: number };
 type PairedRows = { id: string; entry?: RowWithNumber; exit?: RowWithNumber };
 
-function csvWorkbook(input: ArrayBuffer | Uint8Array) {
+function csvRecords(input: ArrayBuffer | Uint8Array): string[][] {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const source = new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "");
-  return XLSX.read(source, {
-    type: "string",
-    cellDates: false,
-    raw: false,
-  });
+  const records: string[][] = [];
+  let record: string[] = [];
+  let field = "";
+  let quoted = false;
+  let atFieldStart = true;
+
+  const pushField = () => {
+    record.push(field);
+    field = "";
+    atFieldStart = true;
+  };
+  const pushRecord = () => {
+    pushField();
+    if (!(record.length === 1 && record[0] === "" && records.length === 0)) {
+      records.push(record);
+    }
+    record = [];
+  };
+
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index];
+    if (quoted) {
+      if (character === '"') {
+        if (source[index + 1] === '"') {
+          field += '"';
+          index += 1;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += character;
+      }
+      continue;
+    }
+    if (character === '"' && atFieldStart) {
+      quoted = true;
+      atFieldStart = false;
+    } else if (character === ",") {
+      pushField();
+    } else if (character === "\n" || character === "\r") {
+      if (character === "\r" && source[index + 1] === "\n") index += 1;
+      pushRecord();
+    } else {
+      field += character;
+      atFieldStart = false;
+    }
+  }
+  if (field.length > 0 || record.length > 0 || source.endsWith(",")) pushRecord();
+  return records;
 }
 
 function text(value: unknown) {
@@ -99,25 +142,17 @@ function parseDate(value: unknown) {
 }
 
 function csvRows(input: ArrayBuffer | Uint8Array): TradingViewRow[] {
-  const workbook = csvWorkbook(input);
-  const sheet = workbook.Sheets[workbook.SheetNames[0] ?? ""];
-  if (!sheet) return [];
-  return XLSX.utils.sheet_to_json<TradingViewRow>(sheet, {
-    defval: "",
-    raw: false,
-  });
+  const [headers = [], ...rows] = csvRecords(input);
+  return rows.map((values) =>
+    headers.reduce<TradingViewRow>((row, header, index) => {
+      if (header) row[header] = values[index] ?? "";
+      return row;
+    }, {}),
+  );
 }
 
 function headerValues(input: ArrayBuffer | Uint8Array) {
-  const workbook = csvWorkbook(input);
-  const sheet = workbook.Sheets[workbook.SheetNames[0] ?? ""];
-  if (!sheet) return [];
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-    header: 1,
-    defval: "",
-    raw: false,
-  });
-  return (rows[0] ?? []).map(text);
+  return (csvRecords(input)[0] ?? []).map(text);
 }
 
 export function detectTradingViewSimulationCsv(
@@ -353,7 +388,19 @@ export function parseTradingViewSimulationCsv(
     if (!pair.entry || !pair.exit) {
       const row = pair.entry ?? pair.exit;
       diagnostics.push(diagnostic("incomplete-tradingview-trade", `交易编号 ${pair.id} 缺少${pair.entry ? "出场" : "进场"}行`, row?.sourceRow, pair.id));
-      exclusions.push(exclusion(pair.id));
+      // Keep an unmatched entry as an explicit open tail.  The projection
+      // can then retain closed pairs and expose the remaining quantity while
+      // leaving total/unrealized P&L unknown.  An orphan exit is not safe to
+      // interpret as an open position and remains excluded.
+      if (pair.entry) {
+        try {
+          records.push(execution(pair, pair.entry, "entry", context, options.fileName, options.sourceFileId, undefined, nonNegativeNumber(pair.entry.row["手续费 CNY"] ?? 0)));
+        } catch {
+          exclusions.push(exclusion(pair.id));
+        }
+      } else {
+        exclusions.push(exclusion(pair.id));
+      }
       continue;
     }
     try {

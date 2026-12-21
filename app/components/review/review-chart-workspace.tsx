@@ -1,5 +1,6 @@
 "use client";
 
+import { formatLibraryMoney, formatUnsignedLibraryMoney } from "../library/library-money";
 import { CalendarDays, CircleDollarSign } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { EpisodeNotesProps } from "./episode-notes-panel";
@@ -17,7 +18,7 @@ import {
   type DrawingTool,
 } from "../../lib/chart/drawings";
 import type { TimeframeAvailability } from "../../lib/market/availability";
-import type { Candle, Timeframe } from "../../lib/market/types";
+import { candleKnowledgeAt, type Candle, type Timeframe } from "../../lib/market/types";
 import type { PositionLedgerSnapshot } from "../../lib/replay/position-ledger";
 import type { PositionPathMetrics } from "../../lib/replay/position-path-metrics";
 import {
@@ -40,7 +41,7 @@ import { DrawingLayersPanel } from "../chart/drawing-layers-panel";
 import { DrawingToolbar } from "../chart/drawing-toolbar";
 import type { SearchableInstrument } from "../chart/instrument-search-popover";
 import type { MarketDataDetails } from "../chart/market-data-popover";
-import { ReplayChart } from "../chart/replay-chart";
+import { ReplayChart, type ReplayChartRevealRequest } from "../chart/replay-chart";
 import {
   groupExecutionsByCandle,
   mapExecutionsToCandles,
@@ -129,6 +130,7 @@ type Props = {
   onActivePanelTabChange: (tab: "stats" | "notes") => void;
   onDrawerOpenChange: (open: boolean) => void;
   onSaveReview: (record: EpisodeReviewRecord) => Promise<void>;
+  revealRequest?: ReplayChartRevealRequest;
   /** Optional direct location request from the stock rail. */
   locateRequest?: ReviewChartLocateRequest;
   onLocateResult?: (result: ReviewChartLocateResult) => void;
@@ -136,12 +138,7 @@ type Props = {
 };
 
 function money(value: string, currency: string) {
-  return new Intl.NumberFormat("zh-CN", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 2,
-    signDisplay: "always",
-  }).format(Number(value));
+  return formatLibraryMoney(value, currency, "always");
 }
 
 function dateTime(value: string) {
@@ -159,11 +156,27 @@ export function executionTimestampLabel(execution: TradeExecution) {
 }
 
 function fee(value: string, currency: string) {
-  return new Intl.NumberFormat("zh-CN", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 2,
-  }).format(Number(value));
+  return formatUnsignedLibraryMoney(value, currency);
+}
+
+/** A demo fill after the latest known close is waiting for its first bar. */
+function isDemoFillAwaitingFirstClose(
+  execution: TradeExecution,
+  latestCandle: Candle | undefined,
+  cursor: string,
+) {
+  const executionTime = Date.parse(execution.executedAt);
+  const latestCandleTime = latestCandle ? Date.parse(candleKnowledgeAt(latestCandle)) : NaN;
+  const cursorTime = Date.parse(cursor);
+  // A fill at the close belongs to the next interval, which is still hidden.
+  return execution.source.tradingSession !== "grey-market" &&
+    execution.source.timePrecision !== "date-only" &&
+    execution.source.sourceTimeKind !== "date" &&
+    execution.source.sourceTimeKind !== "order" &&
+    Number.isFinite(executionTime) &&
+    Number.isFinite(latestCandleTime) &&
+    Number.isFinite(cursorTime) &&
+    executionTime >= latestCandleTime && executionTime <= cursorTime;
 }
 
 function executionSource(execution: TradeExecution) {
@@ -215,6 +228,7 @@ export function ReviewChartWorkspace({
   onSaveReview,
   onCompleteReview,
   reviewExtras,
+  revealRequest,
   locateRequest,
   onLocateResult,
   onLocateTimeframeChange,
@@ -275,7 +289,12 @@ export function ReviewChartWorkspace({
   );
   const unmatchedExecutions = model.executions.filter(execution => !mappedExecutionIds.has(execution.id));
   const greyMarketExecutions = unmatchedExecutions.filter(execution => execution.source.tradingSession === "grey-market");
-  const missingMarketExecutions = unmatchedExecutions.filter(execution => execution.source.tradingSession !== "grey-market");
+  const timestampedExecutions = model.source === "demo"
+    ? unmatchedExecutions.filter(execution => isDemoFillAwaitingFirstClose(execution, latestCandle, model.cursor))
+    : [];
+  const missingMarketExecutions = unmatchedExecutions.filter(execution =>
+    execution.source.tradingSession !== "grey-market" && !timestampedExecutions.includes(execution),
+  );
   const pnlPositive = Number(model.position.netPnl) >= 0;
   const pnlAvailable = !model.position.accuracy;
   const quantityAvailable = model.position.quantityKnown !== false && !model.position.accuracy?.reasons.some(reason => ["ambiguous-opening", "ambiguous-event-order", "history-incomplete"].includes(reason));
@@ -414,7 +433,12 @@ export function ReviewChartWorkspace({
               </div>
             )}
             {missingMarketExecutions.length > 0 && (
-              <p className="unmatched-execution-notice" role="status">{missingMarketExecutions.length} 笔成交无对应 K 线：成交所在区间缺少行情，未绘制箭头；成交明细仍保留。</p>
+              <p className="unmatched-execution-notice" role="status">{missingMarketExecutions.length} 笔成交无对应 K 线：成交所在区间缺少行情，成交明细仍保留。</p>
+            )}
+            {timestampedExecutions.length > 0 && (
+              <p className="unmatched-execution-notice" role="status">
+                {timestampedExecutions.length} 笔成交尚无对应收盘柱{settings.showExecutions ? "，已按时间标记" : "，成交标记已关闭"}。
+              </p>
             )}
             {greyMarketExecutions.length > 0 && (
               <p className="unmatched-execution-notice" role="status">{greyMarketExecutions.length} 笔暗盘成交：暂无对应暗盘行情，不绘制到普通 K 线上；成交明细仍保留。</p>
@@ -463,6 +487,7 @@ export function ReviewChartWorkspace({
               selectedDrawingId={selectedDrawingId}
               plannedRiskAmount={visiblePlan?.plannedRiskAmount}
               currency={model.instrument.currency}
+              revealRequest={model.source === "demo" ? revealRequest : undefined}
               locateRequest={locateRequest}
               onLocateResult={handleLocateResult}
               onLocateTimeframeChange={onLocateTimeframeChange}
@@ -476,7 +501,9 @@ export function ReviewChartWorkspace({
                 role="status"
               >
                 {activeLocateResult.status === "located"
-                  ? `已定位到 ${activeLocateResult.timeframe === "1D" ? "目标交易日" : "目标成交 K 线"}，已高亮成交。`
+                  ? model.source === "demo"
+                    ? "已定位到这笔成交。"
+                    : `已定位到 ${activeLocateResult.timeframe === "1D" ? "目标交易日" : "目标成交 K 线"}，已高亮成交。`
                   : activeLocateResult.status === "needs-daily"
                     ? "当前周期无法可靠定位成交，正在请求目标交易日的日线。"
                     : activeLocateResult.status === "missing"
@@ -580,7 +607,13 @@ export function ReviewChartWorkspace({
                           {executionTimestampLabel(execution)}
                         </time>
                         <b>{execution.side === "buy" ? "买入" : "卖出"}</b>
-                        {!mappedExecutionIds.has(execution.id) && <strong>{execution.source.tradingSession === "grey-market" ? "暗盘成交，暂无对应暗盘行情" : "未匹配行情，未绘制箭头"}</strong>}
+                        {!mappedExecutionIds.has(execution.id) && <strong>
+                          {execution.source.tradingSession === "grey-market"
+                            ? "暗盘成交，暂无对应暗盘行情"
+                            : timestampedExecutions.includes(execution)
+                              ? `尚无对应收盘柱${settings.showExecutions ? "，已按时间标记" : "，成交标记已关闭"}`
+                              : "未匹配行情，成交明细仍保留"}
+                        </strong>}
                         <span>
                           {execution.quantity} × {execution.price}
                         </span>

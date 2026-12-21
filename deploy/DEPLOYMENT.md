@@ -233,6 +233,18 @@ Docker runtime 镜像默认使用 `mirrors.aliyun.com` 安装 SQLite CLI，以�
 `deb.debian.org` 的访问限制；可在目标 `config/.env` 中将 `DEBIAN_MIRROR` 改为可访问的
 Debian 镜像主机名后重新部署。镜像地址只接受主机名，不接受路径、协议或命令字符。
 
+直接使用 Compose 首次部署时，只在确认外置卷挂载正确且从未有业务数据后执行以下命令。
+该命令要求目标角色为 `deployment` 并拒绝覆盖已有文件。在包含 compose.yaml 的发布根目录执行，使用与正式启动相同的环境文件。
+
+```bash
+docker compose --env-file config/.env run --rm app node scripts/start-local.mjs --init-deployment-database
+```
+
+该命令以原子方式创建 SQLite 文件。随后用 `docker compose --env-file config/.env up -d` 启动并执行迁移。
+如果部署库路径已配置但文件意外丢失，普通启动不会静默创建空库，而会直接失败，必须先
+检查挂载并恢复已有数据库。不可用初始化命令替代恢复。生产镜像中的 `procps` 提供进程组回收所需的
+`/bin/ps`；在精简 Linux 环境没有该命令时，启动器也会读取 `/proc`。
+
 ### 日常操作
 
 可从源工作副本运行下列命令；完整部署后，也可在目标根目录运行相同目标：

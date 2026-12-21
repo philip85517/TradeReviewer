@@ -1,5 +1,6 @@
 import {
   computeHoldingsHistory,
+  type HoldingsHistoryWorkerDataset,
   type HoldingsHistoryWorkerInput,
   type HoldingsHistoryWorkerRequestMessage,
   type HoldingsHistoryWorkerResponseMessage,
@@ -9,6 +10,7 @@ import {
 export {
   computeHoldingsHistory,
   type HoldingsHistoryWorkerInput,
+  type HoldingsHistoryWorkerDataset,
   type HoldingsHistoryWorkerRequestMessage,
   type HoldingsHistoryWorkerResponseMessage,
   type HoldingsHistoryWorkerResult,
@@ -24,6 +26,7 @@ export type HoldingsHistoryWorkerLike = {
 
 export type HoldingsHistoryWorkerState = {
   identity: string | null;
+  datasetId: string | null;
   pending: boolean;
   result: HoldingsHistoryWorkerResult | null;
   error: string | null;
@@ -53,7 +56,20 @@ function errorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
 }
 
-type PendingRequest = { id: number; input: HoldingsHistoryWorkerInput };
+type PendingRequest = { id: number; input: HoldingsHistoryWorkerInput; dataset: HoldingsHistoryWorkerDataset };
+
+function sameBaseReferences(a: HoldingsHistoryWorkerDataset, input: HoldingsHistoryWorkerInput): boolean {
+  return a.entries === input.entries && a.instrumentMetadata === input.instrumentMetadata && a.candlesByInstrument === input.candlesByInstrument;
+}
+
+function datasetFor(id: string, input: HoldingsHistoryWorkerInput): HoldingsHistoryWorkerDataset {
+  return {
+    datasetId: id,
+    entries: input.entries,
+    instrumentMetadata: input.instrumentMetadata,
+    candlesByInstrument: input.candlesByInstrument,
+  };
+}
 
 export function createHoldingsHistoryWorkerController(
   options: HoldingsHistoryWorkerControllerOptions = {},
@@ -65,10 +81,14 @@ export function createHoldingsHistoryWorkerController(
   let active: PendingRequest | null = null;
   let queued: PendingRequest | null = null;
   let latestInput: HoldingsHistoryWorkerInput | null = null;
+  let currentDataset: HoldingsHistoryWorkerDataset | null = null;
+  let latestDataset: HoldingsHistoryWorkerDataset | null = null;
+  let nextDatasetId = 0;
   let nextRequestId = 0;
   let disposed = false;
   let state: HoldingsHistoryWorkerState = {
     identity: null,
+    datasetId: null,
     pending: false,
     result: null,
     error: null,
@@ -87,6 +107,7 @@ export function createHoldingsHistoryWorkerController(
     worker.onerror = null;
     worker.terminate();
     worker = null;
+    currentDataset = null;
   };
 
   const setState = (next: Partial<HoldingsHistoryWorkerState>) => {
@@ -164,7 +185,25 @@ export function createHoldingsHistoryWorkerController(
       source.onerror = event => fail(request, event.message || "持仓历史 Worker 运行失败");
       // Worker.postMessage performs one structured clone. The input contract
       // intentionally contains only cloneable records, maps, and arrays.
-      source.postMessage({ requestId: request.id, input: request.input });
+      // Dataset and query are separate messages. Structured clone therefore
+      // happens once per base publication, while filter changes remain a
+      // bounded query containing only scopes and valuation settings.
+      if (!currentDataset || currentDataset.datasetId !== request.dataset.datasetId) {
+        source.postMessage({ kind: "set-dataset", dataset: request.dataset });
+        currentDataset = request.dataset;
+      }
+      source.postMessage({
+        kind: "query",
+        query: {
+          requestId: request.id,
+          datasetId: request.dataset.datasetId,
+          observationScope: request.input.observationScope,
+          currentDayScope: request.input.currentDayScope,
+          asOf: request.input.asOf,
+          fxSnapshot: request.input.fxSnapshot,
+          targetCurrency: request.input.targetCurrency,
+        },
+      });
     } catch (error) {
       fail(request, errorMessage(error));
     }
@@ -185,19 +224,25 @@ export function createHoldingsHistoryWorkerController(
       if (disposed) return;
       latestInput = input;
       const request = { id: ++nextRequestId, input };
+      const dataset = latestDataset && sameBaseReferences(latestDataset, input)
+        ? latestDataset
+        : datasetFor(`holdings-${++nextDatasetId}`, input);
+      latestDataset = dataset;
+      const pendingRequest = { ...request, dataset };
       const identityChanged = state.identity !== input.identity;
       setState({
         identity: input.identity,
+        datasetId: dataset.datasetId,
         pending: true,
         error: null,
         ...(identityChanged ? { result: null } : {}),
         generation: request.id,
       });
       if (active) {
-        queued = request;
+        queued = pendingRequest;
         return;
       }
-      start(request);
+      start(pendingRequest);
     },
     retry() {
       if (disposed || active || !latestInput) return;

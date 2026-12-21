@@ -12,7 +12,7 @@ import {
   syncIntradayMarketDataForRanges,
 } from "./intraday-sync-service";
 import { resolveTimeframeAvailability } from "./availability";
-import { IndexedDbMarketDataRepository } from "../storage/indexeddb-market-data-repository";
+import { IndexedDbMarketDataRepository } from "../storage/legacy-indexeddb/indexeddb-market-data-repository";
 
 const databases: string[] = [];
 

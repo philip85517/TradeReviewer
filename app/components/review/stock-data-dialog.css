@@ -18,6 +18,10 @@
 .trade-correction { scroll-margin-top: 70px; }
 .trade-correction-footer { position: sticky; bottom: 0; z-index: 1; margin: 0 -16px -16px; padding: 10px 16px; background: rgba(25,39,57,.98); border-top: 1px solid #334861; }
 
+@media (min-width: 760px) {
+  .stock-data-dialog { scroll-padding-bottom: 88px; }
+}
+
 @media (max-width: 759px) {
   .stock-data-dialog > header { padding-inline: 16px; }
   .stock-data-dialog > :not(header) { margin-left: 16px; margin-right: 16px; }

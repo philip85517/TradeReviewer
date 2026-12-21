@@ -1,6 +1,7 @@
+import { useLayoutEffect } from "react";
 import "fake-indexeddb/auto";
 import type { TradeRevisionRequest } from "../lib/storage/trade-revisions";
-import type { ReviewDashboardProps } from "./dashboard/review-dashboard";
+import type { ReviewDashboardProps } from "./workspace/workspace-dashboard-contract";
 import type { RecallWorkspaceProps } from "./recall/recall-workspace";
 import type { DataManagementProps } from "./data-management/data-management";
 import type { StockDataDialog } from "./review/stock-data-dialog";
@@ -22,13 +23,26 @@ const probe = vi.hoisted(() => ({
   recall: null as RecallWorkspaceProps | null,
   revise: null as DialogProps["onRevise"] | null,
   inventory: [] as StoredInstrument[],
+  storedInstruments: [] as StoredInstrument[],
 }));
-vi.mock("./dashboard/review-dashboard", () => ({ ReviewDashboard: (p: ReviewDashboardProps) => { probe.dashboard = p; return <output data-testid="episodes">{p.entries.flatMap(e => e.episodes).length}</output>; } }));
+const DashboardProbe = (p: ReviewDashboardProps) => {
+  useLayoutEffect(() => { probe.dashboard = p; }, [p]);
+  return <output data-testid="episodes">{p.entries.flatMap(e => e.episodes).length}</output>;
+};
 vi.mock("./recall/recall-workspace", () => ({ RecallWorkspace: (p: RecallWorkspaceProps) => { probe.recall = p; return <div>recall probe{p.headerActions}</div>; } }));
 vi.mock("./review/stock-data-dialog", () => ({ StockDataDialog: (p: DialogProps) => { probe.revise = p.onRevise; return <div>revision probe</div>; } }));
 vi.mock("./data-management/data-management", () => ({ DataManagement: (p: DataManagementProps) => { probe.inventory = p.retainedInstruments ?? []; return <div>inventory probe</div>; } }));
+vi.mock("../lib/reviews/instrument-derived-cache", async () => {
+  const actual = await vi.importActual<typeof import("../lib/reviews/instrument-derived-cache")>("../lib/reviews/instrument-derived-cache");
+  return {
+    ...actual,
+    buildCachedInstrumentOverlay: (...args: Parameters<typeof actual.buildCachedInstrumentOverlay>) => {
+      probe.storedInstruments = args[2];
+      return actual.buildCachedInstrumentOverlay(...args);
+    },
+  };
+});
 vi.mock("../lib/recall/summary-client", () => ({ fetchRecallReviewSummaries: async () => [] }));
-vi.mock("../lib/reviews/episode-identity-verifier", () => ({ createEpisodeIdentityVerifier: () => ({ prepare: async () => {}, verify: async () => true, dispose() {} }) }));
 
 const frame = { cursorIndex: 0, cursor: "2026-09-18T14:30:00Z", candles15m: [{ time: "2026-09-18T14:30:00Z", open: 10, high: 11, low: 9, close: 10, volume: 100 }], executions: [], canGoBack: false, canGoForward: false };
 const aliases = async () => [];
@@ -103,7 +117,7 @@ async function fixture({ failPost = false, honorAbort = true } = {}) {
   });
   vi.stubGlobal("fetch", fetcher);
   const client = createSqliteHttpClient(fetcher);
-  const view = render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={noLegacy} activeAliasLoader={aliases} />);
+  const view = render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={noLegacy} activeAliasLoader={aliases} />);
   owned.push(async () => {
     view.unmount(); bootstrapGate.resolve();
     for (const call of lookups) if (!call.settled) call.release(Response.json({ error: { code: "no-data", message: "cleanup" } }, { status: 404 }));
@@ -126,7 +140,7 @@ async function fixture({ failPost = false, honorAbort = true } = {}) {
     } };
 }
 
-beforeEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear(); probe.dashboard = probe.recall = probe.revise = null; probe.inventory = []; });
+beforeEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear(); probe.dashboard = probe.recall = probe.revise = null; probe.inventory = []; probe.storedInstruments = []; });
 afterEach(async () => { try { for (const finish of owned.splice(0)) await finish(); } finally { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); } });
 
 async function flushUntil(assertion: () => void) {
@@ -136,6 +150,12 @@ async function flushUntil(assertion: () => void) {
     try { assertion(); return; } catch (e) { error = e; }
   }
   throw error;
+}
+
+async function reopenDataPage() {
+  vi.useRealTimers();
+  fireEvent.click(screen.getByRole("button", { name: "数据" }));
+  await screen.findByText("inventory probe");
 }
 
 describe("metadata lifecycle in actual workspace with real queue and resolver", () => {
@@ -149,7 +169,7 @@ describe("metadata lifecycle in actual workspace with real queue and resolver", 
     expect(f.lookups[0].signal.aborted, "same-owner metadata request cancelled by revision bootstrap").toBe(false);
     if (order === "metadata-before-bootstrap") {
       await act(async () => f.lookups[0].release(Response.json(localized("A"))));
-      await flushUntil(() => expect(probe.inventory.find(r => r.id === "US:A")?.localizedName?.name).toBe("新中文甲"));
+      await flushUntil(() => expect(probe.storedInstruments.find(r => r.id === "US:A")?.localizedName?.name).toBe("新中文甲"));
     }
     await act(async () => f.bootstrapGate.resolve());
     await flushUntil(() => expect(revision.settled).toBe(true)); expect(revision.error).toBeUndefined(); expect(revision.outcome).toBeUndefined();
@@ -158,13 +178,17 @@ describe("metadata lifecycle in actual workspace with real queue and resolver", 
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(f.lookups.map(c => c.symbol)).toEqual(["A", "C"]);
     await act(async () => f.lookups[1].release(Response.json(localized("C"))));
-    await flushUntil(() => expect(probe.inventory.find(r => r.id === "US:C")?.localizedName?.name).toBe("新增中文丙"));
-    const a = probe.inventory.find(r => r.id === "US:A");
+    await flushUntil(() => expect(probe.storedInstruments.find(r => r.id === "US:C")?.localizedName?.name).toBe("新增中文丙"));
+    const a = probe.storedInstruments.find(r => r.id === "US:A");
     expect(a?.localizedName?.name, "stale bootstrap must not overwrite completed localized overlay").toBe("新中文甲");
     if (!a) throw new Error("Missing retained US:A instrument");
     expect(instrumentPresentation(a).hasChineseName).toBe(true);
     expect({ id: a.id, market: a.market, symbol: a.symbol, name: a.name, currency: a.currency }).toEqual(row("A"));
+    expect(probe.storedInstruments.map(r => r.id)).toEqual(["US:A", "US:C"]);
+    await reopenDataPage();
     expect(probe.inventory.map(r => r.id)).toEqual(["US:A", "US:C"]);
+    expect(probe.inventory.find(r => r.id === "US:A")?.localizedName?.name).toBe("新中文甲");
+    expect(probe.inventory.find(r => r.id === "US:C")?.localizedName?.name).toBe("新增中文丙");
     expect(probe.recall!.episode.executions.find((e: TradeExecution) => e.id === "A-buy")).toMatchObject({ fee: "1", accountId: "account", source: { platform: "futu", row: 1, tradeNature: "live" }, instrument: { id: "US:A", market: "US", symbol: "A", name: "Original A Inc" } });
     expect(f.posts).toHaveLength(1); expect(f.puts.map(r => r.symbol)).toEqual(["A", "C"]);
     expect(probe.recall!.evidencePublication!.tokenFor(probe.recall!.episode)?.version).toBe(2);
@@ -180,6 +204,8 @@ describe("metadata lifecycle in actual workspace with real queue and resolver", 
     await waitFor(() => expect(f.events).toContain("metadata:reload"));
     expect(f.lookups.map(c => c.symbol)).toEqual(["A"]); expect(f.puts).toEqual([]);
     expect(probe.recall!.episode.executions.find((e: TradeExecution) => e.id === "A-buy")?.fee).toBe("0");
+    expect(probe.storedInstruments.map(r => r.id)).toEqual(["US:A", "US:B"]);
+    await reopenDataPage();
     expect(probe.inventory.map(r => r.id)).toEqual(["US:A", "US:B"]);
     expect(instrumentPresentation(probe.inventory[0]).hasChineseName).toBe(false);
   });

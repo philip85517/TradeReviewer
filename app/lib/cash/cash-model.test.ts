@@ -10,7 +10,6 @@ import {
   normalizeCashBaselineState,
   upsertCashBaseline,
   type CashBaselineRecord,
-  type CashExecutionContext,
   type CashInstrumentMetadata,
   type CashScope,
 } from "./cash-model";
@@ -189,7 +188,7 @@ describe("buildCashSummary", () => {
   });
 
   it("keeps imported fee evidence ahead of an injected future rule resolver", () => {
-    const resolver = vi.fn((_context: CashExecutionContext) => ({
+    const resolver = vi.fn(() => ({
       amount: "999",
       currency: "CNY",
       availability: "available" as const,
@@ -238,7 +237,7 @@ describe("buildCashSummary", () => {
   });
 
   it("reports unavailable fees with resolver context instead of treating them as zero", () => {
-    const resolver = vi.fn((_context: CashExecutionContext) => ({
+    const resolver = vi.fn(() => ({
       amount: null,
       currency: "CNY",
       availability: "unavailable" as const,

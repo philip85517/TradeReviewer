@@ -74,6 +74,115 @@ function safeAttemptMessage(message: string) {
   );
 }
 
+type FutuPreviewPrecision = "second" | "minute" | "date" | "unknown";
+
+const FUTU_PREVIEW_PRECISIONS: readonly FutuPreviewPrecision[] = [
+  "second",
+  "minute",
+  "date",
+  "unknown",
+];
+
+const FUTU_PREVIEW_PRECISION_LABELS: Record<FutuPreviewPrecision, string> = {
+  second: "秒",
+  minute: "分",
+  date: "日期",
+  unknown: "未知",
+};
+
+function rawTimestampPrecision(value?: string): FutuPreviewPrecision {
+  const text = value?.trim() ?? "";
+  if (!text) return "unknown";
+  // Only inspect the actual clock portion. This handles the parser's Excel
+  // values and ISO T/Z values without treating a timezone as a clock.
+  const clock = text.match(
+    /(?:^|[T\s])\d{1,2}:\d{2}(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/,
+  );
+  if (clock) return clock[1] ? "second" : "minute";
+  // A date is explicit only when the whole source text is a date. Do not
+  // infer precision from a date followed by unknown text.
+  if (
+    /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(text) ||
+    /^\d{4}年\d{1,2}月\d{1,2}日$/.test(text)
+  ) {
+    return "date";
+  }
+  return "unknown";
+}
+
+function recordTimestampPrecision(
+  record: ImportPreview["records"][number],
+): FutuPreviewPrecision {
+  if (record.source.timePrecision === "second") return "second";
+  if (record.source.timePrecision === "date-only") return "date";
+  // The normalized executedAt is deliberately not consulted here. If the
+  // parser did not record precision, only the original source text can prove it.
+  return rawTimestampPrecision(record.source.sourceTimestampText);
+}
+
+function boundedValues(values: string[], limit: number) {
+  if (values.length <= limit) return values.join("、");
+  return `${values.slice(0, limit).join("、")}、…（另 ${values.length - limit} 个）`;
+}
+
+function futuPreviewDetails(
+  preview: ImportPreview,
+  scopeNotice?: string,
+) {
+  const isOrdinaryFutuXlsx =
+    preview.sourceKind === "statement" &&
+    !preview.monthly &&
+    !preview.supplementChangeSummary &&
+    !scopeNotice &&
+    preview.records.length > 0 &&
+    preview.records.every(
+      (record) =>
+        record.source.platform === "futu" &&
+        record.source.formatRuleId === "futu/xlsx/trades-v1",
+    );
+  if (!isOrdinaryFutuXlsx) return null;
+
+  const accountIds = [
+    ...new Set(
+      preview.records
+        .map((record) => record.accountId.trim())
+        .filter((accountId) => accountId.length > 0),
+    ),
+  ];
+  const accountTails = accountIds.map((accountId) => {
+    const suffix = accountId.match(/\d{5}$/)?.[0] ?? "";
+    return suffix ? suffix.slice(-4) : "未知";
+  });
+  const unknownAccountRecordCount = preview.records.filter(
+    (record) => record.accountId.trim().length === 0,
+  ).length;
+  const currencies = [
+    ...new Set(
+      preview.records.map(
+        (record) => record.instrument.currency.trim().toUpperCase() || "未知",
+      ),
+    ),
+  ];
+  const observedPrecision = new Set(
+    preview.records.map(recordTimestampPrecision),
+  );
+  const precision = FUTU_PREVIEW_PRECISIONS.filter((value) =>
+    observedPrecision.has(value),
+  );
+
+  const accountSummary = accountIds.length
+    ? `${accountIds.length} 个已知账户（尾号 ${boundedValues(accountTails, 4)}）${
+        unknownAccountRecordCount > 0
+          ? `；另有 ${unknownAccountRecordCount} 笔记录账户未知`
+          : ""
+      }`
+    : `未知账户（${unknownAccountRecordCount} 笔记录）`;
+
+  return `账户范围：${accountSummary} · 币种：${boundedValues(currencies, 4)} · 原始成交时间精度：${precision
+    .map((value) => FUTU_PREVIEW_PRECISION_LABELS[value])
+    .join("、")}`;
+}
+
 function attemptSummaries(
   failure: ImportPreview["unresolved"][number],
 ) {
@@ -113,6 +222,7 @@ export function ImportConfirmDialog({
     (instrumentId) => !deselectedUnresolvedIds.has(instrumentId),
   );
   const isScopedSupplement = Boolean(preview.supplementChangeSummary);
+  const futuDetails = futuPreviewDetails(preview, scopeNotice);
 
   return (
     <div className="modal-backdrop">
@@ -146,6 +256,9 @@ export function ImportConfirmDialog({
             <div>
               <strong>{preview.fileName}</strong>
               <span>已自动识别为 {preview.sourceLabel} 交易记录</span>
+              {futuDetails && (
+                <span aria-label="富途 Excel 导入核对信息">{futuDetails}</span>
+              )}
             </div>
           </div>
           <p className="import-confirm-explanation">确认前请核对账户范围、原币种与交易日期精度。{isScopedSupplement ? "本次来源重复不会新增成交；已有成交仍可能修订证据。" : "重复成交会按批次指纹跳过。"}费用未知会保留为未知，不会静默当作 0。</p>

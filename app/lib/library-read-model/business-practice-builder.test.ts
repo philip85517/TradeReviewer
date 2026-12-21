@@ -76,11 +76,34 @@ describe("business practice builder", () => {
       expect(model.row.net).toEqual({ state: "known", value: { amount: "7", currency: "CNY" } });
     }
   });
+  it("does not count invalid prices as closed or open profit", () => {
+    const broken = { ...row("a", "entry"), price: "Infinity" };
+    for (const rows of [[broken], [broken, row("a", "exit")]]) {
+      const [model] = buildBusinessPracticeModels(rows, []);
+      expect(model.row.net.state).toBe("unknown");
+      expect(model.row.openQuantity.state).toBe("unknown");
+      expect(model.pairs).toEqual([]);
+    }
+  });
   it("marks missing exit unknown", () => {
     const [model] = buildBusinessPracticeModels([row("a", "entry")], []);
     expect(model.row.net.state).toBe("unknown"); expect(model.pairs).toEqual([]);
+    expect(model.row.openQuantity).toEqual({ state: "known", value: "2" });
+    expect(model.openFees).toMatchObject({ value: { amount: "1" } });
+    expect(model.fees).toMatchObject({ value: { amount: "0" } });
   });
-  it.each(["bad.csv", "bad_20260229.csv", "bad_20260101_2026-01-01.csv"])("rejects invalid source date in %s", (file) => {
-    expect(() => buildBusinessPracticeModels([row("a", "entry", file), row("a", "exit", file)], [])).toThrow("来源文件日期无效");
+  it.each(["bad.csv", "bad_20260229.csv", "bad_20260101_2026-01-01.csv"])("isolates invalid source date in %s", (file) => {
+    expect(buildBusinessPracticeModels([row("a", "entry", file), row("a", "exit", file)], [])).toEqual([]);
+  });
+  it("retains closed pairs and closed financials for an open tail", () => {
+    const rows = [row("tail", "entry"), row("tail", "exit"), { ...row("tail", "entry"), id: "tail-open", price: "20", executed_at: "2020-01-03", evidence_json: JSON.stringify({ source: { platform: "tradingview", simulationRunId: "tail", simulationTradeId: "2", simulationRole: "entry", fileName: "source_2026-01-01.csv" }, accountLabel: "account" }) }];
+    const [model] = buildBusinessPracticeModels(rows, []);
+    expect(model.pairs).toHaveLength(1);
+    expect(model.row.pairCount).toEqual({ state: "known", value: 1 });
+    expect(model.row.openQuantity).toEqual({ state: "known", value: "2" });
+    expect(model.row.net.state).toBe("unknown");
+    expect(model.gross).toEqual({ state: "known", value: { amount: "10", currency: "CNY" } });
+    expect(model.fees).toEqual({ state: "known", value: { amount: "3", currency: "CNY" } });
+    expect(model.openFees).toEqual({ state: "known", value: { amount: "1", currency: "CNY" } });
   });
 });

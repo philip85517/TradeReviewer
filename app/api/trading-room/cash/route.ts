@@ -1,3 +1,6 @@
+import type { DatabaseSync } from "node:sqlite";
+import { roomTodayKey } from "../../../lib/reviews/trading-room-scope";
+import { cachedCashSummary } from "../../../lib/cash/cash-summary-cache";
 import { openSqliteDatabase } from "../../../../db/sqlite";
 import { FX_SETTINGS_KEY, toRoomFxSnapshot, type FxState } from "../../../lib/fx/room-contracts";
 import {
@@ -67,8 +70,7 @@ function parseTargetCurrency(url: URL): RoomTargetCurrency | Response {
   return value;
 }
 
-function readFxSnapshot(store: CashReadStore) {
-  const raw = store.getSettings()[FX_SETTINGS_KEY];
+function readFxSnapshot(raw: unknown) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   try { return toRoomFxSnapshot(raw as FxState); } catch { return undefined; }
 }
@@ -81,7 +83,7 @@ function metadataFrom(instruments: readonly StoredInstrument[]): ReadonlyMap<str
   }));
 }
 
-export function createCashHandlers(store: CashReadStore) {
+export function createCashHandlers(store: CashReadStore, db?: DatabaseSync) {
   return {
     async GET(request: Request): Promise<Response> {
       const url = new URL(request.url);
@@ -92,19 +94,18 @@ export function createCashHandlers(store: CashReadStore) {
       const today = url.searchParams.get("today");
       if (today !== null && !validDate(today)) return error("invalid-request", "现金日期无效", 400);
       try {
-        const settings = store.getSettings();
-        const baselineState = parseCashBaselineState(settings[CASH_SETTINGS_KEY]);
-        const summary = buildCashSummary({
-          executions: store.getExecutions(),
-          baselines: baselineState.records,
-          scope,
-          accountIds: parseAccountIds(url),
-          today: today ?? undefined,
-          targetCurrency,
-          fxSnapshot: readFxSnapshot(store),
-          instrumentMetadata: metadataFrom(store.getInstruments()),
-        });
-        return json(summary);
+        const selection = { scope, accountIds: parseAccountIds(url), today: today ?? roomTodayKey(), targetCurrency };
+        const calculate = () => {
+          const settings = store.getSettings();
+          return buildCashSummary({
+            ...selection,
+            executions: store.getExecutions(),
+            baselines: parseCashBaselineState(settings[CASH_SETTINGS_KEY]).records,
+            fxSnapshot: readFxSnapshot(settings[FX_SETTINGS_KEY]),
+            instrumentMetadata: metadataFrom(store.getInstruments()),
+          });
+        };
+        return json(db ? cachedCashSummary(db, JSON.stringify(selection), calculate) : calculate());
       } catch {
         return error("storage-unavailable", "现金数据暂时不可用", 503);
       }
@@ -112,11 +113,11 @@ export function createCashHandlers(store: CashReadStore) {
   };
 }
 
-function defaultStore(): CashReadStore {
-  return getSqliteStore(openSqliteDatabase());
-}
-
 export async function GET(request: Request): Promise<Response> {
-  try { return await createCashHandlers(defaultStore()).GET(request); }
-  catch { return error("storage-unavailable", "现金数据暂时不可用", 503); }
+  try {
+    const db = openSqliteDatabase();
+    return await createCashHandlers(getSqliteStore(db), db).GET(request);
+  } catch {
+    return error("storage-unavailable", "现金数据暂时不可用", 503);
+  }
 }

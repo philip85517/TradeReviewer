@@ -2,6 +2,7 @@
 
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -40,6 +41,7 @@ import {
   textLayout,
 } from "../../lib/chart/text-geometry";
 import type { Candle } from "../../lib/market/types";
+import { formatUnsignedLibraryMoney } from "../library/library-money";
 
 type Props = {
   episodeId: string;
@@ -359,12 +361,8 @@ function withCanonicalRiskRewardGeometry(
 }
 
 function localizedCurrency(value: number, currency: string) {
-  return new Intl.NumberFormat("zh-CN", {
-    style: "currency",
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
+  const sign = value < 0 ? "-" : "";
+  return `${sign}${formatUnsignedLibraryMoney(String(Math.abs(value)), currency)}`;
 }
 
 export function formatRiskRewardLabel(
@@ -452,7 +450,7 @@ function validationMessage(drawing: NormalizedDrawing) {
   }
 }
 
-export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function DrawingCanvas({
+const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function DrawingCanvas({
   episodeId,
   candles,
   cursor,
@@ -478,6 +476,10 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function Dra
   const gestureHandlersRef = useRef<GestureHandlers | null>(null);
   const compositionRef = useRef(false);
   const cancelEditorRef = useRef(false);
+  const editorResetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerMoveFrameRef = useRef<number | null>(null);
+  const pointerMoveFrameKindRef = useRef<"raf" | "timeout" | null>(null);
+  const pendingPointerMoveRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const commitTextRef = useRef<() => void>(() => undefined);
   const capturedPointerRef = useRef<{
     target: Element;
@@ -502,6 +504,22 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function Dra
     update();
     media.addEventListener?.("change", update);
     return () => media.removeEventListener?.("change", update);
+  }, []);
+  useEffect(() => () => {
+    if (editorResetTimeoutRef.current !== null) {
+      clearTimeout(editorResetTimeoutRef.current);
+      editorResetTimeoutRef.current = null;
+    }
+    if (pointerMoveFrameRef.current !== null) {
+      if (pointerMoveFrameKindRef.current === "raf" && typeof window !== "undefined") {
+        window.cancelAnimationFrame(pointerMoveFrameRef.current);
+      } else if (typeof window !== "undefined") {
+        window.clearTimeout(pointerMoveFrameRef.current);
+      }
+      pointerMoveFrameRef.current = null;
+      pointerMoveFrameKindRef.current = null;
+    }
+    pendingPointerMoveRef.current = null;
   }, []);
   const { minPrice, maxPrice, priceRange } = priceRangeForCandles(candles);
   const boundedPlot = useMemo<ChartPlotBounds>(() => {
@@ -880,8 +898,9 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function Dra
       }
     }
     setEditor(null);
-    setTimeout(() => {
+    editorResetTimeoutRef.current = setTimeout(() => {
       cancelEditorRef.current = false;
+      editorResetTimeoutRef.current = null;
     }, 0);
   }
 
@@ -890,8 +909,9 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function Dra
     // takes focus. Mark this pointer turn as editor-owned so textarea blur
     // cannot commit and unmount the editor before the control's click/change.
     cancelEditorRef.current = true;
-    setTimeout(() => {
+    editorResetTimeoutRef.current = setTimeout(() => {
       cancelEditorRef.current = false;
+      editorResetTimeoutRef.current = null;
     }, 0);
   }
 
@@ -962,7 +982,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function Dra
     return true;
   }
 
-  function handlePointerMove(clientX: number, clientY: number) {
+  function applyPointerMove(clientX: number, clientY: number) {
     const drag = dragRef.current;
     if (!drag) return;
     if (drag.drawing.tool === "text" && editor?.drawing?.id === drag.drawing.id) {
@@ -1018,7 +1038,47 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function Dra
     setPreview(nextPreview);
   }
 
+  function flushPointerMove() {
+    const pending = pendingPointerMoveRef.current;
+    pendingPointerMoveRef.current = null;
+    if (pointerMoveFrameRef.current !== null) {
+      if (pointerMoveFrameKindRef.current === "raf" && typeof window !== "undefined") {
+        window.cancelAnimationFrame(pointerMoveFrameRef.current);
+      } else if (typeof window !== "undefined") {
+        window.clearTimeout(pointerMoveFrameRef.current);
+      }
+      pointerMoveFrameRef.current = null;
+      pointerMoveFrameKindRef.current = null;
+    }
+    if (pending) applyPointerMove(pending.clientX, pending.clientY);
+  }
+
+  function handlePointerMove(clientX: number, clientY: number) {
+    pendingPointerMoveRef.current = { clientX, clientY };
+    if (pointerMoveFrameRef.current !== null) return;
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      pointerMoveFrameKindRef.current = "raf";
+      pointerMoveFrameRef.current = window.requestAnimationFrame(() => {
+        pointerMoveFrameRef.current = null;
+        pointerMoveFrameKindRef.current = null;
+        const pending = pendingPointerMoveRef.current;
+        pendingPointerMoveRef.current = null;
+        if (pending) applyPointerMove(pending.clientX, pending.clientY);
+      });
+    } else if (typeof window !== "undefined") {
+      pointerMoveFrameKindRef.current = "timeout";
+      pointerMoveFrameRef.current = window.setTimeout(() => {
+        pointerMoveFrameRef.current = null;
+        pointerMoveFrameKindRef.current = null;
+        const pending = pendingPointerMoveRef.current;
+        pendingPointerMoveRef.current = null;
+        if (pending) applyPointerMove(pending.clientX, pending.clientY);
+      }, 16);
+    }
+  }
+
   function handlePointerUp(clientX: number, clientY: number) {
+    flushPointerMove();
     const drag = dragRef.current;
     if (drag) {
       if (previewRef.current) emitReplace(previewRef.current);
@@ -1057,6 +1117,16 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function Dra
   }
 
   function cancelGesture() {
+    pendingPointerMoveRef.current = null;
+    if (pointerMoveFrameRef.current !== null) {
+      if (pointerMoveFrameKindRef.current === "raf" && typeof window !== "undefined") {
+        window.cancelAnimationFrame(pointerMoveFrameRef.current);
+      } else if (typeof window !== "undefined") {
+        window.clearTimeout(pointerMoveFrameRef.current);
+      }
+      pointerMoveFrameRef.current = null;
+      pointerMoveFrameKindRef.current = null;
+    }
     dragRef.current = null;
     previewRef.current = null;
     startAnchorRef.current = null;
@@ -1551,3 +1621,5 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, Props>(function Dra
     </div>
   );
 });
+
+export const DrawingCanvas = memo(DrawingCanvasImpl);

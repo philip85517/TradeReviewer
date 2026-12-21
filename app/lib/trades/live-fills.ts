@@ -1,5 +1,5 @@
 import type { ReviewQueueItem } from "../reviews/review-queue";
-import { executionIdentity, sourceForEpisodeExecution } from "./episode-sources";
+import { executionIdentity, sourceKeyForEpisodeExecution } from "./episode-sources";
 import { tradeExecutionTradingDate } from "./library";
 import { executionFeeCurrency, type TradeExecution } from "./types";
 
@@ -24,10 +24,10 @@ export type LiveFillPage = { page: number; total: number; rows: LiveFill[] };
 export function buildLiveFills(rows: readonly ReviewQueueItem[]): LiveFill[] {
   const sourcesByEntry = new Map<ReviewQueueItem["entry"], Map<string, TradeExecution>>();
   const matched = new Map<string, {
-    fill: Omit<LiveFill, "episodeIds">;
+    fill: LiveFill;
     time: number;
     order: number;
-    episodes: Set<string>;
+    episodes?: Set<string>;
   }>();
   for (const { entry, item: { episode } } of rows) {
     let sources = sourcesByEntry.get(entry);
@@ -40,9 +40,10 @@ export function buildLiveFills(rows: readonly ReviewQueueItem[]): LiveFill[] {
       sourcesByEntry.set(entry, sources);
     }
     for (const part of episode.executions) {
-      const source = sourceForEpisodeExecution(part, sources);
+      const id = sourceKeyForEpisodeExecution(part, sources);
+      if (id === undefined) continue;
+      const source = sources.get(id);
       if (!source) continue;
-      const id = executionIdentity(source);
       let match = matched.get(id);
       if (!match) {
         match = {
@@ -52,20 +53,26 @@ export function buildLiveFills(rows: readonly ReviewQueueItem[]): LiveFill[] {
             quantity: source.quantity, price: source.price,
             fee: source.source.feeStatus === "unknown" ? null : source.fee,
             currency: source.instrument.currency, feeCurrency: executionFeeCurrency(source),
+            episodeIds: [episode.id],
           },
           time: Date.parse(source.executedAt),
           order: source.source.sourceOrder ?? source.source.row,
-          episodes: new Set(),
         };
         matched.set(id, match);
+      } else if (episode.id !== match.fill.episodeIds[0]) {
+        // Only a split fill needs a set. The first episode is already in the output.
+        match.episodes ??= new Set(match.fill.episodeIds);
+        match.episodes.add(episode.id);
       }
-      match.episodes.add(episode.id);
     }
   }
   return [...matched.values()]
     .sort((a, b) => a.fill.tradingDate.localeCompare(b.fill.tradingDate) ||
       a.time - b.time || a.order - b.order || a.fill.id.localeCompare(b.fill.id))
-    .map(({ fill, episodes }) => ({ ...fill, episodeIds: [...episodes].sort() }));
+    .map(({ fill, episodes }) => {
+      if (episodes) fill.episodeIds = [...episodes].sort();
+      return fill;
+    });
 }
 
 /** Page the ascending, date-filtered list. Reverse only the requested slice. */

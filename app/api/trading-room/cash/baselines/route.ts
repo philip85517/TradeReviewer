@@ -17,6 +17,7 @@ import type {
   CashBaselineMutation,
   CashBaselineStorageState,
 } from "../../../../../app/lib/cash/cash-baseline-contracts";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, DEFAULT_JSON_BODY_LIMIT } from "../../../../../app/lib/http";
 
 export const runtime = "nodejs";
 
@@ -84,8 +85,9 @@ export function createCashBaselineHandlers(store: CashSettingsStore) {
       }
     },
     async PUT(request: Request): Promise<Response> {
+      try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
       let body: unknown;
-      try { body = await request.json(); } catch { return error("invalid-request", "现金基准请求无效", 400); }
+      try { body = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT); } catch (error) { return apiErrorResponse(error); }
       const draft = normalizeCashBaselineDraft(body);
       if (!draft) return error("invalid-request", "账户、原币、金额或截至时间无效", 400);
       if (!draft.source || draft.expectedRevision === undefined) return error("invalid-request", "现金基准必须提供来源和 expectedRevision", 400);
@@ -130,6 +132,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function PUT(request: Request): Promise<Response> {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   try { return await createCashBaselineHandlers(defaultStore()).PUT(request); }
   catch { return error("storage-unavailable", "现金基准暂时不可用", 503); }
 }

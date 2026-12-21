@@ -23,6 +23,7 @@ import {
 import { useRef } from "react";
 
 import type { DrawingTool } from "../../lib/chart/drawings";
+import "./drawing-toolbar.css";
 
 const tools: Array<{
   value: DrawingTool;
@@ -40,7 +41,7 @@ const tools: Array<{
   { value: "price-label", label: "价格标注", icon: Tag },
   { value: "text", label: "文字标注", icon: Type },
   { value: "measure", label: "区间测量", icon: Ruler },
-  { value: "long-risk-reward", label: "做多盈亏比", icon: ChartNoAxesCombined },
+  { value: "long-risk-reward", label: "做多盈亏比", icon: TrendingUp },
   { value: "short-risk-reward", label: "做空盈亏比", icon: ArrowDownUp },
 ];
 
@@ -56,6 +57,7 @@ type Props = {
   onClear: () => void;
   onToggleLock: () => void;
   onFitPlanPrices?: () => void;
+  readOnly?: boolean;
 };
 
 export function DrawingToolbar({
@@ -70,6 +72,7 @@ export function DrawingToolbar({
   onClear,
   onToggleLock,
   onFitPlanPrices,
+  readOnly = false,
 }: Props) {
   const moreRef = useRef<HTMLDetailsElement>(null);
   const compactPrimary: DrawingTool[] = [
@@ -80,30 +83,39 @@ export function DrawingToolbar({
     "parallel-channel",
     "long-risk-reward",
   ];
+  const closeMoreMenu = (returnFocus = false) => {
+    if (!moreRef.current) return;
+    moreRef.current.open = false;
+    if (returnFocus) moreRef.current.querySelector("summary")?.focus();
+  };
   const renderTool = (tool: (typeof tools)[number]) => {
-        const Icon = tool.icon;
-        return (
-          <button
-            key={tool.value}
-            className={activeTool === tool.value ? "active" : ""}
-            aria-label={tool.label}
-            aria-pressed={activeTool === tool.value}
-            title={tool.label}
-            onClick={() => { onToolChange(tool.value); if (moreRef.current) moreRef.current.open = false; }}
-          >
-            <Icon size={19} />
-          </button>
-        );
-      };
+    const Icon = tool.icon;
+    return (
+      <button
+        key={tool.value}
+        className={activeTool === tool.value ? "active" : ""}
+        aria-label={tool.label}
+        aria-pressed={activeTool === tool.value}
+        title={tool.label}
+        disabled={readOnly && tool.value !== "cursor"}
+        onClick={(event) => {
+          onToolChange(tool.value);
+          if (event.currentTarget.closest("details")) closeMoreMenu(true);
+        }}
+      >
+        <Icon size={19} />
+      </button>
+    );
+  };
   return (
     <div className="drawing-toolbar" aria-label="绘图工具">
       {(compact ? compactPrimary.map(value => tools.find(tool => tool.value === value)!) : tools.slice(0, 3)).map(renderTool)}
-      <details className="drawing-more" ref={moreRef} onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+      <details className="drawing-more" ref={moreRef} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeMoreMenu(true); } }}>
         <summary title="更多绘图工具"><Ellipsis size={19} /><span className="sr-only">更多绘图工具</span></summary>
         <div className="drawing-more-tools">
           {onFitPlanPrices && <button type="button" aria-label="显示计划价格" title="显示计划价格" style={{ width: 44, height: 44 }} onClick={() => {
             onFitPlanPrices();
-            if (moreRef.current) { moreRef.current.open = false; moreRef.current.querySelector("summary")?.focus(); }
+            closeMoreMenu(true);
           }}><MoveVertical size={19} /></button>}
           {(compact ? tools.filter(tool => !compactPrimary.includes(tool.value)) : tools.slice(3)).map(renderTool)}
         </div>
@@ -114,6 +126,7 @@ export function DrawingToolbar({
         aria-label={allLocked ? "解锁全部图形" : "锁定全部图形"}
         aria-pressed={allLocked}
         title={allLocked ? "解锁全部图形" : "锁定全部图形"}
+        disabled={readOnly}
         onClick={onToggleLock}
       >
         <Lock size={18} />
@@ -121,7 +134,7 @@ export function DrawingToolbar({
       <button
         aria-label="撤销绘图"
         title="撤销"
-        disabled={!canUndo}
+        disabled={readOnly || !canUndo}
         onClick={onUndo}
       >
         <Undo2 size={18} />
@@ -129,12 +142,12 @@ export function DrawingToolbar({
       <button
         aria-label="重做绘图"
         title="重做"
-        disabled={!canRedo}
+        disabled={readOnly || !canRedo}
         onClick={onRedo}
       >
         <Redo2 size={18} />
       </button>
-      <button aria-label="清空绘图" title="清空绘图" onClick={onClear}>
+      <button aria-label="清空绘图" title="清空绘图" disabled={readOnly} onClick={onClear}>
         <Trash2 size={18} />
       </button>
     </div>

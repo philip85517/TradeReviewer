@@ -358,3 +358,13 @@ export const HOME_SOURCE_CHANGE_V2 = [
  sourceEventTriggers({table:'home_fx_history',key:'$.observation_id',effectiveAt:'$.business_date',timePrecision:"'date-only'",businessDay:'$.business_date',
   columns:['observation_id','rates_json','business_date','known_at','convention'],dependencies:sourceDependency('fx')}),
 ].join('\n');
+
+// Migration 20's SQL is immutable. This append-only replacement keeps the
+// same v2 event shape but considers every persisted market field when deciding
+// whether a daily-candle update is material.
+export const HOME_DAILY_CANDLE_TRIGGER_GUARD_V37 = sourceEventTriggers({
+ table:'daily_candles', key:"$.instrument_id||'/'||$.date", instrument:'$.instrument_id',
+ effectiveAt:'$.date', timePrecision:"'date-only'", businessDay:'$.date',
+ columns:['instrument_id','date','open','high','low','close','volume','currency','provider','provider_symbol','adjustment_mode'],
+ guard:"$.adjustment_mode='raw'", dependencies:sourceDependency('valuation')
+});

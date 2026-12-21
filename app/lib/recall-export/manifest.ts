@@ -521,7 +521,7 @@ export function createRecallExportManifest(
   const textIdsBySnapshot = new Map<string, string[]>();
 
   for (const snapshot of snapshots) {
-    const requested = options.order?.textIdsBySnapshot?.[snapshot.id];
+    const requested = options.order?.textIdsBySnapshot?.[snapshot.id] ?? snapshot.exportTextOrder;
     const occurrences = orderedTextOccurrences(textOccurrences.get(snapshot.id) ?? [], requested);
     const ids: string[] = [];
     for (const occurrence of occurrences) {

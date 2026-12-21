@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Decimal from "decimal.js";
 
 import type {
   LibraryPerformanceComparableGroup,
@@ -13,7 +14,7 @@ import type {
 import type { RoomTargetCurrency } from "../../lib/reviews/trading-room-scope";
 import { holdingValuation, useCompletedClosingDates } from "./holding-valuation";
 import { formatSimulationRunLabel } from "./library-filter-options";
-import { displayMoneyValue } from "./library-money";
+import { formatLibraryNumber } from "./library-money";
 import styles from "./library-performance-summary.module.css";
 
 export type LibraryPerformanceSummaryViewProps = {
@@ -41,40 +42,42 @@ const EXCLUSION_LABELS: Record<string, string> = {
   "invalid-fx": "汇率无效",
 };
 
-function numeric(value: string | null): number | null {
+function numeric(value: string | null): Decimal | null {
   if (value === null || value.trim() === "") return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
+  try {
+    const parsed = new Decimal(value);
+    return parsed.isFinite() ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function signedNumber(value: string | null, suffix: string): string {
   const parsed = numeric(value);
   if (parsed === null) return "不可用";
-  const sign = parsed > 0 ? "+" : parsed < 0 ? "-" : "";
-  return `${sign}${Math.abs(parsed).toFixed(2)}${suffix}`;
+  const sign = parsed.isPositive() && !parsed.isZero() ? "+" : parsed.isNegative() ? "-" : "";
+  return `${sign}${parsed.abs().toFixed(2)}${suffix}`;
 }
 
 function currencyPrefix(currency: string): string {
-  if (currency === "CNY") return "¥";
-  return `${currency} `;
+  const normalized = currency.trim().toUpperCase();
+  if (normalized === "CNY") return "¥";
+  return `${normalized || "币种待核对"} `;
 }
 
 function signedCurrency(value: string | null, currency = "CNY", forceNegative = false): string {
   const parsed = numeric(value);
   if (parsed === null) return "不可用";
-  const amount = displayMoneyValue(parsed);
-  const sign = amount === 0 ? "" : forceNegative || amount < 0 ? "-" : "+";
-  return `${sign}${currencyPrefix(currency)}${Math.abs(parsed).toLocaleString("zh-CN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  const rounded = parsed.toDecimalPlaces(2);
+  const sign = rounded.isZero() ? "" : forceNegative || rounded.isNegative() ? "-" : "+";
+  return `${sign}${currencyPrefix(currency)}${formatLibraryNumber(rounded.abs().toString())}`;
 }
 
 function toneClass(value: string | null, money = false): string {
   const parsed = numeric(value);
   if (parsed === null) return styles.neutral;
-  const amount = money ? displayMoneyValue(parsed) : parsed;
-  return amount > 0 ? "positive" : amount < 0 ? "negative" : styles.neutral;
+  const amount = money ? parsed.toDecimalPlaces(2) : parsed;
+  return amount.isZero() ? styles.neutral : amount.isPositive() ? "positive" : "negative";
 }
 
 function formatRatio(value: string | null): string {

@@ -4,6 +4,7 @@ import {
   isFxRates,
   isIsoDate,
 } from "./contracts";
+import { FX_DEFAULT_TIMEOUT_MS, normalizeFxCurrency } from "./shared";
 
 export const FX_PROVIDER_ENDPOINT =
   "https://api.frankfurter.dev/v2/providers/ecb/rates?base=CNY&quotes=HKD,USD";
@@ -67,26 +68,27 @@ function parseProviderRates(value: unknown): { date: string; rates: FxRates } {
       throw new FxProviderError("invalid-response", "汇率源返回了无法识别的数据");
     }
     const row = rawRow as ProviderRate;
-    if (row.base !== "CNY" || !isIsoDate(row.date)) {
+    if (normalizeFxCurrency(row.base) !== "CNY" || !isIsoDate(row.date)) {
       throw new FxProviderError("invalid-response", "汇率源返回了无法识别的数据");
     }
     if (date && date !== row.date) {
       throw new FxProviderError("invalid-response", "汇率源返回了不同日期的数据");
     }
     date = row.date;
-    if (row.quote !== "HKD" && row.quote !== "USD") {
+    const quote = normalizeFxCurrency(row.quote);
+    if (quote !== "HKD" && quote !== "USD") {
       throw new FxProviderError("invalid-response", "汇率源返回了意外的货币报价");
     }
-    if (seen.has(row.quote)) {
-      throw new FxProviderError("invalid-response", `汇率源重复返回 ${row.quote} 报价`);
+    if (seen.has(quote)) {
+      throw new FxProviderError("invalid-response", `汇率源重复返回 ${quote} 报价`);
     }
-    seen.add(row.quote);
+    seen.add(quote);
     if (typeof row.rate !== "number" || !Number.isFinite(row.rate) || row.rate <= 0) {
-      throw new FxProviderError("invalid-response", `汇率源返回了无效的 ${row.quote} 汇率`);
+      throw new FxProviderError("invalid-response", `汇率源返回了无效的 ${quote} 汇率`);
     }
     // Frankfurter reports quote units per one CNY here. The library
     // contract deliberately exposes CNY per one source currency.
-    rates[row.quote] = 1 / row.rate;
+    rates[quote] = 1 / row.rate;
   }
 
   if (!date || !isFxRates(rates)) {
@@ -98,7 +100,7 @@ function parseProviderRates(value: unknown): { date: string; rates: FxRates } {
 export async function fetchLatestFxSnapshot({
   fetcher = fetch,
   now = () => new Date(),
-  timeoutMs = 10_000,
+  timeoutMs = FX_DEFAULT_TIMEOUT_MS,
 }: FetchLatestOptions = {}): Promise<FxSnapshot> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;

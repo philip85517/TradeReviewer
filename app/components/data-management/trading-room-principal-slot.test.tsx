@@ -4,30 +4,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrincipalState } from "../../lib/principal/principal-model";
 import type { TradeLibraryEntry } from "../../lib/trades/library";
 import { TRADINGVIEW_CANONICAL_ACCOUNT_ID } from "../../lib/trades/tradingview-account-identity";
-import { TradingRoomPrincipalSlot } from "./trading-room-principal-slot";
+import { TradingRoomPrincipalSlot, useTradingRoomPrincipalSlot } from "./trading-room-principal-slot";
 
 const usePrincipalSettings = vi.hoisted(() => vi.fn());
 const useReferenceCapital = vi.hoisted(() => vi.fn());
+const useReferenceCapitalPanelEditor = vi.hoisted(() => vi.fn());
+const useAccountPrincipalProvisionalPanel = vi.hoisted(() => vi.fn());
 const capturedPanels = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const capturedProvisionalPanels = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
 vi.mock("../../lib/principal/use-principal-settings", () => ({ usePrincipalSettings }));
 vi.mock("../../lib/principal/use-reference-capital", () => ({ useReferenceCapital }));
 vi.mock("./reference-capital-panel", () => ({
-  ReferenceCapitalPanel: (props: Record<string, unknown>) => {
+  useReferenceCapitalPanelEditor,
+  ReferenceCapitalPanelView: (props: Record<string, unknown>) => {
     capturedPanels.push(props);
     const accounts = props.accounts as Array<{ id: string }>;
     return <output aria-label="参考资本范围" data-account-ids={accounts.map(account => account.id).join(",")} data-simulation-run-id={String(props.simulationRunId)} />;
   },
 }));
-vi.mock("./account-principal-provisional-panel", () => ({
-  AccountPrincipalProvisionalPanel: (props: Record<string, unknown>) => {
-    capturedProvisionalPanels.push(props);
-    return <output aria-label="暂定本金范围" data-account-id={String(props.accountId)} />;
-  },
-}));
+vi.mock("./account-principal-provisional-panel", () => ({ useAccountPrincipalProvisionalPanel }));
 
 const emptyPrincipalState = { version: 1, scopes: {} } as PrincipalState;
+
+function PrincipalSlotHookHost({ props, active }: { props: Parameters<typeof useTradingRoomPrincipalSlot>[0]; active: boolean }) {
+  return useTradingRoomPrincipalSlot(props, active);
+}
 
 function execution(id: string, accountId: string, run: string, platform = "tradingview", tradeNature: "simulation" | "live" = "simulation") {
   return {
@@ -93,6 +95,12 @@ describe("TradingRoomPrincipalSlot", () => {
     capturedProvisionalPanels.length = 0;
     usePrincipalSettings.mockReturnValue({ state: emptyPrincipalState, config: {}, loading: false, saving: false, error: null, save: vi.fn(), clear: vi.fn() });
     useReferenceCapital.mockReturnValue({ state: { version: 2, records: [] }, loading: false, saving: false, error: null, save: vi.fn(), remove: vi.fn() });
+    useReferenceCapitalPanelEditor.mockReturnValue({ activeDraft: {}, effectiveEditingId: null, visible: [], busy: false, message: null, setField: vi.fn(), cancelEdit: vi.fn(), submit: vi.fn(), edit: vi.fn() });
+    useAccountPrincipalProvisionalPanel.mockImplementation((props: Record<string, unknown> | null, active: boolean) => {
+      if (!active || !props) return null;
+      capturedProvisionalPanels.push(props);
+      return <output aria-label="暂定本金范围" data-account-id={String(props.accountId)} />;
+    });
   });
 
   afterEach(() => cleanup());
@@ -140,5 +148,15 @@ describe("TradingRoomPrincipalSlot", () => {
 
     expect(screen.queryByLabelText("暂定本金范围")).not.toBeInTheDocument();
     expect(capturedProvisionalPanels).toHaveLength(0);
+  });
+
+  it("returns no JSX and disables reads when the editable scope is absent", () => {
+    const { rerender } = render(<PrincipalSlotHookHost props={null} active />);
+    expect(screen.queryByLabelText("参考资本范围")).not.toBeInTheDocument();
+    expect(usePrincipalSettings).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+    expect(useReferenceCapital).toHaveBeenLastCalledWith({ enabled: false });
+
+    rerender(<PrincipalSlotHookHost props={{ entries: [], sharedScope: { nature: "live", simulationRunId: null } }} active={false} />);
+    expect(screen.queryByLabelText("参考资本范围")).not.toBeInTheDocument();
   });
 });

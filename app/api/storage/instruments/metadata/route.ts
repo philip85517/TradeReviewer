@@ -5,6 +5,7 @@ import {
   type ResolvedInstrument,
 } from "../../../../lib/instruments/metadata-contracts";
 import { getSqliteStore } from "../../../../lib/storage/sqlite-store";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, mapLegacyDomainError, DEFAULT_JSON_BODY_LIMIT } from "../../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -67,11 +68,12 @@ export async function GET(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
-    return invalid();
+    body = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT);
+  } catch (error) {
+    return apiErrorResponse(error);
   }
   const metadata = parseMetadata(body);
   if (!metadata) return invalid();
@@ -79,9 +81,7 @@ export async function PUT(request: Request) {
     getSqliteStore(openSqliteDatabase()).putInstrumentMetadata(metadata);
     return response({ ok: true });
   } catch (caught) {
-    if (caught instanceof Error && (caught.message.startsWith("Invalid ") || caught.message.includes("证券元数据结果无效"))) {
-      return invalid();
-    }
+    if (mapLegacyDomainError(caught)?.code === "invalid-request") return invalid();
     return response(
       { error: { code: "storage-unavailable", message: "storage unavailable" } },
       503,

@@ -85,11 +85,14 @@ function parseRoomFilters(params: BrowseParams, notices: string[]): TradeLibrary
     if (!ids) invalid(notices, "标的");
   }
   if (!ids && !query && !markets && !currencies && !statuses) return undefined;
+  // The local room replaces the entire source room during workspace hydration.
+  // Keep the homepage position when only its currency was serialized locally.
+  const sourceInstrument = cleanId(one(params.instrument));
   return {
     assetCategory: "all",
     assetType: "all",
     query: query ?? "",
-    instrumentIds: ids ?? [],
+    instrumentIds: ids ?? (sourceInstrument ? [sourceInstrument] : []),
     markets: markets ?? [],
     currencies: currencies ?? [],
     reviewStatuses: (statuses ?? []).filter((value): value is TradeLibraryRoomFilters["reviewStatuses"][number] =>

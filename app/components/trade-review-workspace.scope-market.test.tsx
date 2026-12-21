@@ -1,19 +1,22 @@
+import { initialHoldingBatch } from "./workspace/market-read";
+import { useWorkspaceMarketSession } from "./workspace/use-workspace-market-session";
 import { expectedTradingDates } from "../lib/market/calendar";
 import type { MarketRequest } from "../lib/market/library-market-client";
 import { buildLiveDirectory } from "../lib/trades/live-directory";
 import { prepareLivePairIndex } from "../lib/trades/live-pair-index";
 import { buildTradeEpisodes } from "../lib/trades/episodes";
 import "fake-indexeddb/auto";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { RecallWorkspaceProps } from "./recall/recall-workspace";
 import type { LibraryScopeBootstrap, StorageBootstrap } from "../lib/storage/sqlite-contracts";
 import type { TradeExecution } from "../lib/trades/types";
 import { TradeReviewWorkspace } from "./trade-review-workspace";
+import { UnexpectedDashboard } from "./test-support/unexpected-dashboard";
 import { createLegacySqliteClient } from "./test-support/legacy-sqlite-client";
 import { sharedScopeV2StorageKey } from "../lib/reviews/shared-scope";
 import { readLiveBrowse } from "./library/live-browse-url";
-import { fullLibraryEntry } from "./homepage-preview/full-library";
+import { fullLibraryEntry } from "./home/full-library";
 import * as libraryCache from "../lib/reviews/trade-library-entry-cache";
 
 // Keep the real selection, bootstrap and market hydration chain; inspect the
@@ -29,7 +32,7 @@ const execution: TradeExecution = { id:"a-buy",source:{platform:"futu",row:2,tra
 const bootstrap: StorageBootstrap={schemaVersion:1,migration:null,executions:[execution],importHistory:[],instruments:[],reviews:[],reviewStates:[],tagSuggestions:[],marketDataJobs:[],settings:{}};
 const scoped: LibraryScopeBootstrap={scope:{accountId:"acct",instrumentId:"US:A"},revision:"scope",effectiveExecutions:[execution],evidenceEpisodes:buildTradeEpisodes([execution]),bootstrap,accountDirectory:[{id:"acct",label:"账户 A",natures:["live"]}],accountAliases:[],recallSummaries:[]};
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
-it("publishes a delayed recall summary into the mounted library without restarting market reads", async () => {
+it.each([false, true])("publishes a delayed recall summary without restarting market reads (round trip: %s)", async roundTrip => {
   vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
   window.localStorage.clear();
   let resolveSummary!: (response: Response) => void;
@@ -48,11 +51,18 @@ it("publishes a delayed recall summary into the mounted library without restarti
   const round = await screen.findByRole("button", { name: /打开.*第.*次交易/ });
   expect(round).toHaveTextContent("待复盘");
   await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.includes("/recall/summaries"))).toBe(true));
+  if (roundTrip) {
+    fireEvent.click(screen.getByRole("button", { name: "数据" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "数据" })).toHaveAttribute("aria-current", "page"));
+    fireEvent.click(screen.getByRole("button", { name: "交易库" }));
+    await screen.findByRole("button", { name: /打开.*第.*次交易/ });
+  }
   const readsBefore = read.mock.calls.length;
   const abortsBefore = aborts;
   const episodeId = buildTradeEpisodes([execution])[0].id;
   await act(async () => resolveSummary(Response.json({ summaries: [{ episodeId, status: "completed", updatedAt: "2026-12-01T00:00:00Z", completedAt: "2026-12-01T00:00:00Z", text: "", snapshotCount: 0 }] })));
   await waitFor(() => expect(screen.getByRole("button", { name: /打开.*第.*次交易/ })).toHaveTextContent("已复盘"));
+  expect(fetcher.mock.calls.filter(([url]) => url.includes("/recall/summaries"))).toHaveLength(1);
   expect(read.mock.calls.length).toBe(readsBefore);
   expect(aborts).toBe(abortsBefore);
 });
@@ -261,11 +271,11 @@ it("uses mutable compatibility facts after a refreshed inventory read",async()=>
   const client={...createLegacySqliteClient(),getBootstrap:vi.fn(async()=>({...bootstrap,executions:records})),getMarketData:getData};
   const exporter=async()=>null;
   const frame={cursorIndex:0,cursor:"2026-11-20T14:30:00Z",candles15m:[],executions:[],canGoBack:false,canGoForward:false};
-  const view=render(<TradeReviewWorkspace initialFrame={frame} showDemo storageClient={client} legacyStateExporter={exporter}/>);
+  const view=render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={frame} showDemo storageClient={client} legacyStateExporter={exporter}/>);
   await waitFor(()=>expect(getData.mock.calls.filter(([input])=>input.dailyOnly)).toHaveLength(1));
   view.unmount();
   buy.quantity="1";
-  render(<TradeReviewWorkspace initialFrame={frame} showDemo storageClient={client} legacyStateExporter={exporter}/>);
+  render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={frame} showDemo storageClient={client} legacyStateExporter={exporter}/>);
   await waitFor(()=>expect(getData.mock.calls.filter(([input])=>input.dailyOnly)).toHaveLength(2));
   expect(getData.mock.calls.filter(([input])=>input.dailyOnly).map(([input])=>input.end)).toEqual(["2026-11-30T23:59:59.999Z","2016-10-17T23:59:59.999Z"]);
 });
@@ -313,6 +323,42 @@ it.each(["?mode=stocks&market=US", "?mode=stocks&currency=HKD", "?mode=queue", "
     }
   },
 );
+
+it("rechecks a deferred holding quote on commit across the US close", () => {
+  const at = new Date("2026-12-01T20:59:59Z");
+  const liveDirectory = buildLiveDirectory(prepareLivePairIndex(bootstrap).prepared);
+  const candle = mark("US:A", "2026-11-30");
+  const page = {
+    ...bootstrap, liveDirectory, liveDirectoryRevision: "directory", liveIndexRevision: "index", recallSummaries: [],
+    initialHoldingQuotes: [{
+      id: "US:A", market: "US", currency: "USD", startDate: "2014-11-30", endDate: "2026-11-30",
+      dailyStatus: "complete" as const, hasCoverage: true, hasDaily: true, latest: candle, holding: candle,
+    }],
+  };
+  const values = initialHoldingBatch(page, at);
+  expect(values?.get("US:A")?.holding).toEqual(candle);
+  if (!values) throw new Error("Missing pre-close quote");
+  const client = createLegacySqliteClient();
+  const { result } = renderHook(() => useWorkspaceMarketSession(client));
+  const publish = (now: Date, signal: AbortSignal) => {
+    vi.setSystemTime(now);
+    act(() => {
+      result.current.setDirectoryPage(page);
+      result.current.bootstrapMarket.setQuoteBatch({
+        owner: page, day: "2026-12-01", values, retryIds: [], initial: { at, signal },
+      });
+    });
+  };
+  const controller = new AbortController();
+  publish(at, controller.signal);
+  expect(result.current.bootstrapQuotes.acceptedInitial.current?.values).toBe(values);
+  controller.abort();
+  publish(at, controller.signal);
+  expect(result.current.quoteBatch).toBeUndefined();
+  publish(new Date("2026-12-01T21:00:01Z"), new AbortController().signal);
+  expect(result.current.quoteBatch).toBeUndefined();
+  expect(result.current.bootstrapQuotes.acceptedInitial.current).toBeUndefined();
+});
 
 it.each(["/trades", "/trades?mode=stocks"])("checks each directory quote and recovers a failed full read on reload at %s", async href => {
   vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));

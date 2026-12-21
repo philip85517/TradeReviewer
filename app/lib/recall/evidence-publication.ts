@@ -20,6 +20,8 @@ export interface RecallEvidencePublication {
  tokenFor(episode: TradeEpisode): RecallEvidenceToken | undefined;
  revoke(): void;
 }
+type RecallPublicationPhase = 'beforeSummary'|'beforeAssembly';
+type RecallPublicationCheckpoint = (phase: RecallPublicationPhase) => Promise<void>;
 function freeze(value: unknown, seen: WeakSet<object>): void {
  if (!value || typeof value !== 'object' || seen.has(value)) return;
  seen.add(value);
@@ -70,13 +72,13 @@ export function createScopedRecallEvidencePublication(input:{effectiveExecutions
  return publication(input.effectiveExecutions,input.tokens,input.evidenceEpisodes);
 }
 
-export function yieldPublicationStage(_phase: 'beforeSummary'|'beforeAssembly'): Promise<void> { return new Promise(resolve => setTimeout(resolve, 0)); }
+export const yieldPublicationStage: RecallPublicationCheckpoint = () => new Promise(resolve => setTimeout(resolve, 0));
 
 // Workspace-only: ordinary, privately owned decoded bootstrap; not the generic sync contract.
 const displaySummaryCaches = new WeakMap<RecallDisplaySnapshot, InstrumentSummaryCache>();
 export function preparedDisplaySummaryCache(display: RecallDisplaySnapshot): InstrumentSummaryCache | undefined { return displaySummaryCaches.get(display); }
 
-export async function prepareFullRecallEvidencePublication(input:{executions:TradeExecution[];importHistory:readonly MonthlyEvidenceHistoryEntry[];tokens:RecallEvidenceToken[];previousSummaryCache?:InstrumentSummaryCache}, checkpoint:(phase:'beforeSummary'|'beforeAssembly')=>Promise<void>):Promise<RecallEvidencePublication> {
+export async function prepareFullRecallEvidencePublication(input:{executions:TradeExecution[];importHistory:readonly MonthlyEvidenceHistoryEntry[];tokens:RecallEvidenceToken[];previousSummaryCache?:InstrumentSummaryCache}, checkpoint:RecallPublicationCheckpoint):Promise<RecallEvidencePublication> {
  const effective=applyMonthlyHistoryEvidence(input.executions.filter(e=>e.source.platform!=='demo'),selectMonthlyEvidenceHistory(input.importHistory));
  const seen=new WeakSet<object>(); freeze(input.executions,seen); freeze(input.importHistory,seen);
  await checkpoint('beforeSummary');
@@ -111,16 +113,16 @@ function ownedMatch(value: unknown, prior: unknown, active = new Set<object>(), 
  if(eligible) { let pairs=memo.get(value); if(!pairs){pairs=new WeakSet();memo.set(value,pairs);} pairs.add(prior); }
  return true;
 }
-export async function prepareOwnedFullRecallEvidencePublication(input:{executions:TradeExecution[];importHistory:readonly MonthlyEvidenceHistoryEntry[];tokens:RecallEvidenceToken[];previousSummaryCache?:InstrumentSummaryCache}, checkpoint:(phase:'beforeSummary'|'beforeAssembly')=>Promise<void>):Promise<RecallEvidencePublication> {
+export async function prepareOwnedFullRecallEvidencePublication(input:{executions:TradeExecution[];importHistory:readonly MonthlyEvidenceHistoryEntry[];tokens:RecallEvidenceToken[];previousSummaryCache?:InstrumentSummaryCache}, checkpoint:RecallPublicationCheckpoint):Promise<RecallEvidencePublication> {
  const effective=applyMonthlyHistoryEvidence(input.executions.filter(e=>e.source.platform!=='demo'),selectMonthlyEvidenceHistory(input.importHistory));
  return finishOwnedPublication(input,effective,checkpoint);
 }
 
-export async function prepareEffectivePublication(input:{effectiveExecutions:TradeExecution[];importHistory:readonly MonthlyEvidenceHistoryEntry[];tokens:RecallEvidenceToken[]}, checkpoint:(phase:'beforeSummary'|'beforeAssembly')=>Promise<void>) {
+export async function prepareEffectivePublication(input:{effectiveExecutions:TradeExecution[];importHistory:readonly MonthlyEvidenceHistoryEntry[];tokens:RecallEvidenceToken[]}, checkpoint:RecallPublicationCheckpoint) {
  return finishOwnedPublication({...input,executions:input.effectiveExecutions},input.effectiveExecutions,checkpoint);
 }
 
-async function finishOwnedPublication(input:{executions:TradeExecution[];importHistory:readonly MonthlyEvidenceHistoryEntry[];tokens:RecallEvidenceToken[];previousSummaryCache?:InstrumentSummaryCache}, effective:TradeExecution[], checkpoint:(phase:'beforeSummary'|'beforeAssembly')=>Promise<void>) {
+async function finishOwnedPublication(input:{executions:TradeExecution[];importHistory:readonly MonthlyEvidenceHistoryEntry[];tokens:RecallEvidenceToken[];previousSummaryCache?:InstrumentSummaryCache}, effective:TradeExecution[], checkpoint:RecallPublicationCheckpoint) {
  const seen=new WeakSet<object>(); freeze(input.executions,seen); freeze(input.importHistory,seen);
  await checkpoint('beforeSummary');
  freeze(effective,seen);

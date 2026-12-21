@@ -593,6 +593,88 @@ describe("LibraryStockRounds", () => {
     expect(screen.queryByText(/UABD/)).not.toBeInTheDocument();
   });
 
+  it("keeps canonical account rounds together even when episode run fields differ", () => {
+    const canonicalEpisode = (id: string, startedAt: string, sourceRunId: string) => {
+      const value = item(id, startedAt, { nature: "simulation" });
+      const accountId = "tradingview:simulation:default";
+      return {
+        ...value,
+        episode: {
+          ...value.episode,
+          accountId,
+          accountLabel: "TradingView · 模拟盘",
+          simulationRunId: sourceRunId,
+          executions: value.episode.executions.map(execution => ({
+            ...execution,
+            accountId,
+            accountLabel: "TradingView · 模拟盘",
+            source: {
+              ...execution.source,
+              tradingNature: "simulated" as const,
+              simulationRunId: sourceRunId,
+            },
+          })),
+        },
+      };
+    };
+    const first = canonicalEpisode("canonical-source-a", "2026-02-01T10:00:00Z", "source-a");
+    const second = canonicalEpisode("canonical-source-b", "2026-03-01T10:00:00Z", "source-b");
+    const stock = { ...entry([first, second]), tradeNature: "simulation" as const };
+    const rows = [row(stock, first), row(stock, second)];
+
+    render(
+      <LibraryStockRounds
+        groups={buildTradeLibraryStockGroups(rows, rows, [stock])}
+        expandedStockIds={[instrument.id]}
+        includeReviewedStockIds={[]}
+        reviewStatus="all"
+        marketDataStatuses={{}}
+        onToggleExpanded={vi.fn()}
+        onToggleIncludeReviewed={vi.fn()}
+        onOpenRound={vi.fn()}
+        money={(value, currency) => `${currency} ${value}`}
+        natureLabel={() => "模拟盘"}
+        marketDataStatusLabel={() => "行情待补齐"}
+        reviewTagLabel={tag => tag}
+      />,
+    );
+
+    expect(screen.getAllByRole("heading", { name: "TradingView · 模拟盘" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /打开Alpha Beta第/ })).toHaveLength(2);
+  });
+
+  it("separates a real unknown run, unknown source, and simulation row with no run", () => {
+    const missing = item("missing-run", "2026-02-01T10:00:00Z", { nature: "simulation" });
+    const realUnknown = item("real-unknown-run", "2026-03-01T10:00:00Z", { nature: "simulation", runId: "unknown" });
+    const unknownSource = item("unknown-source", "2026-04-01T10:00:00Z", { nature: "unknown" });
+    const missingEntry = { ...entry([missing]), tradeNature: "simulation" as const };
+    const realUnknownEntry = { ...entry([realUnknown]), tradeNature: "simulation" as const, simulationRunId: "unknown" };
+    const unknownEntry = { ...entry([unknownSource]), tradeNature: "unknown" as const };
+    const rows = [row(missingEntry, missing), row(realUnknownEntry, realUnknown), row(unknownEntry, unknownSource)];
+    const stock = { ...entry([missing, realUnknown, unknownSource]), tradeNature: "unknown" as const };
+
+    render(
+      <LibraryStockRounds
+        groups={buildTradeLibraryStockGroups(rows, rows, [stock])}
+        expandedStockIds={[instrument.id]}
+        includeReviewedStockIds={[]}
+        reviewStatus="all"
+        marketDataStatuses={{}}
+        onToggleExpanded={vi.fn()}
+        onToggleIncludeReviewed={vi.fn()}
+        onOpenRound={vi.fn()}
+        money={(value, currency) => `${currency} ${value}`}
+        natureLabel={() => "模拟盘"}
+        marketDataStatusLabel={() => "行情待补齐"}
+        reviewTagLabel={tag => tag}
+      />,
+    );
+
+    expect(screen.getAllByRole("heading", { name: "来源未知回合" })).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { name: "模拟运行 · 运行标识缺失" })).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { name: /^模拟运行 · Alpha Beta（ABC） ·/ })).toHaveLength(1);
+  });
+
   it("shows separate per-run amounts and the multi-run expansion cue", async () => {
     const runAEpisode = item("run-a-episode", "2026-02-01T10:00:00Z", {
       nature: "simulation",

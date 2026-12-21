@@ -17,6 +17,8 @@ export type LibraryFilterDrawerProps = {
   entries: TradeLibraryEntry[];
   /** Reuse the parent scope's memoized options when available. */
   options?: LibraryFilterOptions;
+  /** Resolve run choices against draft accounts before applying either field. */
+  runsForAccounts?: (accounts: readonly string[]) => readonly LibraryFilterOption[];
   /** Keep the draft mounted while the non-modal surface is collapsed. */
   open?: boolean;
   /** The advanced-filter trigger used as the fixed-position anchor. */
@@ -76,6 +78,7 @@ export function LibraryFilterDrawer({
   value,
   entries,
   options: providedOptions,
+  runsForAccounts,
   open = true,
   triggerRef,
   onApply,
@@ -92,12 +95,20 @@ export function LibraryFilterDrawer({
   // do not change the scope that owns this local edit.
   const appliedKey = JSON.stringify([value.market, value.tradeNature, value.account, draftFrom(value)]);
   const [previousKey, setPreviousKey] = useState(appliedKey);
+  const simulationRuns = useMemo(
+    () => runsForAccounts?.(draft.accounts) ?? options.simulationRuns,
+    [draft.accounts, options.simulationRuns, runsForAccounts],
+  );
   if (appliedKey !== previousKey) {
     setPreviousKey(appliedKey);
     setDraft(draftFrom(value));
+  } else if (runsForAccounts && draft.simulationRunId !== "all" &&
+    !simulationRuns.some(run => run.id === draft.simulationRunId)) {
+    // An invalidated run stays cleared even if the draft later broadens again.
+    setDraft({ ...draft, simulationRunId: "all" });
   }
   const showSimulationRuns = value.tradeNature === "simulation" ||
-    (value.tradeNature === "all" && options.simulationRuns.length > 0);
+    (value.tradeNature === "all" && simulationRuns.length > 0);
   const live = value.tradeNature === "live";
   const { closeDateFrom: from, closeDateTo: to } = draft;
   // Live URLs carry an inclusive pair. A half range would disappear on reload.
@@ -311,11 +322,11 @@ export function LibraryFilterDrawer({
           </select>
         </label>
 
-        {showSimulationRuns && options.simulationRuns.length > 0 && <label className={styles.field}>
+        {showSimulationRuns && simulationRuns.length > 0 && <label className={styles.field}>
           <span>模拟运行</span>
           <select aria-label="模拟运行" value={draft.simulationRunId} onChange={(event) => update("simulationRunId", event.target.value)}>
-            <option value="all">全部模拟运行</option>
-            {options.simulationRuns.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+            <option value="all">{runsForAccounts ? "未指定运行" : "全部模拟运行"}</option>
+            {simulationRuns.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
           </select>
         </label>}
 

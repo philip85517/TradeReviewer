@@ -93,6 +93,17 @@ function snapshot(id: string, decisionId: RecallSnapshot["decisionId"]): RecallS
 }
 
 describe("Recall document domain", () => {
+  it("only accepts a complete export order for the snapshot's text drawings", () => {
+    const document = createRecallDocument(episode([execution("buy", "2026-01-01T00:00:00.000Z")]));
+    const retained = { ...snapshot("s", "buy"), drawings: [drawing("a"), drawing("b")], exportTextOrder: ["b", "a"] };
+    const saved = retainRecallSnapshot(document, retained);
+    expect(saved.snapshots[0].drawings.map(({ id }) => id)).toEqual(["a", "b"]);
+    expect(saved.snapshots[0].exportTextOrder).toEqual(["b", "a"]);
+    for (const exportTextOrder of [["a"], ["a", "a"], ["a", "other"]]) {
+      expect(() => retainRecallSnapshot(document, { ...retained, exportTextOrder })).toThrow(/exportTextOrder/);
+    }
+  });
+
   it("creates one explicit decision per execution without guessing groups", () => {
     const tradeEpisode = episode([
       execution("buy-1", "2026-01-01T00:00:00.000Z"),
@@ -328,6 +339,8 @@ describe("phase metadata", () => {
 
   it("remaps phase contexts on merge and split using the execution boundary without mutation", () => {
     const original = phasedDocument();
+    original.working.editingContext = original.working.phaseContexts!.holding;
+    original.working.decisionDrafts = [original.working.editingContext!];
     const merged = mergeRecallDecisions(original, ["one", "two"]);
     expect(merged.working.phaseContexts!.holding!.decisionId).toBe("one");
     expect(merged.working.phaseContexts!.holding!.drawings[0].recallOwnerId).toBe("one");
@@ -335,6 +348,10 @@ describe("phase metadata", () => {
     const split = splitRecallDecision(merged, "one", [{ executionIds: ["one"] }, { id: "second", executionIds: ["two"] }]);
     expect(split.working.phaseContexts!.holding!.decisionId).toBe("second");
     expect(split.working.phaseContexts!.holding!.drawings[0].recallOwnerId).toBe("second");
+    expect(split.working.selectedDecisionId).toBe("second");
+    expect(split.working.editingContext).toEqual(split.working.phaseContexts!.holding);
+    expect(split.working.decisionDrafts).toEqual([split.working.editingContext]);
+    expect(merged.working.editingContext!.decisionId).toBe("one");
     expect(split.working.hasSeenFuture).toBe(true);
     expect(() => validateRecallDocument(split)).not.toThrow();
     merged.working.phaseContexts!.holding!.executionCursor = "legacy-date";

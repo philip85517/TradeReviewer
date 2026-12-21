@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ImportPreview } from "../../lib/import/import-preview";
+import type { TradeExecution } from "../../lib/trades/types";
 import { EpisodeSidebar } from "../review/episode-sidebar";
 import { ImportConfirmDialog } from "./import-confirm-dialog";
 
@@ -58,6 +59,39 @@ const preview: ImportPreview = {
   blocked: false,
 };
 
+function futuXlsxRecord(
+  id: string,
+  accountId: string,
+  currency: string,
+  sourceTimestampText: string,
+  source: Partial<TradeExecution["source"]> = {},
+): TradeExecution {
+  return {
+    id,
+    accountId,
+    accountLabel: "不应显示的账户名称",
+    instrument: {
+      id: `US:${id}`,
+      symbol: id,
+      name: id,
+      market: "US",
+      currency,
+    },
+    side: "buy",
+    executedAt: "2025-03-01T01:02:03.000Z",
+    quantity: "1",
+    price: "10",
+    fee: "0",
+    source: {
+      platform: "futu",
+      formatRuleId: "futu/xlsx/trades-v1",
+      row: 1,
+      sourceTimestampText,
+      ...source,
+    },
+  };
+}
+
 describe("ImportConfirmDialog", () => {
   it("shows complete names, categorized exclusions, and unresolved retry", async () => {
     const onConfirm = vi.fn();
@@ -99,6 +133,114 @@ describe("ImportConfirmDialog", () => {
       }),
     );
     expect(onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it("shows bounded, masked Futu XLSX account, currency, and source precision details", () => {
+    render(
+      <ImportConfirmDialog
+        preview={{
+          ...preview,
+          sourceKind: "statement",
+          records: [
+            futuXlsxRecord("A", "12345678", "USD", "2025-03-01T09:30:42Z"),
+            futuXlsxRecord("B", "98769001", "HKD", "2025-03-02 10:31:00"),
+            futuXlsxRecord("C", "55559001", "USD", "2025-03-03 11:32:15"),
+          ],
+        }}
+        onCancel={() => {}}
+        onConfirm={() => {}}
+        onRetryUnresolved={() => {}}
+      />,
+    );
+
+    const details = screen.getByLabelText("富途 Excel 导入核对信息");
+    expect(details).toHaveTextContent(
+      "账户范围：3 个已知账户（尾号 5678、9001、9001）",
+    );
+    expect(details).toHaveTextContent("币种：USD、HKD");
+    expect(details).toHaveTextContent("原始成交时间精度：秒");
+    expect(details).not.toHaveTextContent("12345678");
+    expect(details).not.toHaveTextContent("不应显示的账户名称");
+  });
+
+  it("uses source text for missing precision and stays hidden outside ordinary Futu XLSX previews", () => {
+    const records = [
+      futuXlsxRecord("A", "12", "USD", "2025-03-01 09:30"),
+    ];
+    const { rerender } = render(
+      <ImportConfirmDialog
+        preview={{ ...preview, records, sourceKind: "statement" }}
+        onCancel={() => {}}
+        onConfirm={() => {}}
+        onRetryUnresolved={() => {}}
+      />,
+    );
+
+    expect(screen.getByLabelText("富途 Excel 导入核对信息")).toHaveTextContent(
+      "账户范围：1 个已知账户（尾号 未知）",
+    );
+    expect(screen.getByLabelText("富途 Excel 导入核对信息")).toHaveTextContent(
+      "原始成交时间精度：分",
+    );
+
+    rerender(
+      <ImportConfirmDialog
+        preview={{
+          ...preview,
+          records: [
+            futuXlsxRecord("A", "12345678", "USD", "2025-03-01 09:30:42", {
+              formatRuleId: "futu/pdf/f1-execution@1",
+            }),
+          ],
+        }}
+        onCancel={() => {}}
+        onConfirm={() => {}}
+        onRetryUnresolved={() => {}}
+      />,
+    );
+    expect(screen.queryByLabelText("富途 Excel 导入核对信息")).not.toBeInTheDocument();
+
+    rerender(
+      <ImportConfirmDialog
+        preview={{
+          ...preview,
+          records: [
+            futuXlsxRecord("A", "1234", "USD", "2025-03-01 unknown"),
+            futuXlsxRecord("B", "12-34", "USD", "2025-03-01"),
+            futuXlsxRecord("C", "", "USD", "2025-03-01"),
+          ],
+        }}
+        onCancel={() => {}}
+        onConfirm={() => {}}
+        onRetryUnresolved={() => {}}
+      />,
+    );
+    const maskedDetails = screen.getByLabelText("富途 Excel 导入核对信息");
+    expect(maskedDetails).toHaveTextContent(
+      "账户范围：2 个已知账户（尾号 未知、未知）；另有 1 笔记录账户未知",
+    );
+    expect(maskedDetails).toHaveTextContent("原始成交时间精度：日期、未知");
+    expect(maskedDetails).not.toHaveTextContent("1234");
+
+    rerender(
+      <ImportConfirmDialog
+        preview={{
+          ...preview,
+          records,
+          supplementChangeSummary: {
+            newTradeCount: 1,
+            revisedTradeCount: 0,
+            evidenceRevisionCount: 0,
+            unchangedTradeCount: 0,
+          },
+        }}
+        scopeNotice="仅补充当前账户"
+        onCancel={() => {}}
+        onConfirm={() => {}}
+        onRetryUnresolved={() => {}}
+      />,
+    );
+    expect(screen.queryByLabelText("富途 Excel 导入核对信息")).not.toBeInTheDocument();
   });
 
   it("closes with Escape", async () => {

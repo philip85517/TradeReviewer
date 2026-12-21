@@ -11,7 +11,7 @@ import type { ProjectionSummary } from './business-projection-store';
 import type { PairReplayAction, PairReplayFrame, PairReplayTarget } from './pair-replay';
 
 type Practice = { run_id: string; account: string; instrument_id: string; model: ProjectionSummary };
-type Event = { at: number } & ({ kind: 'bar'; candle: Candle } | { kind: 'trade'; fill: TradeExecution });
+type Event = { at: number } & ({ kind: 'bar'; candle: Candle; missingSessions: number } | { kind: 'trade'; fill: TradeExecution });
 
 function invalid(): never { throw new LibraryReadError('contract', '配对回放数据无效', false); }
 function missing(): never { throw new LibraryReadError('not-found', '缺少配对或行情', false); }
@@ -37,6 +37,7 @@ function verifiedPair(db: DatabaseSync, practice: Practice, target: PairReplayTa
     .all(run_id, JSON.parse(account), instrument_id, stored.openedAt, stored.closedAt, target.pairId, target.pairId) as unknown as Raw[];
   if (rows.length !== 2) invalid();
   const [rebuilt] = buildBusinessPracticeModels(rows, []);
+  if (!rebuilt) invalid();
   const { key, instrument, account: owner } = rebuilt.row;
   const pair = rebuilt.pairs[0];
   if (key.practiceId !== target.practiceId || !isDeepStrictEqual(instrument, model.row.instrument) ||
@@ -90,10 +91,17 @@ function timeline(db: DatabaseSync, fills: TradeExecution[]) {
   }
   const prior = db.prepare(select + '<? ORDER BY date DESC LIMIT 180').all(id, from) as unknown as DailyCandleRecord[];
   const records = db.prepare(select + ' BETWEEN ? AND ? ORDER BY date').all(id, from, to) as unknown as DailyCandleRecord[];
-  if (!prior.length || dates.length !== records.length || records.some((r, i) => r.tradingDate !== dates[i])) missing();
+  if (records[0]?.tradingDate !== from || records.at(-1)?.tradingDate !== to) missing();
+  // A gap does not establish a suspension. Never synthesize a bar, or
+  // disclose any gap before playback has reached the following session.
+  const sessions = new Map(dates.map((date, i) => [date, i]));
   const history = prior.reverse().map(candle);
   const bars = records.map(candle);
-  const events: Event[] = bars.map(bar => ({ kind: 'bar', at: Date.parse(bar.knowledgeAt!), candle: bar }));
+  const events: Event[] = bars.map((bar, i) => {
+    const session = sessions.get(records[i].tradingDate);
+    if (session === undefined) invalid();
+    return { kind: 'bar', at: Date.parse(bar.knowledgeAt!), candle: bar, missingSessions: session - i };
+  });
   const times = fills.map((fill, i) => fill.source.timePrecision === 'date-only'
     ? Date.parse(bars[i === 0 ? 0 : bars.length - 1].knowledgeAt!) : Date.parse(fill.executedAt));
   if (times[0] > times[1]) invalid();
@@ -116,11 +124,14 @@ export function pairReplayFrame(db: DatabaseSync, practice: Practice, target: Pa
       step = next + 1;
     }
     const executions: TradeExecution[] = [];
+    let missingSessions = 0;
     for (const event of events.slice(0, step)) {
-      if (event.kind === 'bar') history.push(event.candle);
-      else executions.push(event.fill);
+      if (event.kind === 'bar') {
+        history.push(event.candle);
+        missingSessions = event.missingSessions;
+      } else executions.push(event.fill);
     }
-    return { target, step, candles: history, executions, net: executions.length === 2 ? net : null,
+    return { target, step, missingSessions, candles: history, executions, net: executions.length === 2 ? net : null,
       canBar: events.slice(step).some(e => e.kind === 'bar'), canTrade: executions.length < 2 };
   } catch (error) {
     if (error instanceof CalendarOutOfRangeError) missing();

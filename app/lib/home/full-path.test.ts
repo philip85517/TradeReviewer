@@ -8,7 +8,7 @@ import {initializeSqlite} from '../../../db/sqlite';
 import {BusinessPairingStore} from './business-pairing-store';
 import {buildOnce} from '../../../scripts/home-build-entry';
 import {FullHomeStore} from './full-store';
-import {defaultFullRequest,initialFullRequest,FULL_MODULES} from './full-contracts';
+import {defaultFullRequest,initialFullRequest,FULL_MODULES,type FullResultV1} from './full-contracts';
 import {validateFull} from './full-persistence';
 import {HomeStore} from './store';
 import {HomeRefresh} from './refresh';
@@ -16,6 +16,7 @@ import {readSourceSnapshot} from './source';
 import {buildRelease} from './builder';
 import {buildFullRelease,fullHash} from './full-projection';
 import {homeHttp} from './http';
+import {fullHttp,parseFullRequest} from './full-http';
 import {replaceFxSnapshot} from '../fx/storage';
 function setup(){const dir=mkdtempSync(join(tmpdir(),'full-home-')),path=join(dir,'sample.sqlite'),db=new DatabaseSync(path);initializeSqlite(db);return {dir,path,db};}
 it('real isolated confirmation/build/stage/publication/read paths preserve partial close, closed search/details, unknowns and old releases',async()=>{
@@ -103,6 +104,19 @@ it('real isolated confirmation/build/stage/publication/read paths preserve parti
  // Exercise both actual persisted formats with the same release identities,
  // not a decoder-only fixture. The v1 logical result must equal v2 exactly.
  const compactManifest=String(db.prepare('SELECT manifest_json FROM home_full_release WHERE release_id=?').get(first.release)!.manifest_json),compactRows=db.prepare('SELECT kind,payload_json FROM home_full_module WHERE release_id=?').all(first.release),logical=validateFull(db,first.release)!,legacyManifest=JSON.parse(compactManifest);
+ // A missing legacy directory has a fallback. A malformed published one must
+ // never replace it or enter a new query, even on a warm connection.
+ const writeDirectory=(accountIdsByMarket:unknown)=>db.prepare('UPDATE home_full_release SET manifest_json=? WHERE release_id=?')
+  .run(JSON.stringify({...legacyManifest,accountIdsByMarket}),first.release);
+ try{
+  writeDirectory(undefined);
+  expect(store.read(r,first.release).accountIdsByMarket).toEqual(view.accountIdsByMarket);
+  for(const invalid of [null,{US:['A']},{CN:[],HK:[],US:'A'},{CN:[],HK:[],US:[1]},{...view.accountIdsByMarket,extra:['A']}]){
+   writeDirectory(invalid);
+   expect(()=>store.read(r,first.release)).toThrow('invalid full account directory');
+   expect(()=>store.read({...r,holdings:{...r.holdings,query:'directory-probe'}},first.release)).toThrow('invalid full account directory');
+  }
+ }finally{db.prepare('UPDATE home_full_release SET manifest_json=? WHERE release_id=?').run(compactManifest,first.release);}
  // Recompute raw storage proof to reach dictionary identity/completeness checks.
  const dictionaryRow=compactRows.find(row=>row.kind==='sourceEvidence')!,dictionary=JSON.parse(String(dictionaryRow.payload_json));
  const dictionaryCase=(extra:unknown[],error:string)=>{const refs=[...dictionary,...extra],payload=JSON.stringify(refs),manifest=JSON.parse(compactManifest);manifest.modules.sourceEvidence.count=refs.length;manifest.modules.sourceEvidence.hash=createHash('sha256').update(payload).digest('hex');try{
@@ -130,6 +144,95 @@ it('real isolated confirmation/build/stage/publication/read paths preserve parti
  for(const row of compactRows)db.prepare('INSERT OR REPLACE INTO home_full_module VALUES(?,?,?)').run(first.release,row.kind,row.payload_json);db.prepare('UPDATE home_full_release SET manifest_json=? WHERE release_id=?').run(compactManifest,first.release);db.prepare('DELETE FROM home_full_query WHERE release_id=?').run(first.release);
  db.exec("UPDATE executions SET price='11' WHERE id='xb'");const second=buildOnce(path,'2026-01-07T23:00:00Z');expect(second.release).not.toBe(first.release);expect(()=>store.evidence(second.release,view.history.coverage.sourceRefsKey)).toThrow('证据键不存在');expect(store.read(r,first.release).history.coverage.confirmedClosedCount).toBe(3);expect(store.read(r,second.release).history.coverage.confirmedClosedCount).toBe(3);const detailTarget={kind:'position' as const,id:store.search(first.release,'Partial').items[0].id,accountScope:['A'],sourceContext:'search' as const};const firstRound=store.detail(first.release,detailTarget).rounds.find(round=>round.closingExecutionIds.includes('xs')),secondRound=store.detail(second.release,detailTarget).rounds.find(round=>round.closingExecutionIds.includes('xs'));expect(secondRound?.net.value).not.toBe(firstRound?.net.value);
  process.stdout.write('FULL_REAL_SAMPLE '+JSON.stringify({first:first.release,second:second.release,confirmed:view.history.coverage.confirmedClosedCount,universeComplete:view.history.coverage.universeComplete,closedSearch:found.items[0].id,openConfirmed:openView.history.coverage.confirmedClosedCount,historyRows:store.read(historical,first.release).contribution.total,buildMs:first.totalMs})+'\n');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+},60000);
+it('anchors validation to the home publication waterline, not unrelated writes, and never caches without it',()=>{
+ const {dir,path,db}=setup();try{
+  db.exec("INSERT INTO instruments(id,symbol,name,market,currency)VALUES('US:CACHE','CACHE','Cache','US','USD')");
+  db.prepare('INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,trade_nature,evidence_json)VALUES(?,?,?,?,?,?,?,?,?,?)')
+   .run('cache-open','US:CACHE','A','buy','2026-01-02T15:00:00Z','1','10','0','live',JSON.stringify({source:{platform:'fixture'},accountLabel:'A'}));
+  const built=buildOnce(path,'2026-01-03T03:00:00Z');
+  const first=validateFull(db,built.release)!;
+  db.prepare("INSERT INTO reviews(episode_id,instrument_id,updated_at)VALUES('unrelated-review','US:CACHE','fixture')").run();
+  expect(validateFull(db,built.release)).toBe(first);
+
+  // The migration trigger advances the committed waterline across the
+  // connection boundary; the payload is then re-read and rejected by its
+  // existing hash.
+  const writer=new DatabaseSync(path);try{
+   initializeSqlite(writer);
+   writer.prepare("UPDATE home_full_module SET payload_json=payload_json||' ' WHERE release_id=? AND kind='catalog'").run(built.release);
+   expect(()=>validateFull(db,built.release)).toThrow('invalid full module catalog');
+  }finally{writer.close();}
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+it('filters a mixed-currency account-market at the published full read boundary without leaking cache results',async()=>{
+ const {dir,path,db}=setup();try{
+  db.exec("INSERT INTO instruments(id,symbol,name,market,currency)VALUES"+
+   "('CN-SH:USD-CLOSE','USD-CLOSE','USD closed','CN-SH','USD'),"+
+   "('CN-SH:USD-ZERO','USD-ZERO','USD zero','CN-SH','USD'),"+
+   "('CN-SH:USD-HOLD','USD-HOLD','USD holding','CN-SH','USD'),"+
+   "('CN-SH:CNY-CLOSE','CNY-CLOSE','CNY closed','CN-SH','CNY'),"+
+   "('CN-SH:HKD-HOLD','HKD-HOLD','HKD holding','CN-SH','HKD'),"+
+   "('CN-SH:UNKNOWN','UNKNOWN','Unknown currency','CN-SH','UNKNOWN'),"+
+   "('US:CNY-ONLY','CNY-ONLY','US CNY only','US','CNY')");
+  const add=(id:string,instrument:string,side:string,quantity:string,price:string,day:string)=>db.prepare('INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,trade_nature,evidence_json)VALUES(?,?,?,?,?,?,?,?,?,?)')
+   .run(id,instrument,'A',side,day+'T06:00:00Z',quantity,price,'0','live',JSON.stringify({source:{platform:'fixture'},accountLabel:'A'}));
+  add('usd-close-buy','CN-SH:USD-CLOSE','buy','1','10','2026-01-02');add('usd-close-sell','CN-SH:USD-CLOSE','sell','1','15','2026-01-05');
+  add('usd-zero-buy','CN-SH:USD-ZERO','buy','1','10','2026-01-02');add('usd-zero-sell','CN-SH:USD-ZERO','sell','1','10','2026-01-05');
+  add('usd-hold-buy','CN-SH:USD-HOLD','buy','2','10','2026-01-02');
+  add('cny-close-buy','CN-SH:CNY-CLOSE','buy','1','10','2026-01-02');add('cny-close-sell','CN-SH:CNY-CLOSE','sell','1','14','2026-01-05');
+  add('hkd-hold-buy','CN-SH:HKD-HOLD','buy','2','10','2026-01-02');
+  add('unknown-buy','CN-SH:UNKNOWN','buy','1','10','2026-01-02');add('unknown-sell','CN-SH:UNKNOWN','sell','1','12','2026-01-05');
+  add('us-cny-buy','US:CNY-ONLY','buy','1','20','2026-01-02');
+  const pairing=new BusinessPairingStore(db);
+  const confirm=(instrumentId:string,openingExecutionId:string,closingExecutionId:string)=>{
+   const scope={accountId:'A',instrumentId},inspection=pairing.inspectScope(scope);
+   pairing.save({scope,expectedRevision:inspection.revision,expectedFingerprint:inspection.fingerprint,confirmedBy:'fixture',basis:'mixed native currency',rounds:[{id:`round-${instrumentId}`,closingExecutionIds:[closingExecutionId],pairings:[{openingExecutionId,closingExecutionId,quantity:'1'}]}]});
+  };
+  confirm('CN-SH:USD-CLOSE','usd-close-buy','usd-close-sell');confirm('CN-SH:USD-ZERO','usd-zero-buy','usd-zero-sell');
+  confirm('CN-SH:CNY-CLOSE','cny-close-buy','cny-close-sell');confirm('CN-SH:UNKNOWN','unknown-buy','unknown-sell');
+  const quote=db.prepare("INSERT INTO daily_candles(instrument_id,date,adjustment_mode,open,high,low,close,currency,provider)VALUES(?,?,'raw',?,?,?,?,?,'fixture')");
+  quote.run('CN-SH:USD-HOLD','2026-01-16','12','12','12','12','USD');quote.run('CN-SH:HKD-HOLD','2026-01-14','12','12','12','12','HKD');quote.run('CN-SH:UNKNOWN','2026-01-16','12','12','12','12','UNKNOWN');quote.run('US:CNY-ONLY','2026-01-16','20','20','20','20','CNY');
+  const missing=buildOnce(path,'2026-01-15T03:00:00Z'),hkd=defaultFullRequest('2026-01-15');
+  hkd.selection.nativeCurrency='HKD';
+  const unpriced=new FullHomeStore(db).read(hkd,missing.release);
+  expect(unpriced.core.holdings.rows.map(row=>row.code)).toEqual(['HKD-HOLD']);
+  expect(unpriced.core.holdings.rows[0].marketValue).toMatchObject({value:null,originals:{HKD:'24'},reasons:['HKD/CNY 边界汇率缺失']});
+  quote.run('CN-SH:HKD-HOLD','2026-01-16','12','12','12','12','HKD');
+  replaceFxSnapshot(db,{version:1,baseCurrency:'CNY',rates:{CNY:1,USD:7,HKD:1},source:{id:'frankfurter-ecb',label:'fixture',url:'https://example.com',attributionUrl:'https://example.com'},rateDate:'2026-01-15',fetchedAt:'2026-01-16T00:00:00Z',lastAttemptedAt:'2026-01-16T00:00:00Z',cacheStatus:'fresh'});
+  const built=buildOnce(path,'2026-01-17T03:00:00Z'),store=new FullHomeStore(db),base=defaultFullRequest('2026-01-17');
+  base.selection.market='CN';base.selection.accountId='A';base.currentPeriod={preset:'custom',from:'2026-01-01',to:'2026-01-17'};base.historyRange={fromYear:2026,toYear:2026};base.contribution.category='all';
+  const read=async(input:typeof base)=>{const response=fullHttp(db,'full',new URLSearchParams({request:JSON.stringify(input),version:JSON.stringify(built.release)}));expect(response.status).toBe(200);return response.json() as Promise<FullResultV1>;};
+  const all=await read(base);
+  expect(all.request.selection.nativeCurrency).toBeUndefined();
+  expect(all.core.holdings.rows.map(row=>row.code).sort()).toEqual(['HKD-HOLD','USD-HOLD']);
+  expect(all.core.holdings.rows.find(row=>row.code==='HKD-HOLD')?.marketValue.value).toBe('24');
+  expect(store.search(built.release,'UNKNOWN').items.map(item=>item.currency)).toEqual(['UNKNOWN']);
+  const yuan=structuredClone(base);yuan.selection.nativeCurrency='CNY';
+  expect((await read(yuan)).contribution.rows.map(row=>row.code)).toEqual(['CNY-CLOSE']);
+
+  const usd=structuredClone(base);usd.selection.nativeCurrency='USD';const usdView=await read(usd);
+  expect(usdView.selectionKey).not.toBe(all.selectionKey);
+  expect(usdView.request.selection.nativeCurrency).toBe('USD');
+  expect(usdView.core.metrics.net).toMatchObject({value:'63',currency:'CNY'});
+  expect(usdView.core.series.points.at(-1)?.periodNet).toMatchObject({value:'63',currency:'CNY'});
+  expect(usdView.history.net).toMatchObject({value:'35.00',currency:'CNY'});
+  expect(usdView.history.coverage).toMatchObject({confirmedClosedCount:2,unknownNetCount:0});
+  expect(usdView.contribution.net).toMatchObject({value:'63.00',currency:'CNY'});
+  expect(usdView.contribution.rows.map(row=>row.code).sort()).toEqual(['USD-CLOSE','USD-HOLD','USD-ZERO']);
+  expect(usdView.contribution.rows.find(row=>row.code==='USD-ZERO')?.net).toMatchObject({value:'0.00',currency:'CNY'});
+  expect(usdView.core.holdings.rows.map(row=>row.code)).toEqual(['USD-HOLD']);
+  const queried=structuredClone(usd);queried.holdings.query='USD-HOLD';const queriedView=await read(queried);expect(queriedView.core.holdings.rows.map(row=>row.code)).toEqual(['USD-HOLD']);
+  const exported=store.export(usd,built.release);expect(exported).toContain('USD-HOLD');expect(exported).not.toContain('CNY-CLOSE');expect(exported).not.toContain('HKD-HOLD');
+  const exportResponse=fullHttp(db,'full-export',new URLSearchParams({request:JSON.stringify(usd),version:JSON.stringify(built.release)}));expect(exportResponse.status).toBe(200);expect(await exportResponse.text()).toContain('USD-HOLD');
+  const target=usdView.core.holdings.rows[0];const detailResponse=fullHttp(db,'detail',new URLSearchParams({target:JSON.stringify({kind:'position',id:target.id,accountScope:['A'],sourceContext:'currency-test'}),version:JSON.stringify(built.release)}));expect(detailResponse.status).toBe(200);expect(await detailResponse.json()).toMatchObject({items:[{currency:'USD'}]});
+
+  const empty=structuredClone(base);empty.selection.market='US';empty.selection.nativeCurrency='USD';const emptyView=await read(empty);expect(emptyView.core.holdings.total).toBe(0);expect(emptyView.core.holdings.rows).toEqual([]);expect(emptyView.contribution.rows).toEqual([]);expect(emptyView.history.coverage.confirmedClosedCount).toBe(0);
+  const backToAll=await read(base);expect(backToAll.core.metrics).toEqual(all.core.metrics);expect(backToAll.history).toEqual(all.history);expect(backToAll.contribution).toEqual(all.contribution);expect(backToAll.queryArtifactId).toBe(all.queryArtifactId);
+  const usdAgain=await read(usd);expect(usdAgain.core.metrics).toEqual(usdView.core.metrics);expect(usdAgain.queryArtifactId).toBe(usdView.queryArtifactId);expect(Number(db.prepare('SELECT count(*) n FROM home_full_query WHERE release_id=?').get(built.release)!.n)).toBeGreaterThanOrEqual(3);
+  for(const invalid of ['EUR',[],['USD'],null]){const candidate=structuredClone(base) as unknown as {selection:{nativeCurrency?:unknown}};candidate.selection.nativeCurrency=invalid;expect(()=>parseFullRequest(candidate)).toThrow('完整首页请求参数无效');}
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 },60000);
 it('publishes one verifiable short close per transaction-table record without a pairing confirmation',()=>{
@@ -257,5 +360,39 @@ it('publishes fee-only market membership for daily, ranged and unknown-amount ev
   const core=buildRelease(source,'fee-directory'),pairing=new BusinessPairingStore(db);
   const full=buildFullRelease(source,core,{inspections:pairing.readFullInspections(source),financial:pairing.readAll(source)});
   expect(full.manifest.accountIdsByMarket).toEqual({CN:['unknown-value'],HK:['daily'],US:['monthly']});
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+it('reads last-3-months through the formal full path and keeps its financial view equal to the same custom window',async()=>{
+ const {dir,path,db}=setup();try{
+  db.exec("INSERT INTO instruments(id,symbol,name,market,currency)VALUES('CN-SH:WIN','WIN','Winner','CN-SH','CNY'),('CN-SH:OPEN','OPEN','Open holding','CN-SH','CNY')");
+  const add=(id:string,instrument:string,side:string,quantity:string,price:string,day:string)=>db.prepare('INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,trade_nature,evidence_json)VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,instrument,'A',side,day+'T06:00:00Z',quantity,price,'0','live',JSON.stringify({source:{platform:'fixture'},accountLabel:'A'}));
+  add('win-buy','CN-SH:WIN','buy','10','10','2026-07-02');add('win-sell','CN-SH:WIN','sell','10','15','2026-07-03');add('open-buy','CN-SH:OPEN','buy','3','20','2026-06-30');
+  const pairing=new BusinessPairingStore(db),scope={accountId:'A',instrumentId:'CN-SH:WIN'},inspection=pairing.inspectScope(scope);
+  pairing.save({scope,expectedRevision:inspection.revision,expectedFingerprint:inspection.fingerprint,confirmedBy:'fixture',basis:'last-3-months full-path',rounds:[{id:'win-round',closingExecutionIds:['win-sell'],pairings:[{openingExecutionId:'win-buy',closingExecutionId:'win-sell',quantity:'10'}]}]});
+  // The Shanghai business date is Saturday. The latest completed session is Friday.
+  const quote=db.prepare("INSERT INTO daily_candles(instrument_id,date,adjustment_mode,open,high,low,close,currency,provider)VALUES(?,?,'raw',?,?,?,?,?,'fixture')");
+  quote.run('CN-SH:OPEN','2026-06-30','20','20','20','20','CNY');quote.run('CN-SH:OPEN','2026-09-18','20','20','20','20','CNY');
+  const built=buildOnce(path,'2026-09-18T16:01:00Z'),day='2026-09-19',from='2026-07-01';
+  const request=defaultFullRequest(day);request.currentPeriod={preset:'last-3-months',from,to:day};request.historyRange={fromYear:2026,toYear:2026};
+  const read=async(input:typeof request)=>{const response=fullHttp(db,'full',new URLSearchParams({request:JSON.stringify(input),version:JSON.stringify(built.release)}));expect(response.status).toBe(200);return response.json() as Promise<FullResultV1>;};
+  const last3=await read(request);
+  expect(last3.manifest.businessDate).toBe(day);
+  expect(last3.request.currentPeriod).toEqual({preset:'last-3-months',from,to:day});
+  expect(last3.core.metrics.net).toMatchObject({value:'50',currency:'CNY'});
+  expect(last3.history.net).toMatchObject({value:'50.00',currency:'CNY'});
+  expect(last3.history.buckets.find((bucket:{key:string})=>bucket.key==='2026-07')).toMatchObject({net:{value:'50.00'},cumulativeNet:{value:'50.00'},count:1,knownWins:1});
+  expect(last3.core.series.points.find((point:{businessDate:string})=>point.businessDate===day)?.periodNet).toMatchObject({value:'50',currency:'CNY'});
+  expect(last3.contribution.net).toMatchObject({value:'50.00',currency:'CNY'});
+  expect(last3.contribution.rows.find((row:{code:string})=>row.code==='WIN')?.net).toMatchObject({value:'50.00',currency:'CNY'});
+  expect(last3.core.holdings.rows).toEqual(expect.arrayContaining([expect.objectContaining({code:'OPEN',quantity:'3'})]));
+
+  const custom=structuredClone(request);custom.currentPeriod.preset='custom';
+  const sameWindow=await read(custom);
+  expect(sameWindow.core.metrics).toEqual(last3.core.metrics);expect(sameWindow.core.series.points).toEqual(last3.core.series.points);expect(sameWindow.core.holdings).toEqual(last3.core.holdings);expect(sameWindow.history).toEqual(last3.history);expect(sameWindow.contribution).toEqual(last3.contribution);
+
+  const wrongPresetWindow=structuredClone(request);Object.assign(wrongPresetWindow.currentPeriod,{from:'2026-06-30',to:day});
+  const invalidValue=structuredClone(request);Object.assign(invalidValue.currentPeriod,{from:'not-a-day'});
+  const invalidPreset=structuredClone(request);Object.assign(invalidPreset.currentPeriod,{preset:'rolling-90'});
+  for(const invalid of [wrongPresetWindow,invalidValue,invalidPreset])expect(()=>parseFullRequest(invalid)).toThrow(/完整首页请求参数无效|近3个自然月/);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

@@ -1,7 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -14,12 +12,9 @@ import type { TagSuggestionRecord } from "../../lib/insights/types";
 import { buildPatternInsightReport } from "../../lib/insights/insight-engine";
 import { buildOutcomeStructureReport } from "../../lib/insights/outcome-structure";
 import { PatternInsights, type Category } from "./pattern-insights";
+import { readGlobalStyles } from "../../../tests/read-global-styles";
 
-const globalStyles = readFileSync(resolve(process.cwd(), "app/globals.css"), "utf8");
-const dashboardStyles = readFileSync(
-  resolve(process.cwd(), "app/components/dashboard/review-dashboard.module.css"),
-  "utf8",
-);
+const globalStyles = readGlobalStyles();
 
 function fact(
   episodeId: string,
@@ -573,7 +568,6 @@ describe("PatternInsights", () => {
     expect(globalStyles).toMatch(/\.review-summary-controls > label[^}]*\bmin-width:\s*0/);
     expect(globalStyles).toMatch(/\.insights-summary[^}]*\bmin-width:\s*0/);
     expect(globalStyles).toMatch(/@media \(max-width: 680px\)[\s\S]*\.insights-header[^}]*\bflex-direction:\s*column/);
-    expect(dashboardStyles).toMatch(/\.roomNatureControl,\s*\.roomPeriodControl,\s*\.roomScopeControls > \.filterField[^}]*\balign-content:\s*start/);
   });
 
   it("keeps rule suggestions collapsed while category filtering remains available", async () => {

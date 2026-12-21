@@ -5,14 +5,14 @@ import {
   parseDailyCandleRequest,
 } from "../../../lib/market/request-policy";
 import type { ProviderRouter } from "../../../lib/market/providers/router";
+import { ApiRateLimitError, apiErrorResponse, createSlidingWindowRateLimiter } from "../../../lib/http";
+import { composeAbortSignals } from "../../../lib/instruments/abort-signal";
 
 const CACHE_CONTROL =
   "public, max-age=21600, stale-while-revalidate=86400";
 // Allow the bounded provider attempts to finish instead of cancelling fallback
 // at exactly the Tiger subprocess timeout.
 const REQUEST_TIMEOUT_MS = 55_000;
-const MAX_REQUESTS_PER_MINUTE = 30;
-const requestsByClient = new Map<string, number[]>();
 
 function json(body: unknown, status = 200) {
   return Response.json(body, {
@@ -21,43 +21,11 @@ function json(body: unknown, status = 200) {
   });
 }
 
-function clientId(request: Request) {
-  return (
-    request.headers.get("cf-connecting-ip") ??
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "local"
-  );
-}
-
-function isRateLimited(request: Request) {
-  const url = new URL(request.url);
-  if (
-    (url.hostname === "localhost" ||
-      url.hostname === "127.0.0.1" ||
-      url.hostname === "[::1]") &&
-    !request.headers.has("cf-connecting-ip") &&
-    !request.headers.has("x-forwarded-for")
-  ) {
-    return false;
-  }
-  const key = clientId(request);
-  const now = Date.now();
-  const recent = (requestsByClient.get(key) ?? []).filter(
-    (timestamp) => now - timestamp < 60_000,
-  );
-  recent.push(now);
-  requestsByClient.set(key, recent);
-  if (requestsByClient.size > 1_000) {
-    const oldestKey = requestsByClient.keys().next().value;
-    if (typeof oldestKey === "string") requestsByClient.delete(oldestKey);
-  }
-  return recent.length > MAX_REQUESTS_PER_MINUTE;
-}
-
-type RouterFactory = (providerFetch: typeof fetch) => ProviderRouter;
+type RouterFactory = (providerFetch: typeof fetch, signal?: AbortSignal) => ProviderRouter;
+const providerRateLimiter = createSlidingWindowRateLimiter({ allowLocalBatch: true });
 
 export function createDailyGetForTest(
-  createRouter: RouterFactory = createProviderRouter,
+  createRouter: RouterFactory = (providerFetch, signal) => createProviderRouter(providerFetch, { signal }),
 ) {
   return async function GET(request: Request) {
     let dailyRequest;
@@ -78,25 +46,18 @@ export function createDailyGetForTest(
       );
     }
 
-    if (isRateLimited(request)) {
-      return json(
-        {
-          error: {
-            code: "rate-limited",
-            message: "请求过于频繁，请稍后再试",
-          },
-        },
-        429,
-      );
-    }
+    if (providerRateLimiter.isLimited(request)) return apiErrorResponse(new ApiRateLimitError("请求过于频繁，请稍后再试"));
 
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
+    const cancel = () => controller.abort(request.signal.reason);
+    request.signal.addEventListener("abort", cancel, { once: true });
+    if (request.signal.aborted) cancel();
     const providerFetch: typeof fetch = (input, init) =>
-      fetch(input, { ...init, signal: controller.signal });
+      fetch(input, { ...init, signal: composeAbortSignals(request.signal, controller.signal, init?.signal) });
     try {
       const result = await Promise.race([
-        createRouter(providerFetch).fetchDaily(dailyRequest),
+        createRouter(providerFetch, composeAbortSignals(request.signal, controller.signal)).fetchDaily(dailyRequest),
         new Promise<never>((_, reject) => {
           timeout = setTimeout(
             () => {
@@ -142,6 +103,7 @@ export function createDailyGetForTest(
       );
     } finally {
       if (timeout) clearTimeout(timeout);
+      request.signal.removeEventListener("abort", cancel);
     }
   };
 }

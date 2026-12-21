@@ -1,8 +1,7 @@
-import {build} from 'vite';
 import {fork} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {lstatSync,mkdirSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
-import {dirname,isAbsolute,resolve} from 'node:path';
+import {existsSync} from 'node:fs';
+import {isAbsolute} from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {resolveRuntimeConfig} from './runtime-config.mjs';
 if(!process.env.TRADEREVIEW_DB_PATH||!isAbsolute(process.env.TRADEREVIEW_DB_PATH))throw new Error('后台首页进程需要显式绝对数据库路径');
@@ -15,14 +14,9 @@ const childMode=process.argv[2];
 let bundle=process.env.TRADEREVIEW_HOME_WORKER_BUNDLE;
 if(childMode&&(!bundle||!isAbsolute(bundle)))throw new Error('后台子进程需要父进程的绝对运行模块路径');
 if(!childMode){
- const managedRoot=process.env.TRADEREVIEW_TEST_RESOURCE_ROOT;
- if(managedRoot!==undefined&&(!isAbsolute(managedRoot)||!lstatSync(managedRoot).isDirectory()))throw new Error('Invalid test resource root');
- const runtimeRoot=managedRoot===undefined?resolve('.data'):realpathSync(managedRoot);
- if(managedRoot===undefined)mkdirSync(runtimeRoot,{recursive:true});
- const runtime=mkdtempSync(resolve(runtimeRoot,'home-worker-runtime-'));
- bundle=resolve(runtime,'home-build-entry.mjs');
+ bundle=fileURLToPath(new URL('../dist/workers/home-worker.mjs',import.meta.url));
+ if(!existsSync(bundle))throw new Error(`预构建首页后台进程缺失：${bundle}；请先执行 npm run build`);
  process.env.TRADEREVIEW_HOME_WORKER_BUNDLE=bundle;
- process.once('exit',()=>rmSync(runtime,{recursive:true,force:true}));
 }
 if(childMode==='--sources'||childMode==='--sources-requested'){
  const {coordinator,sourceCompletion}=await import(pathToFileURL(bundle).href);
@@ -41,7 +35,6 @@ if(childMode==='--sources'||childMode==='--sources-requested'){
  try{const result=buildOnce(path,undefined,process.argv[3]);process.send?.({result});}
  catch(error){process.send?.({error:error instanceof Error?error.message:String(error)});process.exitCode=1;}
 }else{
- await build({configFile:false,logLevel:'error',resolve:{alias:{'server-only':resolve('tests/server-only.ts')}},build:{copyPublicDir:false,ssr:'scripts/home-build-entry.ts',outDir:dirname(bundle),emptyOutDir:true,minify:false,rollupOptions:{output:{entryFileNames:'home-build-entry.mjs'}}}});
  const {coordinator,sourceCompletion}=await import(pathToFileURL(bundle).href);
  const {db,refresh,close}=coordinator(path),sourceJobs=sourceCompletion(db).jobs;let child=null,owner=null,stopped=false,collector=null,pendingResult=null;
  // Maintenance cannot hold the scheduler hostage or turn an accepted release

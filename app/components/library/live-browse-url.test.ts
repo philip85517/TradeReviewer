@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_SHARED_SCOPE, type SharedScope } from "../../lib/reviews/shared-scope";
+import { defaultFullRequest } from "../../lib/home/full-contracts";
+import { fullLibraryParameters } from "../home/full-client";
 import {
   liveBrowseHref,
   readLiveBrowse,
@@ -14,6 +16,23 @@ const liveScope = (overrides: Partial<SharedScope> = {}): SharedScope => ({
 });
 
 describe("live browse URL protocol", () => {
+  it("keeps native currency and source position together through a homepage handoff and reload", () => {
+    const request = defaultFullRequest("2026-12-21");
+    request.selection.nativeCurrency = "USD";
+    const item = { instrumentId: "US:ONE", accountId: "A", market: "US" as const, currency: "USD" };
+    const params = fullLibraryParameters(request, ["A"], item);
+    const { browse, reportCurrency } = readLiveBrowse(Object.fromEntries(params));
+    expect(reportCurrency).toBe("CNY");
+    expect(browse.roomFilters).toMatchObject({ currencies: ["USD"], instrumentIds: ["US:ONE"] });
+    const href = liveBrowseHref(`/trades?${params}`, { ...DEFAULT_TRADE_LIBRARY_BROWSE_STATE, ...browse },
+      liveScope({ accountIds: ["A"] }), request.currentPeriod);
+    const restored = readLiveBrowse(Object.fromEntries(new URL(href, "http://localhost").searchParams));
+    expect(restored.browse.roomFilters).toEqual(browse.roomFilters);
+    const day = fullLibraryParameters(request, ["A"], undefined, "2026-12-08");
+    expect(readLiveBrowse(Object.fromEntries(day)).browse.roomFilters).toMatchObject({ currencies: ["USD"], instrumentIds: [] });
+    expect(fullLibraryParameters(request, ["A"], { ...item, currency: "CNY" }).has("localCurrencies")).toBe(false);
+  });
+
   it("keeps homepage source fields for fullLibraryEntry and reads only page-local state", () => {
     const result = readLiveBrowse({
       accounts: JSON.stringify(["示例券商 · 尾号9001"]),

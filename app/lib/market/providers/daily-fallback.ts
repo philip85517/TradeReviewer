@@ -6,6 +6,7 @@ import { validateProviderCandles } from "../validation";
 /** Fill missing sessions without replacing bars already supplied by a preferred source. */
 export async function fetchDailyWithCoverage(
   providers: MarketDataProvider[], request: DailyCandleRequest, fetcher: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<ProviderResult> {
   const dates = expectedTradingDates(request.market, request.startDate, request.endDate);
   const bars = new Map<string, ProviderResult["candles"][number]>();
@@ -15,6 +16,7 @@ export async function fetchDailyWithCoverage(
   let lastError: unknown;
   const errors: MarketDataProviderError[] = [];
   for (const provider of providers) {
+    signal?.throwIfAborted();
     if (!provider.supports(request.market)) continue;
     const missing = dates.filter(date => !bars.has(date));
     if (first && missing.length === 0) break;
@@ -23,12 +25,13 @@ export async function fetchDailyWithCoverage(
       : request;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
+    const attempt = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     const boundedFetch: typeof fetch = (input, init) => fetcher(input, {
-      ...init, signal: init?.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
+      ...init, signal: init?.signal ? AbortSignal.any([init.signal, attempt]) : attempt,
     });
     try {
       const result = await Promise.race([
-        provider.fetchDaily(next, boundedFetch),
+        provider.fetchDaily(next, boundedFetch, attempt),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             controller.abort();
@@ -36,6 +39,7 @@ export async function fetchDailyWithCoverage(
           }, 9_000);
         }),
       ]);
+      signal?.throwIfAborted();
       validateProviderCandles(result.candles, next.startDate, next.endDate);
       if (!result.candles.length) throw new MarketDataProviderError("no-data", `${provider.id}未返回数据`);
       first ??= result;
@@ -45,6 +49,7 @@ export async function fetchDailyWithCoverage(
         candleSources[candle.tradingDate] = { provider: result.provider, providerSymbol: result.providerSymbol, fetchedAt: result.fetchedAt };
       }
     } catch (error) {
+      signal?.throwIfAborted();
       lastError = error;
       if (error instanceof MarketDataProviderError) errors.push(error);
       failures.push(`${provider.id}: ${error instanceof Error ? error.message : String(error)}`);

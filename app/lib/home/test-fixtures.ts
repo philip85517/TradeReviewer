@@ -1,6 +1,6 @@
 import {decimal} from './period';
 import type {ReleaseInput,ScopeProjection} from './contracts';
-import type {HomeRequest,Holding} from '../../components/homepage-preview/display-contract';
+import type {HomeRequest,Holding} from '../contracts/home-display';
 export const request: HomeRequest = { market: 'all', accountId: 'all', period: { preset: 'custom', from: '2026-01-02', to: '2026-01-02' }, query: '', sort: 'marketValue', direction: 'desc', page: 1 };
 const money = (value: string) => ({ value, currency: 'CNY', reasons: [], coverage: { available: 1, total: 1 }, originals: { CNY: value }, fxSource: '原币' });
 export function release(id = 'r1', sequence = 1): ReleaseInput {

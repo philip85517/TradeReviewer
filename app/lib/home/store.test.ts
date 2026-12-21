@@ -5,9 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HOME_SCHEMA, HOME_REFRESH_SCHEMA } from '../../../db/home-schema';
 import { HomeStore } from './store';
-import { decimal } from './period';
-import type { ReleaseInput, ScopeProjection } from './contracts';
-import type { HomeRequest, Holding } from '../../components/homepage-preview/display-contract';
+import { homeSourceSequence } from './source';
 
 import {request,release} from './test-fixtures';
 const paths: string[] = [], databases: DatabaseSync[] = [];
@@ -72,5 +70,27 @@ describe('durable published homepage', () => {
     expect(() => store.stage(bad)).toThrow(/decimal/);
     const orphan = release(); orphan.trades = [];
     expect(() => store.stage(orphan)).toThrow(/trade/);
+  });
+  it('compacts only the published safe prefix and preserves the AUTOINCREMENT high water', () => {
+    const { db, store } = setup();
+    const addChange = (key: string) => db.prepare(`INSERT INTO home_source_change
+      (entity_kind,entity_key,effective_from,committed_at,change_json)
+      VALUES('fixture',?,'2026-01-01','2026-01-01T00:00:00Z','{}')`).run(key);
+    addChange('one'); addChange('two'); addChange('three');
+    store.collect();
+    expect(db.prepare('SELECT count(*) AS n FROM home_source_change').get()!.n).toBe(3);
+    store.stage(release('r1', 3)); store.publish('r1', null);
+    db.prepare('UPDATE home_refresh SET lease_owner=?,lease_until=? WHERE singleton=1').run('builder', Date.now() + 60_000);
+    store.collect();
+    expect(db.prepare('SELECT count(*) AS n FROM home_source_change').get()!.n).toBe(3);
+    db.exec('UPDATE home_refresh SET lease_owner=NULL,lease_until=0 WHERE singleton=1');
+    store.collect();
+    expect(db.prepare('SELECT count(*) AS n FROM home_source_change').get()!.n).toBe(0);
+    expect(homeSourceSequence(db)).toBe(3);
+    addChange('after-compaction');
+    expect(db.prepare('SELECT max(seq) AS n FROM home_source_change').get()!.n).toBe(4);
+    db.prepare('UPDATE home_refresh SET lease_owner=?,lease_until=? WHERE singleton=1').run('builder', Date.now() + 60_000);
+    addChange('under-lease'); store.collect();
+    expect(db.prepare('SELECT count(*) AS n FROM home_source_change').get()!.n).toBe(2);
   });
 });

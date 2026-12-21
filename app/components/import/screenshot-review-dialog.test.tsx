@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { readGlobalStyles } from "../../../tests/read-global-styles";
 
 import type {
   ExecutionReconciliation,
@@ -304,7 +305,7 @@ describe("ScreenshotReviewDialog", () => {
     expect(screen.getByRole("combobox", { name: "截图成交时区" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "交易账户" })).toBeInTheDocument();
 
-    const stylesheet = readFileSync(resolve(import.meta.dirname, "../../globals.css"), "utf8");
+    const stylesheet = readGlobalStyles(resolve(import.meta.dirname, "../../globals.css"));
     // Only the screenshot context controls are governed by this assertion;
     // unrelated dashboard chart labels may legitimately use smaller type.
     const styles = [...stylesheet.matchAll(/\.screenshot-review-context[^{}]*\{[^}]*\}/g)]

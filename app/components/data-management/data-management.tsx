@@ -15,8 +15,8 @@ import { UnifiedPageHeader } from "../workspace/unified-page-header";
 import { LiveIndexCard, type LiveIndexCardProps } from "./live-index-card";
 
 export type DataManagementProps = {
-  activeTab?: "import" | "quality" | "settings";
-  onTabChange?: (tab: "import" | "quality" | "settings") => void;
+  activeTab?: "import" | "quality";
+  onTabChange?: (tab: "import" | "quality") => void;
   importActions: Omit<ImportActionsProps, "compact">;
   importStatus?: ReactNode;
   marketRefresh: GlobalMarketRefreshProps;
@@ -32,14 +32,6 @@ export type DataManagementProps = {
   onDismissNotice?: () => void;
   /** Quality details for the active workspace scope. */
   qualitySlot?: ReactNode;
-  /** Principal configuration supplied by the trading-room workspace. */
-  principalSlot?: ReactNode;
-  /** A real future data-management module, such as the FX updater. */
-  fxSlot?: ReactNode;
-  /** Current account/scope cash baseline editor supplied by the workspace. */
-  cashSlot?: ReactNode;
-  /** Read-only TradingView account migration preview supplied by the workspace. */
-  accountMigrationSlot?: ReactNode;
   /** Use the workspace's shared page header when embedded in the main shell. */
   unifiedHeader?: boolean;
   scopeControls?: ReactNode;
@@ -69,22 +61,17 @@ export function DataManagement({
   navigationNotice,
   onDismissNotice,
   qualitySlot,
-  principalSlot,
-  fxSlot,
-  cashSlot,
-  accountMigrationSlot,
   unifiedHeader = false,
   scopeControls,
   globalTools,
   scopeTools,
 }: DataManagementProps) {
   const [uncontrolledActiveTab, setUncontrolledActiveTab] = useState<
-    "import" | "quality" | "settings"
+    "import" | "quality"
   >("import");
   const activeTab = controlledActiveTab ?? uncontrolledActiveTab;
-  const pageTitle = activeTab === "settings" ? "设置" : "数据";
 
-  function changeTab(tab: "import" | "quality" | "settings") {
+  function changeTab(tab: "import" | "quality") {
     if (controlledActiveTab === undefined) setUncontrolledActiveTab(tab);
     onTabChange?.(tab);
   }
@@ -102,7 +89,7 @@ export function DataManagement({
     event.preventDefault();
     const nextTab = tabs[nextIndex];
     nextTab.focus();
-    changeTab(nextTab.dataset.tab as "import" | "quality" | "settings");
+    changeTab(nextTab.dataset.tab as "import" | "quality");
   }
 
   const retained = retainedInstruments.filter(
@@ -114,17 +101,16 @@ export function DataManagement({
       {([
         ["import", "导入记录"],
         ["quality", "数据健康"],
-        ["settings", "账户与计价"],
       ] as const).map(([tab, label]) => (
-        <button type="button" key={tab} role="tab" id={`data-management-tab-${tab}`} data-tab={tab} aria-selected={activeTab === tab} aria-controls={`data-management-panel-${tab}`} onClick={() => changeTab(tab)}>{label}</button>
+        <button type="button" key={tab} role="tab" id={`data-management-tab-${tab}`} data-tab={tab} aria-selected={activeTab === tab} aria-controls={activeTab === tab ? `data-management-panel-${tab}` : undefined} tabIndex={activeTab === tab ? 0 : -1} onClick={() => changeTab(tab)}>{label}</button>
       ))}
     </div>
   );
 
   return (
     <section className={`data-management${unifiedHeader ? " unified-data-management" : ""}`} aria-label="数据管理">
-      {unifiedHeader ? <UnifiedPageHeader layout="room" className="data-management-unified-header" title={pageTitle} description="导入、健康与账户设置" status={<strong>{marketRefresh.instrumentCount} 个已导入标的</strong>} scopeControls={scopeControls ?? null} globalTools={globalTools} scopeTools={scopeTools} tabs={tabs} /> : <>
-        <header className="data-management-header" aria-label={`${pageTitle}页面头部`}><div><h1>{pageTitle}</h1></div><span className="data-management-scope">{marketRefresh.instrumentCount} 个已导入标的</span></header>
+      {unifiedHeader ? <UnifiedPageHeader layout="room" className="data-management-unified-header" title="数据" description="导入与数据健康" status={<strong>{marketRefresh.instrumentCount} 个已导入标的</strong>} scopeControls={scopeControls ?? null} globalTools={globalTools} scopeTools={scopeTools} tabs={tabs} /> : <>
+        <header className="data-management-header" aria-label="数据页面头部"><div><h1>数据</h1><p>导入与数据健康</p></div><span className="data-management-scope">{marketRefresh.instrumentCount} 个已导入标的</span></header>
         {tabs}
       </>}
 
@@ -140,14 +126,12 @@ export function DataManagement({
         </section>
       )}
 
-      <div
+      {activeTab === "import" && <div
         className="data-management-grid"
         role="tabpanel"
         id="data-management-panel-import"
         aria-labelledby="data-management-tab-import"
         aria-label="导入记录"
-        hidden={activeTab !== "import"}
-        style={{ display: activeTab === "import" ? "grid" : "none" }}
       >
         <section className="data-management-card" aria-label="导入交易数据">
           <div className="data-management-card-heading">
@@ -185,16 +169,14 @@ export function DataManagement({
         {liveIndex && (
           <LiveIndexCard {...liveIndex} active={liveIndex.active && activeTab === "import"} />
         )}
-      </div>
+      </div>}
 
-      <div
+      {activeTab === "quality" && <div
         className="data-management-grid"
         role="tabpanel"
         id="data-management-panel-quality"
         aria-labelledby="data-management-tab-quality"
         aria-label="数据健康"
-        hidden={activeTab !== "quality"}
-        style={{ display: activeTab === "quality" ? "grid" : "none" }}
       >
         <section className="data-management-card" aria-label="数据健康明细">
           {!qualitySlot && <h2>数据质量明细</h2>}
@@ -230,62 +212,7 @@ export function DataManagement({
             </>
           )}
         </section>
-      </div>
-
-      <div
-        className="data-management-grid"
-        role="tabpanel"
-        id="data-management-panel-settings"
-        aria-labelledby="data-management-tab-settings"
-        aria-label="账户与计价"
-        hidden={activeTab !== "settings"}
-        style={{ display: activeTab === "settings" ? "grid" : "none" }}
-      >
-        {accountMigrationSlot && (
-          <section
-            className="data-management-card data-management-account-migration"
-            aria-label="TradingView 账户迁移预览"
-            style={{ gridColumn: "1 / -1" }}
-          >
-            <div className="data-management-card-heading">
-              <div>
-                <h2>TradingView 账户迁移预览</h2>
-              </div>
-              <span>只读检查，不会修改账户</span>
-            </div>
-            {accountMigrationSlot}
-          </section>
-        )}
-        <section className="data-management-card" aria-label="本金与参考收益率配置">
-          <div className="data-management-card-heading">
-            <div>
-              <h2>本金与参考收益率配置</h2>
-            </div>
-            <span>用于收益参考，不代表账户净值</span>
-          </div>
-          {principalSlot ?? <p className="data-management-empty">暂无本金配置。</p>}
-        </section>
-
-        <section className="data-management-card" aria-label="汇率">
-          <div className="data-management-card-heading">
-            <div>
-              <h2>汇率</h2>
-            </div>
-            <span>人民币估算使用的最新汇率</span>
-          </div>
-          {fxSlot ?? <p className="data-management-empty">暂无汇率配置。</p>}
-        </section>
-
-        <section className="data-management-card" aria-label="现金基准">
-          <div className="data-management-card-heading">
-            <div>
-              <h2>现金基准</h2>
-            </div>
-            <span>余额按账户、原币和截至时间记录</span>
-          </div>
-          {cashSlot ?? <p className="data-management-empty">暂无现金基准配置。</p>}
-        </section>
-      </div>
+      </div>}
       </div>
     </section>
   );

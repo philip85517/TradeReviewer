@@ -1,6 +1,12 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { initializeSqlite } from "../../../../db/sqlite";
+import { SqliteStore } from "../../../lib/storage/sqlite-store";
 import { describe, expect, it, vi } from "vitest";
 
-import { CASH_SETTINGS_KEY, type CashBaselineState } from "../../../lib/cash/cash-model";
+import { CASH_SETTINGS_KEY, type CashBaselineState, type CashSummary } from "../../../lib/cash/cash-model";
 import type { StoredInstrument } from "../../../lib/storage/sqlite-contracts";
 import type { TradeExecution } from "../../../lib/trades/types";
 import { createCashHandlers, type CashReadStore } from "./route";
@@ -52,7 +58,7 @@ function execution(id: string, side: "buy" | "sell", amount: string, date = "202
       tradeNature: "live",
       tradingDate: date,
       feeStatus: "reported",
-      settlement: { currency: "CNY", quantity: "1", grossAmount: amount, netAmount: "", fees: {} },
+      settlement: { currency: "CNY", quantity: "1", grossAmount: amount, netAmount: side === "buy" ? "-" + amount : amount, fees: {} },
     },
   };
 }
@@ -83,6 +89,46 @@ function memoryStore(overrides: Partial<CashReadStore> = {}): CashReadStore & { 
 }
 
 describe("/api/trading-room/cash", () => {
+  it("reuses one committed snapshot until a trade, external baseline or request changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cash-snapshot-"));
+    const file = join(dir, "cash.sqlite");
+    const db = new DatabaseSync(file);
+    const other = new DatabaseSync(file);
+    try {
+      initializeSqlite(db);
+      const store = new SqliteStore(db);
+      const reads = vi.spyOn(store, "getExecutions");
+      store.putSettings({ [CASH_SETTINGS_KEY]: baseline });
+      const { GET } = createCashHandlers(store, db);
+      const read = async (date = "2026-09-26") => {
+        const response = await GET(new Request("http://localhost/api/trading-room/cash?nature=live&today=" + date));
+        expect(response.status).toBe(200);
+        return (await response.json() as CashSummary).cashTotal.originalByCurrency.CNY;
+      };
+      store.mergeTradeData({ instruments, executions: [execution("buy", "buy", "30000", "2026-09-02")] });
+      expect(await read()).toBe("70000");
+      expect(await read()).toBe("70000");
+      expect(reads).toHaveBeenCalledTimes(1);
+      store.mergeTradeData({ executions: [execution("sell", "sell", "32000")] });
+      expect(await read()).toBe("102000");
+      new SqliteStore(other).putSettings({
+        [CASH_SETTINGS_KEY]: { version: 1, records: [{ ...baseline.records[0], balance: "80000" }] },
+      });
+      expect(await read()).toBe("82000");
+      await read("2026-09-27");
+      expect(reads).toHaveBeenCalledTimes(4);
+      db.exec("BEGIN");
+      db.exec("DELETE FROM executions");
+      expect(await read()).toBe("80000");
+      db.exec("ROLLBACK");
+      expect(await read()).toBe("82000");
+    } finally {
+      other.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("reads real executions, baselines, metadata, and FX in one persisted calculation path", async () => {
     const store = memoryStore();
     const { GET } = createCashHandlers(store);

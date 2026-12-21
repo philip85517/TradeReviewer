@@ -12,6 +12,9 @@ const engine = vi.hoisted(() => ({
   asyncRange: false,
   pendingRanges: [] as Array<{ from: number; to: number }>,
   rangeChangeHandlers: [] as Array<() => void>,
+  crosshairHandler: null as ((param: { time?: number; hoveredObjectId?: unknown; seriesData: Map<unknown, unknown> }) => void) | null,
+  candleSeriesKey: null as object | null,
+  timeToCoordinateArgs: [] as unknown[],
   setDataRangeShift: null as { from: number; to: number } | null,
   applyOptionsRangeMutation: null as { from: number; to: number } | null,
   drawingCommit: vi.fn(),
@@ -33,12 +36,14 @@ const engine = vi.hoisted(() => ({
   timeScaleWidth: 0,
   paneHeight: 0,
   appliedSizes: [] as Array<{ width?: number; height?: number }>,
+  coordinateVersions: [] as number[],
 }));
 
 vi.mock("./drawing-canvas", async () => {
   const React = await import("react");
   const DrawingCanvas = React.forwardRef((props, ref) => {
     engine.plotBounds = (props as { plotBounds?: { width: number; height: number } }).plotBounds;
+    engine.coordinateVersions.push((props as { coordinateVersion?: number }).coordinateVersion ?? 0);
     React.useImperativeHandle(ref, () => ({
       captureOverlay: async () => {
         engine.overlayIds = ((props as { drawings?: Array<{ id: string }> }).drawings ?? []).map(
@@ -81,7 +86,7 @@ vi.mock("lightweight-charts", () => ({
       },
       options: () => ({ barSpacing: 8, rightOffset: 4 }),
       applyOptions: () => {},
-      timeToCoordinate: () => null,
+      timeToCoordinate: (time: unknown) => { engine.timeToCoordinateArgs.push(time); return null; },
       logicalToCoordinate: (logical: number) => logical * 10,
       coordinateToTime: () => null,
       coordinateToLogical: () => 0,
@@ -98,10 +103,11 @@ vi.mock("lightweight-charts", () => ({
         engine.removed++;
         engine.deferredLifecycleFrames = [];
       },
-      subscribeCrosshairMove: () => {},
+      subscribeCrosshairMove: (handler: (param: { time?: number; hoveredObjectId?: unknown; seriesData: Map<unknown, unknown> }) => void) => { engine.crosshairHandler = handler; },
       timeScale: () => scale,
       panes: () => [{ getHeight: () => engine.paneHeight }],
-      addSeries: (kind: string, seriesOptions:object) => ({
+      addSeries: (kind: string, seriesOptions:object) => {
+        const series = {
         options:()=>seriesOptions,
         attachPrimitive: () => {},
         detachPrimitive: () => {
@@ -122,7 +128,10 @@ vi.mock("lightweight-charts", () => ({
         removePriceLine: () => {},
         coordinateToPrice: () => 100,
         priceToCoordinate: () => engine.controlY,
-      }),
+        };
+        if (kind === "candle") engine.candleSeriesKey = series;
+        return series;
+      },
       takeScreenshot: (includeTopLayer: boolean, includeCrosshair: boolean) => {
         engine.screenshotArgs = [includeTopLayer, includeCrosshair];
         engine.screenshotData.push(engine.data.map((item) => ({ ...item })));
@@ -132,7 +141,7 @@ vi.mock("lightweight-charts", () => ({
   },
 }));
 
-import { ReplayChart, type ChartHandle } from "./replay-chart";
+import { executionDisplayTime, ReplayChart, type ChartHandle, type ChartViewport } from "./replay-chart";
 
 const candle = (time: string) => ({
   time,
@@ -223,9 +232,10 @@ afterEach(() => {
   Object.defineProperty(document,'fonts',{configurable:true,value:undefined});
   engine.overlayIds = [];
   engine.removed=0;engine.lifecycleCalls=[];engine.deferredLifecycleFrames=[];engine.lifecycleErrors=[];engine.rangeReadsAfterRemove=0;engine.autoScale=true;engine.priceRanges=[];engine.paintedTexts=[];engine.drawingCommit.mockReset();
-  engine.expandedTextIds=[];engine.capturedExpandedTextIds=undefined;
+  engine.expandedTextIds=[];engine.capturedExpandedTextIds=undefined;engine.crosshairHandler=null;engine.candleSeriesKey=null;engine.timeToCoordinateArgs=[];
   engine.plotBounds=undefined;engine.timeScaleWidth=0;engine.paneHeight=0;
   engine.appliedSizes=[];
+  engine.coordinateVersions=[];
 });
 
 it("formats daily tick marks compactly while retaining Asia/Shanghai date conversion", async () => {
@@ -261,6 +271,37 @@ it("shows the same rounded quote in the OHLC header and on the price axis", asyn
   expect(Array.from(container.querySelectorAll(".chart-ohlc b"), el => el.textContent))
     .toEqual(["开 10.58", "高 10.62", "低 10.51", "收 10.58"]);
   expect(engine.data.at(-1)).toMatchObject({ close: 10.575 });
+});
+
+it("isolates crosshair HUD updates and preserves date-only execution precision", async () => {
+  stubResize();
+  const execution = {
+    id: "date-fill",
+    source: { platform: "fixture", row: 1, timePrecision: "date-only" as const, sourceTimestampText: "2026-02-13" },
+    accountId: "account", accountLabel: "Account",
+    instrument: { id: "US:TEST", symbol: "TEST", name: "Test", market: "US", currency: "USD" },
+    side: "buy" as const, executedAt: "2026-02-13", quantity: "1", price: "10", fee: "0",
+  };
+  const renderCount = vi.fn();
+  const chartProps = props({ candles: [{ ...candle("2026-02-13T00:00:00Z"), close: 10 }], executions: [execution], cursor: "2026-02-14T00:00:00Z" });
+  function Owner() {
+    renderCount();
+    return <ReplayChart {...chartProps} />;
+  }
+  const { container } = render(<Owner />);
+  await waitFor(() => expect(engine.candleSeriesKey).not.toBeNull());
+  await waitFor(() => expect(engine.crosshairHandler).not.toBeNull());
+  const beforeHover = renderCount.mock.calls.length;
+  act(() => engine.crosshairHandler?.({
+    time: Date.parse("2026-02-13T00:00:00Z") / 1000,
+    seriesData: new Map([[engine.candleSeriesKey!, { open: 9, high: 11, low: 8, close: 10 }]]),
+  }));
+  await waitFor(() => expect(container.querySelector(".chart-ohlc span")?.textContent).toContain("2026年"));
+  expect(renderCount.mock.calls.length).toBe(beforeHover);
+  expect(engine.timeToCoordinateArgs.length).toBeGreaterThan(0);
+  expect(engine.timeToCoordinateArgs.every((time) => typeof time === "number")).toBe(true);
+  expect(executionDisplayTime(execution)).toBe("2026-02-13（仅日期）");
+  expect(executionDisplayTime({ ...execution, executedAt: "2026-02-13T01:02:03Z", source: { ...execution.source, timePrecision: "second" as const } })).toContain("2026年02月13日");
 });
 
 it("passes real plot bounds to Text editing without shrinking the full chart", async () => {
@@ -566,7 +607,7 @@ it("repositions plan controls after scale movement, edits, and resize", async ()
   expect(control.style.top).toBe("82px");
   engine.controlY = 140;
   fireEvent.pointerMove(container.querySelector(".chart-stage")!);
-  expect(control.style.top).toBe("122px");
+  await waitFor(() => expect(control.style.top).toBe("122px"));
   engine.controlY = 160;
   rerender(<ReplayChart {...props({ planPriceLines: [{ id: "entry", title: "入场", price: 110 }] })}/>);
   expect(control.style.top).toBe("142px");
@@ -579,6 +620,26 @@ it("repositions plan controls after scale movement, edits, and resize", async ()
   const resizedControl = within(container).getByRole("button", { name: "入场 110，精确编辑" });
   expect(resizedControl).toBeVisible();
   expect(resizedControl.style.top).toBe("142px");
+});
+
+it("re-probes drawing coordinates after a height resize without plan prices or pointer movement", async () => {
+  stubResize();
+  const { container } = render(<ReplayChart {...props()} />);
+  const chart = container.querySelector(".lightweight-chart")!;
+  await waitFor(() => expect(engine.resizeCallbacks).toHaveLength(1));
+  await waitFor(() => expect(engine.coordinateVersions.length).toBeGreaterThan(0));
+  const beforeResize = engine.coordinateVersions.at(-1)!;
+
+  Object.defineProperties(chart, {
+    clientWidth: { configurable: true, value: 640 },
+    clientHeight: { configurable: true, value: 300 },
+  });
+  act(() => engine.resizeCallbacks[0]([], {} as ResizeObserver));
+  // Simulate lightweight-charts committing the new pane scale on its next
+  // paint, after ResizeObserver has already delivered the size change.
+  engine.controlY = 140;
+
+  await waitFor(() => expect(engine.coordinateVersions.at(-1)).toBeGreaterThan(beforeResize + 1));
 });
 
 it("keeps the revealed last candle when a height resize races the async range commit", async () => {
@@ -799,4 +860,84 @@ it("does not let a queued range notification read a removed chart", async () => 
   await Promise.resolve();
 
   expect(engine.rangeReadsAfterRemove).toBe(0);
+});
+
+it("translates a working viewport to the last real candle while counting middle whitespace only", async () => {
+  engine.asyncRange = true;
+  stubResize();
+  const candles = [
+    { ...candle("2026-01-01T00:00:00Z"), knowledgeAt: "2026-01-01T00:00:00Z" },
+    { ...candle("2026-01-03T00:00:00Z"), knowledgeAt: "2026-01-03T00:00:00Z" },
+  ];
+  const executions = [
+    {
+      id: "middle-whitespace",
+      source: { platform: "fixture", row: 1, displayTimePolicy: "execution-time" as const },
+      accountId: "account", accountLabel: "Account",
+      instrument: { id: "US:TEST", symbol: "TEST", name: "Test", market: "US", currency: "USD" },
+      side: "buy" as const, executedAt: "2026-01-02T12:00:00Z", quantity: "1", price: "10", fee: "0",
+    },
+    {
+      id: "trailing-whitespace",
+      source: { platform: "fixture", row: 2, displayTimePolicy: "execution-time" as const },
+      accountId: "account", accountLabel: "Account",
+      instrument: { id: "US:TEST", symbol: "TEST", name: "Test", market: "US", currency: "USD" },
+      side: "sell" as const, executedAt: "2026-01-04T12:00:00Z", quantity: "1", price: "10", fee: "0",
+    },
+  ];
+  const onReady = vi.fn();
+  render(<ReplayChart {...props({ candles, executions, onReady, viewportKey: "working-restore" })} />);
+
+  await waitFor(() => expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ restoreViewport: expect.any(Function) })));
+  await waitFor(() => expect(engine.data).toHaveLength(4));
+  const timelineTimes = engine.data.map(({ time }) => time);
+  expect(timelineTimes).toEqual([
+    Date.parse("2026-01-01T00:00:00Z") / 1000,
+    Date.parse("2026-01-02T12:00:00Z") / 1000,
+    Date.parse("2026-01-03T00:00:00Z") / 1000,
+    Date.parse("2026-01-04T12:00:00Z") / 1000,
+  ]);
+
+  const handle = onReady.mock.calls.at(-1)?.[0] as ChartHandle | undefined;
+  if (!handle?.restoreWorkingViewport) throw new Error("working viewport restore is not available");
+
+  const restoreWorking = handle.restoreWorkingViewport;
+  const savedViewport = {
+    version: 1,
+    logicalRange: { from: 0, to: 1.5 },
+    barSpacing: 8,
+    rightOffset: 0.5,
+    width: 640,
+    height: 240,
+    priceRange: { from: 1, to: 3 },
+    priceScaleOptions: {
+      mode: 0,
+      invertScale: false,
+      autoScale: true,
+      scaleMargins: { top: 0.08, bottom: 0.2 },
+    },
+  } satisfies ChartViewport;
+
+  act(() => handle.restoreViewport(savedViewport));
+  flushPendingRanges();
+  expect(engine.range).toEqual(savedViewport.logicalRange);
+
+  act(() => restoreWorking(savedViewport));
+  expect(engine.range).toEqual(savedViewport.logicalRange);
+  flushPendingRanges();
+  // The final candle is at 2. Preserve the half-bar gap and the 1.5-bar span.
+  expect(engine.range).toEqual({ from: 1, to: 2.5 });
+  expect(engine.autoScale).toBe(true);
+  expect(engine.priceRanges.at(-1)).toEqual(savedViewport.priceRange);
+
+  for (const viewport of [
+    { ...savedViewport, priceScaleOptions: { ...savedViewport.priceScaleOptions, autoScale: false } },
+    { ...savedViewport, logicalRange: { from: -1, to: 1.5 }, rightOffset: -1 },
+    { ...savedViewport, logicalRange: { from: 0, to: 2.25 } },
+  ]) {
+    act(() => restoreWorking(viewport));
+    flushPendingRanges();
+    expect(engine.range).toEqual(viewport.logicalRange);
+    expect(engine.autoScale).toBe(viewport.priceScaleOptions.autoScale);
+  }
 });

@@ -86,16 +86,16 @@ function invalidResponse(message: string): AccountPrincipalProvisionalError {
   return new AccountPrincipalProvisionalError(200, "invalid-response", message);
 }
 
-export function AccountPrincipalProvisionalPanel({
-  accountId,
-  client,
-  loading: callerLoading,
-  onSaved,
-}: AccountPrincipalProvisionalPanelProps) {
-  const resolvedAccountId = accountId?.trim() || TRADINGVIEW_CANONICAL_ACCOUNT_ID;
-  const clientRef = useRef<ClientSeam | null>(null);
-  if (clientRef.current === null) clientRef.current = client ?? createAccountPrincipalProvisionalClient();
-  const principalClient = clientRef.current;
+// Navigation removes the view but keeps the editor and pending requests.
+export function useAccountPrincipalProvisionalPanel(
+  props: AccountPrincipalProvisionalPanelProps | null,
+  visible: boolean,
+  selection = "",
+) {
+  const accountId = props ? props.accountId?.trim() || TRADINGVIEW_CANONICAL_ACCOUNT_ID : null;
+  const [principalClient] = useState<ClientSeam>(() => props?.client ?? createAccountPrincipalProvisionalClient());
+  const callerLoading = props?.loading;
+  const onSaved = props?.onSaved;
   const [record, setRecord] = useState<AccountPrincipalProvisional | undefined>();
   const [draft, setDraft] = useState<DraftState>(emptyDraft);
   const [editing, setEditing] = useState(false);
@@ -106,17 +106,27 @@ export function AccountPrincipalProvisionalPanel({
   const [conflict, setConflict] = useState<AccountPrincipalProvisional | null>(null);
   const requestVersion = useRef(0);
 
-  useEffect(() => {
-    const version = ++requestVersion.current;
-    let active = true;
+  const scope = JSON.stringify([accountId, selection]);
+  const [editorScope, setEditorScope] = useState(scope);
+  if (scope !== editorScope) {
+    setEditorScope(scope);
+    setRecord(undefined);
+    setDraft(emptyDraft());
+    setEditing(false);
     setLoading(true);
+    setSaving(false);
     setError(null);
     setMessage(null);
     setConflict(null);
-    setEditing(false);
-    void principalClient.read(resolvedAccountId).then((next) => {
+  }
+
+  useEffect(() => {
+    if (!accountId) return;
+    const version = ++requestVersion.current;
+    let active = true;
+    void principalClient.read(accountId).then((next) => {
       if (!active || requestVersion.current !== version) return;
-      if (next !== undefined && (!isAccountPrincipalProvisional(next) || next.accountId !== resolvedAccountId)) {
+      if (next !== undefined && (!isAccountPrincipalProvisional(next) || next.accountId !== accountId)) {
         throw invalidResponse("账户暂定本金响应账户不匹配");
       }
       setRecord(next);
@@ -131,8 +141,9 @@ export function AccountPrincipalProvisionalPanel({
     });
     return () => {
       active = false;
+      requestVersion.current += 1;
     };
-  }, [principalClient, resolvedAccountId]);
+  }, [principalClient, accountId, scope]);
 
   const beginEdit = () => {
     setDraft(record ? draftFromRecord(record) : emptyDraft());
@@ -161,7 +172,7 @@ export function AccountPrincipalProvisionalPanel({
   };
 
   const save = async () => {
-    if (saving || loading || callerLoading) return;
+    if (!accountId || saving || loading || callerLoading) return;
     const amount = draft.amount.trim();
     const source = draft.source.trim();
     if (!validAmount(amount)) {
@@ -180,7 +191,7 @@ export function AccountPrincipalProvisionalPanel({
       return;
     }
     const mutation: AccountPrincipalProvisionalDraft = {
-      accountId: resolvedAccountId,
+      accountId,
       currency: draft.currency,
       amount,
       asOf: draft.asOf ? `${draft.asOf}T00:00:00.000Z` : null,
@@ -195,7 +206,7 @@ export function AccountPrincipalProvisionalPanel({
     setConflict(null);
     try {
       const next = record ? await principalClient.revise(mutation) : await principalClient.save(mutation);
-      if (!isAccountPrincipalProvisional(next) || next.accountId !== resolvedAccountId) {
+      if (!isAccountPrincipalProvisional(next) || next.accountId !== accountId) {
         throw invalidResponse("账户暂定本金响应账户不匹配");
       }
       if (requestVersion.current !== version) return;
@@ -206,6 +217,7 @@ export function AccountPrincipalProvisionalPanel({
       try {
         await onSaved?.(next);
       } catch (refreshReason) {
+        if (requestVersion.current !== version) return;
         setError(`已保存暂定本金，但后续刷新失败：${errorText(refreshReason)}`);
       }
     } catch (reason) {
@@ -213,7 +225,7 @@ export function AccountPrincipalProvisionalPanel({
       const current = reason instanceof AccountPrincipalProvisionalError
         && reason.status === 409
         && reason.current
-        && reason.current.accountId === resolvedAccountId
+        && reason.current.accountId === accountId
         && isAccountPrincipalProvisional(reason.current)
         ? reason.current
         : null;
@@ -224,13 +236,14 @@ export function AccountPrincipalProvisionalPanel({
     }
   };
 
+  if (!visible || !accountId) return null;
   const busy = Boolean(callerLoading || loading || saving);
 
   return (
     <section className={styles.panel} aria-label="账户暂定本金">
       <header className={styles.header}>
         <div>
-          <span className={styles.eyebrow}>账户参考数据 · {resolvedAccountId}</span>
+          <span className={styles.eyebrow}>账户参考数据 · {accountId}</span>
           <h2>暂定本金</h2>
           <p>本金记录独立于现金基准；缺少记录时保留缺口，不自动填入金额或日期。</p>
         </div>
@@ -303,4 +316,13 @@ export function AccountPrincipalProvisionalPanel({
       )}
     </section>
   );
+}
+
+function AccountPrincipalProvisionalPanelEditor(props: AccountPrincipalProvisionalPanelProps) {
+  return useAccountPrincipalProvisionalPanel(props, true);
+}
+
+export function AccountPrincipalProvisionalPanel(props: AccountPrincipalProvisionalPanelProps) {
+  const accountId = props.accountId?.trim() || TRADINGVIEW_CANONICAL_ACCOUNT_ID;
+  return <AccountPrincipalProvisionalPanelEditor key={accountId} {...props} />;
 }

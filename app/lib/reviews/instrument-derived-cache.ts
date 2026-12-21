@@ -78,6 +78,22 @@ function safelyMatchesSnapshot(value: unknown, previous: Snapshot): boolean {
 }
 type RawItem = { summary: InstrumentTradeSummary; snapshot: Captured };
 export type InstrumentSummaryCache = ReadonlyMap<string, RawItem>;
+const directSummaryCache = new WeakMap<object, readonly InstrumentTradeSummary[]>();
+
+/**
+ * Startup repeatedly asks for the same immutable execution publication. Keep
+ * this identity cache deliberately narrow: mutable arrays always rebuild, so
+ * a caller cannot observe a stale summary after an in-place edit.
+ */
+export function cachedBuildInstrumentTradeSummaries(executions: TradeExecution[]): InstrumentTradeSummary[] {
+  if (!Object.isFrozen(executions)) return buildInstrumentTradeSummaries(executions);
+  const cached = directSummaryCache.get(executions);
+  if (cached) return [...cached] as InstrumentTradeSummary[];
+  const summaries = buildInstrumentTradeSummaries(executions);
+  directSummaryCache.set(executions, summaries);
+  return [...summaries];
+}
+
 export function seedInstrumentSummaryCache(summaries: readonly InstrumentTradeSummary[]): InstrumentSummaryCache {
   return new Map(summaries.map(summary => [summary.instrument.id, { summary, snapshot: snapshot(summary) }]));
 }

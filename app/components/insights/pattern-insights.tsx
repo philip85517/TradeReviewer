@@ -280,7 +280,6 @@ function InsightCard({
       {(insight.sampleChain?.excluded.length ?? 0) > 0 && <details className={styles.metricExclusions}>
         <summary>此指标未纳入样本（{insight.sampleChain?.excluded.length}）</summary>
         {insight.sampleChain?.excluded.map(item => {
-          const fact = factsByEpisode.get(item.episodeId);
           return <div key={`${item.episodeId}:${item.reason}`}><span>{item.instrumentName} · {item.reasonLabel}</span><button type="button" onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button></div>;
         })}
       </details>}
@@ -290,11 +289,9 @@ function InsightCard({
 
 function ExclusionList({
   exclusions,
-  factsByEpisode,
   onOpenEpisode,
 }: {
   exclusions: InsightEpisodeExclusion[];
-  factsByEpisode: Map<string, InsightEpisodeFact>;
   onOpenEpisode: Props["onOpenEpisode"];
 }) {
   if (exclusions.length === 0) return null;
@@ -566,7 +563,7 @@ export function PatternInsights({
         </section>
       )}
 
-      <ExclusionList exclusions={exclusions} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
+      <ExclusionList exclusions={exclusions} onOpenEpisode={onOpenEpisode} />
     </section>
   );
 }

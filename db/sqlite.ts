@@ -1,5 +1,4 @@
 import "server-only";
-import {HOME_FULL_SCHEMA} from "./home-full-schema";
 
 import { existsSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -41,9 +40,13 @@ function ensureDatabaseDirectory(path: string): void {
   mkdirSync(directory, { recursive: true });
 }
 
-export function initializeSqlite(database: DatabaseSync): void {
-  database.exec("pragma foreign_keys = on");
+function configureSqliteConnection(database: DatabaseSync, readOnly: boolean): void {
   database.exec("pragma busy_timeout = 5000");
+  if (!readOnly) database.exec("pragma foreign_keys = on");
+}
+
+export function initializeSqlite(database: DatabaseSync): void {
+  configureSqliteConnection(database, false);
   database.exec("pragma journal_mode = wal");
   database.exec(`
     create table if not exists schema_migrations (
@@ -93,7 +96,6 @@ export function initializeSqlite(database: DatabaseSync): void {
       record.run(migration.version, migration.name, migration.checksum);
     });
   }
-  database.exec(HOME_FULL_SCHEMA);
 }
 
 export function openSqliteDatabase(path?: string): DatabaseSync {
@@ -125,12 +127,24 @@ export function openSqliteDatabase(path?: string): DatabaseSync {
   return database;
 }
 
+function openExistingConnection(path: string, readOnly: boolean): DatabaseSync {
+  const uri = `${pathToFileURL(resolveDatabasePath(path)).href}?mode=${readOnly ? "ro" : "rw"}`;
+  const database = new DatabaseSync(uri, { readOnly });
+  try {
+    configureSqliteConnection(database, readOnly);
+    return database;
+  } catch (error) { database.close(); throw error; }
+}
+
+/** Projection readers can observe databases still being initialized. Caller owns the connection. */
+export function openReadonlySqliteDatabase(path: string): DatabaseSync {
+  return openExistingConnection(path, true);
+}
+
 /** Open an existing, fully migrated database without initialization or creation.
  * The caller owns the connection and must close it. */
 export function openExistingSqliteDatabase(readOnly: boolean): DatabaseSync {
-  const path = resolveDatabasePath();
-  const uri = `${pathToFileURL(path).href}?mode=${readOnly ? "ro" : "rw"}`;
-  const database = new DatabaseSync(uri, { readOnly });
+  const database = openExistingConnection(resolveDatabasePath(), readOnly);
   try {
     const lookup = database.prepare("select checksum from schema_migrations where version = ?");
     for (const migration of SQLITE_MIGRATIONS) {
@@ -148,7 +162,7 @@ export function withSqliteTransaction<T>(database: DatabaseSync, work: () => T):
     database.exec("commit");
     return result;
   } catch (error) {
-    database.exec("rollback");
+    if (database.isTransaction) database.exec("rollback");
     throw error;
   }
 }

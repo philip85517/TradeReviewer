@@ -85,7 +85,14 @@ test("invalid paths have no side effects", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("once publishes, records failure, and resumes after restart", () => {
+// A missing practice date is a data quarantine, not an infrastructure
+// failure. Force a real transaction rollback to test worker retry behavior.
+function interruptPublication(db) {
+  db.exec(`CREATE TRIGGER interrupt_publication BEFORE INSERT ON library_projection_practices
+    BEGIN SELECT RAISE(ABORT, 'publication interrupted'); END`);
+}
+
+test("once publishes, quarantines a bad date, and resumes after restart", () => {
   const dir = mkdtempSync(join(resourceRoot, "library-projection-worker-"));
   const path = join(dir, "test.sqlite");
   writeFileSync(path, "");
@@ -130,24 +137,16 @@ test("once publishes, records failure, and resumes after restart", () => {
       source("run", "exit", "bad.csv"),
     );
     db.close(); db = undefined;
-    const failed = run(path);
-    assert.notEqual(failed.status, 0);
-    assert.equal(parse(failed).result, "failed");
+    const isolated = run(path);
+    assert.equal(isolated.status, 0);
+    assert.equal(parse(isolated).result, "published");
+    assert.equal(parse(isolated).pendingCount, 0);
     assert.deepEqual(readdirSync(resourceRoot).filter(n => n.startsWith("library-worker-runtime-")), []);
     db = new DatabaseSync(path);
-    assert.match(
-      db.prepare("SELECT last_error FROM library_projection_head").get()
-        .last_error,
-      /日期无效/,
-    );
-    assert.equal(
-      db
-        .prepare(
-          "SELECT count(*) n FROM library_projection_versions WHERE dirty=1",
-        )
-        .get().n,
-      1,
-    );
+    assert.equal(db.prepare("SELECT last_error FROM library_projection_head").get().last_error, null);
+    assert.equal(db.prepare("SELECT count(*) n FROM library_projection_versions WHERE dirty=1").get().n, 0);
+    assert.equal(db.prepare("SELECT count(*) n FROM library_projection_practices").get().n, 0);
+    assert.equal(db.prepare("SELECT count(*) n FROM executions").get().n, 2);
     db.prepare(
       "UPDATE executions SET evidence_json=? WHERE id='run-entry'",
     ).run(source("run", "entry"));
@@ -350,7 +349,8 @@ test("loop backs off after failures and resumes after correction", async () => {
     db.exec(
       "INSERT INTO instruments(id,symbol,name,market,currency) VALUES ('CN-SH:1','1','name','CN-SH','CNY')",
     );
-    add(db, "run", "bad.csv");
+    add(db, "run");
+    interruptPublication(db);
     child = spawnWorker(process.execPath, ["scripts/library-worker.mjs"], {
       env: { ...process.env, TRADEREVIEW_DB_PATH: path },
       stdio: ["ignore", "pipe", "pipe"],
@@ -379,12 +379,7 @@ test("loop backs off after failures and resumes after correction", async () => {
           if (result.queue === "business" && result.result === "failed") {
             failures.push(Date.now());
             if (failures.length === 3) {
-              db.prepare(
-                "UPDATE executions SET evidence_json=? WHERE id='run-entry'",
-              ).run(source("run", "entry"));
-              db.prepare(
-                "UPDATE executions SET evidence_json=? WHERE id='run-exit'",
-              ).run(source("run", "exit"));
+              db.exec("DROP TRIGGER interrupt_publication");
             }
           }
           if (result.queue === "business" && result.result === "published") {
@@ -416,33 +411,26 @@ test("loop backs off after failures and resumes after correction", async () => {
   }
 });
 
-test("signal during startup removes only the private runtime", async () => {
+test("signal during bundle import exits before opening SQLite or writing a runtime", async () => {
   const dir = mkdtempSync(join(resourceRoot, "library-projection-worker-"));
   const path = join(dir, "test.sqlite");
   writeFileSync(path, "");
-  const before = new Set(
-    readdirSync(resourceRoot).filter((n) =>
-      n.startsWith("library-worker-runtime-"),
-    ),
-  );
+  const fixture = join(dir, "slow.mjs");
+  writeFileSync(fixture, `
+    export function openLibraryProjectionWorker() { throw new Error('opened after shutdown'); }
+    console.log("loading");
+    await new Promise(resolve => setTimeout(resolve, 300));
+  `);
   const child = spawnWorker(process.execPath, ["scripts/library-worker.mjs"], {
-    env: { ...process.env, TRADEREVIEW_DB_PATH: path },
+    env: { ...process.env, TRADEREVIEW_DB_PATH: path, TRADEREVIEW_LIBRARY_WORKER_BUNDLE: fixture },
     stdio: ["ignore", "pipe", "pipe"],
   });
   try {
-    const deadline = Date.now() + 10000;
-    while (
-      Date.now() < deadline &&
-      !readdirSync(resourceRoot).some(
-        (n) => n.startsWith("library-worker-runtime-") && !before.has(n),
-      )
-    )
-      await new Promise((r) => setTimeout(r, 10));
-    assert.ok(
-      readdirSync(resourceRoot).some(
-        (n) => n.startsWith("library-worker-runtime-") && !before.has(n),
-      ),
-    );
+    await new Promise((done, reject) => {
+      const timer = setTimeout(() => reject(new Error("bundle did not load")), 10000);
+      child.once("error", reject);
+      child.stdout.once("data", () => { clearTimeout(timer); done(); });
+    });
     const exited = new Promise((done, reject) => {
       child.once("error", reject);
       child.once("exit", (code, signal) =>
@@ -453,12 +441,9 @@ test("signal during startup removes only the private runtime", async () => {
     });
     child.kill("SIGTERM");
     await exited;
-    assert.deepEqual(
-      readdirSync(resourceRoot).filter(
-        (n) => n.startsWith("library-worker-runtime-") && !before.has(n),
-      ),
-      [],
-    );
+    assert.equal(readFileSync(path).length, 0);
+    assert.deepEqual(readdirSync(dir).sort(), ["slow.mjs", "test.sqlite"]);
+    assert.deepEqual(readdirSync(resourceRoot).filter(n => n.startsWith("library-worker-runtime-")), []);
   } finally {
     await cleanupChild(child);
     rmSync(dir, { recursive: true, force: true });
@@ -558,7 +543,8 @@ test("delayed business with empty evidence sleeps, responds to SIGTERM and later
   writeFileSync(path, ""); assert.equal(parse(run(path)).result,"idle");
   db=new DatabaseSync(path);
   db.exec("INSERT INTO instruments(id,symbol,name,market,currency) VALUES ('CN-SH:1','1','name','CN-SH','CNY')");
-  add(db,"run","bad.csv");
+  add(db,"run");
+  interruptPublication(db);
   writeFileSync(preload, `const fs=require('node:fs'); const orig=global.setImmediate; global.setImmediate=function(...args){if(new Error().stack.includes('library-worker.mjs')) fs.appendFileSync(${JSON.stringify(marks)},'x');return orig(...args)};`);
   child=spawnWorker(process.execPath,["scripts/library-worker.mjs"],{env:{...process.env,TRADEREVIEW_DB_PATH:path,TRADEREVIEW_TEST_RESOURCE_ROOT:dir,NODE_OPTIONS:`--require=${preload}`},stdio:["ignore","pipe","pipe"]});
   await new Promise((done,reject)=>{
@@ -576,8 +562,8 @@ test("delayed business with empty evidence sleeps, responds to SIGTERM and later
   });
   child.kill("SIGTERM"); await childCloses.get(child); assert.equal(child.exitCode,0);
   assert.deepEqual(readdirSync(dir).filter(n=>n.startsWith("library-worker-runtime-")),[]);
-  db.prepare("UPDATE executions SET evidence_json=? WHERE id='run-entry'").run(source("run","entry"));
-  db.prepare("UPDATE executions SET evidence_json=? WHERE id='run-exit'").run(source("run","exit"));
+  assert.match(db.prepare("SELECT last_error FROM library_projection_head").get().last_error, /publication interrupted/);
+  db.exec("DROP TRIGGER interrupt_publication");
   assert.equal(parse(run(path)).result,"published");
  } finally {await cleanupChild(child);db?.close();rmSync(dir,{recursive:true,force:true});}
 });

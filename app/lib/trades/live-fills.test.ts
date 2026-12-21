@@ -73,3 +73,18 @@ it("orders exchange dates before timestamps, preserving settlement currency and 
   expect(list[0].id).toBe("0");
   expect(liveFillPage([], 0)).toEqual({ page: 1, total: 0, rows: [] });
 });
+
+it("prefers a literal :close id while resolving the other split to the whole original", () => {
+  const original = execution(1, "buy", "20", "3");
+  const literal = { ...execution(2, "buy", "7", "1"), id: "fill-1:close" };
+  const [row] = queue([original, literal]);
+  const episode = { ...row.item.episode, executions: [
+    { ...literal, quantity: "2" },
+    { ...original, id: " fill-1:reverse ", quantity: "5" },
+  ] };
+  const fills = buildLiveFills([{ entry: row.entry, item: { ...row.item, episode } }]);
+  expect(fills.map(fill => [fill.id, fill.quantity, fill.fee])).toEqual([
+    ['["a","US:AAA","fill-1"]', "20", "3"],
+    ['["a","US:AAA","fill-1:close"]', "7", "1"],
+  ]);
+});

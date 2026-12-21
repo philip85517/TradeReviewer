@@ -13,12 +13,26 @@ type Props = {
   onOpenEpisode: (instrumentId: string, episodeId: string) => void;
 };
 
+type OutcomeView = "overall" | "ipo" | "market";
+const selectedOutcome = '[role="tab"][id^="outcome-view-tab-"][aria-selected="true"]';
+
+function outcomeView(element: Element): OutcomeView | null {
+  const panel = element.closest('[role="tabpanel"][id^="outcome-view-panel-"]');
+  const view = panel?.id.replace("outcome-view-panel-", "");
+  return view === "overall" || view === "ipo" || view === "market" ? view : null;
+}
+
 // One episode can appear in the plot, a bucket, a diagnostic and the round list.
+// Include the outcome view and expanded section so a repeated episode resolves to
+// the exact source card rather than whichever matching button happens to come first.
 function marketSection(element: Element) {
-  if (element.hasAttribute("data-insight-strip")) return "overall-strip";
+  const source = element.closest(".insight-suggestions") ? "suggestions" : outcomeView(element);
+  if (!source) return null;
+  if (source === "suggestions") return "suggestions";
+  if (element.hasAttribute("data-insight-strip")) return JSON.stringify([source, "overall-strip"]);
   const market = element.closest<HTMLElement>("[data-insight-market]")?.dataset.insightMarket;
   const section = element.closest("details")?.dataset.insightSection;
-  return market && JSON.stringify([market, section]);
+  return JSON.stringify([source, market ?? null, section ?? null]);
 }
 
 export function captureMarketReturn(page: HTMLElement | null, episodeId: string, scope: string) {
@@ -27,17 +41,34 @@ export function captureMarketReturn(page: HTMLElement | null, episodeId: string,
   const section = marketSection(trigger);
   if (!section) return null;
   const open = Array.from(page.querySelectorAll("details[open][data-insight-section]"), marketSection);
-  const view = section === "overall-strip" ? "overall" as const : "market" as const;
-  return { scope, episodeId, section, view, open, top: trigger.getBoundingClientRect().top };
+  const view = outcomeView(trigger) ?? page.querySelector(selectedOutcome)?.id.replace("outcome-view-tab-", "");
+  if (view !== "overall" && view !== "ipo" && view !== "market") return null;
+  return {
+    scope,
+    episodeId,
+    section,
+    suggestionId: trigger.getAttribute("data-insight-suggestion-id"),
+    view: view as OutcomeView,
+    open,
+    top: trigger.getBoundingClientRect().top,
+  };
 }
 
 export function restoreMarketReturn(page: HTMLElement, position: NonNullable<ReturnType<typeof captureMarketReturn>>) {
   const target = Array.from(page.querySelectorAll<HTMLButtonElement | SVGCircleElement>("[data-insight-target]"))
-    .find(item => item.dataset.insightTarget === position.episodeId && marketSection(item) === position.section);
+    .find(item => item.dataset.insightTarget === position.episodeId
+      && (position.suggestionId
+        ? item.getAttribute("data-insight-suggestion-id") === position.suggestionId
+        : marketSection(item) === position.section));
   if (!target || target.closest("[hidden], [inert], :disabled")) {
-    page.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    const summary = position.section === "suggestions"
+      ? page.querySelector<HTMLElement>(".insight-suggestions > summary") : null;
+    const fallback = summary ?? page.querySelector<HTMLElement>(selectedOutcome)
+      ?? page.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    fallback?.focus();
     return;
   }
+  target.closest<HTMLElement>("details.insight-suggestions")?.setAttribute("open", "");
   for (const section of page.querySelectorAll<HTMLDetailsElement>("details[data-insight-section]")) {
     const key = marketSection(section);
     if (key && position.open.includes(key)) section.open = true;

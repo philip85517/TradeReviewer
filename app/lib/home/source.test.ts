@@ -92,7 +92,10 @@ it('distinguishes absent formal SQL NULL from JSON null and retains formal facts
   insertRecall(db,'e',{episodeId:42,status:true},{episodeId:[],status:1,completedAt:false,updatedAt:{}});
   insertRecall(db,'f',{episodeId:' ',status:' '},{episodeId:' ',status:' ',completedAt:' ',updatedAt:' '});
   const before=readSourceSnapshot(db,asOf).reviewFacts.recall;
-  expect(before.map(({factVersion,...fact})=>fact)).toEqual([
+  expect(before.map(({factVersion,...fact})=>{
+   expect(factVersion).toMatch(/^[a-f0-9]{64}$/);
+   return fact;
+  })).toEqual([
    {episodeId:'a',formal:{episodeId:'formal-other',status:'completed',completedAt:'2026-01-06T01:00:00Z',updatedAt:'2026-01-07T01:00:00Z'},draft:{episodeId:'draft-other',status:'pending'}},
    {episodeId:'b',formal:null,draft:{episodeId:null,status:'completed'}},
    ...['c','d','e'].map(episodeId=>({episodeId,formal:{episodeId:null,status:null,completedAt:null,updatedAt:null},draft:{episodeId:null,status:null}})),
@@ -319,7 +322,7 @@ it('keeps metadata and review facts at watermark W while a second WAL connection
   const before=readSourceSnapshot(reader,asOf),prepare=reader.prepare.bind(reader);let committed=false;
   reader.prepare=(sql:string)=>{
    const statement=prepare(sql);
-   if(sql.includes('max(seq)')){
+   if(sql.includes("FROM sqlite_sequence WHERE name='home_source_change'")){
     const get=statement.get.bind(statement);
     statement.get=()=>{
      const result=get();

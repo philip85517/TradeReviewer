@@ -101,10 +101,10 @@
 .trade-library .library-simulation-scope-notice {
   margin: 12px 0 0;
   padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--dashboard-negative, #bc4b4b) 45%, var(--line));
+  border: 1px solid var(--line);
   border-radius: 7px;
-  color: var(--dashboard-negative, #bc4b4b);
-  background: color-mix(in srgb, var(--dashboard-negative, #bc4b4b) 8%, transparent);
+  color: var(--text);
+  background: var(--surface-elevated);
   font-size: 13px;
   line-height: 20px;
 }

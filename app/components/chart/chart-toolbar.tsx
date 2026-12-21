@@ -1,17 +1,15 @@
 "use client";
 
-/* eslint-disable jsx-a11y/role-supports-aria-props -- aria-description carries the unavailable-control reason required by the toolbar contract. */
-
 import {
   ChevronDown,
   CloudOff,
+  CircleHelp,
   Layers3,
   Maximize2,
   Minimize2,
-  Search,
   Settings,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import type { TimeframeAvailability } from "../../lib/market/availability";
 import type { Timeframe } from "../../lib/market/types";
@@ -51,6 +49,7 @@ type Props = {
   symbol: string;
   instrumentName: string;
   market: string;
+  onOpenShortcuts?: () => void;
 };
 
 export function ChartToolbar({
@@ -72,6 +71,7 @@ export function ChartToolbar({
   symbol,
   instrumentName,
   market,
+  onOpenShortcuts,
 }: Props) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
@@ -80,6 +80,9 @@ export function ChartToolbar({
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const dataTriggerRef = useRef<HTMLButtonElement>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement>(null);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const closeData = useCallback(() => setDataOpen(false), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const availability = timeframeAvailability;
   // A disabled button cannot receive Tab. Group equal reasons into one
   // keyboard stop without making an unavailable period actionable.
@@ -97,19 +100,17 @@ export function ChartToolbar({
     ? "退出全屏"
     : "进入全屏";
   const displayedFullscreenError = fullscreen.error ?? fullscreenError;
+  const periodHelpId = "chart-toolbar-period-help";
+  const disabledPeriodHelpId = "chart-toolbar-disabled-period-help";
+  const layersHelpId = "chart-toolbar-layers-help";
+  const fullscreenHelpId = "chart-toolbar-fullscreen-help";
 
   return (
     <div className="chart-toolbar" aria-label="图表工具栏">
-      <div className="symbol-control">
-        <div className="symbol-avatar">{symbol.slice(0, 1)}</div>
-        <div>
-          <strong>{symbol}</strong>
-          <span>{instrumentName} · {market}</span>
-        </div>
-        <ChevronDown size={14} />
-      </div>
       <button
-        className="icon-button"
+        type="button"
+        className="symbol-control"
+        style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer", textAlign: "left" }}
         aria-label="搜索标的"
         aria-expanded={searchOpen}
         aria-haspopup="dialog"
@@ -120,13 +121,20 @@ export function ChartToolbar({
           setSearchOpen((open) => !open);
         }}
       >
-        <Search size={17} />
+        <div className="symbol-avatar">{symbol.slice(0, 1)}</div>
+        <div>
+          <strong>{symbol}</strong>
+          <span>{instrumentName} · {market}</span>
+        </div>
+        <ChevronDown size={14} />
       </button>
       <div className="toolbar-divider" />
       <div className="timeframe-group" role="group" aria-label="K 线周期"
         tabIndex={periodHelp ? 0 : undefined}
-        aria-description={periodHelp || undefined}
+        aria-describedby={periodHelp ? periodHelpId : undefined}
+        data-help={periodHelp || undefined}
       >
+        {periodHelp && <span id={periodHelpId} className="sr-only">{periodHelp}</span>}
         {timeframes.map((item) => {
           const currentAvailability = availability[item.value];
           const disabledReason = currentAvailability.reason;
@@ -135,7 +143,7 @@ export function ChartToolbar({
               key={item.value}
               className={timeframe === item.value ? "active" : ""}
               aria-label={`切换到 ${item.value}`}
-              aria-description={disabledReason}
+              aria-describedby={disabledReason ? disabledPeriodHelpId : undefined}
               title={disabledReason}
               disabled={!currentAvailability.enabled}
               onClick={() => onTimeframeChange(item.value)}
@@ -145,6 +153,7 @@ export function ChartToolbar({
           );
         })}
       </div>
+      {periodHelp && <span id={disabledPeriodHelpId} className="sr-only">{periodHelp}</span>}
       <div className="toolbar-spacer" />
       <button
         className="local-data-badge"
@@ -168,7 +177,7 @@ export function ChartToolbar({
         aria-pressed={layersOpen}
         disabled={Boolean(layersDisabledReason)}
         title={layersDisabledReason}
-        aria-description={layersDisabledReason}
+        aria-describedby={layersDisabledReason ? layersHelpId : undefined}
         onClick={onToggleLayers}
       >
         <Layers3 size={17} />
@@ -179,7 +188,7 @@ export function ChartToolbar({
         aria-pressed={fullscreen.isFullscreen}
         disabled={!fullscreen.supported}
         title={fullscreenDisabledReason ?? fullscreenLabel}
-        aria-description={fullscreenDisabledReason}
+        aria-describedby={fullscreenDisabledReason ? fullscreenHelpId : undefined}
         onClick={() => {
           setFullscreenError(null);
           void fullscreen.toggleFullscreen().catch(() => {
@@ -193,6 +202,9 @@ export function ChartToolbar({
           <Maximize2 size={17} />
         )}
       </button>
+      {layersDisabledReason && <span id={layersHelpId} className="sr-only">{layersDisabledReason}</span>}
+      {fullscreenDisabledReason && <span id={fullscreenHelpId} className="sr-only">{fullscreenDisabledReason}</span>}
+      {onOpenShortcuts && <button type="button" className="icon-button" aria-label="快捷键说明" title="快捷键说明" onClick={onOpenShortcuts}><CircleHelp size={17} /></button>}
       {displayedFullscreenError ? <span className="toolbar-status" role="status">{displayedFullscreenError}</span> : null}
       <button
         className="icon-button"
@@ -212,14 +224,14 @@ export function ChartToolbar({
       <InstrumentSearchPopover
         open={searchOpen}
         instruments={instruments}
-        onClose={() => setSearchOpen(false)}
+        onClose={closeSearch}
         onSelectInstrument={onSelectInstrument}
         triggerRef={searchTriggerRef}
       />
       <MarketDataPopover
         open={dataOpen}
         details={dataDetails}
-        onClose={() => setDataOpen(false)}
+        onClose={closeData}
         onRefresh={onRefreshMarketData}
         refreshDisabledReason={refreshDisabledReason}
         triggerRef={dataTriggerRef}
@@ -227,7 +239,7 @@ export function ChartToolbar({
       <ChartSettingsPopover
         open={settingsOpen}
         settings={settings}
-        onClose={() => setSettingsOpen(false)}
+        onClose={closeSettings}
         onSettingsChange={onSettingsChange}
         triggerRef={settingsTriggerRef}
       />

@@ -41,6 +41,27 @@ describe("useFxRates", () => {
     expect(fetcher).toHaveBeenLastCalledWith("/api/trading-room/fx", expect.objectContaining({ method: "POST", cache: "no-store" }));
   });
 
+  it("shares one decoded GET across three consumers without sharing cancellation", async () => {
+    let resolveGet!: (response: Response) => void;
+    let signal: AbortSignal | null | undefined;
+    const fetcher = vi.fn((_input: string, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Promise<Response>(resolve => { resolveGet = resolve; });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const hooks = [1, 2, 3].map(() => renderHook(() => useFxRates({ enabled: true })));
+
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    hooks[0].unmount();
+    expect(signal?.aborted).toBe(false);
+
+    resolveGet(Response.json(state));
+    await Promise.all(hooks.slice(1).map(({ result }) =>
+      waitFor(() => expect(result.current.state?.id).toBe(state.id))));
+    expect(fetcher).toHaveBeenCalledOnce();
+    hooks.slice(1).forEach(hook => hook.unmount());
+  });
+
   it("surfaces a transient API error without replacing a prior snapshot", async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(Response.json(state))

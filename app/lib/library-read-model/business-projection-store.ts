@@ -5,6 +5,7 @@ import {
   type Batch,
   type Model,
 } from "./business-practice-builder";
+import { withPracticeCapital } from "./practice-capital";
 
 type Version = {
   run_id: string;
@@ -13,14 +14,14 @@ type Version = {
   version: number;
 };
 export type ProjectionSummary = Omit<Model, "pairs">;
-type Item = Version & { model: Model | null };
+type Item = Version & { model: Model | null; issue?: "account" | "date" };
 export type ProjectionCapture = {
   instance: string;
   generation: number;
   ruleVersion: number;
   items: Item[];
 };
-const RULE = 1;
+const RULE = 2;
 export function createBusinessProjectionStore(db: DatabaseSync) {
   const head = () =>
     db.prepare("SELECT * FROM library_projection_head WHERE id=1").get() as {
@@ -61,7 +62,7 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
       try {
         const h = check();
         const versions = pending();
-        const items = versions.map((v) => {
+        const items = versions.map((v): Item => {
           const rows = db
             .prepare(
               `SELECT e.*,i.symbol,i.name,i.market FROM executions e JOIN instruments i ON i.id=e.instrument_id WHERE e.trade_nature='simulation' AND e.simulation_run_id=? AND e.account IS ? AND e.instrument_id=? ORDER BY e.simulation_run_id,e.account,e.instrument_id,e.executed_at,e.id`,
@@ -76,9 +77,12 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
               `SELECT id,record_count,reconciliation_json FROM import_batches WHERE CASE WHEN json_valid(reconciliation_json) THEN json_extract(reconciliation_json,'$.simulationRunId') END = ?`,
             )
             .all(v.run_id) as unknown as Batch[];
+          const model = buildBusinessPracticeModels(rows, batches)[0] ?? null;
           return {
             ...v,
-            model: buildBusinessPracticeModels(rows, batches)[0] ?? null,
+            // Empty scopes are tombstones, not invalid practices.
+            ...(!model && rows.length ? { issue: rows[0].account?.trim() ? "date" : "account" } : {}),
+            model: model ? withPracticeCapital(db, model, rows) : null,
           };
         });
         db.exec("COMMIT");
@@ -103,7 +107,9 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
               row: item.model.row,
               gross: item.model.gross,
               fees: item.model.fees,
+              openFees: item.model.openFees,
               source: item.model.source,
+              capital: item.model.capital,
             })
           : null,
         pairs: item.model?.pairs.map((p) => JSON.stringify(p)) ?? [],
@@ -163,6 +169,12 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
         const delPairs = db.prepare(
           "DELETE FROM library_projection_pairs WHERE run_id=? AND account=? AND instrument_id=?",
         );
+        const clearIssue = db.prepare(
+          "DELETE FROM library_projection_issues WHERE run_id=? AND account=? AND instrument_id=?",
+        );
+        const recordIssue = db.prepare(
+          "INSERT INTO library_projection_issues VALUES (?,?,?,?)",
+        );
         const ins = db.prepare(
           "INSERT INTO library_projection_practices VALUES (?,?,?,?,?,?,?,?,?,?)",
         );
@@ -184,6 +196,8 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
             );
           del.run(...args);
           delPairs.run(...args);
+          clearIssue.run(...args);
+          if (item.issue) recordIssue.run(...args, item.issue);
           if (item.model) {
             const r = item.model.row;
             buckets.add(

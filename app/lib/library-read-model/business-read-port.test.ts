@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { createBusinessReadPort } from './business-read-port';
+import { createBusinessReadPort } from './test-support/business-read-port';
 
 describe('business read port', () => {
   it('pairs source trades and fees and aggregates beyond the first page', async () => {

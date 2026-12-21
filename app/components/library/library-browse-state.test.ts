@@ -10,7 +10,6 @@ import {
   DEFAULT_TRADE_LIBRARY_BROWSE_STATE,
   aggregateTradeLibraryStockDisplayEntries,
   aggregateTradeLibraryStocks,
-  applyTradeNature,
   buildTradeLibraryBrowseRows,
   createTradeLibraryBrowseCache,
   normalizeTradeLibraryBrowseState,
@@ -501,7 +500,7 @@ describe("trade library browse state", () => {
     });
   });
 
-  it("clears only source, account, and run filters incompatible with a nature switch", () => {
+  it("keeps account, source, and run filters inside the selected trade nature", () => {
     const entries = entriesFor([
       execution("buy", "2025-01-02T00:00:00Z", "live-in", {
         accountId: "account-shared",
@@ -530,31 +529,46 @@ describe("trade library browse state", () => {
         platform: "tradingview",
       }),
     ]);
-    const state = {
+    const simulationState = {
       ...DEFAULT_TRADE_LIBRARY_BROWSE_STATE,
       tradeNature: "simulation" as const,
-      brokers: ["tradingview", "futu"],
-      accounts: ["account-sim", "account-shared"],
-      account: "all",
+      brokers: ["tradingview"],
+      accounts: ["account-sim"],
+      account: "account-sim",
       simulationRunId: "run-1",
     };
 
-    const allNature = applyTradeNature(state, "all", entries);
-    expect(allNature.state.simulationRunId).toBe("run-1");
-    expect(allNature.cleared).not.toContain("模拟运行 run-1");
+    const simulationRows = buildTradeLibraryBrowseRows(entries, simulationState, {});
+    expect(simulationRows).toHaveLength(1);
+    expect(simulationRows[0]?.entry.tradeNature).toBe("simulation");
+    expect(simulationRows[0]?.item.episode.accountId).toBe("account-sim");
+    expect(simulationRows[0]?.item.episode.simulationRunId).toBe("run-1");
+    expect(simulationRows[0]?.item.episode.executions.map(fill => fill.id)).toEqual([
+      "sim-in",
+      "sim-out",
+    ]);
+    expect(simulationRows[0]?.item.episode.executions.every(fill => fill.source.platform === "tradingview")).toBe(true);
 
-    const changed = applyTradeNature(state, "live", entries);
+    const liveRows = buildTradeLibraryBrowseRows(entries, {
+      ...simulationState,
+      tradeNature: "live",
+      brokers: ["futu"],
+      accounts: ["account-shared"],
+      account: "account-shared",
+      simulationRunId: "all",
+    }, {});
+    expect(liveRows).toHaveLength(1);
+    expect(liveRows[0]?.entry.tradeNature).toBe("live");
+    expect(liveRows[0]?.item.episode.accountId).toBe("account-shared");
+    expect(liveRows[0]?.item.episode.executions.map(fill => fill.id)).toEqual([
+      "live-in",
+      "live-out",
+    ]);
+    expect(liveRows[0]?.item.episode.executions.every(fill => fill.source.platform === "futu")).toBe(true);
 
-    expect(changed.state.tradeNature).toBe("live");
-    expect(changed.state.brokers).toEqual(["futu"]);
-    expect(changed.state.accounts).toEqual(["account-shared"]);
-    expect(changed.state.simulationRunId).toBe("all");
-    expect(changed.cleared).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("TradingView"),
-        expect.stringContaining("account-sim"),
-        expect.stringContaining("run-1"),
-      ]),
-    );
+    expect(buildTradeLibraryBrowseRows(entries, {
+      ...simulationState,
+      simulationRunId: "other-run",
+    }, {})).toEqual([]);
   });
 });

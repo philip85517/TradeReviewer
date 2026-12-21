@@ -3,6 +3,7 @@ import type { EpisodeReviewRecord } from "../../../lib/reviews/types";
 import type { TagSuggestionRecord } from "../../../lib/insights/types";
 import type { EpisodeReviewState } from "../../../lib/storage/review-storage";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
+import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, mapLegacyDomainError, DEFAULT_JSON_BODY_LIMIT } from "../../../lib/http";
 
 export const runtime = "nodejs";
 function response(body: unknown, status = 200) { return Response.json(body, { status, headers: { "Cache-Control": "no-store" } }); }
@@ -34,7 +35,8 @@ export async function GET(request: Request) {
   } catch { return error("storage-unavailable", 503); }
 }
 export async function PUT(request: Request) {
-  let body: unknown; try { body = await request.json(); } catch { return error("invalid-request", 400); }
+  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
+  let body: unknown; try { body = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT); } catch (error) { return apiErrorResponse(error); }
   try {
     const store = getSqliteStore(openSqliteDatabase());
     if (isReview(body)) return store.putReview(body) ? response(body) : error("conflict", 409);
@@ -43,8 +45,9 @@ export async function PUT(request: Request) {
     if (isSuggestion(body)) { store.putTagSuggestion(body); return response(body); }
     return error("invalid-request", 400);
   } catch (caught) {
-    if (caught instanceof Error && caught.message.startsWith("Unknown instrument:")) return error("not-found", 404);
-    if (caught instanceof Error && caught.message.startsWith("Invalid ")) return error("invalid-request", 400);
+    const mapped = mapLegacyDomainError(caught);
+    if (mapped?.code === "not-found") return error("not-found", 404);
+    if (mapped?.code === "invalid-request") return error("invalid-request", 400);
     return error("storage-unavailable", 503);
   }
 }

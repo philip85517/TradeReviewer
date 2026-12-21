@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { expect, it } from "vitest";
-import { IndexedDbMarketDataRepository } from "../storage/indexeddb-market-data-repository";
+import { IndexedDbMarketDataRepository } from "../storage/legacy-indexeddb/indexeddb-market-data-repository";
 import { syncMarketData } from "./sync-service";
 import { coverageStatusForDateRange, marketDataStatusLabel } from "./sync-status";
 import { reconcileDailyCoverage } from "./coverage-tail";

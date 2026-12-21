@@ -61,10 +61,10 @@ it('windows cumulative prefixes while preserving historical currency/reason inse
  expect(()=>windowing.windowNativeObjects(incomplete,'2025-12-31')).toThrow('ordering');
  const db=new DatabaseSync(':memory:');initializeSqlite(db);
  try{
-  const content={...capable[0],boundaries:capable[0].boundaries.map(d=>({...d,activity:0})),current:{...capable[0].current,activity:0}};const {version:_,...unsigned}=content;const staged={...unsigned,version:metricObjectVersion(unsigned)};
+  const content={...capable[0],boundaries:capable[0].boundaries.map(d=>({...d,activity:0})),current:{...capable[0].current,activity:0}};const {version, ...unsigned}=content;void version;const staged={...unsigned,version:metricObjectVersion(unsigned)};
   const incompleteContent={...unsigned,ordering:{...unsigned.ordering,currencies:[]}};
   expect(()=>stageMetricObjects(db,[{...incompleteContent,version:metricObjectVersion(incompleteContent)}])).toThrow('ordering');
-  const {ordering:legacyOrdering,...legacyContent}=unsigned;
+  const {ordering:legacyOrdering,...legacyContent}=unsigned;void legacyOrdering;
   const legacyObject={...legacyContent,version:metricObjectVersion(legacyContent)};
   stageMetricObjects(db,[legacyObject]);
   expect(Object.hasOwn(JSON.parse(String(db.prepare('SELECT metadata_json FROM home_metric_object WHERE object_version=?').get(legacyObject.version)!.metadata_json)),'ordering')).toBe(false);
@@ -126,3 +126,44 @@ it('matches actual published full-history results for filtered windows and custo
  db.prepare('UPDATE home_metric_object SET metadata_json=? WHERE object_version=?').run(metadataRow.metadata_json,metadataRow.object_version);
  }finally{vi.restoreAllMocks();db.close();rmSync(dir,{recursive:true,force:true});}
 },60000);
+
+it('bases holding sort and paging on the selected positions before local search', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'full-sort-'));
+  const path = join(dir, 'isolated.sqlite');
+  const db = new DatabaseSync(path);
+  try {
+    initializeSqlite(db);
+    for (const [code, price] of [['AAA', 12], ['BBB', 18], ['CCC', null]] as const) {
+      const id = 'CN-SH:' + code;
+      db.prepare("INSERT INTO instruments(id,symbol,name,market,currency,metadata_json) VALUES(?,?,?,'CN-SH','CNY',?)")
+        .run(id, code, code, JSON.stringify({assetType: price === null ? 'stock' : 'etf'}));
+      db.prepare("INSERT INTO executions(id,instrument_id,account,side,executed_at,quantity,price,fee,trade_nature,evidence_json) VALUES(?,?,'A','buy','2026-01-05T06:00:00Z','10','10','0','live',?)")
+        .run(code, id, JSON.stringify({source:{platform:'fixture'}, accountLabel:'A'}));
+      if (price !== null) db.prepare("INSERT INTO daily_candles(instrument_id,date,adjustment_mode,open,high,low,close,currency,provider) VALUES(?,'2026-01-12','raw',?,?,?,?,'CNY','yahoo')")
+        .run(id, ...Array(4).fill(String(price)));
+    }
+    const { release } = buildOnce(path, '2026-01-13T03:00:00Z');
+    const store = new FullHomeStore(db);
+    const request = defaultFullRequest('2026-01-13');
+    request.selection.globalOpenOnly = true;
+    request.holdings = {query:'', sort:'marketValue', direction:'desc', page:2};
+    const incomplete = store.read(request, release).core;
+    expect(incomplete.holdings.sortAvailable).toBe(false);
+    expect(incomplete.request.sort).toBe('name');
+    request.selection.assetTypes = ['etf'];
+    for (const sort of ['marketValue', 'unrealized'] as const) {
+      request.holdings.sort = sort;
+      const result = store.read(request, release);
+      expect(result.core.holdings.sortAvailable).toBe(true);
+      expect(result.core.request).toMatchObject({sort, page:1});
+      expect(result.core.holdings.rows.map(row => row.code)).toEqual(['BBB', 'AAA']);
+      expect(store.read(request, release)).toEqual(result);
+    }
+    request.selection.assetTypes = [];
+    request.holdings.query = 'AAA';
+    expect(store.read(request, release).core.holdings.sortAvailable).toBe(false);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive:true, force:true });
+  }
+});

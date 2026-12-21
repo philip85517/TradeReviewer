@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
 import type { InstrumentTradeSummary } from "../../lib/trades/instruments";
 const dateCalls = vi.hoisted(() => ({ count: 0 }));
@@ -76,6 +77,88 @@ describe("EpisodeSidebar", () => {
     rerender(<EpisodeSidebar {...baseProps} showDemo={false} importedInstruments={entries} pendingReviewInstrumentIds={[]} onSelectInstrument={onSelect} onUpdateMarketData={onRefresh} />);
     expect(screen.getByText("没有符合条件的股票")).toBeInTheDocument();
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a large sidebar bounded while making an externally selected tail item visible", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const entries = Array.from({ length: 300 }, (_, index) => ({
+      ...summaryFor(`HK:${index}`, String(index), `股票${index}`),
+      lastTradeAt: `2025-01-${String((index % 28) + 1).padStart(2, "0")}T00:00:00Z`,
+    }));
+    const sorted = [...entries].sort((a, b) => b.lastTradeAt.localeCompare(a.lastTradeAt) || a.instrument.id.localeCompare(b.instrument.id));
+    render(
+      <EpisodeSidebar
+        {...baseProps}
+        showDemo={false}
+        importedInstruments={entries}
+        selectedInstrumentId="HK:299"
+        onSelectInstrument={onSelect}
+      />,
+    );
+
+    expect(document.querySelectorAll(".stock-card")).toHaveLength(80);
+    expect(screen.getByText("股票299")).toBeInTheDocument();
+    const selected = screen.getByRole("button", { pressed: true });
+    selected.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(onSelect).toHaveBeenCalledWith(expect.stringMatching(/^HK:/));
+    expect(selected).toBeInTheDocument();
+    const expectedPage = Math.floor(sorted.findIndex((item) => item.instrument.id === "HK:299") / 80) + 1;
+    expect(screen.getByRole("navigation", { name: "复盘股票列表分页" })).toHaveTextContent(`第 ${expectedPage} / 4 页`);
+  });
+
+  it("pages through all filtered rows while keeping the demo inside the 80-card bound", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const entries = Array.from({ length: 161 }, (_, index) => summaryFor(`HK:${index}`, String(index), `股票${index}`));
+    const ordered = [...entries].sort((a, b) => a.instrument.id.localeCompare(b.instrument.id));
+    render(
+      <EpisodeSidebar
+        {...baseProps}
+        importedInstruments={entries}
+        selectedInstrumentId="demo"
+        onSelectInstrument={onSelect}
+      />,
+    );
+
+    expect(document.querySelectorAll(".stock-card")).toHaveLength(80);
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    expect(screen.getByRole("navigation", { name: "复盘股票列表分页" })).toHaveTextContent("第 2 / 3 页");
+    expect(screen.getByText(ordered[80]!.instrument.name)).toBeInTheDocument();
+    expect(document.querySelectorAll(".stock-card")).toHaveLength(80);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("moves selection and focus together with arrow keys", async () => {
+    const user = userEvent.setup();
+    const entries = Array.from({ length: 3 }, (_, index) => summaryFor(`HK:${index}`, String(index), `股票${index}`));
+    function StatefulSidebar() {
+      const [selected, setSelected] = useState("HK:0");
+      return <EpisodeSidebar {...baseProps} showDemo={false} importedInstruments={entries} selectedInstrumentId={selected} onSelectInstrument={setSelected} />;
+    }
+    render(<StatefulSidebar />);
+    const first = screen.getByRole("button", { pressed: true });
+    first.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByText("股票1").closest("button")).toHaveAttribute("aria-pressed", "true");
+    expect(document.activeElement).toBe(screen.getByText("股票1").closest("button"));
+  });
+
+  it("clears a search after a bounded window has moved to a selected item", async () => {
+    const user = userEvent.setup();
+    const entries = Array.from({ length: 300 }, (_, index) => summaryFor(`HK:${index}`, String(index), `股票${index}`));
+    render(<EpisodeSidebar {...baseProps} showDemo={false} importedInstruments={entries} selectedInstrumentId="HK:250" />);
+    const search = screen.getByRole("searchbox", { name: "查找复盘股票" });
+    await user.type(search, "股票250");
+    expect(search).toHaveValue("股票250");
+    expect(search).toHaveFocus();
+    await user.clear(search);
+    await user.type(search, "不存在");
+    expect(document.querySelectorAll(".stock-card")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(document.querySelectorAll(".stock-card")).toHaveLength(80);
+    expect(screen.getByText("股票250")).toBeInTheDocument();
   });
 
   it("hides the bundled demo and reports zero stocks when demo is disabled", () => {

@@ -412,16 +412,17 @@ function RollbackPreviewResult({
   );
 }
 
-export function TradingViewAccountMigrationPanel({
+export function TradingViewAccountMigrationPanel(props: TradingViewAccountMigrationPanelProps) {
+  return useMigrationPanel(props, true);
+}
+
+// Keep pending preview and commit receipts alive independently of the settings DOM.
+export function useMigrationPanel({
   client,
   createOperationId = operationId,
   onCommitted,
-}: TradingViewAccountMigrationPanelProps) {
-  const clientRef = useRef<MigrationClient | null>(null);
-  if (clientRef.current === null) {
-    clientRef.current = client ?? createTradingViewAccountMigrationClient();
-  }
-  const migrationClient = clientRef.current;
+}: TradingViewAccountMigrationPanelProps, active: boolean, enabled = true) {
+  const [migrationClient] = useState<MigrationClient>(() => client ?? createTradingViewAccountMigrationClient());
   const [state, setState] = useState<PreviewState>("idle");
   const [preview, setPreview] = useState<TradingViewMigrationPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -433,19 +434,20 @@ export function TradingViewAccountMigrationPanel({
   const [rollbackPreview, setRollbackPreview] = useState<TradingViewMigrationRollbackPreview | null>(null);
   const [rollbackError, setRollbackError] = useState<string | null>(null);
   const [recoveredOperations, setRecoveredOperations] = useState<string[]>([]);
+  const [commitRequest, setCommitRequest] = useState<TradingViewMigrationCommitRequest | null>(null);
+  const [rollbackOperation, setRollbackOperation] = useState<string | null>(null);
   const operationRef = useRef<string | null>(null);
-  const rollbackOperationRef = useRef<string | null>(null);
-  const commitRequestRef = useRef<TradingViewMigrationCommitRequest | null>(null);
   const commitFlightRef = useRef(false);
   const requestVersionRef = useRef(0);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
-    let active = true;
+    if (!enabled) return;
+    let current = true;
     const aliasesRead = migrationClient?.getActiveAliases();
     void Promise.resolve(aliasesRead).then((result) => {
-      if (!active || !mountedRef.current || !result || !Array.isArray(result.aliases)) return;
+      if (!current || !mountedRef.current || !result || !Array.isArray(result.aliases)) return;
       const operationIds = [...new Set(result.aliases.map((alias) => alias.operationId).filter(Boolean))];
       if (operationIds.length > 0) setRecoveredOperations(operationIds);
     }).catch(() => {
@@ -453,11 +455,11 @@ export function TradingViewAccountMigrationPanel({
       // path remains usable if the read is unavailable.
     });
     return () => {
-      active = false;
+      current = false;
       mountedRef.current = false;
       requestVersionRef.current += 1;
     };
-  }, [migrationClient]);
+  }, [enabled, migrationClient]);
 
   const actionLabel = useMemo(() => {
     if (state === "loading") return "正在读取预览…";
@@ -471,8 +473,8 @@ export function TradingViewAccountMigrationPanel({
   }
 
   function resetCommitAndRollback() {
-    commitRequestRef.current = null;
-    rollbackOperationRef.current = null;
+    setCommitRequest(null);
+    setRollbackOperation(null);
     setCommitState("idle");
     setCommitError(null);
     setCommitResult(null);
@@ -514,7 +516,7 @@ export function TradingViewAccountMigrationPanel({
 
   function openCommitGuard() {
     if (!preview || previewHasBlockers(preview) || commitResult) return;
-    commitRequestRef.current = commitRequestFor(preview);
+    setCommitRequest(commitRequestFor(preview));
     setCommitError(null);
     setCommitState("guard");
   }
@@ -523,8 +525,8 @@ export function TradingViewAccountMigrationPanel({
     if (commitFlightRef.current || !preview || previewHasBlockers(preview) || commitState === "loading" || commitResult) return;
     const currentOperation = preview.operationId;
     const version = requestVersionRef.current;
-    const request = commitRequestRef.current ?? commitRequestFor(preview);
-    commitRequestRef.current = request;
+    const request = commitRequest ?? commitRequestFor(preview);
+    setCommitRequest(request);
     commitFlightRef.current = true;
     setCommitState("loading");
     setCommitError(null);
@@ -587,7 +589,7 @@ export function TradingViewAccountMigrationPanel({
   async function readRollbackPreview(currentOperation: string, expectedAfterSnapshotDigest?: string, retry = false) {
     if (rollbackState === "loading") return;
     const version = requestVersionRef.current;
-    rollbackOperationRef.current = currentOperation;
+    setRollbackOperation(currentOperation);
     setRollbackState("loading");
     setRollbackPreview(null);
     setRollbackError(null);
@@ -608,6 +610,7 @@ export function TradingViewAccountMigrationPanel({
     }
   }
 
+  if (!active || !enabled) return null;
   return (
     <section className={styles.panel} aria-label="TradingView 迁移预览与提交" aria-busy={state === "loading" || commitState === "loading" || commitState === "refreshing" || rollbackState === "loading"}>
       <header className={styles.header}>
@@ -671,10 +674,10 @@ export function TradingViewAccountMigrationPanel({
               <span>阻塞项和 adapter blockers 清空后才可提交。</span>
             </div>
           )}
-          {!previewHasBlockers(preview) && (commitState === "guard" || commitState === "loading") && commitRequestRef.current && (
+          {!previewHasBlockers(preview) && (commitState === "guard" || commitState === "loading") && commitRequest && (
             <CommitGuard
               preview={preview}
-              request={commitRequestRef.current}
+              request={commitRequest}
               busy={commitState === "loading"}
               onConfirm={() => void submitCommit()}
               onCancel={() => setCommitState("idle")}
@@ -704,8 +707,8 @@ export function TradingViewAccountMigrationPanel({
         <RollbackPreviewResult
           preview={rollbackPreview}
           error={rollbackError}
-          onRetry={rollbackState === "error" && rollbackOperationRef.current
-            ? () => void readRollbackPreview(rollbackOperationRef.current as string, undefined, true)
+          onRetry={rollbackState === "error" && rollbackOperation
+            ? () => void readRollbackPreview(rollbackOperation, undefined, true)
             : null}
         />
       )}

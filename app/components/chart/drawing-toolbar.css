@@ -1,0 +1,53 @@
+/* The compact desktop chart is only 220px tall when the plan is open. Keep
+   the full tool set reachable without making the chart shell a scroll target. */
+@media (min-width: 1040px) {
+  /* Keyboard focus must never scroll the canvas behind the shell border. */
+  .recall-workspace .recall-chart-shell {
+    overflow: clip;
+  }
+
+  .recall-workspace .recall-chart-shell > .drawing-toolbar {
+    position: static;
+    align-self: stretch;
+    min-height: 0;
+    max-height: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* Keep the 36px controls intact inside the fixed 48px rail. Scrolling
+       remains available to wheel, touchpad and keyboard users. */
+    scrollbar-width: none;
+  }
+
+  .recall-workspace .recall-chart-shell > .drawing-toolbar::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+
+  .recall-workspace .recall-chart-shell > .drawing-toolbar > :is(button, .drawing-more, .drawing-divider) {
+    flex-shrink: 0;
+  }
+
+  /* The menu must not move with the independently scrolling tool rail. */
+  .recall-workspace .recall-chart-shell > .drawing-toolbar > .drawing-more {
+    position: static;
+  }
+
+  .recall-workspace .recall-chart-shell > .drawing-toolbar > .drawing-more > summary {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+  }
+
+  .recall-workspace .recall-chart-shell > .drawing-toolbar .drawing-more-tools {
+    top: 0;
+    left: 48px;
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .recall-workspace .recall-chart-shell > .drawing-toolbar :is(button, summary) {
+    scroll-margin-block: 10px;
+  }
+}

@@ -4,6 +4,8 @@ import {
   type FxService,
 } from "../../../lib/fx/fx-service";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
+import type { DatabaseSync } from "node:sqlite";
+import { assertSameOriginMutation, apiErrorResponse, drainMutationBody } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -29,7 +31,7 @@ export function createFxHandlers(service: FxService) {
       }
     },
     async POST(request: Request) {
-      void request;
+      try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
       try {
         return json(await service.refresh());
       } catch {
@@ -39,19 +41,19 @@ export function createFxHandlers(service: FxService) {
   };
 }
 
-let defaultService: FxService | undefined;
-function getDefaultService(): FxService {
-  if (!defaultService) {
-    defaultService = createFxService({
-      store: getSqliteStore(openSqliteDatabase()),
-    });
-  }
-  return defaultService;
+const services = new WeakMap<DatabaseSync, FxService>();
+function getDefaultService(database: DatabaseSync): FxService {
+  const existing = services.get(database);
+  if (existing) return existing;
+  const service = createFxService({ store: getSqliteStore(database) });
+  services.set(database, service);
+  return service;
 }
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    return await createFxHandlers(getDefaultService()).GET(request);
+    const database = openSqliteDatabase();
+    return await createFxHandlers(getDefaultService(database)).GET(request);
   } catch {
     return storageError();
   }
@@ -59,7 +61,14 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    return await createFxHandlers(getDefaultService()).POST(request);
+    assertSameOriginMutation(request);
+    await drainMutationBody(request);
+  } catch (error) {
+    return apiErrorResponse(error);
+  }
+  try {
+    const database = openSqliteDatabase();
+    return await createFxHandlers(getDefaultService(database)).POST(request);
   } catch {
     return storageError();
   }

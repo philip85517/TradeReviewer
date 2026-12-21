@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, lstatSync, realpathSync } from 'node:fs';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join } from 'node:path';
 
 const exclusions = ['.scratch/', '.superpowers/', 'docs/', 'conf/database-iterations/', '.data/', 'dist/', '.next/', '.wrangler/', 'node_modules/', '.git/', 'config/', 'data/', 'logs/', 'trades/', '.env* except .env.example'];
 const boundary = '不是数据库同步证明或推送授权；人工语义判断及实际部署验收不由本工具证明。';

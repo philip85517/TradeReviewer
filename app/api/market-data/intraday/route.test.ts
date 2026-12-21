@@ -182,7 +182,7 @@ describe("GET /api/market-data/intraday", () => {
     });
   });
 
-  it("rate limits one client without blocking a different client", async () => {
+  it("keeps the same budget when a caller rotates forwarding headers", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -214,7 +214,7 @@ describe("GET /api/market-data/intraday", () => {
     expect(await limited.json()).toMatchObject({
       error: { code: "rate-limited" },
     });
-    expect(otherClient.status).toBe(200);
+    expect(otherClient.status).toBe(429);
   });
 
   it("does not throttle direct localhost batch requests", async () => {

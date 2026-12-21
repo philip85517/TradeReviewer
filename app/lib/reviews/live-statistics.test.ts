@@ -84,6 +84,18 @@ describe("liveStatisticsInput", () => {
     expect(result.samples.map(({date, net}) => [date,net])).toEqual([["2026-01-03","9"],["",null]]);
   });
 
+  it("uses close date and fees from the complete directory when browse rows are absent", () => {
+    const source = row("directory-only", { pnl: "12", fees: "4", exposure: "100" });
+    const directory = {
+      ordered: [{ episodeId: "directory-only", instrument: source.entry.instrument, accountId: "account", state: "completed",
+        closeDate: "2026-01-07", metrics: source.item.metrics,
+        assessment: { status: "closed", currency: "CNY", scope: { key: "live", tradeNature: "live", simulationRunId: null }, pnl: "12", exposure: "100", unrealizedPnl: null } }],
+      global: [{ episodeId: "directory-only", instrument: source.entry.instrument, status: "closed", startedAt: "2026-01-01", endedAt: "2026-01-08T00:00:00.000Z", dataIssue: null, pending: false }],
+    } as never;
+    const result = liveStatisticsInput({ rows: [], directory, currency: "original" });
+    expect(result.samples).toEqual([expect.objectContaining({ id: "directory-only", date: "2026-01-07", net: "12", fee: "4" })]);
+  });
+
   it("keeps untrusted closed rows visible but excludes their values", () => {
     const bad = row("bad", { pnl: null });
     bad.item.episode.accuracy = { pnl: "unavailable", reasons: ["fixture"] };

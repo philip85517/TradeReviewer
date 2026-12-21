@@ -1,0 +1,310 @@
+{
+  "baseline": "83d620a337b9f12ac6e38febdd2cffef556074b0",
+  "files": [
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/candidate-20261105-45/workspace-v0.1/vendor/lightweight-charts.standalone.production.js",
+      "sha256": "c0992580867c4912cc9385b3c2728315bcc1a76c7f1087dca908430fccdf31d7",
+      "bytes": 196203
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/candidate-20261105-direct-text-v5/workspace-v0.1/vendor/lightweight-charts.standalone.production.js",
+      "sha256": "c0992580867c4912cc9385b3c2728315bcc1a76c7f1087dca908430fccdf31d7",
+      "bytes": 196203
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-04-direct-text-stage/workspace-v0.1/vendor/lightweight-charts.standalone.production.js",
+      "sha256": "c0992580867c4912cc9385b3c2728315bcc1a76c7f1087dca908430fccdf31d7",
+      "bytes": 196203
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/workspace-v0.1/vendor/lightweight-charts.standalone.production.js",
+      "sha256": "c0992580867c4912cc9385b3c2728315bcc1a76c7f1087dca908430fccdf31d7",
+      "bytes": 196203
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-review-workspace-v1.0/prototypes/workspace-v0.1/vendor/lightweight-charts.standalone.production.js",
+      "sha256": "c0992580867c4912cc9385b3c2728315bcc1a76c7f1087dca908430fccdf31d7",
+      "bytes": 196203
+    },
+    {
+      "path": ".scratch/trading-library-v10-comment-diagnosis/evidence/independent-round-2-source/docs/design-system/baselines/2026-10-22-trading-library-v1.0/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": ".scratch/trading-library-v10-comment-diagnosis/evidence/independent-round-3-source/docs/design-system/baselines/2026-10-22-trading-library-v1.0/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": ".scratch/trading-library-v10-comment-diagnosis/evidence/revision-10-final-decisions/before/docs/design-system/baselines/2026-10-22-trading-library-v1.0/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-19-homepage-v2.4/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-20-homepage-v2.4.1/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-homepage-v2.4.2/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-homepage-v2.5/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-review-workspace-v1.0/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-strategy-workbench-v1.0/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-trading-library-v1.0/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-24-strategy-workbench-v1.2/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-24-trading-library-v1.1/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-26-trading-library-v2.0/review-client.js",
+      "sha256": "ceac59dbde3050515fa1ce042ea2dc9d092c7069e24e2abbabd94c8d30060551",
+      "bytes": 53116
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-15-homepage-v1.0/review-client.js",
+      "sha256": "d8c247490a972fba85ea007f4699542112687924b4b3d27ca9df118040f5655e",
+      "bytes": 46583
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-16-homepage-v2.0/review-client.js",
+      "sha256": "d8c247490a972fba85ea007f4699542112687924b4b3d27ca9df118040f5655e",
+      "bytes": 46583
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-17-homepage-v2.1/review-client.js",
+      "sha256": "d8c247490a972fba85ea007f4699542112687924b4b3d27ca9df118040f5655e",
+      "bytes": 46583
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-19-homepage-v2.4/source/historical/v2.2/review-client.js",
+      "sha256": "d8c247490a972fba85ea007f4699542112687924b4b3d27ca9df118040f5655e",
+      "bytes": 46583
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-20-homepage-v2.4.1/source/historical/v2.2/review-client.js",
+      "sha256": "d8c247490a972fba85ea007f4699542112687924b4b3d27ca9df118040f5655e",
+      "bytes": 46583
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-homepage-v2.4.2/source/historical/v2.2/review-client.js",
+      "sha256": "d8c247490a972fba85ea007f4699542112687924b4b3d27ca9df118040f5655e",
+      "bytes": 46583
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/candidate-20261105-direct-text-v5/workspace-v0.1/workspace.js",
+      "sha256": "f18728ad337822e765b9c67d3e7c85125d2ae73918f9f2e934a14e1ed47de54b",
+      "bytes": 118590
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-04-direct-text-stage/workspace-v0.1/workspace.js",
+      "sha256": "f18728ad337822e765b9c67d3e7c85125d2ae73918f9f2e934a14e1ed47de54b",
+      "bytes": 118590
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/candidate-20261105-45/workspace-v0.1/workspace.js",
+      "sha256": "0504ece60a3f04fc27f78ab13db3f44a8bcfe0ee930bb56a6bcb08be06ff9ca2",
+      "bytes": 119969
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/workspace-v0.1/workspace.js",
+      "sha256": "71803b71b4e69d3fe35eee66e26f7198e802d8c1cc4dd4c2f3d29f92f54c274e",
+      "bytes": 120003
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-review-workspace-v1.0/prototypes/workspace-v0.1/workspace.js",
+      "sha256": "0504ece60a3f04fc27f78ab13db3f44a8bcfe0ee930bb56a6bcb08be06ff9ca2",
+      "bytes": 119969
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/independent-review/review.mjs",
+      "sha256": "31434b5e34b91f2738acc5b68d2e2daf3061b00d0adc33e756b80a67575120b3",
+      "bytes": 9337
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/verify-ax.mjs",
+      "sha256": "d8419cb641a248a7fa4aee76c239a2c2e3b811b9f2169318e62917c49c67b5a5",
+      "bytes": 11363
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/verify-controls.mjs",
+      "sha256": "fa21bacf60cec87285f4fea270604f8c52afb3d7a86a44e1c3f4a159b5c4e1d8",
+      "bytes": 9907
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/verify-extra.mjs",
+      "sha256": "b374218c5ea9483277793c07e59cdfeef5d816c00b2ce603c278495db00b52c3",
+      "bytes": 9981
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/tradingview-contract/icon-correction-20261024/before-prototype.js",
+      "sha256": "a564b1d041aa96805749f0e1237855976ee8d2ce175e26261838525e5e420ff5",
+      "bytes": 9500
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-20-homepage-v2.4.1/prototypes/round3/ui-select.js",
+      "sha256": "81c7d4628f670a7fbe980790929e319087acdaeef41b02214908b88dc4e871e8",
+      "bytes": 3162
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-20-homepage-v2.4.1/prototypes/round4/ui-select.js",
+      "sha256": "81c7d4628f670a7fbe980790929e319087acdaeef41b02214908b88dc4e871e8",
+      "bytes": 3162
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-homepage-v2.4.2/prototypes/round3/ui-select.js",
+      "sha256": "81c7d4628f670a7fbe980790929e319087acdaeef41b02214908b88dc4e871e8",
+      "bytes": 3162
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-homepage-v2.4.2/prototypes/round4/ui-select.js",
+      "sha256": "81c7d4628f670a7fbe980790929e319087acdaeef41b02214908b88dc4e871e8",
+      "bytes": 3162
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-homepage-v2.5/prototypes/round3/ui-select.js",
+      "sha256": "81c7d4628f670a7fbe980790929e319087acdaeef41b02214908b88dc4e871e8",
+      "bytes": 3162
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-homepage-v2.5/prototypes/round4/ui-select.js",
+      "sha256": "81c7d4628f670a7fbe980790929e319087acdaeef41b02214908b88dc4e871e8",
+      "bytes": 3162
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-review-workspace-v1.0/prototypes/tradingview-alignment-v0.1/prototype.js",
+      "sha256": "c54384146732acc81b9717828c3271c1d201e2085faa1ac2797b54be6eac8d79",
+      "bytes": 9572
+    },
+    {
+      "path": "docs/design-system/iterations/2026-10-21-homepage-v2.4.1/records/homepage-v241-repair/visual-options/round3/ui-select.js",
+      "sha256": "81c7d4628f670a7fbe980790929e319087acdaeef41b02214908b88dc4e871e8",
+      "bytes": 3162
+    },
+    {
+      "path": "docs/design-system/iterations/2026-10-21-homepage-v2.4.1/records/homepage-v241-repair/visual-options/round4/ui-select.js",
+      "sha256": "81c7d4628f670a7fbe980790929e319087acdaeef41b02214908b88dc4e871e8",
+      "bytes": 3162
+    },
+    {
+      "path": "docs/design-system/iterations/2026-10-21-homepage-v2.4.1/references/.scratch/homepage-v23-consensus-revision/work/05/integration/build-contribution-module.mjs",
+      "sha256": "c6f365b414edb5a0628fd1da0f39139212f37a231c0008b41ef624ce5b839deb",
+      "bytes": 8358
+    },
+    {
+      "path": "docs/design-system/iterations/2026-11-06-current-visual-progress/worktrees/home-read-mvp/docs/backend-design/review/reader.js",
+      "sha256": "72fc9f5fe8944c66fc6139d84dd8a46c5e17210ea9d41bbc48d8f161e6ca2f31",
+      "bytes": 1652
+    },
+    {
+      "path": ".scratch/control-visual-fix-20260927/accept-real.mjs",
+      "sha256": "4c07ee9a46c8ba4e5eec376761076b4b45e86a10f07e3890175f3d365f3eb0f8",
+      "bytes": 11454
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/candidate-20261105-45/workspace-v0.1/chrome.js",
+      "sha256": "4fdb6b266e0c5b6117cd298b8bcb78beeb92df4a9ed9c96e94ab3a999b3647fd",
+      "bytes": 6582
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/candidate-20261105-direct-text-v5/workspace-v0.1/chrome.js",
+      "sha256": "4fdb6b266e0c5b6117cd298b8bcb78beeb92df4a9ed9c96e94ab3a999b3647fd",
+      "bytes": 6582
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-04-direct-text-stage/workspace-v0.1/chrome.js",
+      "sha256": "4fdb6b266e0c5b6117cd298b8bcb78beeb92df4a9ed9c96e94ab3a999b3647fd",
+      "bytes": 6582
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/coordinator-review/coordinator-check.mjs",
+      "sha256": "e3f28f24c1cf350386dec6d16ccaa6f8eb04812f0d284deef62d81ea17fd612c",
+      "bytes": 8138
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/independent-review/supplement.mjs",
+      "sha256": "e0d8c457ba3bbda501224955af2ffdc235beaacbf2aa0d8063a67c65882b7d6c",
+      "bytes": 4030
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/verify-matched-baseline.mjs",
+      "sha256": "e07bb85483e6d7641b5e79d2be0d0163128da15bd82d7caa0c3f4b60b6f34962",
+      "bytes": 10079
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/verify.mjs",
+      "sha256": "fd62e5ac10c26f71e6024eabee34dd13c36a53abde35624053b7ed48de6fc1f6",
+      "bytes": 10143
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-10-identity-stage/workspace-v0.1/chrome.js",
+      "sha256": "4fdb6b266e0c5b6117cd298b8bcb78beeb92df4a9ed9c96e94ab3a999b3647fd",
+      "bytes": 6582
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-final-candidate45/independent-trade2-20261106/identity-sample.mjs",
+      "sha256": "a2061f05cfb38ba09a499412215159240b716b3f7728f04e661d79fc4a533319",
+      "bytes": 2798
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-final-candidate45/independent-trade2-20261106/identity-sample2.mjs",
+      "sha256": "4ba6c2d219247cf9fb7ea94704ebff73caf0b6c55736d0d52c8b55224cbfbeab",
+      "bytes": 2808
+    },
+    {
+      "path": ".scratch/review-workspace-design-map/evidence/systematic-fixes-20261105/task-final-candidate45/independent-trade2-20261106/verify.mjs",
+      "sha256": "c2e00bef4e6d87bacbbe91bcf96c6272d5543f76a13b92f475035fc42606fe95",
+      "bytes": 8173
+    },
+    {
+      "path": ".scratch/trading-room-implementation/qa/seed-homepage-fixture.ts",
+      "sha256": "8d0d4204e2b831161784fdb02ae8539d15ee0374b2458969ae8ec2c307b9617e",
+      "bytes": 33101
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-20-homepage-v2.4.1/review-records/follow-up/history-tools/transform-history-source.mjs",
+      "sha256": "017d59ce0f85abfad16397c1b2f155ae21aef1fad750929a9418fbe75b555365",
+      "bytes": 16622
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-homepage-v2.4.2/review-records/follow-up/history-tools/transform-history-source.mjs",
+      "sha256": "017d59ce0f85abfad16397c1b2f155ae21aef1fad750929a9418fbe75b555365",
+      "bytes": 16622
+    },
+    {
+      "path": "docs/design-system/baselines/2026-10-22-review-workspace-v1.0/prototypes/workspace-v0.1/chrome.js",
+      "sha256": "4fdb6b266e0c5b6117cd298b8bcb78beeb92df4a9ed9c96e94ab3a999b3647fd",
+      "bytes": 6582
+    }
+  ]
+}

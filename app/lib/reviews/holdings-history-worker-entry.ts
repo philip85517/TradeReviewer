@@ -1,5 +1,6 @@
 import {
   computeHoldingsHistory,
+  type HoldingsHistoryWorkerDataset,
   type HoldingsHistoryWorkerRequestMessage,
   type HoldingsHistoryWorkerResponseMessage,
 } from "./holdings-history-worker-protocol";
@@ -11,10 +12,28 @@ type WorkerScope = {
 
 const workerScope = globalThis as unknown as WorkerScope;
 
+let dataset: HoldingsHistoryWorkerDataset | null = null;
+
 workerScope.addEventListener("message", event => {
-  const { requestId, input } = event.data;
+  const message = event.data;
+  if (message.kind === "set-dataset") {
+    dataset = message.dataset;
+    return;
+  }
+  const { requestId, datasetId, observationScope, currentDayScope, asOf, fxSnapshot, targetCurrency } = message.query;
   try {
-    workerScope.postMessage({ requestId, result: computeHoldingsHistory(input) });
+    if (!dataset || dataset.datasetId !== datasetId) throw new Error("持仓历史 Worker 数据集未就绪");
+    workerScope.postMessage({ requestId, result: computeHoldingsHistory({
+      identity: datasetId,
+      entries: dataset.entries,
+      observationScope,
+      currentDayScope,
+      instrumentMetadata: dataset.instrumentMetadata,
+      candlesByInstrument: dataset.candlesByInstrument,
+      asOf,
+      fxSnapshot,
+      targetCurrency,
+    }) });
   } catch (error) {
     workerScope.postMessage({
       requestId,

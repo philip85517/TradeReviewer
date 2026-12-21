@@ -1,17 +1,24 @@
 import "fake-indexeddb/auto";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ComponentProps, ReactNode } from "react";
+import { useLayoutEffect, type ComponentProps } from "react";
 import type { CashSummary } from "../lib/cash/cash-model";
-import type { ReviewDashboard } from "./dashboard/review-dashboard";
+import type { ReviewDashboardProps } from "./workspace/workspace-dashboard-contract";
 import type { CashBaselinePanel } from "./data-management/cash-baseline-panel";
 import { TradeReviewWorkspace } from "./trade-review-workspace";
 import { createLegacySqliteClient } from "./test-support/legacy-sqlite-client";
 
-const probe = vi.hoisted(() => ({ dashboard: null as ComponentProps<typeof ReviewDashboard> | null, panel: null as ComponentProps<typeof CashBaselinePanel> | null }));
-vi.mock("./dashboard/review-dashboard", () => ({ ReviewDashboard: (props: ComponentProps<typeof ReviewDashboard>) => { probe.dashboard = props; return <output data-testid="cash-probe">{JSON.stringify({ loading: props.cashLoading, error: props.cashError, summary: props.cashSummary })}</output>; } }));
-vi.mock("./data-management/data-management", () => ({ DataManagement: ({ cashSlot }: { cashSlot: ReactNode }) => <>{cashSlot}</> }));
-vi.mock("./data-management/cash-baseline-panel", () => ({ CashBaselinePanel: (props: ComponentProps<typeof CashBaselinePanel>) => { probe.panel = props; return null; } }));
+const probe = vi.hoisted(() => ({ dashboard: null as ReviewDashboardProps | null, panel: null as ComponentProps<typeof CashBaselinePanel> | null }));
+const DashboardProbe = (props: ReviewDashboardProps) => {
+  useLayoutEffect(() => { probe.dashboard = props; }, [props]);
+  return <output data-testid="cash-probe">{JSON.stringify({ loading: props.cashLoading, error: props.cashError, summary: props.cashSummary })}</output>;
+};
+vi.mock("./data-management/cash-baseline-panel", () => ({
+  useCashBaselinePanel: (props: ComponentProps<typeof CashBaselinePanel> | null, active: boolean) => {
+    probe.panel = active ? props : null;
+    return null;
+  },
+}));
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 const empty = { version: 1, records: [] };
 const summary = (value: string): CashSummary => {
@@ -55,21 +62,26 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 async function mount() {
-  render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={createLegacySqliteClient()} legacyStateExporter={async () => null} />);
+  render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={createLegacySqliteClient()} legacyStateExporter={async () => null} />);
   await waitFor(() => expect(probe.dashboard?.cashLoading).toBe(false));
   await waitFor(() => expect(probe.dashboard?.cashSummary).toEqual(summary("A")));
 }
 function switchAccount(id: string) { act(() => probe.dashboard?.onSharedScopeChange?.({ accountIds: [id] })); }
 
 describe("independent workspace cash race acceptance", () => {
-  it("defers hidden dashboard/data cash initialization on a homepage library entry and loads it on navigation", async () => {
-    const entry = render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={createLegacySqliteClient()} legacyStateExporter={async () => null} homeLibraryEntry={{market:"all",accounts:[],from:null,to:null,instrumentId:"US:A",returnTo:"/home",notice:""}} />);
+  it("defers cash initialization through the homepage library and data views until settings opens", async () => {
+    const entry = render(<TradeReviewWorkspace Dashboard={DashboardProbe} initialFrame={frame} showDemo={false} storageClient={createLegacySqliteClient()} legacyStateExporter={async () => null} homeLibraryEntry={{market:"all",accounts:[],from:null,to:null,instrumentId:"US:A",returnTo:"/home",notice:""}} />);
     await screen.findByRole("button", {name:/^交易库$/});
     expect(probe.dashboard).toBeNull();
     expect(probe.panel).toBeNull();
     expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).includes("/trading-room/cash"))).toBe(false);
     fireEvent.click(screen.getByRole("button", {name:/^数据$/}));
-    await waitFor(()=>expect(probe.panel).not.toBeNull());
+    await screen.findByRole("region", { name: "数据管理" });
+    expect(probe.panel).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/trading-room/cash"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    await screen.findByRole("region", { name: "设置" });
+    await waitFor(() => expect(probe.panel).not.toBeNull());
     await waitFor(()=>expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).includes("/trading-room/cash"))).toBe(true));
     await waitFor(() => expect(probe.panel?.loading).toBe(false));
     expect(probe.panel?.error).toBeNull();
@@ -156,6 +168,7 @@ describe("independent workspace cash race acceptance", () => {
   });
   it("does not publish a late PUT rejection from the previous identity into the new identity", async () => {
     await mount();
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
     await waitFor(() => expect(probe.panel).not.toBeNull());
     const put = deferred<Response>(); putCash = () => put.promise;
     let saved!: Promise<unknown>;

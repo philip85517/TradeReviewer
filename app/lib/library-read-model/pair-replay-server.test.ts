@@ -7,7 +7,7 @@ import { createBusinessProjectionReadPort } from './business-projection-read-por
 import { createBusinessProjectionStore } from './business-projection-store';
 import type { PairReplayAction } from './pair-replay';
 
-async function setup(db: DatabaseSync) {
+async function setup(db: DatabaseSync, exit = '2021-02-22T16:00:00Z') {
   initializeSqlite(db);
   const store = new SqliteStore(db), projection = createBusinessProjectionStore(db);
   const fills: TradeExecution[] = [];
@@ -21,7 +21,7 @@ async function setup(db: DatabaseSync) {
       instrument: { id: 'CN-SH:600330', symbol: '600330', name: '天通股份', market: 'CN-SH', currency: 'CNY' },
       accountId: 'a', accountLabel: 'A', side: entry ? 'buy' : 'sell',
       executedAt: timed ? (entry ? '2021-02-19T01:40:00Z' : '2021-02-19T02:40:00Z')
-        : (entry ? '2021-02-18T16:00:00Z' : '2021-02-22T16:00:00Z'),
+        : (entry ? '2021-02-18T16:00:00Z' : exit),
       quantity: '100', price: entry ? '10' : '11', fee: '1',
     });
   }
@@ -73,10 +73,33 @@ it('rejects wrong versions, missing IDs, invalid steps, missing sessions and pro
     await expect(replay('start', 0, { pairId: 'other' })).rejects.toMatchObject({ code: 'not-found' });
     await expect(replay('restore', 6)).rejects.toMatchObject({ code: 'contract' });
     await expect(replay('trade', 5)).rejects.toMatchObject({ code: 'contract' });
-    db.exec("DELETE FROM daily_candles WHERE date='2021-02-22'");
+    db.exec("DELETE FROM daily_candles WHERE date='2021-02-23'");
     await expect(replay('start', 0)).rejects.toMatchObject({ code: 'not-found' });
     db.exec("UPDATE library_projection_pairs SET pair_json=json_set(pair_json,'$.quantity','999')");
     await expect(replay('start', 0, { pairId: '2' })).rejects.toMatchObject({ code: 'contract' });
     expect(db.isTransaction).toBe(false);
+  } finally { db.close(); }
+});
+
+it('starts before the first ever bar and reports only gaps already passed', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const replay = await setup(db, '2021-02-23T16:00:00Z');
+    db.exec("DELETE FROM daily_candles WHERE date NOT IN ('2021-02-19','2021-02-24')");
+    const start = await replay('start', 0);
+    expect(start).toMatchObject({ candles: [], executions: [], net: null, canBar: true, missingSessions: 0 });
+    const intraday = await replay('trade', 0, { pairId: '2' });
+    expect(intraday).toMatchObject({ candles: [], executions: [{ id: 'true-true' }], canBar: true });
+    const first = await replay('bar', 0);
+    expect(first).toMatchObject({ step: 1, executions: [], missingSessions: 0 });
+    expect(first.candles.map(c => c.time.slice(0, 10))).toEqual(['2021-02-19']);
+    const last = await replay('bar', first.step);
+    expect(last).toMatchObject({ step: 3, net: null, canBar: false, canTrade: true, missingSessions: 2 });
+    expect(last.candles.map(c => c.time.slice(0, 10))).toEqual(['2021-02-19', '2021-02-24']);
+    expect(await replay('trade', last.step)).toMatchObject({ net: { value: { amount: '98' } } });
+    expect(await replay('restore', 1)).toEqual(first);
+    expect(await replay('start', 0)).toEqual(start);
+    db.exec("DELETE FROM daily_candles WHERE date='2021-02-19'");
+    await expect(replay('start', 0)).rejects.toMatchObject({ code: 'not-found' });
   } finally { db.close(); }
 });

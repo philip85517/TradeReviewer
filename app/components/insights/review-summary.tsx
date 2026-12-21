@@ -429,10 +429,11 @@ export function ReviewSummary({
         })}
       </details>
 
-      <footer>
-        {message && <span role="status">{message}</span>}
+      <footer className={styles.footer}>
+        <span className={styles.feedback} role="status">{message}</span>
         {loadFailed && <button type="button" onClick={() => setRetry(value => value + 1)}>重试读取阶段总结</button>}
         <button
+          className={styles.saveButton}
           type="button"
           disabled={saving || !current.loaded || !validRange}
           onClick={() => void save()}

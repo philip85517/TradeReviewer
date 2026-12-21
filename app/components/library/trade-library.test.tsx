@@ -18,6 +18,7 @@ import {
   TRADINGVIEW_CANONICAL_ACCOUNT_ID,
   TRADINGVIEW_CANONICAL_ACCOUNT_LABEL,
 } from "../../lib/trades/tradingview-account-identity";
+import { buildSharedSimulationRunState } from "../../lib/trades/library-simulation-scope";
 import {
   DEFAULT_TRADE_LIBRARY_BROWSE_STATE,
   normalizeTradeLibraryBrowseState,
@@ -269,7 +270,7 @@ describe("TradeLibrary", () => {
     const user = userEvent.setup();
     setup();
 
-    const header = screen.getByRole("heading", { name: "交易库" }).closest("header");
+    expect(screen.getByRole("heading", { name: "交易库" }).closest("header")).toBeInTheDocument();
     const tabs = screen.getByRole("tablist", { name: "交易库浏览视图" });
     expect(tabs).toHaveClass("module-tabs");
     expect(tabs.closest("[data-content-rail]")).toBeInTheDocument();
@@ -511,6 +512,9 @@ describe("TradeLibrary", () => {
     expect(screen.queryByRole("region", { name: "人民币汇率" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "按回合浏览" }));
     expect(screen.getAllByText("HKD暂无法折算").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("tab", { name: "统计" }));
+    expect(screen.getByText("原币金额")).toBeInTheDocument();
+    expect(screen.queryByText("缺少完整费用明细")).not.toBeInTheDocument();
   });
 
   it("labels applied account chips from the current shared scope", async () => {
@@ -636,6 +640,87 @@ describe("TradeLibrary", () => {
     );
 
     expect(screen.getByRole("combobox", { name: "共享模拟运行" })).toContainHTML("运行二");
+  });
+
+  it("keeps drawer simulation runs scoped to the draft account and applies one shared patch", async () => {
+    const user = userEvent.setup();
+    const accountA = { id: "simulation-account-a", label: "模拟账户 A" };
+    const accountB = { id: "simulation-account-b", label: "模拟账户 B" };
+    const runA1 = "simulation-run-a1";
+    const runA2 = "simulation-run-a2";
+    const runB1 = "simulation-run-b1";
+    const simulationEntry = (account: typeof accountA, simulationRunId: string) => {
+      const trade = fill(xpev, "buy", "2025-01-02T14:30:00Z", simulationRunId);
+      const summaries = buildInstrumentTradeSummaries([{
+        ...trade,
+        accountId: account.id,
+        accountLabel: account.label,
+        source: { ...trade.source, tradeNature: "simulation", tradingNature: "simulated", simulationRunId },
+      }]);
+      return buildTradeLibraryEntries(summaries, {}, {})[0]!;
+    };
+    const aRunOne = simulationEntry(accountA, runA1);
+    const aRunTwo = simulationEntry(accountA, runA2);
+    const bRun = simulationEntry(accountB, runB1);
+    const onSharedScopeChange = vi.fn();
+
+    render(
+      <TradeLibrary
+        entries={[aRunOne]}
+        sharedSimulationRunEntries={[aRunOne, aRunTwo, bRun]}
+        sharedSimulationRunOptions={[
+          { id: runA1, label: "A 运行 1" },
+          { id: runA2, label: "A 运行 2" },
+        ]}
+        sharedAccountOptions={[accountA, accountB]}
+        candlesByInstrument={{}}
+        marketDataStatuses={{}}
+        timeframe="1D"
+        onTimeframeChange={() => {}}
+        onOpenInReview={() => {}}
+        onSaveReview={() => {}}
+        reviewsHydrated
+        sharedScope={{
+          nature: "simulation",
+          accountIds: [accountA.id],
+          reportCurrency: "original",
+          simulationRunId: runA1,
+        }}
+        onSharedScopeChange={onSharedScopeChange}
+      />,
+    );
+
+    const openDrawer = async () => {
+      await user.click(screen.getByRole("button", { name: /^高级筛选/ }));
+      return screen.getByRole("dialog", { name: "高级筛选" });
+    };
+    const runIds = (drawer: HTMLElement) => [...within(drawer).getByRole("combobox", { name: "模拟运行" }).querySelectorAll("option")]
+      .map(option => option.value);
+
+    let drawer = await openDrawer();
+    expect(runIds(drawer)).toEqual(expect.arrayContaining([runA1, runA2]));
+    expect(runIds(drawer)).not.toContain(runB1);
+
+    await user.click(within(drawer).getByRole("checkbox", { name: accountA.label }));
+    await user.click(within(drawer).getByRole("checkbox", { name: accountB.label }));
+    expect(runIds(drawer)).toContain(runB1);
+    expect(runIds(drawer)).not.toContain(runA1);
+    expect(runIds(drawer)).not.toContain(runA2);
+
+    await user.click(within(drawer).getByRole("button", { name: "取消" }));
+    expect(onSharedScopeChange).not.toHaveBeenCalled();
+
+    drawer = await openDrawer();
+    await user.click(within(drawer).getByRole("checkbox", { name: accountA.label }));
+    await user.click(within(drawer).getByRole("checkbox", { name: accountB.label }));
+    await user.selectOptions(within(drawer).getByRole("combobox", { name: "模拟运行" }), runB1);
+    await user.click(within(drawer).getByRole("button", { name: "应用筛选" }));
+
+    expect(onSharedScopeChange).toHaveBeenCalledTimes(1);
+    expect(onSharedScopeChange).toHaveBeenCalledWith(expect.objectContaining({
+      accountIds: [accountB.id],
+      simulationRunId: runB1,
+    }));
   });
 
   it("shows inherited homepage filters as one clearable library constraint", async () => {
@@ -767,6 +852,113 @@ describe("TradeLibrary", () => {
     await user.click(screen.getByRole("button", { name: "去导入" }));
     expect(onImport).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("使用下方“去导入”添加券商成交记录。")).not.toBeInTheDocument();
+  });
+
+  it("shows the run-selection notice when an upstream simulation scope has available runs", () => {
+    render(
+      <TradeLibrary
+        entries={[]}
+        candlesByInstrument={{}}
+        marketDataStatuses={{}}
+        timeframe="1D"
+        onTimeframeChange={() => {}}
+        onOpenInReview={() => {}}
+        onSaveReview={() => {}}
+        onImport={() => {}}
+        reviewsHydrated
+        sharedScope={{ nature: "simulation", accountIds: [], reportCurrency: "original", simulationRunId: null }}
+        onSharedScopeChange={() => {}}
+        sharedSimulationRunOptions={[{ id: "run-1", label: "模拟运行 · run-1" }]}
+      />,
+    );
+
+    expect(screen.getByRole("combobox", { name: "共享模拟运行" })).toHaveValue("");
+    expect(screen.getByRole("status")).toHaveTextContent("请选择模拟运行后查看交易库；不会合并多个模拟运行。");
+    expect(screen.queryByText("还没有导入交易")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "去导入" })).not.toBeInTheDocument();
+  });
+
+  it("shows a missing-run notice for real non-canonical simulation executions without a run", () => {
+    render(
+      <TradeLibrary
+        entries={[]}
+        candlesByInstrument={{}}
+        marketDataStatuses={{}}
+        timeframe="1D"
+        onTimeframeChange={() => {}}
+        onOpenInReview={() => {}}
+        onSaveReview={() => {}}
+        onImport={() => {}}
+        reviewsHydrated
+        sharedScope={{ nature: "simulation", accountIds: [], reportCurrency: "original", simulationRunId: null }}
+        onSharedScopeChange={() => {}}
+        sharedSimulationHasMissingRun
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("当前范围的模拟成交缺少可用的运行标识，无法按运行查看。请核对导入记录。");
+    expect(screen.queryByRole("button", { name: "去导入" })).not.toBeInTheDocument();
+    expect(screen.queryByText("还没有导入交易")).not.toBeInTheDocument();
+  });
+
+  it("reports missing runs only for matched non-canonical episodes with real executions", () => {
+    const executions = [
+      fill(xpev, "buy", "2025-01-02T14:30:00Z", "missing-run-buy"),
+      fill(xpev, "sell", "2025-01-03T14:30:00Z", "missing-run-sell"),
+    ].map(execution => ({
+      ...execution,
+      source: {
+        ...execution.source,
+        platform: "fixture",
+        tradeNature: "simulation" as const,
+        tradingNature: "simulated" as const,
+        simulationRunId: undefined,
+      },
+    }));
+    const simulationEntries = buildTradeLibraryEntries(
+      buildInstrumentTradeSummaries(executions),
+      {},
+      {},
+    );
+
+    expect(buildSharedSimulationRunState(
+      simulationEntries,
+      { nature: "simulation", accountIds: ["acct-main"] },
+      (id, instrument) => `${instrument.symbol}:${id}`,
+    )).toEqual({ options: [], hasMissingRun: true });
+
+    const noExecutionEntries = simulationEntries.map(entry => ({
+      ...entry,
+      episodes: entry.episodes.map(item => ({
+        ...item,
+        episode: { ...item.episode, executions: [] },
+      })),
+    }));
+    expect(buildSharedSimulationRunState(
+      noExecutionEntries,
+      { nature: "simulation", accountIds: ["acct-main"] },
+      (id, instrument) => `${instrument.symbol}:${id}`,
+    ).hasMissingRun).toBe(false);
+
+    const canonicalEntries = buildTradeLibraryEntries(
+      buildInstrumentTradeSummaries([
+        canonicalSimulationFill(xpev, "buy", "2025-01-02T14:30:00Z", "canonical-buy", "source-a"),
+        canonicalSimulationFill(xpev, "sell", "2025-01-03T14:30:00Z", "canonical-sell", "source-a"),
+      ]),
+      {},
+      {},
+    );
+    expect(buildSharedSimulationRunState(
+      canonicalEntries,
+      { nature: "simulation", accountIds: [] },
+      (id, instrument) => `${instrument.symbol}:${id}`,
+    )).toEqual({ options: [], hasMissingRun: false });
+
+    expect(buildSharedSimulationRunState(
+      simulationEntries,
+      { nature: "simulation", accountIds: ["other-account"] },
+      (id, instrument) => `${instrument.symbol}:${id}`,
+    )).toEqual({ options: [], hasMissingRun: false });
   });
 
   it("offers to clear filters when the library has no matching results", async () => {
@@ -982,7 +1174,7 @@ describe("TradeLibrary", () => {
     expect(screen.queryByRole("button",{name:/^展开小鹏汽车交易回合（[^，]+，[^）]+）$/})).not.toBeInTheDocument();
     await user.click(screen.getByRole("button",{name:/^展开小米集团-W交易回合（[^，]+，[^）]+）$/}));
     await user.click(screen.getByRole("button",{name:/打开小米集团-W第/}));
-    expect(onOpenInReview).toHaveBeenCalledWith("HK:1810", expect.any(String), expect.any(Array));
+    expect(onOpenInReview).toHaveBeenCalledWith("HK:1810", expect.any(String), expect.any(Array), expect.any(Array));
   });
 
   it("returns reopened episodes to the next-review candidates", async () => {
@@ -1071,7 +1263,7 @@ describe("TradeLibrary", () => {
       screen.getByRole("button", { name: /^展开小鹏汽车交易回合（[^，]+，[^）]+）$/ }),
     );
     await user.click(screen.getAllByRole("button", { name: /打开小鹏汽车第/ })[0]);
-    expect(onOpenInReview).toHaveBeenCalledWith("US:XPEV", expect.any(String), expect.any(Array));
+    expect(onOpenInReview).toHaveBeenCalledWith("US:XPEV", expect.any(String), expect.any(Array), expect.any(Array));
     expect(screen.queryByRole("heading", { name: "小鹏汽车（XPEV）" })).not.toBeInTheDocument();
   });
 
@@ -1087,6 +1279,7 @@ describe("TradeLibrary", () => {
     expect(onOpenInReview).toHaveBeenCalledWith(
       "US:XPEV",
       xpevEpisodeId,
+      expect.any(Array),
       expect.any(Array),
     );
     expect(
@@ -1157,6 +1350,7 @@ describe("TradeLibrary", () => {
       "HK:1810",
       expect.any(String),
       [expect.any(String), expect.any(String), expect.any(String)],
+      expect.any(Array),
     );
   });
 
@@ -1285,7 +1479,7 @@ describe("TradeLibrary", () => {
     await user.click(screen.getAllByText("查看完整原名")[0]);
     expect(screen.getAllByText("原名：小鹏汽车")[0]).toBeVisible();
     await user.click(screen.getByRole("button", { name: /^开始复盘/ }));
-    expect(onOpenInReview).toHaveBeenCalledWith("US:XPEV", olderXpevEpisodeId, expect.any(Array));
+    expect(onOpenInReview).toHaveBeenCalledWith("US:XPEV", olderXpevEpisodeId, expect.any(Array), expect.any(Array));
   });
 
   it("keeps open and untrusted results neutral instead of presenting them as profit", async () => {
@@ -1368,7 +1562,12 @@ describe("TradeLibrary", () => {
       screen.getByRole("button", { name: /第 1 次交易/ }),
     );
     await user.click(screen.getByRole("button", { name: "打开统一工作台" }));
-    expect(onOpenInReview).toHaveBeenLastCalledWith("US:XPEV", olderXpevEpisodeId, expect.arrayContaining([olderXpevEpisodeId]));
+    expect(onOpenInReview).toHaveBeenLastCalledWith(
+      "US:XPEV",
+      olderXpevEpisodeId,
+      expect.arrayContaining([olderXpevEpisodeId]),
+      expect.any(Array),
+    );
   });
 
   it("shows persisted review facts and saves the selected episode", async () => {
@@ -1421,18 +1620,61 @@ describe("TradeLibrary", () => {
 });
 
 it("filters simulation groups and opens the selected run in the shared workbench", async () => {
-  const user=userEvent.setup();
-  const {records}=await parseBrokerStatement(fileFor());
-  const live=records.map(r=>({...r,id:'live:'+r.id,source:{platform:'futu',row:r.source.row,tradingNature:'live' as const},accountId:'live'}));
-  const entries=buildTradeLibraryEntries(buildInstrumentTradeSummaries([...records,...live]),{},{});
+  const user = userEvent.setup();
+  const { records } = await parseBrokerStatement(fileFor());
+  const live = records.map(record => ({
+    ...record,
+    id: `live:${record.id}`,
+    source: { platform: "futu", row: record.source.row, tradingNature: "live" as const },
+    accountId: "live",
+  }));
+  const entries = buildTradeLibraryEntries(
+    buildInstrumentTradeSummaries([...records, ...live]),
+    {},
+    {},
+  );
+  const expectedSimulationEntry = entries.find(
+    entry => entry.instrument.id === "CN-SH:600330" && entry.tradeNature === "simulation",
+  );
+  expect(expectedSimulationEntry).toBeDefined();
+  const expectedSimulationEpisodeId = expectedSimulationEntry!.episodes[0]!.episode.id;
   const openReview=vi.fn();
-  render(<TradeLibrary entries={entries} candlesByInstrument={{}} marketDataStatuses={{}} timeframe="1D" onTimeframeChange={()=>{}} onOpenInReview={openReview} onSaveReview={()=>{}} reviewsHydrated={true} />);
-  await user.selectOptions(screen.getByLabelText('按交易性质筛选'),'simulation');
-  expect(screen.getAllByRole('button',{name:/^展开.*交易回合（[^，]+，[^）]+）$/})).toHaveLength(1);
-  await user.click(screen.getByRole('button',{name:/^展开.*交易回合（[^，]+，[^）]+）$/}));
-  await user.click(screen.getByRole('button',{name:/打开.*第/}));
-  expect(openReview).toHaveBeenCalledWith('CN-SH:600330',entries.find(e=>e.executions[0].source.tradeNature==='simulation')!.episodes[0].episode.id, expect.any(Array));
-  expect(screen.queryByText('TradingView 源报告')).not.toBeInTheDocument();
+
+  function ControlledScopeLibrary() {
+    const [sharedScope, setSharedScope] = useState<SharedScope>({
+      nature: "live",
+      accountIds: [],
+      reportCurrency: "original",
+      simulationRunId: null,
+    });
+    return (
+      <TradeLibrary
+        entries={entries}
+        candlesByInstrument={{}}
+        marketDataStatuses={{}}
+        timeframe="1D"
+        onTimeframeChange={() => {}}
+        onOpenInReview={openReview}
+        onSaveReview={() => {}}
+        reviewsHydrated
+        sharedScope={sharedScope}
+        onSharedScopeChange={patch => setSharedScope(current => ({ ...current, ...patch }))}
+      />
+    );
+  }
+
+  render(<ControlledScopeLibrary />);
+  await user.selectOptions(screen.getByRole("combobox", { name: "交易性质" }), "simulation");
+  expect(screen.getAllByRole("button", { name: /^展开.*交易回合（[^，]+，[^）]+）$/ })).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: /^展开.*交易回合（[^，]+，[^）]+）$/ }));
+  await user.click(screen.getByRole("button", { name: /打开.*第/ }));
+  expect(openReview).toHaveBeenCalledWith(
+    "CN-SH:600330",
+    expectedSimulationEpisodeId,
+    [expectedSimulationEpisodeId],
+    expect.any(Array),
+  );
+  expect(screen.queryByText("TradingView 源报告")).not.toBeInTheDocument();
 });
 
 it("derives browse rows from shared nature and account scope across rerenders", () => {

@@ -1,30 +1,91 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { normalizeReferenceCapitalDraft, type ReferenceCapitalDraft, type ReferenceCapitalRecord, type ReferenceCapitalState } from "../../lib/principal/reference-capital-model";
 import type { PrincipalConfig } from "../../lib/principal/principal-model";
 import styles from "./reference-capital-panel.module.css";
 
 export type ReferenceCapitalPanelProps = { state: ReferenceCapitalState; legacyConfig?: PrincipalConfig; accounts: readonly { id: string; label: string }[]; nature: "live" | "simulation"; simulationRunId: string | null; loading?: boolean; saving?: boolean; error?: string | null; onSave: (draft: ReferenceCapitalDraft) => Promise<boolean>; onRemove: (id: string) => Promise<boolean> };
 
+export type ReferenceCapitalPanelEditor = {
+  activeDraft: Partial<ReferenceCapitalDraft>;
+  effectiveEditingId: string | null;
+  visible: ReferenceCapitalRecord[];
+  busy: boolean;
+  message: string | null;
+  setField: (patch: Partial<ReferenceCapitalDraft>) => void;
+  cancelEdit: () => void;
+  submit: () => Promise<void>;
+  edit: (record: ReferenceCapitalRecord) => void;
+};
+
 function emptyDraft(nature: ReferenceCapitalPanelProps["nature"], simulationRunId: string | null, accountId = ""): Partial<ReferenceCapitalDraft> { return { nature, simulationRunId, accountId, currency: "CNY", fromDate: "", toDate: "", amount: "" }; }
 
-export function ReferenceCapitalPanel({ state, legacyConfig = {}, accounts, nature, simulationRunId, loading, saving, error, onSave, onRemove }: ReferenceCapitalPanelProps) {
-  const scopeKey = `${nature}:${simulationRunId ?? ""}:${accounts.map(account => account.id).join("|")}`;
-  const [draft, setDraft] = useState<Partial<ReferenceCapitalDraft>>(() => emptyDraft(nature, simulationRunId, accounts[0]?.id));
-  const [draftScopeKey, setDraftScopeKey] = useState(scopeKey);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const scopeChanged = draftScopeKey !== scopeKey;
-  const activeDraft = scopeChanged ? emptyDraft(nature, simulationRunId, accounts[0]?.id) : draft;
-  const visible = useMemo(() => state.records.filter(record => record.nature === nature && record.simulationRunId === (nature === "simulation" ? simulationRunId : null) && accounts.some(account => account.id === record.accountId)), [accounts, nature, simulationRunId, state.records]);
-  const effectiveEditingId = editingId && visible.some(record => record.id === editingId) && !scopeChanged ? editingId : null;
-  const setField = (patch: Partial<ReferenceCapitalDraft>) => { setDraft(current => scopeChanged ? { ...activeDraft, ...patch } : { ...current, ...patch }); setDraftScopeKey(scopeKey); setMessage(null); };
-  const cancelEdit = () => { setEditingId(null); setDraft(emptyDraft(nature, simulationRunId, accounts[0]?.id)); setDraftScopeKey(scopeKey); setMessage(null); };
+export function useReferenceCapitalPanelEditor(
+  { state, accounts, nature, simulationRunId, loading, saving, onSave }: ReferenceCapitalPanelProps,
+  selection = "",
+): ReferenceCapitalPanelEditor {
+  const scope = JSON.stringify([nature, simulationRunId, selection, accounts.map(account => account.id)]);
+  const initialDraft = () => emptyDraft(nature, simulationRunId, accounts[0]?.id);
+  const newSession = () => ({
+    scope,
+    identity: Symbol(),
+    draft: initialDraft(),
+    editingId: null as string | null,
+    message: null as string | null,
+    submitting: false,
+  });
+  const [session, setSession] = useState(newSession);
+  // Reset only this editor. Remounting the page would drop keyboard focus on
+  // the shared account selector. A → B → A must also discard the original A.
+  if (session.scope !== scope) setSession(newSession());
+  const { draft: activeDraft, editingId, message, submitting, identity } = session;
+  const visible = useMemo(() => state.records.filter(record =>
+    record.nature === nature &&
+    record.simulationRunId === (nature === "simulation" ? simulationRunId : null) &&
+    accounts.some(account => account.id === record.accountId)
+  ), [accounts, nature, simulationRunId, state.records]);
+  const effectiveEditingId = visible.some(record => record.id === editingId) ? editingId : null;
   const busy = Boolean(saving || loading || submitting);
-  const submit = async () => { if (busy) return; if (!activeDraft.accountId || !accounts.some(account => account.id === activeDraft.accountId)) { setMessage("请选择当前范围内的账户"); return; } const normalized = normalizeReferenceCapitalDraft({ ...activeDraft, id: effectiveEditingId ?? undefined, nature, simulationRunId }); if (!normalized) { setMessage("请填写账户、有效日期和正数金额"); return; } setSubmitting(true); try { const ok = await onSave(normalized); if (ok) { setMessage(effectiveEditingId ? "已更新参考分配资本" : "已保存参考分配资本"); setEditingId(null); setDraft(emptyDraft(nature, simulationRunId, accounts[0]?.id)); setDraftScopeKey(scopeKey); } } finally { setSubmitting(false); } };
-  const edit = (record: ReferenceCapitalRecord) => { setEditingId(record.id); setDraft({ ...record }); setDraftScopeKey(scopeKey); setMessage(null); };
+  const update = (patch: Partial<typeof session>) => {
+    setSession(current => current.identity === identity ? { ...current, ...patch } : current);
+  };
+  const setField = (patch: Partial<ReferenceCapitalDraft>) => {
+    setSession(current => current.identity === identity
+      ? { ...current, draft: { ...current.draft, ...patch }, message: null }
+      : current);
+  };
+  const cancelEdit = () => update({ editingId: null, draft: initialDraft(), message: null });
+  const edit = (record: ReferenceCapitalRecord) => update({ editingId: record.id, draft: { ...record }, message: null });
+  const submit = async () => {
+    if (busy) return;
+    if (!activeDraft.accountId || !accounts.some(account => account.id === activeDraft.accountId)) {
+      update({ message: "请选择当前范围内的账户" });
+      return;
+    }
+    const normalized = normalizeReferenceCapitalDraft({ ...activeDraft, id: effectiveEditingId ?? undefined, nature, simulationRunId });
+    if (!normalized) {
+      update({ message: "请填写账户、有效日期和正数金额" });
+      return;
+    }
+    update({ submitting: true });
+    try {
+      if (await onSave(normalized)) {
+        update({
+          message: effectiveEditingId ? "已更新参考分配资本" : "已保存参考分配资本",
+          editingId: null,
+          draft: initialDraft(),
+        });
+      }
+    } finally {
+      update({ submitting: false });
+    }
+  };
+  return { activeDraft, effectiveEditingId, visible, busy, message, setField, cancelEdit, submit, edit };
+}
+
+export function ReferenceCapitalPanelView({ editor, legacyConfig = {}, accounts, loading, error, onRemove }: ReferenceCapitalPanelProps & { editor: ReferenceCapitalPanelEditor }): ReactNode {
+  const { activeDraft, effectiveEditingId, visible, busy, message, setField, cancelEdit, submit, edit } = editor;
   return <section className={styles.panel} aria-label="参考分配资本 v2">
     <header><div><span>Reference capital v2</span><h2>参考分配资本</h2><p>按账户、币种和适用期间记录，仅用于参考收益；不代表账户净值。</p></div>{loading && <span>正在读取</span>}</header>
     <div className={styles.form} role="group" aria-label={effectiveEditingId ? "编辑参考资本配置" : "新增参考资本配置"}>
@@ -40,6 +101,11 @@ export function ReferenceCapitalPanel({ state, legacyConfig = {}, accounts, natu
     {!busy && !error && visible.length === 0 && <p className={styles.empty}>当前范围暂无参考本金配置。</p>}
     <details open={Object.keys(legacyConfig).length > 0}><summary>旧版类别配置（未映射，仅只读）</summary>{Object.keys(legacyConfig).length === 0 ? <p>未发现旧版类别配置。</p> : <ul>{Object.entries(legacyConfig).map(([category, value]) => <li key={category}>{category}：{value.amount} {value.currency}（未映射）</li>)}</ul>}</details>
   </section>;
+}
+
+export function ReferenceCapitalPanel(props: ReferenceCapitalPanelProps) {
+  const editor = useReferenceCapitalPanelEditor(props);
+  return <ReferenceCapitalPanelView {...props} editor={editor} />;
 }
 
 function ReferenceCapitalRow({ record, accountLabel, busy, onEdit, onRemove }: { record: ReferenceCapitalRecord; accountLabel: string; busy: boolean; onEdit: (record: ReferenceCapitalRecord) => void; onRemove: (id: string) => Promise<boolean> }) {

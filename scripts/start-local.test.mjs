@@ -3,6 +3,7 @@ import { afterAll, describe, expect, test } from "vitest";
 import {
   buildStartEnvironment,
   buildVinextArguments,
+  initializeDeploymentDatabase,
   isMainModule,
   resolveExtraCaCertificates,
 } from "./start-local.mjs";
@@ -162,6 +163,48 @@ describe("local server TLS environment", () => {
       readFile: () => JSON.stringify({ databasePath: "/tmp/missing-tradereview.sqlite" }),
       exists: (path) => path === "/tmp/runtime.json",
     })).toThrow(/check the explicit configuration.*initialize or restore/i);
+  });
+
+  test("creates a deployment database only with the explicit initialization flag", () => {
+    const directory = mkdtempSync(join(tmpdir(), "deployment-init-"));
+    const databasePath = join(directory, "tradereview.sqlite");
+    try {
+      const runtime = { databasePath, databasePathSource: "environment", databaseRole: "deployment" };
+      expect(initializeDeploymentDatabase(runtime, ["--init-deployment-database"])).toBe(true);
+      expect(statSync(databasePath).isFile()).toBe(true);
+      const db = new DatabaseSync(databasePath);
+      expect(db.prepare("PRAGMA journal_mode").get().journal_mode).toBe("wal");
+      db.close();
+      expect(() => initializeDeploymentDatabase(runtime, ["--init-deployment-database"])).toThrow(/existing/);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  test("deployment initialization is standalone and missing production databases fail even without workers", () => {
+    const directory = mkdtempSync(join(tmpdir(), "deployment-standalone-"));
+    const databasePath = join(directory, "empty.sqlite");
+    const options = { env: { ...process.env, TRADEREVIEW_DB_PATH: databasePath, TRADEREVIEW_DB_ROLE: "deployment",
+      TRADEREVIEW_HOME_WORKER: "0", TRADEREVIEW_LIBRARY_WORKER: "0" }, stdio: "pipe", timeout: 10000 };
+    const local = join(process.cwd(), "scripts", "start-local.mjs");
+    const production = join(process.cwd(), "scripts", "start-production.mjs");
+    try {
+      expect(() => execFileSync(process.execPath, [local, "--init-deployment-database", "--help"], options)).toThrow(/used alone/);
+      for (const entry of [local, production]) {
+        expect(() => execFileSync(process.execPath, [entry], options)).toThrow(/ENOENT/);
+        expect(existsSync(databasePath)).toBe(false);
+      }
+      execFileSync(process.execPath, [local, "--init-deployment-database"], options);
+      expect(existsSync(databasePath)).toBe(true);
+      expect(() => execFileSync(process.execPath, [local, "--init-deployment-database"], options)).toThrow(/existing/);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  test("does not create a deployment database without the explicit flag", () => {
+    const directory = mkdtempSync(join(tmpdir(), "deployment-no-init-"));
+    try {
+      const runtime = { databasePath: join(directory, "tradereview.sqlite"), databasePathSource: "environment", databaseRole: "deployment" };
+      expect(initializeDeploymentDatabase(runtime, [])).toBe(false);
+      expect(existsSync(runtime.databasePath)).toBe(false);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
   test("keeps unsafe database paths rejected before normalization", () => {

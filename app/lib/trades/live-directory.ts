@@ -1,5 +1,5 @@
-import { fullLibraryBrowse } from "../../components/homepage-preview/full-library";
-import { aggregateTradeLibraryStockDisplayEntries, buildTradeLibraryBrowseRows } from "../../components/library/library-browse-state";
+import { fullLibraryBrowse } from "./full-library";
+import { aggregateTradeLibraryStockDisplayEntries, buildTradeLibraryBrowseRows } from "./library-browse-state";
 import { statementReplayBounds } from "../market/statement-range";
 import { dashboardMarketFilterOptions } from "../reviews/dashboard";
 import { prepareLibraryAssessment } from "../reviews/library-performance";
@@ -7,6 +7,7 @@ import { canSortLibraryPerformance, sortLibraryItems } from "../reviews/library-
 import { stableAccountDisplayLabels, type ReviewQueueItem } from "../reviews/review-queue";
 import { DEFAULT_SHARED_SCOPE, filterEntriesBySharedScope } from "../reviews/shared-scope";
 import { globalDataIssue } from "../reviews/trading-room-global-entries";
+import { pendingFinalCloseDate } from "../reviews/trading-room-pending";
 import { compareTradeLibraryEntries, prepareIndexedHolding, tradeEntryClosingTradingDate, tradeEntryOpeningTradingDate } from "./library";
 import { packEffective } from "./live-effective";
 import { buildLiveFills, liveFillPage } from "./live-fills";
@@ -37,8 +38,12 @@ export function buildLiveDirectoryPublication(prepared: LivePreparedGroup[]) {
       instrument: offsets.get(entry.instrument.id)!,
       episodeId: episode.id, accountId: episode.accountId,
       startedAt: episode.startedAt, endedAt: episode.endedAt,
+      // Keep authoritative episode facts in the compact directory publication;
+      // statistics must not reconstruct them from a UTC timestamp later.
+      closeDate: pendingFinalCloseDate(episode),
       status: episode.status, dataIssue: globalDataIssue(item),
       assessment: prepareLibraryAssessment({ entry, item }), netPnl: item.metrics.netPnl,
+      metrics: item.metrics,
       ...(episode.status === "open" ? { holding: prepareIndexedHolding(episode) } : {}),
     };
   }));
@@ -79,8 +84,13 @@ export function buildLiveDirectoryPublication(prepared: LivePreparedGroup[]) {
 }
 export type LiveDirectory = ReturnType<typeof buildLiveDirectory>;
 
-export function buildLiveDetail({ summary, group }: LivePreparedGroup) {
+export function buildLiveDetailWithArchive<T>({ summary, group }: LivePreparedGroup, effective: T) {
   const { executions, ...header } = summary;
-  return { header, group, effective: packEffective(executions) };
+  void executions; // The archive already represents these rows.
+  return { header, group, effective };
+}
+
+export function buildLiveDetail(item: LivePreparedGroup) {
+  return buildLiveDetailWithArchive(item, packEffective(item.summary.executions));
 }
 export type LiveDetail = ReturnType<typeof buildLiveDetail>;

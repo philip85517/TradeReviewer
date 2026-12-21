@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { formatEvidenceAmount } from "../homepage-preview/evidence-amount";
+import { formatEvidenceAmount } from "../home/evidence-amount";
 import type { RecallActualMetricKey, RecallActualMetrics } from "../../lib/recall/actual-metrics";
 import type { RecallPhase } from "../../lib/recall/types";
 import "./recall-actual-metrics.css";

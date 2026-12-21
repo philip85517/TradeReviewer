@@ -10,10 +10,12 @@ import { createPrincipalHandlers, type PrincipalSettingsStore } from "./route";
 function memoryStore(initial: unknown = emptyPrincipalState()): PrincipalSettingsStore & { settings: Record<string, unknown> } {
   let settings = { [PRINCIPAL_SETTINGS_KEY]: initial } as Record<string, unknown>;
   const getSettings = vi.fn(() => settings);
-  const putSettings = vi.fn((next: Record<string, unknown>) => {
-    settings = { ...settings, ...next };
+  const updateSetting = vi.fn((key: string, update: (current: unknown) => PrincipalState) => {
+    const next = update(settings[key]);
+    settings = { ...settings, [key]: next };
+    return next;
   });
-  return { getSettings, putSettings, get settings() { return settings; } };
+  return { getSettings, updateSetting, get settings() { return settings; } };
 }
 
 const liveA = {
@@ -79,7 +81,7 @@ describe("/api/trading-room/principal", () => {
       const response = await handlers.PUT(new Request("http://localhost", { method: "PUT", body: JSON.stringify(value) }));
       expect(response.status).toBe(400);
     }
-    expect(store.putSettings).not.toHaveBeenCalled();
+    expect(store.updateSetting).not.toHaveBeenCalled();
   });
 
   it("maps malformed JSON and storage failures to stable errors", async () => {
@@ -91,7 +93,7 @@ describe("/api/trading-room/principal", () => {
     expect((await handlers.GET(new Request("http://localhost"))).status).toBe(503);
 
     const writeStore = memoryStore();
-    (writeStore.putSettings as unknown as { mockImplementation: (implementation: (settings: Record<string, unknown>) => void) => void }).mockImplementation(() => { throw new Error("db unavailable"); });
+    vi.mocked(writeStore.updateSetting).mockImplementation(() => { throw new Error("db unavailable"); });
     const writeHandlers = createPrincipalHandlers(writeStore);
     const response = await writeHandlers.PUT(new Request("http://localhost", { method: "PUT", body: JSON.stringify(liveA) }));
     expect(response.status).toBe(503);

@@ -1,9 +1,9 @@
 "use client";
 
-import type { ComponentProps } from "react";
-import { TradeReviewWorkspace } from "../components/trade-review-workspace";
+import { TradeReviewWorkspace, type TradeReviewWorkspaceProps } from "../components/trade-review-workspace";
 
-type LiveProps = Pick<ComponentProps<typeof TradeReviewWorkspace>, "initialFrame" | "homeLibraryEntry" | "initialView"> & {
+type LiveProps = Pick<TradeReviewWorkspaceProps, "initialFrame" | "initialView"> & {
+  homeLibraryEntry: NonNullable<TradeReviewWorkspaceProps["homeLibraryEntry"]>;
   showDemo: false;
   formalSimulationEntry: true;
 };

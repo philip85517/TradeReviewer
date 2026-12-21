@@ -69,3 +69,31 @@
 @media (max-width: 620px) {
   .notes input { min-height: 44px; }
 }
+
+/* Keep summary feedback from reflowing the primary action on desktop. */
+@media (min-width: 1080px) {
+  .footer {
+    display: grid;
+    grid-template-columns: 242px;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    justify-content: start;
+    align-items: center;
+    column-gap: 16px;
+    margin-top: 16px;
+    font-size: 12px;
+  }
+
+  .feedback {
+    min-width: 0;
+    color: var(--muted);
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .saveButton {
+    min-width: 134px;
+    justify-content: center;
+    white-space: nowrap;
+  }
+}

@@ -60,24 +60,36 @@ describe("library performance acceptance boundaries", () => {
       market: "CN-SH",
       currency: "CNY",
     };
-    const legacy = [
+    const unverified = [
       execution("legacy-in", legacyInstrument, "buy", "2026-01-01T00:00:00.000Z"),
       execution("legacy-out", legacyInstrument, "sell", "2026-01-02T00:00:00.000Z"),
     ];
+    expect(entriesFrom(unverified)[0]?.tradeNature).toBe("unknown");
+    const legacy = unverified.map((fill, index) => ({
+      ...fill,
+      source: {
+        ...fill.source,
+        row: index + 1,
+        inputKind: "statement" as const,
+        formatRuleId: "futu/xlsx/trades-v1",
+        fileFingerprint: "a".repeat(64),
+      },
+    }));
     const unknown = [
       execution("unknown-in", unknownInstrument, "buy", "2026-01-01T00:00:00.000Z", {
         accountId: "account-unknown",
         accountLabel: "未知账户",
-        source: { platform: "manual", row: 1 },
+        source: { ...legacy[0].source, fileFingerprint: "b".repeat(64), tradeNature: "unknown" },
       }),
       execution("unknown-out", unknownInstrument, "sell", "2026-01-02T00:00:00.000Z", {
         accountId: "account-unknown",
         accountLabel: "未知账户",
-        source: { platform: "manual", row: 2 },
+        source: { ...legacy[1].source, fileFingerprint: "b".repeat(64), tradeNature: "unknown" },
       }),
     ];
     const entries = entriesFrom([...legacy, ...unknown]);
     const legacyEntry = entries.find((entry) => entry.instrument.symbol === "LEGACY");
+    expect(entries.find((entry) => entry.instrument.symbol === "UNKNOWN")?.tradeNature).toBe("unknown");
     expect(legacyEntry?.tradeNature).toBe("live");
     expect(legacyEntry?.episodes[0]?.episode.tradeNature).toBe("unknown");
 

@@ -5,7 +5,7 @@ import { createRef, startTransition, Suspense, type ComponentProps } from "react
 import type { Time } from "lightweight-charts";
 import * as capture from "./canonical-chart-capture";
 
-const engine = vi.hoisted(() => ({ primitive: null as ReturnType<typeof createExecutionMarkerPrimitive> | null, primitiveMarkers: [] as Array<{ price: number; executionIds?: string[] }>, priceRange:{from:0,to:0}, data: [] as { time: number }[], visible: [] as number[], range: { from: 0, to: 0 }, rangeCalls: [] as Array<{ from: number; to: number }>, rangeDataCounts: [] as number[], rangeHandler: null as (() => void) | null, setDataCalls: 0, planLines: [] as {price:number; title:string}[], removedLines: 0, markers: [] as unknown[], clickHandler: null as ((param: { point?: {x:number;y:number}; hoveredInfo?: { objectId?: unknown } }) => void) | null }));
+const engine = vi.hoisted(() => ({ primitive: null as ReturnType<typeof createExecutionMarkerPrimitive> | null, primitiveMarkers: [] as Array<{ price: number; executionIds?: string[] }>, priceRange:{from:0,to:0}, data: [] as { time: number }[], visible: [] as number[], range: { from: 0, to: 0 }, rangeCalls: [] as Array<{ from: number; to: number }>, rangeDataCounts: [] as number[], rangeHandler: null as (() => void) | null, setDataCalls: 0, planLines: [] as {price:number; title:string}[], removedLines: 0, markers: [] as unknown[], seriesOptions: [] as unknown[], clickHandler: null as ((param: { point?: {x:number;y:number}; hoveredInfo?: { objectId?: unknown } }) => void) | null }));
 vi.mock("./drawing-canvas", () => ({ DrawingCanvas: () => null }));
 vi.mock("lightweight-charts", () => ({
   TickMarkType: { Year: 0, Month: 1, DayOfMonth: 2, Time: 3, TimeWithSeconds: 4 },
@@ -30,11 +30,11 @@ vi.mock("lightweight-charts", () => ({
         primitive.attached?.({ chart: { timeScale: () => ({ timeToCoordinate: () => 100, logicalToCoordinate: () => 100, width: () => 300 }) }, series: { priceToCoordinate: () => 100 }, requestUpdate: () => {} } as never);
       },
       setData: (data: { time: number }[]) => { if (kind === "candle") { engine.data = data; engine.setDataCalls += 1; } },
-      applyOptions: () => {}, priceToCoordinate: (p:number)=>p, coordinateToPrice:(p:number)=>p, priceScale: () => ({ applyOptions: () => {}, setVisibleRange:(r:{from:number;to:number})=>{engine.priceRange=r;} }), createPriceLine: (line: {price:number; title:string}) => { engine.planLines.push(line); return { applyOptions: () => {} }; }, removePriceLine: () => { engine.removedLines++; },
+      applyOptions: (options: unknown) => { if (kind === "candle") engine.seriesOptions.push(options); }, priceToCoordinate: (p:number)=>p, coordinateToPrice:(p:number)=>p, priceScale: () => ({ applyOptions: () => {}, setVisibleRange:(r:{from:number;to:number})=>{engine.priceRange=r;} }), createPriceLine: (line: {price:number; title:string}) => { engine.planLines.push(line); return { applyOptions: () => {} }; }, removePriceLine: () => { engine.removedLines++; },
     }),
   }),
 }));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); engine.data = []; engine.visible = []; engine.range = { from: 0, to: 0 }; engine.rangeCalls = []; engine.rangeDataCounts = []; engine.rangeHandler = null; engine.setDataCalls = 0; engine.markers = []; engine.primitive = null; engine.primitiveMarkers = []; engine.clickHandler = null; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); engine.data = []; engine.visible = []; engine.range = { from: 0, to: 0 }; engine.rangeCalls = []; engine.rangeDataCounts = []; engine.rangeHandler = null; engine.setDataCalls = 0; engine.markers = []; engine.primitive = null; engine.primitiveMarkers = []; engine.seriesOptions = []; engine.clickHandler = null; });
 
 it("keeps axis ticks short while preserving Beijing dates across midnight", () => {
   const time = "2025-12-31T20:30:45Z";
@@ -78,6 +78,24 @@ it("updates marker data after a same-array execution mutation", async () => {
   executions[0].side = "sell";
   rerender(<ReplayChart {...props} />);
   await waitFor(() => expect(engine.primitiveMarkers[0]?.price).toBe(3));
+});
+
+it("uses red-up and green-down colors for the red-green scheme", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const props: ComponentProps<typeof ReplayChart> = {
+    candles: [{ time: "2025-01-02T10:00:00Z", open: 1, high: 3, low: 1, close: 2, volume: 10 }],
+    executions: [], cursor: "2025-01-03T00:00:00Z", averageCost: 0, drawings: [],
+    activeTool: "cursor", episodeId: "red-green", selectedDrawingId: null,
+    plannedRiskAmount: undefined, currency: "USD", onSelectDrawing: () => {}, onCommand: () => {},
+    settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "red-green" },
+  };
+  render(<ReplayChart {...props} />);
+  await waitFor(() => expect(engine.seriesOptions).toContainEqual(expect.objectContaining({
+    upColor: "#ef5350",
+    downColor: "#26a69a",
+    wickUpColor: "#ef5350",
+    wickDownColor: "#26a69a",
+  })));
 });
 
 it("only builds finite markers that point at valid chart candles", () => {
@@ -816,6 +834,66 @@ it("adds optional plan price lines without refitting and removes replaced lines"
  await waitFor(()=>expect(engine.planLines).toContainEqual(expect.objectContaining({price:11,title:"计划入场"})));
  expect(engine.rangeCalls).toHaveLength(count);
  expect(engine.removedLines).toBeGreaterThan(0);
+});
+
+it("separates nearby plan price hit labels horizontally and restores them when apart", async () => {
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: () => void) {}
+    observe() { this.callback(); }
+    disconnect() {}
+  });
+  const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+  const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  const labelWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this instanceof HTMLButtonElement && this.getAttribute("aria-label")?.includes("精确编辑") ? 120 : 0;
+  });
+  const props: ComponentProps<typeof ReplayChart> = {
+    candles: [{ time: "2026-01-01T00:00:00Z", open: 56, high: 57, low: 55, close: 56, volume: 1 }],
+    executions: [], cursor: "2026-01-01T00:00:00Z", averageCost: 0, drawings: [], activeTool: "cursor",
+    episodeId: "plan-label-spacing", plannedRiskAmount: undefined, selectedDrawingId: null, currency: "USD",
+    onSelectDrawing: () => {}, onCommand: () => {}, settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "blue-orange" },
+    hidePlanPriceAction: true,
+    planPriceLines: [
+      { id: "entry", price: 68, title: "计划入场" },
+      { id: "stop", price: 69, title: "止损" },
+      { id: "target", price: 70, title: "目标" },
+    ],
+  };
+  const prices = [68, 69, 70];
+  const readLabels = (values: number[]) => values.map((price) => {
+    const button = document.querySelector<HTMLButtonElement>(`button[aria-label*="${price}，精确编辑"]`);
+    if (!button) throw new Error(`missing plan label for ${price}`);
+    expect(button).toBeVisible();
+    return { left: button.style.left, top: button.style.top };
+  });
+
+  try {
+    const { rerender } = render(<ReplayChart {...props} />);
+    const crowded = await waitFor(() => {
+      const labels = readLabels(prices);
+      const left = labels.map(label => parseFloat(label.left)).sort((a, b) => a - b);
+      expect(left[1] - left[0]).toBeGreaterThanOrEqual(124);
+      expect(left[2] - left[1]).toBeGreaterThanOrEqual(124);
+      return labels;
+    });
+    expect(crowded.map(label => label.top)).toEqual(prices.map(price => `${price - 18}px`));
+
+    const separatedPrices = [30, 100, 170];
+    rerender(<ReplayChart {...props} planPriceLines={[
+      { id: "entry", price: separatedPrices[0], title: "计划入场" },
+      { id: "stop", price: separatedPrices[1], title: "止损" },
+      { id: "target", price: separatedPrices[2], title: "目标" },
+    ]} />);
+    await waitFor(() => {
+      const labels = readLabels(separatedPrices);
+      expect(labels.map(label => label.left)).toEqual(["8px", "8px", "8px"]);
+      expect(labels.map(label => label.top)).toEqual(separatedPrices.map(price => `${price - 18}px`));
+    });
+  } finally {
+    clientHeight.mockRestore();
+    clientWidth.mockRestore();
+    labelWidth.mockRestore();
+  }
 });
 
 it('fits plan prices explicitly without changing time window or reading future candles', async () => {

@@ -1,12 +1,15 @@
-import type {Amount,HomeRequest,HomeView,Market,Period,TradeCollection,Holding} from '../../components/homepage-preview/display-contract';
+import type {HomeRequest,Market,Period,TradeCollection,Holding,NativeCurrency} from '../contracts/home-display';
 import type {FxRates,HomeResult,SourceQuantityProof,SourceConsumptionProof,SourceLotProof} from './contracts';
 import type {ExecutionContentRef} from './execution-content-ref';
 export const FULL_SCHEMA='full-home-v1';
 export const FULL_QUERY_SCHEMA='full-home-query-v1';
 export const FULL_MODULES=['closeRounds','coverage','catalog','allocations','effectiveReview'] as const;
+export function isNativeCurrency(value:unknown):value is NativeCurrency {
+ return value==='USD'||value==='CNY'||value==='HKD';
+}
 export type FullRequestV1={
  schema:typeof FULL_QUERY_SCHEMA;
- selection:{market:Market;accountId:string;assetTypes:string[];globalOpenOnly:boolean;review:'all'|'pending'|'done';reviewPolicy:'effective-completion-v1'};
+ selection:{market:Market;accountId:string;assetTypes:string[];globalOpenOnly:boolean;review:'all'|'pending'|'done';reviewPolicy:'effective-completion-v1';nativeCurrency?:NativeCurrency};
  currentPeriod:Period;historyRange:{fromYear:number;toYear:number;scope?:'all'};
  holdings:{query:string;sort:HomeRequest['sort'];direction:'asc'|'desc';page:number};
  contribution:{mode:'current'|'historical';category:'all'|'long'|'short'|'ipo';localOpenOnly:boolean;drillMarket:Market;sort:'name'|'net';direction:'asc'|'desc';page:number};

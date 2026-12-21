@@ -557,12 +557,20 @@ export function applyMonthlyHistoryEvidence(executions: TradeExecution[], monthl
     return [statement,{positions,events,unassigned}] as const;
   }));
   const executionIndex = new Map<string, TradeExecution[]>();
+  // Date-only ordering is meaningful only within the exact account/instrument
+  // stream.  Indexing by day alone lets another account (or simulation) make
+  // an otherwise incomparable fill look ordered.
   const dayIndex = new Map<string, TradeExecution[]>();
+  const executionDayKey = (execution: TradeExecution, day: string) => JSON.stringify([
+    execution.accountId,
+    execution.instrument.id,
+    day,
+  ]);
   for (const execution of executions) {
     const key=JSON.stringify([execution.accountId,canonicalInstrumentId(execution.instrument.symbol,execution.instrument.market)]);
     const group=executionIndex.get(key)??[];group.push(execution);executionIndex.set(key,group);
     const day=execution.source.tradingDate??execution.source.marketCalendarDate??execution.executedAt.slice(0,10);
-    const daily=dayIndex.get(day)??[];daily.push(execution);dayIndex.set(day,daily);
+    const daily=dayIndex.get(executionDayKey(execution, day))??[];daily.push(execution);dayIndex.set(executionDayKey(execution, day),daily);
   }
   type EvidenceContext = {applicableMonthly:MonthlyStatement[];documents:Set<string>;scopedDocuments:Set<string>;positions:StatementPosition[];events:StatementEvent[];incompleteDocumentIds:string[]};
   const contexts=new Map<string,EvidenceContext>();
@@ -619,17 +627,15 @@ export function applyMonthlyHistoryEvidence(executions: TradeExecution[], monthl
       if (executionHasExactTime(prior) !== executionHasExactTime(execution)) return false;
       if (executionHasExactTime(prior)) {
         if (replayCursorAt(prior.executedAt).localeCompare(replayCursorAt(execution.executedAt)) >= 0) return false;
-        const sameDayExecutions = dayIndex.get(day)??[];
-        const hasSourceOrderConflict = sameDayExecutions.some((left, index) =>
-          sameDayExecutions.slice(index + 1).some(right => executionSourceOrderConflictsWithTime(left, right)),
-        );
+        const sameDayExecutions = dayIndex.get(executionDayKey(execution, day))??[];
+        const hasSourceOrderConflict = hasExecutionTimeConflict(sameDayExecutions);
         return !hasSourceOrderConflict;
       }
       // Only the history of this account and instrument can establish the
       // previous balance for a plain calendar date. Other statements may
       // reuse the same sequence numbers. Keep timestamp ordering unchanged.
-      const daily = dayIndex.get(day) ?? [];
-      const sameDayExecutions = execution.executedAt === day
+      const daily = dayIndex.get(executionDayKey(execution, day)) ?? [];
+      const sameDayExecutions = !executionHasExactTime(execution)
         ? (scopedDay ??= daily.filter(({ accountId, instrument }) =>
             matches({ accountId, market: instrument.market, symbol: instrument.symbol })))
         : daily;

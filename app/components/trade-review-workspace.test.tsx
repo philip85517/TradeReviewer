@@ -2,7 +2,6 @@ import * as legacyChart from "./review/review-chart-workspace";
 import * as replayEngine from "../lib/replay/replay-engine";
 import * as pathMetrics from "../lib/replay/position-path-metrics";
 import * as importedReplayHelpers from "../lib/replay/imported-replay";
-import { applyTradeRevisionDelta } from "../lib/storage/apply-trade-revision-delta";
 import "fake-indexeddb/auto";
 
 import {
@@ -18,14 +17,13 @@ import userEvent from "@testing-library/user-event";
 import * as XLSX from "xlsx";
 import {
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
   it,
   vi,
 } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import postcss, { type AtRule, type Node } from "postcss";
 
 import type { EnrichedImportResult } from "../lib/import/enrich-import";
@@ -42,13 +40,13 @@ import type { DemoReplayFrame } from "../lib/demo/replay-frame";
 import type { EpisodeReviewRecord } from "../lib/reviews/types";
 import { StorageHttpError, type SqliteHttpClient } from "../lib/storage/sqlite-http-client";
 import type { BrowserStatePayload, StorageBootstrap } from "../lib/storage/sqlite-contracts";
-import { IndexedDbEpisodeReviewRepository } from "../lib/storage/indexeddb-episode-review-repository";
+import { IndexedDbEpisodeReviewRepository } from "../lib/storage/legacy-indexeddb/indexeddb-episode-review-repository";
 import {
   loadImportedExecutions,
   saveImportedExecutions,
 } from "../lib/storage/import-library";
 import { loadImportHistory } from "../lib/storage/import-history";
-import { IndexedDbMarketDataRepository } from "../lib/storage/indexeddb-market-data-repository";
+import { IndexedDbMarketDataRepository } from "../lib/storage/legacy-indexeddb/indexeddb-market-data-repository";
 import { saveReviewState } from "../lib/storage/review-storage";
 import { buildTradeEpisodes } from "../lib/trades/episodes";
 import * as livePairBinding from "../lib/trades/live-pair-binding";
@@ -64,9 +62,18 @@ import {
   defaultAccountIdForInstrument,
   TradeReviewWorkspace,
 } from "./trade-review-workspace";
+import { openLiveWorkspaceEntry } from "./test-support/live-workspace-entry";
+import { UnexpectedDashboard } from "./test-support/unexpected-dashboard";
 import { createLegacySqliteClient } from "./test-support/legacy-sqlite-client";
+import { readGlobalStyles } from "../../tests/read-global-styles";
 
 Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+
+// Keep the same real chart implementation across React.lazy resolutions.
+vi.mock("./review/review-chart-workspace", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./review/review-chart-workspace")>();
+  return { ...actual, ReviewChartWorkspace: vi.fn(actual.ReviewChartWorkspace) };
+});
 
 const mockSqliteClient = vi.hoisted(() => ({ current: undefined as unknown }));
 const metadataRefreshMock = vi.hoisted(() => vi.fn());
@@ -74,21 +81,6 @@ vi.mock("../lib/instruments/resolve-service", async importOriginal => {
  const actual = await importOriginal<typeof import("../lib/instruments/resolve-service")>();
  return { ...actual, refreshInstrumentMetadata: (...args: Parameters<typeof actual.refreshInstrumentMetadata>) => metadataRefreshMock.getMockImplementation() ? metadataRefreshMock(...args) : actual.refreshInstrumentMetadata(...args) };
 });
-const mockDeltaFailure = vi.hoisted(() => ({ enabled: false }));
-vi.mock("../lib/storage/apply-trade-revision-delta", async importOriginal => {
- const actual = await importOriginal<typeof import("../lib/storage/apply-trade-revision-delta")>();
- return { ...actual, createTradeRevisionDeltaApplier: () => {
-   const delegate = actual.createTradeRevisionDeltaApplier();
-   return { ...delegate, apply: (...args: Parameters<typeof delegate.apply>) => {
-     if (mockDeltaFailure.enabled) throw new Error("delta failure");
-     return delegate.apply(...args);
-   }};
- }};
-});
-const mockIdentity = vi.hoisted(() => ({ prepare: vi.fn().mockResolvedValue(undefined), verify: vi.fn().mockResolvedValue(true), dispose: vi.fn() }));
-vi.mock("../lib/reviews/episode-identity-verifier", () => ({ createEpisodeIdentityVerifier: () => mockIdentity }));
-
-
 const mockRecallRepository = vi.hoisted(() => ({
   documents: new Map<string, unknown>(),
   saveError: undefined as Error | undefined,
@@ -146,7 +138,7 @@ vi.mock("../lib/storage/sqlite-http-client", async (importOriginal) => ({
 }));
 
 const globalStyles = postcss.parse(
-  readFileSync(join(process.cwd(), "app/globals.css"), "utf8"),
+  readGlobalStyles(),
 );
 
 function mediaMatches(parent: Node["parent"], viewportWidth: number) {
@@ -662,6 +654,12 @@ function screenshotDependencies(
 const testRevisionAliases = async () => [];
 
 describe("TradeReviewWorkspace", () => {
+  // Hydration can start React.lazy after the click has already settled.
+  // Keep the Recall module warm for the common workspace tests without loading the legacy dashboard.
+  beforeAll(async () => {
+    await import("./recall/recall-workspace");
+  });
+
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -696,26 +694,9 @@ describe("TradeReviewWorkspace", () => {
     mockSqliteClient.current = createLegacySqliteClient();
   });
 
-  it("uses one shared primary navigation and reuses it from the narrow-screen menu", async () => {
+  it("closes the narrow-screen menu on dismissal or selection and restores keyboard focus", async () => {
     const user = userEvent.setup();
-
-    // History carries the room snapshot. Without it the rail navigates to /home
-    // in another document, which jsdom cannot load.
-    const roomView = render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([])} />);
-    const room = await screen.findByRole("region", { name: "我的交易室" });
-    await user.click(within(room).getByRole("button", { name: "进入交易库" }));
-    await screen.findByRole("region", { name: "交易库" });
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
-    expect(within(sidebar).getByRole("button", { name: "交易库" })).toHaveAttribute("aria-current", "page");
-    await user.click(within(sidebar).getByRole("button", { name: "我的交易室" }));
-    await waitFor(() =>
-      expect(within(sidebar).getByRole("button", { name: "我的交易室" })).toHaveAttribute("aria-current", "page"),
-    );
-    expect(await screen.findByRole("region", { name: "我的交易室" })).toBeInTheDocument();
-    expect(sidebar.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
-    expect(sidebar).toHaveClass("app-sidebar");
-    roomView.unmount();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     const demoSidebar = await screen.findByRole("complementary", { name: "主导航" });
     expect(demoSidebar).toHaveClass("app-sidebar");
     expect(screen.getByRole("banner", { name: "页面顶栏" })).toBeInTheDocument();
@@ -736,13 +717,22 @@ describe("TradeReviewWorkspace", () => {
     expect(document.activeElement).toBe(menuButton);
     await user.click(menuButton);
     await user.click(within(demoSidebar).getByRole("button", { name: "分析" }));
+    expect(demoSidebar.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(within(demoSidebar).getByRole("button", { name: "分析" })).toHaveAttribute("aria-current", "page");
     expect(menuButton).toHaveAttribute("aria-expanded", "false");
   });
 
   it("mounts one active-page search and utility set", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([])} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={productionStorageClient([])}
+      />,
+    );
 
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
     await user.click(within(navigation).getByRole("button", { name: "交易库" }));
@@ -760,7 +750,16 @@ describe("TradeReviewWorkspace", () => {
       availabilityExecution({ id: "loss-buy", row: 3, side: "buy", executedAt: "2026-09-10T14:30:00Z" }),
       { ...availabilityExecution({ id: "loss-sell", row: 4, side: "sell", executedAt: "2026-09-11T14:30:00Z" }), price: "9" },
     ]);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} initialView="insights" />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry({ view: "insights" })}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={storageClient}
+        initialView="insights"
+      />,
+    );
 
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
     const analysis = within(navigation).getByRole("button", { name: "分析" });
@@ -774,6 +773,7 @@ describe("TradeReviewWorkspace", () => {
     await user.click(market().getByText("收益桶明细"));
     const point = () => market().getByRole("button", { name: /非持平胜率.*2 个回合/ });
     await user.click(point());
+    await act(async () => { await vi.dynamicImportSettled(); });
 
     const back = await screen.findByRole("button", { name: "返回分析" });
     expect(screen.getByRole("heading", { name: /小鹏汽车/, level: 1 })).toBeInTheDocument();
@@ -793,7 +793,15 @@ describe("TradeReviewWorkspace", () => {
       availabilityExecution({ id: "notification-buy", row: 1, side: "buy", executedAt: "2026-09-10T14:30:00.000Z" }),
       availabilityExecution({ id: "notification-sell", row: 2, side: "sell", executedAt: "2026-09-11T14:30:00.000Z" }),
     ]);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={storageClient}
+      />,
+    );
 
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
     await user.click(within(navigation).getByRole("button", { name: "分析" }));
@@ -828,7 +836,7 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getByLabelText("打开待处理事项", { selector: "button" })).toHaveFocus();
   });
 
-  it("loads the FX snapshot when the production workspace opens on the dashboard", async () => {
+  it("loads the FX snapshot when the production workspace opens on the trade library", async () => {
     const fxState = {
       id: "fx:test-home-dashboard",
       baseCurrency: "CNY",
@@ -859,13 +867,15 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         fxSlot={<output aria-label="外部汇率插槽" />}
       />,
     );
 
-    expect(await screen.findByLabelText("外部汇率插槽")).toBeInTheDocument();
+    expect(screen.queryByLabelText("外部汇率插槽")).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
@@ -876,6 +886,8 @@ describe("TradeReviewWorkspace", () => {
         }),
       );
     });
+    const settings = await openSettingsPage(userEvent.setup());
+    expect(within(settings).getByLabelText("外部汇率插槽")).toBeVisible();
   });
 
   it("starts a quality data check in the first existing account for the instrument", () => {
@@ -952,7 +964,15 @@ describe("TradeReviewWorkspace", () => {
     const repository = new IndexedDbMarketDataRepository();
     await repository.commitSyncResult({ instrumentId: instrument.id, candles: [...priorDates,"2026-06-26"].map(tradingDate => ({ instrumentId:instrument.id,tradingDate,open:"26",high:"27",low:"25",close:"26.5",volume:"1000",currency:"HKD",provider:"tencent" as const,providerSymbol:"hk09870",adjustmentMode:"raw" as const,fetchedAt:"2026-09-06T00:00:00Z" })), coverage: [], providerSymbol: { provider:"tencent",symbol:"hk09870" } });
     if (hourly) await repository.commitIntervalSyncResult({instrumentId:instrument.id,interval:"1h",candles:[{instrumentId:instrument.id,interval:"1h",timestamp:"2026-06-26T01:30:00Z",knowledgeAt:"2026-06-26T02:30:00Z",open:"26",high:"27",low:"25",close:"26.5",volume:"1000",currency:"HKD",provider:"tencent",providerSymbol:"hk09870",adjustmentMode:"raw",fetchedAt:"2026-09-06T00:00:00Z"}],coverage:[],providerSymbol:{provider:"tencent",symbol:"hk09870"}});
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient}/>);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={storageClient}
+      />,
+    );
     if (openViaQueue) {
       const user = userEvent.setup();
       const navigation = await screen.findByRole("navigation", { name: "主导航" });
@@ -961,7 +981,7 @@ describe("TradeReviewWorkspace", () => {
       await user.click(within(library).getByRole("tab", { name: "按回合浏览" }));
       await user.click(within(library).getByRole("button", { name: /复盘示例金-甲/ }));
     } else {
-      await enterImportedReviewFromDashboard();
+      await enterImportedReviewFromLibrary();
     }
     if (expectLegacyReviewControls) {
       await screen.findByRole("button", {name:"检查/修复数据"});
@@ -978,7 +998,8 @@ describe("TradeReviewWorkspace", () => {
   }
 
   it("keeps the demo chart snapshot and path metrics for two fills", async () => {
-    const chart = vi.spyOn(legacyChart, "ReviewChartWorkspace");
+    const chart = vi.mocked(legacyChart.ReviewChartWorkspace);
+    chart.mockClear();
     const snapshot = vi.spyOn(replayEngine, "createReplaySnapshot");
     const metrics = vi.spyOn(pathMetrics, "calculatePositionPathMetrics");
     const fills = [
@@ -986,7 +1007,7 @@ describe("TradeReviewWorkspace", () => {
       { ...availabilityExecution({ id: "demo-sell", row: 2, side: "sell", executedAt: "2025-01-02T14:15:00.000Z" }), quantity: "1", price: "11", fee: "0" },
     ];
     try {
-      render(<TradeReviewWorkspace initialFrame={{ ...initialFrame, executions: fills }} />);
+      render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={{ ...initialFrame, executions: fills }} />);
       await screen.findByTestId("replay-cursor");
       const result = snapshot.mock.results.find(r => r.value?.executions?.length === 2)?.value;
       expect(result.position.quantity).toBe("1");
@@ -998,11 +1019,16 @@ describe("TradeReviewWorkspace", () => {
       expect(model?.position.realizedPnl).toBe("1");
       expect(model?.pathMetrics.current.quantity).toBe("1");
       expect(model?.pathMetrics.current.realizedPnl).toBe("1");
-    } finally { chart.mockRestore(); snapshot.mockRestore(); metrics.mockRestore(); }
+      expect(model?.position.netPnl).toBe(path.current.netPnl);
+      expect(model?.pathMetrics.holdingMilliseconds).toBe(30 * 60 * 1000);
+      const navigation = within(screen.getByLabelText("当前股票交易导航"));
+      expect(navigation.getByText("2 笔")).toBeInTheDocument();
+    } finally { chart.mockClear(); snapshot.mockRestore(); metrics.mockRestore(); }
   });
 
   it("restores the demo chart model after selecting imported Recall and returning", async () => {
-    const chart = vi.spyOn(legacyChart, "ReviewChartWorkspace");
+    const chart = vi.mocked(legacyChart.ReviewChartWorkspace);
+    chart.mockClear();
     const fills = [
       { ...availabilityExecution({ id: "demo-buy", row: 1, side: "buy", executedAt: "2025-01-02T14:00:00.000Z" }), quantity: "2", price: "10", fee: "0" },
       { ...availabilityExecution({ id: "demo-sell", row: 2, side: "sell", executedAt: "2025-01-02T14:15:00.000Z" }), quantity: "1", price: "11", fee: "0" },
@@ -1010,7 +1036,7 @@ describe("TradeReviewWorkspace", () => {
     const imported = { ...availabilityExecution({ id: "switch-fill", row: 1, side: "buy", executedAt: "2025-01-02T14:00:00.000Z" }), instrument: { id: "US:SWITCH", symbol: "SWITCH", name: "切换测试", market: "US" as const, currency: "USD" } };
     saveImportedExecutions([imported]);
     try {
-      render(<TradeReviewWorkspace initialFrame={{ ...initialFrame, executions: fills }} storageClient={createLegacySqliteClient()} />);
+      render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={{ ...initialFrame, executions: fills }} storageClient={createLegacySqliteClient()} />);
       await userEvent.click(await screen.findByRole("button", { name: "切换股票" }));
       const dialog = await screen.findByRole("dialog", { name: "选择复盘股票" });
       await waitFor(() => expect(dialog.querySelector(".stock-card-select")).not.toBeNull());
@@ -1026,7 +1052,7 @@ describe("TradeReviewWorkspace", () => {
       expect(model?.position.realizedPnl).toBe("1");
       expect(model?.pathMetrics.current.quantity).toBe("1");
       expect(model?.pathMetrics.current.realizedPnl).toBe("1");
-    } finally { chart.mockRestore(); }
+    } finally { chart.mockClear(); }
   });
 
   it("does not calculate the parent legacy chart after opening imported Recall", async () => {
@@ -1050,7 +1076,7 @@ describe("TradeReviewWorkspace", () => {
     await renderGoldReplay([], undefined, "2026-06-26T02:22:15Z", false, createLegacySqliteClient(), false, false);
 
     const workspace = screen.getByRole("region", { name: "导入交易回忆复盘工作区" });
-    const header = workspace.querySelector<HTMLElement>(":scope > .recall-header");
+    const header = workspace.querySelector<HTMLElement>(":scope > .recall-workspace-content > .recall-header");
     expect(header).not.toBeNull();
     if (!header) throw new Error("Recall frame header missing");
     expect(screen.queryByRole("banner", { name: "页面顶栏" })).not.toBeInTheDocument();
@@ -1068,7 +1094,7 @@ describe("TradeReviewWorkspace", () => {
 
     const recallWorkspace = () => screen.getByRole("region", { name: "导入交易回忆复盘工作区" });
     const frameHeader = (): HTMLElement => {
-      const header = recallWorkspace().querySelector<HTMLElement>(":scope > .recall-header");
+      const header = recallWorkspace().querySelector<HTMLElement>(":scope > .recall-workspace-content > .recall-header");
       if (!header) throw new Error("Recall frame header missing");
       return header;
     };
@@ -1111,17 +1137,17 @@ describe("TradeReviewWorkspace", () => {
     expect(moreButton).toHaveAttribute("aria-expanded", "false");
     expect(moreBody).toHaveAttribute("hidden");
 
-    await user.click(screen.getByRole("button", { name: "打开导入与数据管理" }));
+    await user.click(within(frameHeader()).getByRole("button", { name: "打开导入与数据管理" }));
     const importDialog = await screen.findByRole("dialog", { name: "导入与数据管理" });
     await user.click(within(importDialog).getByRole("button", { name: "关闭导入与数据管理" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "导入与数据管理" })).not.toBeInTheDocument());
 
-    await user.click(screen.getByRole("button", { name: "检查/修复数据" }));
+    await user.click(within(frameHeader()).getByRole("button", { name: "检查/修复数据" }));
     const repairDialog = await screen.findByRole("dialog", { name: "检查与修复当前股票数据" });
     await user.click(within(repairDialog).getByRole("button", { name: "关闭数据检查" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "检查与修复当前股票数据" })).not.toBeInTheDocument());
 
-    const returnButton = screen.getByRole("button", { name: /^返回/ });
+    const returnButton = within(frameHeader()).getByRole("button", { name: /^返回/ });
     expect(returnButton).toBeVisible();
     await user.click(returnButton);
     expect(await screen.findByRole("region", { name: "交易库" })).toBeInTheDocument();
@@ -1140,6 +1166,15 @@ describe("TradeReviewWorkspace", () => {
     expect(await screen.findByText("复盘草稿保存失败 · 未收到服务端确认")).toBeInTheDocument();
     expect(screen.queryByText("review save unavailable")).not.toBeInTheDocument();
 
+    for (const name of ["分析", "我的交易室"]) {
+      const target = within(navigation).getByRole("button", { name });
+      await user.click(target);
+      const dialog = await screen.findByRole("dialog", { name: "复盘尚未保存" });
+      expect(within(dialog).queryByRole("button", { name: "保存后离开" })).toBeNull();
+      await user.click(within(dialog).getByRole("button", { name: "取消" }));
+      expect(target).toHaveFocus();
+    }
+
     mockRecallRepository.saveError = undefined;
     await user.click(screen.getByLabelText("重试保存复盘草稿", { selector: "button" }));
     expect(await screen.findByText("已保存", {}, { timeout: 2500 })).toBeInTheDocument();
@@ -1148,46 +1183,19 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.queryByRole("region", { name: "导入交易回忆复盘工作区" })).not.toBeInTheDocument();
   });
 
-  async function enterImportedReviewFromDashboard(instrumentName?: string) {
+  // React.lazy may still be mounting the destination after navigation.
+  async function settleWorkspaceImports() {
+    await act(async () => { await vi.dynamicImportSettled(); });
+  }
+
+  async function enterImportedReviewFromLibrary(instrumentName?: string) {
     const user = userEvent.setup();
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
-    const room = await screen.findByRole("region", { name: "我的交易室" });
-    const dashboard = within(room).getByRole("region", { name: "历史交易与复盘" });
-
-    // A closed episode can be opened from the dashboard calendar.  Waiting for
-    // the hydrated dashboard here keeps this helper on the same user path as
-    // production instead of racing the SQLite bootstrap response.
-    if (!instrumentName) {
-      const recentMonth = within(dashboard).queryByRole("button", { name: "所选期间·按月汇总" });
-      if (recentMonth) await user.click(recentMonth);
-      const populatedDays = within(dashboard)
-        .queryAllByRole("button", { name: /，/ })
-        .filter((button) => {
-          const label = button.getAttribute("aria-label") ?? "";
-          return !label.includes("无样本") && !label.includes("无已平仓回合") && !label.includes("不可用") && !label.includes("暂无样本");
-        });
-      for (const day of populatedDays) {
-        await user.click(day);
-        const drilldown = within(dashboard).queryByRole("region", { name: "日历日期详情" });
-        const open = drilldown
-          ? within(drilldown).queryByRole("button", { name: "打开复盘" })
-          : null;
-        if (open) {
-          await user.click(open);
-          await screen.findByLabelText("图表工具栏");
-          return;
-        }
-      }
-    }
-
-    // Open episodes have no calendar row. The library now opens in the stock
-    // view, so expand the target stock and open one of its child rounds. Keep
-    // the target selection explicit when a caller names an instrument instead
-    // of relying on whichever row happens to sort first.
+    await settleWorkspaceImports();
+    // Open the formal trade library, select the target stock, and open one of
+    // its child rounds without routing through the legacy dashboard calendar.
     await user.click(within(navigation).getByRole("button", { name: "交易库" }));
     const library = await screen.findByRole("region", { name: "交易库" });
-    // The library intentionally opens in the review queue; stock-round tests
-    // opt into the stock view explicitly.
     const browseTabs = within(library).getByRole("tablist", { name: "交易库浏览视图" });
     await user.click(within(browseTabs).getByRole("tab", { name: "按标的浏览" }));
     if (instrumentName) {
@@ -1213,12 +1221,14 @@ describe("TradeReviewWorkspace", () => {
     const round = within(library).getAllByRole("button", { name: /^打开.*第\d+次交易/ })[0];
     if (!round) throw new Error("目标标的没有可打开的交易回合");
     await user.click(round);
+    await settleWorkspaceImports();
     await screen.findByLabelText("图表工具栏");
   }
 
-  async function expectEmptyProductionDashboard() {
-    const dashboard = await screen.findByRole("region", { name: "我的交易室" });
-    expect(within(dashboard).getAllByText("导入交易后查看我的交易室；已有交易数据会按来源平仓日显示。").length).toBeGreaterThan(0);
+  async function expectEmptyProductionLibrary() {
+    const library = await screen.findByRole("region", { name: "交易库" });
+    expect(within(library).getAllByText("还没有导入交易").length).toBeGreaterThan(0);
+    expect(within(library).getByRole("button", { name: "去导入" })).toBeInTheDocument();
     expect(screen.queryByText("演示行情")).not.toBeInTheDocument();
   }
 
@@ -1354,6 +1364,7 @@ describe("TradeReviewWorkspace", () => {
     const summary = options.summary ?? cashSummary();
     const putBodies: unknown[] = [];
     const putResponses = [...(options.putResponses ?? [])];
+    let reads = 0;
     const summaryResponses = [...(options.summaryResponses ?? [])];
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const path = String(input);
@@ -1373,12 +1384,13 @@ describe("TradeReviewWorkspace", () => {
         return typeof response === "function" ? response() : response ?? Response.json(baseline);
       }
       if (path.includes("/api/trading-room/cash?")) {
+        reads++;
         const response = summaryResponses.shift();
         return typeof response === "function" ? response() : response ?? Response.json(summary);
       }
       return Response.json(nextFrame);
     });
-    return { putBodies };
+    return { putBodies, summaryReads: () => reads };
   }
 
   function productionStorageClient(executions: TradeExecution[]) {
@@ -1416,11 +1428,14 @@ describe("TradeReviewWorkspace", () => {
     }));
   }
 
+  async function openSettingsPage(user: TestUser) {
+    await user.click(await screen.findByRole("button", { name: "设置" }));
+    // The settings chunk now loads only on first entry.
+    return screen.findByRole("region", { name: "设置" }, { timeout: 5000 });
+  }
+
   async function openProductionAccountSettings(user: TestUser) {
-    const navigation = await screen.findByRole("navigation", { name: "主导航" });
-    await user.click(within(navigation).getByRole("button", { name: "数据" }));
-    const management = await screen.findByRole("region", { name: "数据管理" });
-    await user.click(within(management).getByRole("tab", { name: "账户与计价" }));
+    await openSettingsPage(user);
     await screen.findByRole("group", { name: "新增现金基准" });
   }
 
@@ -1428,13 +1443,15 @@ describe("TradeReviewWorkspace", () => {
     const user = userEvent.setup();
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={productionStorageClient(tagSuggestionCallerExecutions())}
       />,
     );
 
-    await screen.findByRole("region", { name: "我的交易室" });
+    await screen.findByRole("region", { name: "交易库" });
     let callerInvocation: unknown[] | undefined;
     await waitFor(() => {
       callerInvocation = mockBuildCachedTagSuggestions.mock.calls.find((call) =>
@@ -1476,7 +1493,15 @@ describe("TradeReviewWorkspace", () => {
       recordedAt: "2026-09-19T00:00:00.000Z",
     } satisfies CashBaselineHistoryRecord;
     installCashCallerFetch({ baseline: cashStorageState(cashRecord(), [prior]) });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([canonicalCashExecution()])} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={productionStorageClient([canonicalCashExecution()])}
+      />,
+    );
 
     await openProductionAccountSettings(user);
 
@@ -1484,19 +1509,58 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getByText(/caller-fixture-v1/)).toBeInTheDocument();
   });
 
+  const previousCashRevision = {
+    id: "cash-baseline-caller",
+    accountId: TRADINGVIEW_CANONICAL_ACCOUNT_ID,
+    currency: "CNY" as const,
+    scope: { nature: "simulation" as const, simulationRunId: null },
+    balance: "100000",
+    asOf: "2026-09-19T00:00:00.000Z",
+    source: "caller-fixture",
+    revision: 2,
+    recordedAt: "2026-09-20T00:00:00.000Z",
+  } satisfies CashBaselineHistoryRecord;
+
+  async function leaveAndReopenCashSettings(user: TestUser) {
+    const navigation = await screen.findByRole("navigation", { name: "主导航" });
+    await user.click(within(navigation).getByRole("button", { name: "交易库" }));
+    await screen.findByRole("region", { name: "交易库" });
+    await openProductionAccountSettings(user);
+    const panel = within(screen.getByRole("region", { name: "现金基准" }));
+    expect(panel.getByRole("cell", { name: "120000" })).toBeVisible();
+    expect(panel.getByRole("cell", { name: "caller-updated" })).toBeVisible();
+    expect(panel.getByRole("cell", { name: "3" })).toBeVisible();
+    expect(panel.getByText(/已保存现金基准，摘要暂未刷新/)).toBeVisible();
+    const history = panel.getByRole("group", { name: "现金基准修订历史" });
+    const revisions = within(history);
+    if (!history.hasAttribute("open")) {
+      await user.click(revisions.getByText("查看历史（1 条旧版本）"));
+    }
+    expect(revisions.getByText("CNY 100000")).toBeVisible();
+    return panel;
+  }
+
   it("keeps a successful typed save observable when summary refresh fails, then retries with reads only", async () => {
     const user = userEvent.setup();
     seedCanonicalSharedScope();
     const updated = cashRecord({ balance: "120000", source: "caller-updated", revision: 3, updatedAt: "2026-09-21T00:00:00.000Z" });
-    const { putBodies } = installCashCallerFetch({
+    const { putBodies, summaryReads } = installCashCallerFetch({
       baseline: cashStorageState(),
-      putResponses: [Response.json(cashStorageState(updated))],
+      putResponses: [Response.json(cashStorageState(updated, [previousCashRevision]))],
       summaryResponsesAfterSave: [
         () => Response.json({ error: { message: "摘要暂不可用" } }, { status: 503 }),
         () => Response.json(cashSummary()),
       ],
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([canonicalCashExecution()])} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={productionStorageClient([canonicalCashExecution()])}
+      />,
+    );
 
     await openProductionAccountSettings(user);
     await user.click(await screen.findByRole("button", { name: "编辑" }));
@@ -1508,11 +1572,12 @@ describe("TradeReviewWorkspace", () => {
 
     expect(putBodies).toHaveLength(1);
     expect(putBodies[0]).toMatchObject({ accountId: TRADINGVIEW_CANONICAL_ACCOUNT_ID, source: "caller-updated", expectedRevision: 2 });
-    await waitFor(() => {
-      expect(screen.getByLabelText("现金状态")).toHaveTextContent(/已保存现金基准，摘要暂未刷新/);
-    });
+    expect(await screen.findByText(/已保存现金基准，摘要暂未刷新；请重试读取/)).toBeVisible();
+    await leaveAndReopenCashSettings(user);
     const retry = await screen.findByRole("button", { name: "重试读取现金摘要" });
+    const beforeRetry = summaryReads();
     await user.click(retry);
+    await waitFor(() => expect(summaryReads()).toBe(beforeRetry + 1));
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试读取现金摘要" })).not.toBeInTheDocument());
     expect(putBodies).toHaveLength(1);
   });
@@ -1521,16 +1586,24 @@ describe("TradeReviewWorkspace", () => {
     const user = userEvent.setup();
     seedCanonicalSharedScope();
     const updated = cashRecord({ balance: "120000", source: "caller-updated", revision: 3, updatedAt: "2026-09-21T00:00:00.000Z" });
-    const { putBodies } = installCashCallerFetch({
+    const { putBodies, summaryReads } = installCashCallerFetch({
       baseline: cashStorageState(),
-      putResponses: [() => Response.json(cashStorageState(updated))],
+      putResponses: [() => Response.json(cashStorageState(updated, [previousCashRevision]))],
       summaryResponsesAfterSave: [
         () => Response.json({ error: { message: "摘要首次不可用" } }, { status: 503 }),
         () => Response.json({ error: { message: "摘要再次不可用" } }, { status: 503 }),
         () => Response.json(cashSummary()),
       ],
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([canonicalCashExecution()])} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={productionStorageClient([canonicalCashExecution()])}
+      />,
+    );
 
     await openProductionAccountSettings(user);
     await user.click(await screen.findByRole("button", { name: "编辑" }));
@@ -1540,21 +1613,25 @@ describe("TradeReviewWorkspace", () => {
     await user.type(screen.getByLabelText("来源"), "caller-updated");
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
-    await waitFor(() => {
-      expect(screen.getByLabelText("现金状态")).toHaveTextContent(/已保存现金基准，摘要暂未刷新/);
-    });
-    await user.click(await screen.findByRole("button", { name: "重试读取现金摘要" }));
+    expect(await screen.findByText(/已保存现金基准，摘要暂未刷新；请重试读取/)).toBeVisible();
+    await leaveAndReopenCashSettings(user);
+    const firstRetry = summaryReads();
+    await user.click(screen.getByRole("button", { name: "重试读取现金摘要" }));
+    await waitFor(() => expect(summaryReads()).toBe(firstRetry + 1));
 
     const cashPanel = screen.getByRole("region", { name: "现金基准" });
     expect(cashPanel).toBeTruthy();
     await waitFor(() => expect(within(cashPanel).getByRole("alert")).toHaveTextContent("摘要再次不可用"));
-    expect(screen.getByLabelText("现金状态")).toHaveTextContent("现金数据读取失败：摘要再次不可用");
     expect(screen.getByText("已保存现金基准，摘要暂未刷新")).toBeVisible();
     expect(within(cashPanel).getByRole("cell", { name: "120000" })).toBeInTheDocument();
+    const reopened = await leaveAndReopenCashSettings(user);
+    expect(reopened.getByRole("alert")).toHaveTextContent("摘要再次不可用");
     expect(screen.getByRole("button", { name: "重试读取现金摘要" })).toBeInTheDocument();
     expect(putBodies).toHaveLength(1);
 
+    const secondRetry = summaryReads();
     await user.click(screen.getByRole("button", { name: "重试读取现金摘要" }));
+    await waitFor(() => expect(summaryReads()).toBe(secondRetry + 1));
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试读取现金摘要" })).not.toBeInTheDocument());
     expect(screen.queryAllByText(/已保存现金基准，摘要暂未刷新/)).toHaveLength(0);
     expect(putBodies).toHaveLength(1);
@@ -1583,6 +1660,8 @@ describe("TradeReviewWorkspace", () => {
     });
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={productionStorageClient([
@@ -1636,7 +1715,15 @@ describe("TradeReviewWorkspace", () => {
       ],
       summaryResponses: [() => Response.json(cashSummary()), () => Response.json(cashSummary()), () => Response.json(cashSummary())],
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={productionStorageClient([canonicalCashExecution()])} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={productionStorageClient([canonicalCashExecution()])}
+      />,
+    );
 
     await openProductionAccountSettings(user);
     const cashPanel = screen.getByRole("region", { name: "现金基准" });
@@ -1671,8 +1758,16 @@ describe("TradeReviewWorkspace", () => {
     saveImportedExecutions([availabilityExecution({id:"conflict-buy",row:1,side:"buy",executedAt:"2025-01-02T14:30:00Z"})]);
     const putReview = vi.fn().mockRejectedValue(new StorageHttpError(409,"stale-review","newer record exists"));
     const client = {...createLegacySqliteClient(),putReview};
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={client as SqliteHttpClient} />);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={client as SqliteHttpClient}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await screen.findByLabelText("图表工具栏");
     openMoreRecords();
     await user.click(screen.getByRole("button", { name: "保存并完成回合复盘" }));
@@ -1783,7 +1878,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("restores the prior sidebar layout after focusing the chart without changing the cursor", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("button", { name: "收起交易导航" });
     const cursor = screen.getByTestId("replay-cursor").getAttribute("data-cursor");
     await user.click(screen.getByRole("button", { name: "收起交易导航" }));
@@ -1810,8 +1905,16 @@ describe("TradeReviewWorkspace", () => {
     vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
     const revise = vi.spyOn(tradeRepairClient, "reviseChanges").mockRejectedValueOnce(new Error("请重试保存"));
     revise.mockImplementationOnce(async request => { const after = { ...request.changes[0].after!, quantity: "222" }; committed = [after, unrelated]; return { revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: [after], removedIds: [] }; });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        activeAliasLoader={testRevisionAliases}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getAllByRole("button", {name:"编辑成交"})[0]);
@@ -1849,8 +1952,16 @@ describe("TradeReviewWorkspace", () => {
     let pendingRead = false;
     const verification = deferred<void>();
     vi.spyOn(client, "getBootstrap").mockImplementation(async () => { if (committed && !pendingRead) { pendingRead = true; await verification.promise; } const snapshot = await originalRead(); return {...snapshot, ...(committed ? {executions: committed.map(row => persistedInstrument && row.instrument.id === persistedInstrument.id ? {...row, instrument: {...row.instrument, ...persistedInstrument}} : row)} : {}), ...(persistedInstrument ? {instruments: [...snapshot.instruments.filter(item => item.id !== persistedInstrument!.id), persistedInstrument]} : {})}; });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        activeAliasLoader={testRevisionAliases}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getByRole("button", {name:"更新当前股票行情"}));
@@ -1888,8 +1999,16 @@ describe("TradeReviewWorkspace", () => {
     let pendingRead = false;
     const verification = deferred<void>();
     vi.spyOn(client, "getBootstrap").mockImplementation(async () => { if (committed && !pendingRead) { pendingRead = true; await verification.promise; } const snapshot = await originalRead(); return {...snapshot, ...(committed ? {executions: committed.map(row => persistedInstrument && row.instrument.id === persistedInstrument.id ? {...row, instrument: {...row.instrument, ...persistedInstrument}} : row)} : {}), ...(persistedInstrument ? {instruments: [...snapshot.instruments.filter(item => item.id !== persistedInstrument!.id), persistedInstrument]} : {})}; });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        activeAliasLoader={testRevisionAliases}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getByRole("button", {name:"更新当前股票行情"}));
@@ -1907,6 +2026,10 @@ describe("TradeReviewWorkspace", () => {
     await act(async () => verification.resolve());
     expect(await screen.findByText("修订已保存，成交与回合已更新。", {}, {timeout: 10000})).toBeInTheDocument();
     await user.click(screen.getByRole("button", {name:"关闭数据检查"}));
+    // Opening quantity is part of the episode ID. Check the refreshed name
+    // in the library after explicitly leaving the invalidated episode.
+    expect(screen.getByText("原交易回合已变化，请重新选择。")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "前往交易库选择回合" }));
     await waitFor(() => expect(screen.getAllByText(/Updated Name/).length).toBeGreaterThan(0));
     expect(screen.queryByText(/修订已保存，但本地数据或回合核对未完成/)).not.toBeInTheDocument();
   }, 20_000);
@@ -1920,10 +2043,18 @@ describe("TradeReviewWorkspace", () => {
     const client = mockSqliteClient.current as SqliteHttpClient;
     const read = client.getBootstrap.bind(client);
     let committed: TradeExecution[] | undefined;
-    const getBootstrap = vi.spyOn(client, "getBootstrap").mockImplementation(async () => ({...await read(), ...(committed ? {executions: committed} : {})}));
+    vi.spyOn(client, "getBootstrap").mockImplementation(async () => ({...await read(), ...(committed ? {executions: committed} : {})}));
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        activeAliasLoader={testRevisionAliases}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getByRole("button", {name:"编辑成交"}));
@@ -1946,8 +2077,16 @@ describe("TradeReviewWorkspace", () => {
     let failNext = false;
     vi.spyOn(client, "getBootstrap").mockImplementation(async () => { if (failNext) { failNext = false; throw new Error("authoritative read failed"); } return read(); });
     const revise = vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(async request => { failNext = true; return { revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: [request.changes[0].after!], removedIds: [] }; });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        activeAliasLoader={testRevisionAliases}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getByRole("button", {name:"编辑成交"}));
@@ -1978,8 +2117,16 @@ describe("TradeReviewWorkspace", () => {
       if (after.fee === "7") failNext = true;
       return {revision:{...request, recordedAt:"2026-09-06T00:00:00Z"}, upserts:[after], removedIds:[]};
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        activeAliasLoader={testRevisionAliases}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button",{name:"检查/修复数据"}));
     await user.click(screen.getByRole("button",{name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getAllByRole("button",{name:"编辑成交"})[0]);
@@ -2008,8 +2155,16 @@ describe("TradeReviewWorkspace", () => {
     let armed = false;
     let finish!: () => void;
     vi.spyOn(client, "getBootstrap").mockImplementation(async () => { const result = await read(); if (armed) await new Promise<void>(resolve => { finish = resolve; }); return result; });
-    const view = render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
-    await enterImportedReviewFromDashboard();
+    const view = render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        activeAliasLoader={testRevisionAliases}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getByRole("button", {name:"编辑成交"}));
@@ -2022,17 +2177,24 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.queryByText(/原回合身份发生变化/)).not.toBeInTheDocument();
   }, 15_000);
 
-  it("disposes identity verification when unmounted before a delayed revision returns", async () => {
+  it("does not reload the workspace when a delayed revision returns after unmount", async () => {
     const user = userEvent.setup();
     const original = availabilityExecution({ id: "identity-delayed", row: 1, side: "buy", executedAt: "2025-01-07T14:30:00.000Z" });
     saveImportedExecutions([original]);
     vi.spyOn(tradeRepairClient, "history").mockResolvedValue([]);
     let finish!: () => void;
     const revise = vi.spyOn(tradeRepairClient, "reviseChanges").mockImplementation(request => new Promise(resolve => { finish = () => resolve({ revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" }, upserts: [request.changes[0].after!], removedIds: [] }); }));
-    mockIdentity.verify.mockClear(); mockIdentity.dispose.mockClear();
     const getBootstrap = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "getBootstrap");
-    const view = render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} activeAliasLoader={testRevisionAliases}/>);
-    await enterImportedReviewFromDashboard();
+    const view = render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        activeAliasLoader={testRevisionAliases}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getByRole("button", {name:"编辑成交"}));
@@ -2042,9 +2204,7 @@ describe("TradeReviewWorkspace", () => {
     expect(revise).toHaveBeenCalledOnce();
     const reads = getBootstrap.mock.calls.length;
     view.unmount();
-    expect(mockIdentity.dispose).toHaveBeenCalledOnce();
     await act(async () => finish());
-    expect(mockIdentity.verify).not.toHaveBeenCalled();
     expect(getBootstrap).toHaveBeenCalledTimes(reads);
   }, 15_000);
 
@@ -2060,8 +2220,15 @@ describe("TradeReviewWorkspace", () => {
     revise.mockImplementationOnce(async request => ({ executions: [original, request.changes[0].after!], revision: { ...request, recordedAt: "2026-09-06T00:00:00Z" } }));
     mockDispatcher.mockResolvedValue({ broker: "tiger", records: [added, {...added,id:"other-account",accountId:"other"}, {...added,id:"other-stock",instrument:{...added.instrument,id:"US:AAPL",symbol:"AAPL"}}], candidates: [], exclusions: [], diagnostics: [], blocked: false });
     mockEnrichment.mockImplementation(async (parsed: StatementParseResult) => ({broker:parsed.broker,importable:parsed.records,unresolved:[],exclusions:[],diagnostics:[],cacheHits:0}));
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false}/>);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
     await user.click(screen.getByRole("button", {name:"为本股补充文件"}));
@@ -2096,9 +2263,18 @@ describe("TradeReviewWorkspace", () => {
     const held = deferred<Awaited<ReturnType<SqliteHttpClient["getMarketData"]>>>();
     vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "getBootstrap").mockResolvedValue({ schemaVersion: 1, migration: null, executions: [...others.map((instrument, index) => ({ ...original, id: `range-other-${index}`, instrument })), original], importHistory: [], instruments: [...others, availabilityInstrument], reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [], settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" } });
     const calls = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "getMarketData").mockImplementation(async input => input.interval === "1D" && others.some(item => item.id === input.instrumentId) ? held.promise : empty);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={mockSqliteClient.current as SqliteHttpClient} legacyStateExporter={async () => null}/>);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={mockSqliteClient.current as SqliteHttpClient}
+        legacyStateExporter={async () => null}
+      />,
+    );
     await waitFor(() => expect(calls.mock.calls.filter(([input]) => input.interval === "1D")).toHaveLength(3));
-    await enterImportedReviewFromDashboard("小鹏汽车");
+    await enterImportedReviewFromLibrary("小鹏汽车");
     await waitFor(() => expect(calls.mock.calls.filter(([input]) => input.interval === "1D" && input.instrumentId === original.instrument.id)).toHaveLength(1));
     await user.click(await screen.findByRole("button", {name:"检查/修复数据"}));
     await user.click(screen.getByRole("button", {name:"查看完整数据并暂停复盘"}));
@@ -2147,6 +2323,8 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={{ ...createLegacySqliteClient(), getBootstrap } as SqliteHttpClient}
@@ -2154,7 +2332,7 @@ describe("TradeReviewWorkspace", () => {
     );
     await waitFor(() => expect(getBootstrap).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByLabelText("SQLite 存储状态")).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "我的交易室" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "交易库" })).toBeInTheDocument();
     expect(getBootstrap).toHaveBeenCalledOnce();
     expect(legacyRead).not.toHaveBeenCalled();
   });
@@ -2225,12 +2403,14 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={{ ...client, getBootstrap, getInstrumentMetadata, putInstrumentMetadata: vi.fn().mockResolvedValue(undefined), getMarketData, putReviewState } as SqliteHttpClient}
       />,
     );
-    await enterImportedReviewFromDashboard("XPeng Inc");
+    await enterImportedReviewFromLibrary("XPeng Inc");
     await screen.findByRole("button", { name: "检查/修复数据" });
     // Homepage hydration reads one combined daily/coverage payload per
     // instrument; opening the selected replay reads the hourly payload and
@@ -2252,7 +2432,7 @@ describe("TradeReviewWorkspace", () => {
     await within(library).findByText("小鹏汽车（刷新）");
   });
 
-  it("hydrates the dashboard with daily data only until a replay consumer is opened", async () => {
+  it("hydrates the trade library with daily data only until a replay consumer is opened", async () => {
     const otherInstrument = {
       id: "US:ZZZ",
       symbol: "ZZZ",
@@ -2288,12 +2468,14 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient}
       />,
     );
-    await screen.findByRole("region", { name: "我的交易室" });
+    await screen.findByRole("region", { name: "交易库" });
     await waitFor(() => expect(getMarketData).toHaveBeenCalledTimes(2));
 
     expect(getMarketData.mock.calls.map(([input]) => input.instrumentId)).toEqual([
@@ -2354,6 +2536,8 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={{ ...client, getBootstrap, getMarketData, putReviewState } as SqliteHttpClient}
@@ -2410,11 +2594,11 @@ describe("TradeReviewWorkspace", () => {
     if (secondRow.getAttribute("aria-expanded") !== "true") await user.click(secondRow);
     await user.click(within(secondLibrary).getByRole("button", { name: /^打开.*第\d+次交易/ }));
     await waitFor(() => expect(screen.queryByLabelText("交易复盘图表工作区")).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "切换到 15m" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "切换到 15m" })).toBeEnabled();
     expect(screen.getByText(/行情时间/)).toHaveTextContent("01-07 09:45");
   });
 
-  it("retries a homepage holding with daily data only", async () => {
+  it("retries a holding valuation from data health with daily data only", async () => {
     const execution = availabilityExecution({
       id: "homepage-retry-xpev",
       row: 1,
@@ -2446,6 +2630,9 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry({ view: "data" })}
+        initialView="data"
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={{
@@ -2458,12 +2645,16 @@ describe("TradeReviewWorkspace", () => {
       />,
     );
 
-    const holdings = await screen.findByRole("region", { name: "当前持仓" });
-    const retry = await within(holdings).findByRole("button", { name: "重试行情" });
-    await userEvent.setup().click(retry);
-    await waitFor(() => expect(getMarketData.mock.calls.length).toBeGreaterThan(1));
-    expect(getMarketData.mock.calls.every(([input]) => input.interval === "1D")).toBe(true);
-    expect(getMarketData.mock.calls.some(([input]) => input.interval === "1h" || input.interval === "15m")).toBe(false);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "数据健康" }));
+    const quality = await screen.findByRole("region", { name: "数据质量明细" });
+    const retry = await within(quality).findByRole("button", { name: "重试持仓估值行情" });
+    const initialReads = getMarketData.mock.calls.length;
+    await user.click(retry);
+    await waitFor(() => expect(getMarketData.mock.calls.length).toBeGreaterThan(initialReads));
+    const retries = getMarketData.mock.calls.slice(initialReads);
+    expect(retries.every(([input]) => input.interval === "1D")).toBe(true);
+    expect(retries.some(([input]) => input.interval === "1h" || input.interval === "15m")).toBe(false);
   });
 
   it("does not label daily-only partial coverage as overall market data availability", async () => {
@@ -2534,12 +2725,14 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={{ ...client, getBootstrap } as SqliteHttpClient}
       />,
     );
-    await enterImportedReviewFromDashboard("小鹏汽车");
+    await enterImportedReviewFromLibrary("小鹏汽车");
 
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "切换到 1D" })).toBeEnabled(),
@@ -2560,8 +2753,15 @@ describe("TradeReviewWorkspace", () => {
     saveImportedExecutions([execution]);
     await cacheAvailabilityCandles(["2025-01-07T14:30:00.000Z"]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
 
     await waitFor(() =>
       expect(
@@ -2585,7 +2785,15 @@ describe("TradeReviewWorkspace", () => {
       if (input.interval === "1h" && input.instrumentId === availabilityInstrument.id) return { ...empty, candles: [{ instrumentId: availabilityInstrument.id, interval: "1h", timestamp: "2025-01-07T14:00:00.000Z", knowledgeAt: "2025-01-07T15:00:00.000Z", open: "10", high: "11", low: "9", close: "10.5", volume: "1000", currency: "USD", provider: "yahoo", providerSymbol: "XPEV", adjustmentMode: "raw", fetchedAt: "2025-01-08T00:00:00.000Z" }] };
       return empty;
     });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient}
+      />,
+    );
     const dailyCalls = () => getMarketData.mock.calls.filter(([input]) => input.interval === "1D");
     await waitFor(() => expect(dailyCalls()).toHaveLength(3));
     const background = dailyCalls();
@@ -2665,8 +2873,13 @@ describe("TradeReviewWorkspace", () => {
     const originalHistory = importedReplayHelpers.latestImportedHistoryCursor;
     const historySpy = vi.spyOn(importedReplayHelpers, "latestImportedHistoryCursor");
     render(
-      <TradeReviewWorkspace initialFrame={initialFrame} showDemo={false}
-        storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient} />,
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient}
+      />,
     );
     const user = userEvent.setup();
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
@@ -2735,8 +2948,13 @@ describe("TradeReviewWorkspace", () => {
       return empty;
     });
     render(
-      <TradeReviewWorkspace initialFrame={initialFrame} showDemo={false}
-        storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient} />,
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient}
+      />,
     );
     const user = userEvent.setup();
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
@@ -2816,12 +3034,14 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={{ ...client, getBootstrap, getMarketData } as SqliteHttpClient}
       />,
     );
-    await enterImportedReviewFromDashboard("小鹏汽车");
+    await enterImportedReviewFromLibrary("小鹏汽车");
 
     expect(
       await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 }, { timeout: 500 }),
@@ -2888,12 +3108,14 @@ describe("TradeReviewWorkspace", () => {
 
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
         storageClient={{ ...client, getBootstrap } as SqliteHttpClient}
       />,
     );
-    await enterImportedReviewFromDashboard();
+    await enterImportedReviewFromLibrary();
 
     await waitFor(() => expect(getMarketData).toHaveBeenCalledTimes(3));
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
@@ -2912,8 +3134,17 @@ describe("TradeReviewWorkspace", () => {
     const client = createLegacySqliteClient();
     const putReviewState = vi.fn(client.putReviewState);
     const exporter = vi.fn().mockResolvedValue(null);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={{ ...client, getBootstrap: vi.fn().mockResolvedValue(bootstrap), putReviewState } as SqliteHttpClient} legacyStateExporter={exporter} />);
-    await expectEmptyProductionDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={{ ...client, getBootstrap: vi.fn().mockResolvedValue(bootstrap), putReviewState } as SqliteHttpClient}
+        legacyStateExporter={exporter}
+      />,
+    );
+    await expectEmptyProductionLibrary();
     expect(screen.queryByText("小鹏汽车")).not.toBeInTheDocument();
     expect(exporter).toHaveBeenCalledWith({ excludeDemo: true });
     expect(putReviewState).not.toHaveBeenCalled();
@@ -2942,8 +3173,17 @@ describe("TradeReviewWorkspace", () => {
       marketDataJobs: [],
       settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
     } satisfies StorageBootstrap);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={{ ...client, getBootstrap }} legacyStateExporter={exporter} />);
-    await expectEmptyProductionDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={{ ...client, getBootstrap }}
+        legacyStateExporter={exporter}
+      />,
+    );
+    await expectEmptyProductionLibrary();
     expect(exporter).not.toHaveBeenCalled();
   });
 
@@ -2970,15 +3210,24 @@ describe("TradeReviewWorkspace", () => {
       providerSymbols: [],
     } satisfies BrowserStatePayload);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={{ ...client, migrate }} legacyStateExporter={exporter} />);
-    await expectEmptyProductionDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={{ ...client, migrate }}
+        legacyStateExporter={exporter}
+      />,
+    );
+    await expectEmptyProductionLibrary();
     expect(exporter).toHaveBeenCalledOnce();
     expect(migrate).toHaveBeenCalledOnce();
   });
 
   it("supports multiple statements and an independent multi-image screenshot input", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await openImportManagement(user);
 
     const statementInput = screen.getAllByLabelText("导入交易记录", {
@@ -3000,11 +3249,13 @@ describe("TradeReviewWorkspace", () => {
   it("does not expose the bundled demo in production mode", async () => {
     render(
       <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
         initialFrame={initialFrame}
         showDemo={false}
       />,
     );
-    await expectEmptyProductionDashboard();
+    await expectEmptyProductionLibrary();
     expect(screen.queryByText("小鹏汽车")).not.toBeInTheDocument();
     expect(screen.queryByText("演示行情")).not.toBeInTheDocument();
   });
@@ -3098,7 +3349,7 @@ describe("TradeReviewWorkspace", () => {
       cacheHits: 0,
     }));
     render(
-      <TradeReviewWorkspace
+      <TradeReviewWorkspace Dashboard={UnexpectedDashboard}
         initialFrame={initialFrame}
         screenshotImportDependencies={screenshotDependencies(draftsByImage)}
       />,
@@ -3244,7 +3495,7 @@ describe("TradeReviewWorkspace", () => {
       cacheHits: 0,
     }));
     render(
-      <TradeReviewWorkspace
+      <TradeReviewWorkspace Dashboard={UnexpectedDashboard}
         initialFrame={initialFrame}
         screenshotImportDependencies={screenshotDependencies(draftsByImage)}
       />,
@@ -3315,7 +3566,7 @@ describe("TradeReviewWorkspace", () => {
       cacheHits: 0,
     }));
     render(
-      <TradeReviewWorkspace
+      <TradeReviewWorkspace Dashboard={UnexpectedDashboard}
         initialFrame={initialFrame}
         screenshotImportDependencies={screenshotDependencies(draftsByImage)}
       />,
@@ -3374,7 +3625,7 @@ describe("TradeReviewWorkspace", () => {
     ]);
     mockEnrichment.mockReturnValue(enrichment.promise);
     render(
-      <TradeReviewWorkspace
+      <TradeReviewWorkspace Dashboard={UnexpectedDashboard}
         initialFrame={initialFrame}
         screenshotImportDependencies={screenshotDependencies(draftsByImage)}
       />,
@@ -3410,7 +3661,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("advances one candle without revealing the future and preserves the cursor across periods", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     const cursorBefore = (await screen.findByTestId("replay-cursor")).textContent;
 
@@ -3477,7 +3728,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("pauses replay when returning to the library through top navigation", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await screen.findByLabelText("图表工具栏");
     await user.click(screen.getByRole("button", { name: "开始回放" }));
@@ -3535,7 +3786,7 @@ describe("TradeReviewWorkspace", () => {
       });
       vi.useRealTimers();
       const postSaveUser = userEvent.setup();
-      const reviewSubject = within(workspace).getByLabelText("复盘标的");
+      const reviewSubject = within(workspace).getByRole("button", { name: "搜索标的" });
       const reviewHeader = reviewSubject.closest("header");
       expect(reviewHeader).not.toBeNull();
       await postSaveUser.click(within(reviewHeader!).getByRole("button", { name: "返回交易库" }));
@@ -3612,7 +3863,7 @@ describe("TradeReviewWorkspace", () => {
   it("stops replay and reports a recoverable message when a step fails", async () => {
     const user = userEvent.setup();
     rejectNextDemoReplayRequest();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await user.click(
       await screen.findByRole("button", { name: "下一根 K 线" }),
@@ -3698,7 +3949,7 @@ describe("TradeReviewWorkspace", () => {
       declarationsAt('[role="button"]:focus-visible', 1260).get("outline"),
     ).toBe("2px solid var(--blue)");
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     expect(
       await screen.findByRole("heading", { name: "持仓统计" }),
@@ -3782,7 +4033,7 @@ describe("TradeReviewWorkspace", () => {
     saveImportedExecutions([imported]);
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     expect(
       await screen.findByRole("heading", { name: /小米集团-W/ }),
@@ -3841,16 +4092,17 @@ describe("TradeReviewWorkspace", () => {
       ],
     });
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await screen.findByRole("heading", {
       name: /小米集团-W/,
     });
+    await settleWorkspaceImports();
     await screen.findByLabelText("图表工具栏");
-    const instrumentSelector = screen.getByRole("combobox", {
-      name: "复盘标的",
-    });
-    await user.selectOptions(instrumentSelector, "demo");
+    await user.click(screen.getByRole("button", { name: "搜索标的" }));
+    const search = await screen.findByRole("searchbox", { name: "搜索标的" });
+    await user.type(search, "小鹏汽车");
+    await user.click(await screen.findByRole("option", { name: /小鹏汽车/ }));
 
     expect(
       await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 }),
@@ -3878,7 +4130,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("refreshes the selected demo frame from the existing replay backend", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await user.click(
       await screen.findByRole("button", { name: "行情数据详情" }),
@@ -3908,7 +4160,7 @@ describe("TradeReviewWorkspace", () => {
         ? new Promise<Response>((resolve) => { resolveRequest = resolve; })
         : fallback!(input, init),
     );
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await user.click(
       await screen.findByRole("button", { name: "下一根 K 线" }),
@@ -3962,7 +4214,7 @@ describe("TradeReviewWorkspace", () => {
       "2025-01-02T10:00:00.000Z",
     ]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await screen.findByLabelText("图表工具栏");
     await waitFor(() =>
@@ -3991,7 +4243,7 @@ describe("TradeReviewWorkspace", () => {
       "2025-01-01T10:00:00.000Z",
     ]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await screen.findByLabelText("图表工具栏");
     await waitFor(() =>
@@ -4020,7 +4272,7 @@ describe("TradeReviewWorkspace", () => {
       "2024-12-25T10:00:00.000Z",
     ]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await screen.findByLabelText("图表工具栏");
     await waitFor(() =>
@@ -4034,10 +4286,17 @@ describe("TradeReviewWorkspace", () => {
     const fill = availabilityExecution({ id: "grey-anchor", row: 2, side: "buy", executedAt: "2025-01-02T10:07:00.000Z" });
     saveImportedExecutions([{ ...fill, source: { ...fill.source, tradingSession: "grey-market" } }]);
     await cacheAvailabilityCandles(["2025-01-03T10:00:00.000Z"]);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
-    expect(screen.getByText(/有成交找不到对应 K 线/)).toBeVisible();
+    expect(screen.getByText(/有成交找不到对应 K 线/, { selector: '[role="status"] > span' })).toBeVisible();
     expect(screen.queryByText(/成交所在区间仍缺少行情/)).not.toBeInTheDocument();
   });
 
@@ -4048,8 +4307,15 @@ describe("TradeReviewWorkspace", () => {
     await new IndexedDbMarketDataRepository().commitSyncResult({ instrumentId: "US:XPEV", candles: ["2025-01-03", "2025-01-06"].map(tradingDate => ({
       instrumentId: "US:XPEV", tradingDate, open: "10", high: "11", low: "9", close: "10.5", volume: "1000", currency: "USD", provider: "yahoo" as const, providerSymbol: "XPEV", adjustmentMode: "raw" as const, fetchedAt: "2025-01-07T00:00:00Z"
     })), coverage: [] });
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await user.click(screen.getByRole("button", { name: "切换到 1D" }));
     await user.click(screen.getByRole("button", { name: "行情数据详情" }));
     expect(screen.getByRole("region", { name: "1D 行情详情" })).toHaveTextContent(
@@ -4073,8 +4339,15 @@ describe("TradeReviewWorkspace", () => {
       availabilityExecution({ id: "new-buy", row: 3, side: "buy", executedAt: "2025-01-03T10:01:00Z" }),
     ]);
     await cacheAvailabilityCandles(["2025-01-02T10:00:00Z", "2025-01-03T10:00:00Z"]);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    await enterImportedReviewFromDashboard("小鹏汽车");
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
+    await enterImportedReviewFromLibrary("小鹏汽车");
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
     openMoreRecords();
     await user.click(screen.getByRole("button", { name: "完整历史" }));
@@ -4083,9 +4356,8 @@ describe("TradeReviewWorkspace", () => {
       "1 / 1",
     );
     await user.click(screen.getAllByRole("button", { name: "返回回放" }).at(-1)!);
-    expect(screen.getByRole("complementary", { name: "当前统计" })).toHaveTextContent(
-      "0 / 1",
-    );
+    const stats = within(screen.getByRole("complementary", { name: "当前统计" }));
+    expect(stats.getByText("已揭示成交").nextElementSibling).toHaveTextContent(/^0$/);
   });
 
   it("starts before entry and advances to the first known candle when history begins after the trade", async () => {
@@ -4100,14 +4372,21 @@ describe("TradeReviewWorkspace", () => {
     ]);
     await cacheAvailabilityCandles(["2025-01-03T10:00:00.000Z"]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
     expect(screen.getByText(/买入事实尚未揭示/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "下一根 K 线" }));
     expect(screen.getByLabelText(/行情时间 2025-01-03/)).toBeInTheDocument();
     expect(screen.queryByText("No candle is available at or before the replay cursor.")).not.toBeInTheDocument();
-    expect(screen.getByText(/有成交找不到对应 K 线/)).toBeInTheDocument();
+    expect(screen.getByText(/有成交找不到对应 K 线/, { selector: '[role="status"] > span' })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "留存当前快照" })).toBeDisabled();
   });
 
@@ -4124,7 +4403,7 @@ describe("TradeReviewWorkspace", () => {
       "2025-01-03T10:00:00.000Z",
     ]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await screen.findByLabelText("图表工具栏");
     await waitFor(() =>
@@ -4183,8 +4462,15 @@ describe("TradeReviewWorkspace", () => {
           ),
     );
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    await enterImportedReviewFromDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
+    await enterImportedReviewFromLibrary();
     const refreshEpisodeSelect = await screen.findByRole("combobox", { name: "交易回合" });
     const refreshToolbar = await screen.findByLabelText("图表工具栏");
     mockRecallRepository.loadDelayMs = 10;
@@ -4284,9 +4570,14 @@ describe("TradeReviewWorkspace", () => {
     );
 
     render(
-      <TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />,
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
     );
-    await enterImportedReviewFromDashboard();
+    await enterImportedReviewFromLibrary();
     await screen.findByRole("combobox", { name: "交易回合" });
     await user.click(
       await screen.findByRole("button", { name: "行情数据详情" }),
@@ -4328,7 +4619,14 @@ describe("TradeReviewWorkspace", () => {
           ? Response.json({ market: "US", symbol: "XPEV", name: "小鹏汽车", assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-07-30T00:00:00.000Z" })
           : Response.json({ error: { code: "source-unavailable" } }, { status: 502 }));
     const merge = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "mergeExecutions");
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
     await user.click(await screen.findByRole("button", { name: "交易库" }));
     await user.type(screen.getByRole("searchbox", { name: "搜索股票" }), "XPEV");
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
@@ -4359,7 +4657,14 @@ describe("TradeReviewWorkspace", () => {
           ? Response.json({ market: "US", symbol: "XPEV", name: "小鹏汽车", assetType: "stock", source: "nasdaq", confidence: "official", resolvedAt: "2026-07-30T00:00:00.000Z" })
           : Response.json({ error: { code: "source-unavailable" } }, { status: 502 }));
     const merge = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "mergeExecutions");
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
     await user.click(within(navigation).getByRole("button", { name: "交易库" }));
     const library = await screen.findByRole("region", { name: "交易库" });
@@ -4392,7 +4697,7 @@ describe("TradeReviewWorkspace", () => {
     );
     const hydratedRecall = await screen.findByRole("region", { name: "导入交易回忆复盘工作区" });
     expect(await within(hydratedRecall).findByLabelText("图表工具栏")).toBeInTheDocument();
-    const hydratedSubject = within(hydratedRecall).getByLabelText("复盘标的");
+    const hydratedSubject = within(hydratedRecall).getByRole("button", { name: "搜索标的" });
     const hydratedHeader = hydratedSubject.closest("header");
     expect(hydratedHeader).not.toBeNull();
     await user.click(within(hydratedHeader!).getByRole("button", { name: "返回交易库" }));
@@ -4412,7 +4717,14 @@ describe("TradeReviewWorkspace", () => {
       }),
     ]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
 
     await user.click(
       within(await screen.findByRole("navigation", { name: "主导航" })).getByRole(
@@ -4463,7 +4775,14 @@ describe("TradeReviewWorkspace", () => {
       },
     ]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
 
     await user.click(
       within(await screen.findByRole("navigation", { name: "主导航" })).getByRole(
@@ -4533,7 +4852,7 @@ describe("TradeReviewWorkspace", () => {
           ),
     );
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("combobox", { name: "交易回合" });
     vi.mocked(fetch).mockClear();
     await uploadStatement(
@@ -4622,7 +4941,7 @@ describe("TradeReviewWorkspace", () => {
           ),
     );
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("combobox", { name: "交易回合" });
     vi.mocked(fetch).mockClear();
     await uploadStatement(
@@ -4910,7 +5229,7 @@ describe("TradeReviewWorkspace", () => {
     });
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     expect(
       await screen.findByRole("heading", { name: /小米集团-W/ }),
@@ -5069,7 +5388,7 @@ describe("TradeReviewWorkspace", () => {
     });
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /美图公司/ });
     await screen.findByLabelText("图表工具栏");
 
@@ -5234,7 +5553,7 @@ describe("TradeReviewWorkspace", () => {
       providerSymbol: { provider: "yahoo", symbol: "XPEV" },
     });
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("option", { name: /第 2 次/ });
     await waitFor(() =>
       expect(
@@ -5355,7 +5674,7 @@ describe("TradeReviewWorkspace", () => {
           });
       }
 
-      render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+      render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
       await screen.findByRole("heading", {
         name: /小米集团-W/,
       });
@@ -5493,7 +5812,7 @@ describe("TradeReviewWorkspace", () => {
     });
     vi.mocked(fetch).mockRejectedValue(new Error("offline"));
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", {
       name: /小米集团-W/,
     });
@@ -5579,7 +5898,7 @@ describe("TradeReviewWorkspace", () => {
 
     const originalReplay = importedReplayHelpers.createImportedReplay;
     const replaySpy = vi.spyOn(importedReplayHelpers, "createImportedReplay");
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
 
     await user.click(screen.getByRole("button", { name: "切换到 15m" }));
@@ -5832,7 +6151,7 @@ describe("TradeReviewWorkspace", () => {
     });
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
     await screen.findByLabelText(/行情时间 2025-01-06/);
     await user.click(screen.getByRole("button", { name: "图层" }));
@@ -5866,7 +6185,7 @@ describe("TradeReviewWorkspace", () => {
 
   it("opens the stock drawer and restores focus after Escape without resetting replay", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     const trigger = await screen.findByRole("button", { name: "打开股票列表" });
     const cursor = screen.getByTestId("replay-cursor").getAttribute("data-cursor");
     await user.click(trigger);
@@ -5880,8 +6199,15 @@ describe("TradeReviewWorkspace", () => {
 
   it("offers the import flow in data management from the empty workspace", async () => {
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
-    await expectEmptyProductionDashboard();
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
+    await expectEmptyProductionLibrary();
     await user.click(screen.getByRole("button", { name: "数据" }));
     const management = await screen.findByRole("region", { name: "数据管理" });
     await user.click(within(management).getByRole("button", { name: "导入交易记录" }));
@@ -5894,112 +6220,73 @@ describe("TradeReviewWorkspace", () => {
     expect(screen.getAllByLabelText("导入交易记录", { selector: "input" })).toHaveLength(1);
   });
 
-  it("passes stored instrument metadata into the trading room scope", async () => {
-    const etfInstrument = {
-      ...availabilityInstrument,
-      id: "US:ROOM-ETF",
-      symbol: "ROOM-ETF",
-      name: "交易室ETF",
-    };
-    const execution: TradeExecution = {
-      ...availabilityExecution({
-        id: "room-etf-open",
-        row: 1,
-        side: "buy",
-        executedAt: "2026-09-10T14:30:00.000Z",
-      }),
-      instrument: etfInstrument,
-    };
-    const bootstrap: StorageBootstrap = {
-      schemaVersion: 1,
-      migration: null,
-      executions: [execution],
-      importHistory: [],
-      instruments: [{
-        ...etfInstrument,
-        metadata: {
-          market: "US",
-          symbol: etfInstrument.symbol,
-          name: etfInstrument.name,
-          assetType: "etf",
-          source: "statement",
-          confidence: "statement",
-          resolvedAt: "2026-09-10T00:00:00.000Z",
-        },
-      }],
-      reviews: [],
-      reviewStates: [],
-      tagSuggestions: [],
-      marketDataJobs: [],
-      settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
-    };
-    const client = createLegacySqliteClient();
-    const storageClient = {
-      ...client,
-      getBootstrap: vi.fn().mockResolvedValue(bootstrap),
-    } as SqliteHttpClient;
+  it("keeps alternate runs for one account and clears incompatible simulation scope", async () => {
     const user = userEvent.setup();
+    function simulated(run: string, accountId: string, side: "buy" | "sell", row: number): TradeExecution {
+      const executedAt = side === "buy" ? "2026-01-05T14:30:00.000Z" : "2026-01-06T14:30:00.000Z";
+      return {
+        ...availabilityExecution({ id: run + "-" + side, row, side, executedAt }),
+        source: { platform: "tradingview", tradeNature: "simulation", simulationRunId: run, row },
+        accountId,
+        accountLabel: accountId,
+      };
+    }
+    const executions = [
+      simulated("run-a", "one", "buy", 1),
+      simulated("run-b", "one", "buy", 2),
+      simulated("run-b", "one", "sell", 3),
+      simulated("run-c", "two", "buy", 4),
+      availabilityExecution({ id: "room-live-ready", row: 5, side: "buy", executedAt: "2026-01-02T14:30:00.000Z" }),
+    ];
+    // Selecting simulation directly in the live library opens the separate
+    // practice list. Enter through Data to exercise the shared run selector.
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry({ view: "data" })}
+        initialView="data"
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={productionStorageClient(executions)}
+      />,
+    );
+    const select = (name: string) => screen.getByRole("combobox", { name });
+    const account = () => select("共享账户");
+    const run = () => select("共享模拟运行");
+    const options = (element: HTMLElement) =>
+      within(element).getAllByRole("option").map(option => option.getAttribute("value")).sort();
+    const stock = () => screen.getByRole("button", { name: /展开.*交易回合/ });
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} />);
+    await screen.findByRole("region", { name: "数据管理" });
+    await user.selectOptions(select("交易性质"), "simulation");
+    await user.click(screen.getByRole("button", { name: "交易库" }));
+    await screen.findByRole("region", { name: "交易库" });
+    expect(select("交易性质")).toHaveValue("simulation");
+    expect(options(account())).toEqual(["all", "one", "two"]);
+    await user.selectOptions(account(), "one");
+    await waitFor(() => expect(options(run())).toEqual(["", "run-a", "run-b"]));
+    await user.selectOptions(run(), "run-a");
+    await waitFor(() => expect(stock()).toHaveTextContent(/(未平仓|持仓中) 1 个回合/));
+    expect(run()).toHaveValue("run-a");
 
-    const dashboard = await screen.findByRole("region", { name: "我的交易室" });
-    const room = within(dashboard).getByRole("region", { name: "交易室范围" });
-    await user.click(within(dashboard).getByRole("button", { name: /^筛选/ }));
-    await user.click(within(room).getByText("更多筛选", { exact: true }));
-    await user.click(within(within(room).getByRole("group", { name: "交易室资产类型筛选" })).getByRole("radio", { name: "ETF" }));
-    expect(within(room).getByText("1 个回合进入范围")).toBeVisible();
-  });
-
-  it("retains alternate simulation runs when the complete room changes its shared scope", async () => {
-    const user = userEvent.setup();
-    const executions: TradeExecution[] = ["run-a", "run-b"].flatMap((run, index) => ([
-      { ...availabilityExecution({ id: `${run}-buy`, row: index * 2, side: "buy", executedAt: "2026-01-05T14:30:00.000Z" }), source: { platform: "tradingview" as const, tradeNature: "simulation" as const, simulationRunId: run, row: index }, accountId: run, accountLabel: run },
-      { ...availabilityExecution({ id: `${run}-sell`, row: index * 2 + 1, side: "sell", executedAt: "2026-01-06T14:30:00.000Z" }), source: { platform: "tradingview" as const, tradeNature: "simulation" as const, simulationRunId: run, row: index }, accountId: run, accountLabel: run },
-    ]));
-    executions.push(availabilityExecution({ id: "room-live-ready", row: 99, side: "buy", executedAt: "2026-01-02T14:30:00.000Z" }));
-    const storageClient = createLegacySqliteClient();
-    storageClient.getBootstrap = vi.fn().mockResolvedValue({
-      schemaVersion: 1, migration: null, executions, importHistory: [], instruments: [],
-      reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [],
-      settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
-    } satisfies StorageBootstrap);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} />);
-    await screen.findByText("1 个未平仓回合");
-    const dashboard = await screen.findByRole("region", { name: "我的交易室" });
-    const nature = within(dashboard).getByRole("combobox", { name: "交易性质" });
-    await user.selectOptions(nature, "simulation");
-    const runs = within(dashboard).getByRole("combobox", { name: "模拟运行" });
-    expect(runs.querySelector('option[value="run-a"]')).toBeInTheDocument();
-    expect(runs.querySelector('option[value="run-b"]')).toBeInTheDocument();
-    await user.selectOptions(runs, "run-a");
-    expect(runs).toHaveValue("run-a");
-    await user.selectOptions(runs, "run-b");
-    expect(runs).toHaveValue("run-b");
-    expect(runs.querySelector('option[value="run-a"]')).toBeInTheDocument();
-    const runBHoldings = within(dashboard).getByRole("region", { name: "当前持仓" });
-    expect(runBHoldings).toHaveTextContent("0 个未平仓回合");
-    expect(runBHoldings).toHaveTextContent("当前范围暂无未平仓回合");
-    await user.selectOptions(nature, "live");
-    expect(within(dashboard).queryByRole("combobox", { name: "模拟运行" })).not.toBeInTheDocument();
-
-    await user.selectOptions(nature, "simulation");
-
-    // The same workspace-owned scope must keep the complete account/run option
-    // sets when the user enters the library, even after selecting one run.
-    const navigation = within(screen.getByRole("navigation", { name: "主导航" }));
-    await user.click(navigation.getByRole("button", { name: "交易库" }));
-    const library = within(await screen.findByRole("region", { name: "交易库" }));
-    const libraryRun = () => library.getByRole("combobox", { name: "共享模拟运行" });
-    const libraryAccount = () => library.getByRole("combobox", { name: "共享账户" });
-    expect(library.getByRole("combobox", { name: "交易性质" })).toHaveValue("simulation");
-    expect(within(libraryRun()).getAllByRole("option")).toHaveLength(3);
-    expect(within(libraryAccount()).getAllByRole("option")).toHaveLength(3);
-    await user.selectOptions(libraryRun(), "run-a");
-    expect(libraryRun()).toHaveValue("run-a");
-    expect(within(libraryRun()).getAllByRole("option")).toHaveLength(3);
-    await user.selectOptions(libraryAccount(), "run-b");
-    await waitFor(() => expect(libraryAccount()).toHaveValue("run-b"));
-    await waitFor(() => expect(libraryRun()).toHaveValue(""));
+    await user.selectOptions(run(), "run-b");
+    await waitFor(() => expect(stock()).toHaveTextContent("2 笔成交 · 1 个回合"));
+    expect(within(stock()).getByText("已平仓")).toBeVisible();
+    expect(stock()).not.toHaveTextContent(/未平仓|持仓中/);
+    expect(run()).toHaveValue("run-b");
+    expect(options(run())).toEqual(["", "run-a", "run-b"]);
+    expect(options(account())).toEqual(["all", "one", "two"]);
+    await user.selectOptions(run(), "run-a");
+    await waitFor(() => expect(stock()).toHaveTextContent(/(未平仓|持仓中) 1 个回合/));
+    await user.selectOptions(account(), "two");
+    await waitFor(() => expect(run()).toHaveValue(""));
+    expect(options(run())).toEqual(["", "run-c"]);
+    await user.selectOptions(run(), "run-c");
+    await user.selectOptions(select("交易性质"), "live");
+    await waitFor(() => expect(select("交易性质")).toHaveValue("live"));
+    expect(screen.queryByLabelText("共享模拟运行")).toBeNull();
+    expect(account()).toHaveValue("all");
+    expect(options(account())).toEqual(["acct", "all"]);
   });
 
   it("carries an analysis unknown-to-live scope change into data navigation", async () => {
@@ -6020,8 +6307,16 @@ describe("TradeReviewWorkspace", () => {
       settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
     } satisfies StorageBootstrap);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} />);
-    await screen.findByText("1 个未平仓回合");
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={storageClient}
+      />,
+    );
+    await screen.findByRole("region", { name: "交易库" });
     await user.click(screen.getByRole("button", { name: "分析" }));
 
     const insights = await screen.findByRole("region", { name: "模式洞察" });
@@ -6051,7 +6346,15 @@ describe("TradeReviewWorkspace", () => {
       settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
     } satisfies StorageBootstrap);
     const user = userEvent.setup();
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} />);
+    // Exercise the in-page scope selector. The formal entry redirects to the simulation library.
+    render(
+      <TradeReviewWorkspace
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={storageClient}
+      />,
+    );
 
     await screen.findByRole("button", { name: "交易库" });
     await user.click(screen.getByRole("button", { name: "交易库" }));
@@ -6069,6 +6372,8 @@ describe("TradeReviewWorkspace", () => {
   });
 
   it("returns to the trading room with its filters, period, and calendar view after opening a holding review", async () => {
+    const { DashboardTestWorkspace, loadDashboard } = await import("../../tests/legacy-dashboard/dashboard-workspace");
+    await loadDashboard();
     const user = userEvent.setup();
     const executions = [
       availabilityExecution({
@@ -6084,7 +6389,7 @@ describe("TradeReviewWorkspace", () => {
       reviews: [], reviewStates: [], tagSuggestions: [], marketDataJobs: [],
       settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
     } satisfies StorageBootstrap);
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} />);
+    render(<DashboardTestWorkspace initialFrame={initialFrame} showDemo={false} storageClient={storageClient} />);
 
     await screen.findByText("1 个未平仓回合");
     const dashboard = await screen.findByRole("region", { name: "我的交易室" });
@@ -6105,9 +6410,11 @@ describe("TradeReviewWorkspace", () => {
     await within(holdings).findByText("1 个未平仓回合");
     await user.click(within(holdings).getByRole("button", { name: "打开持仓回合复盘" }));
     await screen.findByLabelText("图表工具栏");
+    expect(document.querySelector('section[aria-label="我的交易室"]')).toBeNull();
     await user.click(screen.getByRole("button", { name: "返回我的交易室" }));
 
     const returnedDashboard = await screen.findByRole("region", { name: "我的交易室" });
+    expect(within(returnedDashboard).getByRole("button", { name: "打开持仓回合复盘" })).toHaveFocus();
     const returnedScope = within(returnedDashboard).getByRole("region", { name: "交易室范围" });
     expect(within(returnedScope).getByRole("tab", { name: "近3个自然月" })).toHaveAttribute("aria-selected", "true");
     const returnedCalendar = within(
@@ -6161,7 +6468,9 @@ describe("TradeReviewWorkspace", () => {
     const selector = await screen.findByRole("combobox", { name: "交易回合" });
     expect(selector).toHaveValue(ids[0]);
     const options = within(selector).getAllByRole("option");
-    expect(options).toHaveLength(fills.length / 2);
+    expect(options).toHaveLength(ids.length);
+    expect(new Set(options.map(option => option.getAttribute("value")))).toEqual(new Set(ids));
+    expect(options.map(option => option.getAttribute("value"))).toEqual([...ids].reverse());
     expect(new Set(options.map(option => option.textContent)).size).toBe(options.length);
     ids.forEach((id, index) => {
       expect(within(selector).getByRole("option", { name: `第 ${index + 1} 次` })).toHaveValue(id);
@@ -6169,6 +6478,8 @@ describe("TradeReviewWorkspace", () => {
     await user.selectOptions(selector, ids[1]);
     const current = () => screen.getByRole("combobox", { name: "交易回合" });
     await waitFor(() => expect(current()).toHaveValue(ids[1]));
+    const switchedOptions = within(current()).getAllByRole("option");
+    expect(new Set(switchedOptions.map(option => option.getAttribute("value")))).toEqual(new Set(ids));
     expect(current()).toHaveDisplayValue("第 2 次");
     if (mode === "full") {
       openMoreRecords();
@@ -6241,7 +6552,14 @@ describe("TradeReviewWorkspace", () => {
       }),
     ]);
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} showDemo={false} />);
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry({ mode: "stocks" })}
+        initialFrame={initialFrame}
+        showDemo={false}
+      />,
+    );
     await user.click(
       within(await screen.findByRole("navigation", { name: "主导航" })).getByRole(
         "button",
@@ -6327,7 +6645,7 @@ describe("TradeReviewWorkspace", () => {
     saveImportedExecutions(imported);
     vi.mocked(fetch).mockClear();
     const cacheReads = vi.spyOn(mockSqliteClient.current as SqliteHttpClient, "getMarketData");
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
 
     await screen.findByRole("heading", {
       name: /小鹏汽车/,
@@ -6489,7 +6807,7 @@ describe("TradeReviewWorkspace", () => {
     }
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小米集团-W/ });
     await user.click(screen.getByRole("button", { name: "交易库" }));
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
@@ -6597,7 +6915,7 @@ describe("TradeReviewWorkspace", () => {
     await reviews.put(record);
     vi.mocked(fetch).mockClear();
 
-    render(<TradeReviewWorkspace initialFrame={initialFrame} />);
+    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
     await user.click(screen.getByRole("button", { name: "交易库" }));
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));

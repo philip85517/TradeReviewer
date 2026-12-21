@@ -186,6 +186,51 @@ describe("recall export manifest", () => {
     expect(new TextDecoder().decode(zip)).toContain("复盘.md");
   });
 
+  it("uses saved text order by default, keeps legacy snapshots natural, and lets explicit order win", () => {
+    const saved = snapshot("saved", "decision-1", [
+      drawing("d1", "one", 1, "decision-1"),
+      drawing("d2", "two", 1, "decision-1"),
+    ]);
+    const document = documentWith([
+      { ...saved, exportTextOrder: ["d2", "d1"] },
+      snapshot("legacy", "decision-1", [drawing("d3", "three", 1, "decision-1")]),
+    ], "completed");
+
+    const defaultManifest = createRecallExportManifest(document, episode, {
+      generatedAt: "2026-01-04T00:00:00.000Z",
+    });
+    expect(defaultManifest.snapshots.map((item) => item.textIds)).toEqual([
+      ["d2\u00001\u0000decision-1", "d1\u00001\u0000decision-1"],
+      ["d3\u00001\u0000decision-1"],
+    ]);
+    expect(defaultManifest.textEntries.map((entry) => entry.text)).toEqual(["two", "one", "three"]);
+    const markdown = buildRecallMarkdown(defaultManifest);
+    expect(markdown.indexOf("**two**")).toBeLessThan(markdown.indexOf("**one**"));
+    expect(document.snapshots[0].drawings.map((item) => item.id)).toEqual(["d1", "d2"]);
+
+    const explicitManifest = createRecallExportManifest(document, episode, {
+      generatedAt: "2026-01-04T00:00:00.000Z",
+      order: {
+        snapshotIds: ["saved", "legacy"],
+        textIdsBySnapshot: {
+          saved: ["d1", "d2"],
+          legacy: ["d3"],
+        },
+      },
+    });
+    expect(explicitManifest.snapshots[0].textIds).toEqual([
+      "d1\u00001\u0000decision-1",
+      "d2\u00001\u0000decision-1",
+    ]);
+    expect(() => createRecallExportManifest(document, episode, {
+      generatedAt: "2026-01-04T00:00:00.000Z",
+      order: {
+        snapshotIds: ["saved", "legacy"],
+        textIdsBySnapshot: { saved: ["missing"], legacy: ["d3"] },
+      },
+    })).toThrow(/文字顺序已过期/);
+  });
+
   it("writes large image entries without spreading bytes into the call stack", () => {
     const imageBytes = Array.from(new Uint8Array(256_000).fill(0x5a));
     const manifest: RecallExportManifest = {

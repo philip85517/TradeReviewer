@@ -14,12 +14,13 @@ import { createRecallDocument } from "../recall/document";
 import { RecallEvidenceIndex } from "../recall/evidence-index";
 import { saveRecallDocument } from "../recall/server-repository";
 import { buildTradeEpisodes } from "../trades/episodes";
+import { buildLiveDetail, buildLiveDirectory } from "../trades/live-directory";
 import { takeEffective } from "../trades/live-effective";
 import { GET, POST } from "../../api/storage/live-index/route";
 import * as pairing from "../trades/live-pair-index";
 import type { TradeExecution } from "../trades/types";
 import type { ImportHistoryEntry } from "./import-history";
-import { liveIndexRevision, liveIndexStatus, liveJob, requestLiveIndex } from "./live-index-store";
+import { directoryDigest, liveBody, liveDigest, liveIndexRevision, liveIndexStatus, liveJob, matchingLiveDetail, matchingLiveDirectory, matchingLiveResult, readLiveFillPage, requestLiveIndex } from "./live-index-store";
 import { runLiveIndexJob } from "./live-index-worker";
 import { SqliteStore } from "./sqlite-store";
 
@@ -46,6 +47,203 @@ function isolatedFile() {
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   return join(dir, "fixture.sqlite");
 }
+
+it("shares immutable instruments only within a single live index query", () => {
+  const { store, db } = fixture();
+  store.mergeTradeData({ executions: [buy, sell] });
+  const localizedName = { name: "测试", source: "tencent", locale: "zh-CN", resolvedAt: "2026-01-01T00:00:00Z" };
+  db.prepare("UPDATE instruments SET localized_name_json=? WHERE id=?").run(JSON.stringify(localizedName), instrument.id);
+  const [first, second] = store.getLiveIndexExecutions();
+  expect(first.instrument).toBe(second.instrument);
+  expect(Object.isFrozen(first.instrument)).toBe(true);
+  expect(first.instrument.localizedName).toEqual(localizedName);
+  expect(Object.isFrozen(first.instrument.localizedName)).toBe(true);
+
+  const [a, b] = store.getExecutions();
+  expect(a.instrument).not.toBe(b.instrument);
+  expect(a.instrument.localizedName).not.toBe(b.instrument.localizedName);
+  db.prepare("UPDATE instruments SET name=? WHERE id=?").run("Renamed", instrument.id);
+  expect(store.getLiveIndexExecutions()[0].instrument.name).toBe("Renamed");
+  expect(first.instrument.name).toBe(instrument.name);
+});
+
+it.each(["UTF-8", "UTF-16le", "UTF-16be"] as const)("publishes sealed TEXT result, directory and detail in %s", encoding => {
+  const db = new DatabaseSync(":memory:");
+  cleanup.push(() => db.close());
+  db.exec(`PRAGMA encoding='${encoding}'`);
+  sqlite.initializeSqlite(db);
+  const store = new SqliteStore(db);
+  const name = "跨市📈e\u0301\nA";
+  store.mergeTradeData({ executions: [{ ...buy, instrument: { ...instrument, name } }] });
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  expect(db.prepare("PRAGMA encoding").get()).toEqual({ encoding });
+  expect(db.prepare("SELECT typeof(body) AS storage FROM live_index_result").get()).toEqual({ storage: "text" });
+  const row = matchingLiveResult(db, liveIndexRevision(db))!;
+  expect(row.body.split("\n")).toHaveLength(3);
+  expect(JSON.parse(liveBody(row.body, false)).executions[0].instrument.name).toBe(name);
+  expect(db.prepare("SELECT typeof(body) AS storage FROM live_index_directory").get()).toEqual({ storage: "text" });
+  const directory = matchingLiveDirectory(db, row.revision)!;
+  const lines = directory.body.split("\n");
+  const { prepared } = pairing.prepareLivePairIndex({ executions: store.getLiveIndexExecutions(), importHistory: [] });
+  const { fillPage, ...catalog } = buildLiveDirectory(prepared);
+  expect(lines).toEqual([JSON.stringify(catalog), JSON.stringify(fillPage)]);
+  expect(db.prepare("SELECT typeof(body) AS storage FROM live_index_detail").get()).toEqual({ storage: "text" });
+  expect(matchingLiveDetail(db, directory, instrument.id)).toBe(JSON.stringify(buildLiveDetail(prepared[0])));
+  expect(JSON.parse(lines[0]).instruments[0].instrument.name).toBe(name);
+  expect(readLiveFillPage(directory.body, 1)).toMatchObject({ page: 1, total: 1, rows: [{ instrumentId: instrument.id }] });
+  expect(readLiveFillPage(directory.body, 2)).toBeNull();
+});
+
+it("rebuilds a directory whose bridge disagrees with the current result", () => {
+  const { db, store } = fixture();
+  store.mergeTradeData({ executions: [buy, sell] });
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const revision = liveIndexRevision(db);
+  const original = matchingLiveDirectory(db, revision)!;
+  expect(original.bridge).not.toBe("[]");
+  db.prepare("UPDATE live_index_directory SET bridge=?,digest=?")
+    .run("[]", directoryDigest(revision, "[]", original.body));
+  expect(matchingLiveDirectory(db, revision)?.bridge).toBe("[]");
+  expect(liveIndexStatus(db).state).toBe("failed");
+  expect(requestLiveIndex(db).state).toBe("running");
+  expect(runLiveIndexJob(db)).toBe("published");
+  expect(matchingLiveDirectory(db, revision)).toEqual(original);
+  expect(liveIndexStatus(db).state).toBe("ready");
+});
+
+it.each(["610062", "61c328"])("keeps status consistent with SQLite TEXT decoding for bytes %s", hex => {
+  const { db, store } = fixture();
+  store.mergeTradeData({ executions: [buy, sell] });
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const revision = liveIndexRevision(db);
+  const directory = matchingLiveDirectory(db, revision)!;
+  const result = matchingLiveResult(db, revision)!;
+  const bytes = Buffer.from(hex, "hex");
+  const text = db.prepare("SELECT CAST(? AS TEXT) AS body").get(bytes)!.body as string;
+  for (const body of [bytes, text]) {
+    db.prepare("UPDATE live_index_result SET body=CAST(? AS TEXT),digest=?")
+      .run(bytes, liveDigest({ ...result, body }));
+    // Restore the independent directory seal invalidated by the result update.
+    db.prepare("INSERT INTO live_index_directory(id,revision,bridge,body,digest) VALUES(1,?,?,?,?)")
+      .run(revision, directory.bridge, directory.body, directory.digest);
+    const accepted = Boolean(matchingLiveResult(db, revision));
+    expect(accepted).toBe(body === text);
+    expect(liveIndexStatus(db).state).toBe(accepted ? "ready" : "failed");
+  }
+});
+
+it("rebuilds invalid publication counts even when both seals match", () => {
+  const { db, store } = fixture();
+  store.mergeTradeData({ executions: [buy, sell] });
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const revision = liveIndexRevision(db);
+  const directory = matchingLiveDirectory(db, revision)!;
+  const result = { ...matchingLiveResult(db, revision)!, counts: "{" };
+  db.prepare("UPDATE live_index_result SET counts=?,digest=?").run(result.counts, liveDigest(result));
+  db.prepare("INSERT INTO live_index_directory(id,revision,bridge,body,digest) VALUES(1,?,?,?,?)")
+    .run(revision, directory.bridge, directory.body, directory.digest);
+  expect(liveIndexStatus(db).state).toBe("failed");
+  expect(requestLiveIndex(db).state).toBe("running");
+  expect(runLiveIndexJob(db)).toBe("published");
+  expect(liveIndexStatus(db)).toMatchObject({ state: "ready", counts: { executionCount: 2 } });
+});
+
+it("reports a malformed requested fill page as unavailable without decoding it during catalog reads", () => {
+  const { db, store } = fixture();
+  store.mergeTradeData({ executions: [buy, sell] });
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const row = matchingLiveDirectory(db, liveIndexRevision(db))!;
+  const body = row.body + "\n{";
+  db.prepare("UPDATE live_index_directory SET body=?,digest=?")
+    .run(body, directoryDigest(row.revision, row.bridge, body));
+  vi.spyOn(sqlite, "openSqliteDatabase").mockReturnValue(db);
+  const revision = store.getLiveDirectory()!.liveDirectoryRevision;
+  const page = (n: number) => getDirectory(new Request(`http://localhost/api/storage/live-directory?fillPage=${n}&revision=${revision}`));
+  expect(page(1).status).toBe(200);
+  expect(page(2).status).toBe(409);
+  expect(page(1).status).toBe(200);
+  expect(liveJob(db)).toBeUndefined();
+  expect(requestLiveIndex(db).state).toBe("running");
+  expect(runLiveIndexJob(db)).toBe("published");
+  expect(matchingLiveDirectory(db, row.revision)).toEqual(row);
+  expect(requestLiveIndex(db).state).toBe("ready");
+});
+
+it("keeps demo episodes in the raw bridge when only one live instrument is indexed", () => {
+  const { db, store } = fixture();
+  const demo = { ...buy, id: "demo", accountId: "demo", source: { ...buy.source, platform: "demo" as const } };
+  store.mergeTradeData({ executions: [buy, sell, demo] });
+  const raw = buildTradeEpisodes(store.getExecutions());
+  expect(raw).toHaveLength(2);
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const row = db.prepare("SELECT bridge, counts FROM live_index_result WHERE id = 1").get()!;
+  expect(row.bridge).toBe(JSON.stringify(raw.map(e => [e.id, e.instrument.id])));
+  expect(JSON.parse(String(row.counts)).executionCount).toBe(2);
+});
+
+it("keeps the historical bridge and pair semantics for same-time overflow source rows", () => {
+  const { db, store } = fixture();
+  const opening = { ...buy, id: "overflow-open", source: { ...buy.source, row: 2 } };
+  const closing = { ...sell, id: "row-one-close", executedAt: opening.executedAt,
+    source: { ...sell.source, row: 1 } };
+  store.mergeTradeData({ executions: [opening, closing] });
+  db.prepare("UPDATE executions SET evidence_json=replace(evidence_json, '\"row\":2', '\"row\":1e400') WHERE id=?")
+    .run(opening.id);
+
+  const raw = store.getLiveIndexExecutions();
+  expect(raw.find(row => row.id === opening.id)?.source.row).toBe(Infinity);
+  const rawId = buildTradeEpisodes(raw)[0].id;
+  const pairedId = buildTradeEpisodes(JSON.parse(JSON.stringify(raw)))[0].id;
+  expect(rawId).not.toBe(pairedId);
+
+  expect(requestLiveIndex(db).state).toBe("running");
+  expect(runLiveIndexJob(db)).toBe("published");
+  const result = matchingLiveResult(db, liveIndexRevision(db))!;
+  expect(JSON.parse(result.bridge)).toEqual([[rawId, instrument.id]]);
+  const body = JSON.parse(liveBody(result.body, false));
+  expect(body.livePairIndex.groups[0].pairs[0][0].id).toBe(pairedId);
+});
+
+it.each(["15:00:00", "15:00:30"])("preserves global bridge order with AAA opening at %s", (time) => {
+  const { db, store } = fixture();
+  const beta = { ...instrument, id: "US:BBB", symbol: "BBB" };
+  // BBB closes first. When the openings tie, a stable sort of the per-symbol
+  // groups would incorrectly put AAA first.
+  store.mergeTradeData({ executions: [
+    { ...buy, executedAt: `2026-01-02T${time}.000Z` },
+    { ...buy, id: "beta-open", instrument: beta, executedAt: "2026-01-02T15:00:00.000Z" },
+    { ...sell, id: "beta-close", instrument: beta, executedAt: "2026-01-02T15:01:00.000Z" },
+    { ...sell, executedAt: "2026-01-02T15:02:00.000Z" },
+  ] });
+  const raw = buildTradeEpisodes(store.getExecutions());
+  expect(raw.map(episode => episode.instrument.id)).toEqual(["US:BBB", "US:AAA"]);
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const row = db.prepare("SELECT bridge FROM live_index_result WHERE id=1").get()!;
+  expect(row.bridge).toBe(JSON.stringify(raw.map(episode => [episode.id, episode.instrument.id])));
+});
+
+it("keeps skipping a zero-quantity row with an invalid replay timestamp in the raw bridge", () => {
+  const { db, store } = fixture();
+  store.mergeTradeData({ executions: [
+    { ...buy, executedAt: "2026-01-02T15:00:00.000Z" },
+    { ...sell, executedAt: "2026-01-03T15:00:00.000Z" },
+    { ...buy, id: "zero", instrument: { ...instrument, id: "US:BBB", symbol: "BBB" } },
+  ] });
+  db.exec("UPDATE executions SET quantity='0', executed_at='zzz-invalid' WHERE id='zero'");
+  const raw = buildTradeEpisodes(store.getExecutions());
+  expect(raw).toHaveLength(1);
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const row = db.prepare("SELECT bridge FROM live_index_result WHERE id=1").get()!;
+  expect(row.bridge).toBe(JSON.stringify([[raw[0].id, instrument.id]]));
+});
 
 it("expires cached round evidence and live pairs once when upgrading from v30", () => {
   const { db, store } = fixture();
@@ -325,8 +523,18 @@ it("binds saved drafts and reviews to one snapshot while allowing FX and market 
   expect(after.liveIndexRevision).toBe(before.liveIndexRevision);
   expect(after.liveDirectoryRevision).not.toBe(before.liveDirectoryRevision);
   expect(store.getLiveDetail(instrument.id, before.liveDirectoryRevision)).toBeNull();
+  const queries = vi.spyOn(db, "prepare");
   const detail = store.getLiveDetail(instrument.id, after.liveDirectoryRevision);
   expect(detail).not.toBeNull();
+  expect(new SqliteStore(db).matchesLiveDirectoryRevision(after.liveDirectoryRevision)).toBe(true);
+  expect(queries.mock.calls.some(([q]) => /from live_index_detail/i.test(q))).toBe(true);
+  expect(queries.mock.calls.some(([q]) => /from (?:live_index_directory|reviews|instruments|recall_documents)\b/i.test(q))).toBe(false);
+  queries.mockRestore();
+
+  db.exec("BEGIN; UPDATE instruments SET name='temporary'");
+  expect(store.matchesLiveDirectoryRevision(after.liveDirectoryRevision)).toBe(false);
+  db.exec("ROLLBACK");
+  expect(store.getLiveDetail(instrument.id, after.liveDirectoryRevision)).toEqual(detail);
 
   const fx = await createFxService({
     store: writer.store, now: () => new Date("2026-01-03T16:30:00Z"),
@@ -425,8 +633,8 @@ it("discards a superseded build, publishes 298 on retry and detects monthly-only
   const other = fixture(path);
   store.mergeTradeData({ executions: [buy, sell] });
   requestLiveIndex(db);
-  const prepare = pairing.prepareLivePairIndex;
-  vi.spyOn(pairing, "prepareLivePairIndex").mockImplementationOnce(input => {
+  const prepare = pairing.prepareLivePairIndexForWorker;
+  vi.spyOn(pairing, "prepareLivePairIndexForWorker").mockImplementationOnce(input => {
     const result = prepare(input);
     expect(runLiveIndexJob(other.db)).toBeUndefined();
     other.store.reviseTradesDelta({ ...scope, id: "rev", changes: [{ before: sell, after: { ...sell, price: "13" } }] });

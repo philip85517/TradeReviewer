@@ -124,11 +124,11 @@ describe("ChartToolbar", () => {
     screen.getByRole("button", { name: "搜索标的" }).focus();
     await user.tab();
     expect(group).toHaveFocus();
-    expect(group).toHaveAttribute("aria-description", "15m、1H、4H · 尚未获取 15 分钟行情");
+    expect(group).toHaveAttribute("aria-describedby", "chart-toolbar-period-help");
     await user.tab();
     expect(screen.getByRole("button", { name: "切换到 1D" })).toHaveFocus();
     expect(period).toHaveAttribute("title", "尚未获取 15 分钟行情");
-    expect(period).toHaveAttribute("aria-description", "尚未获取 15 分钟行情");
+    expect(period).toHaveAttribute("aria-describedby", "chart-toolbar-disabled-period-help");
     expect(screen.getByRole("button", { name: "图层" })).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "图层" }));
     await user.click(
@@ -149,6 +149,16 @@ describe("ChartToolbar", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("exposes the shortcut help action when provided", async () => {
+    const user = userEvent.setup();
+    const onOpenShortcuts = vi.fn();
+    render(<ChartToolbar {...controlledProps()} onOpenShortcuts={onOpenShortcuts} />);
+
+    await user.click(screen.getByRole("button", { name: "快捷键说明" }));
+
+    expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
+  });
+
   it("explains unsupported fullscreen and exposes a recovered fullscreen error", () => {
     render(
       <ChartToolbar
@@ -166,7 +176,7 @@ describe("ChartToolbar", () => {
     });
     expect(fullscreen).toBeDisabled();
     expect(fullscreen).toHaveAttribute("title", "浏览器不支持全屏");
-    expect(fullscreen).toHaveAttribute("aria-description", "浏览器不支持全屏");
+    expect(fullscreen).toHaveAttribute("aria-describedby", "chart-toolbar-fullscreen-help");
   });
 
   it("catches an injected fullscreen toggle rejection and announces it", async () => {

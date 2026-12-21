@@ -1,4 +1,4 @@
-import type { Holding, HomeRequest, HomeView, TradeCollection } from '../../components/homepage-preview/display-contract';
+import type { Holding, HomeRequest, HomeView, TradeCollection } from '../contracts/home-display';
 
 export const HOME_POLICY = 'native-object-subtotals-v19-flat-net-scope';
 export const HOME_METRIC_ORDERING = 'native-first-appearance-v1';

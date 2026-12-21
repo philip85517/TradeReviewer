@@ -384,5 +384,35 @@ describe("ReviewChartWorkspace", () => {
     rerender(<ReviewChartWorkspace {...props} model={{ ...model, executions: [grey, missing] }} />);
     expect(screen.getByText(/1 笔成交无对应 K 线：成交所在区间缺少行情/)).toBeVisible();
     expect(screen.getByText("暗盘成交，暂无对应暗盘行情")).toBeVisible();
+
+    const beforeFirstClose = {
+      ...model.executions[0],
+      id: "before-first-close",
+      executedAt: "2025-01-02T03:00:00.000Z",
+    };
+    const demo = {
+      ...model,
+      source: "demo" as const,
+      cursor: beforeFirstClose.executedAt,
+      candles: model.candles.map((candle, index) =>
+        index === 1 ? { ...candle, knowledgeAt: "2025-01-02T02:30:00.000Z" } : candle),
+      executions: [beforeFirstClose],
+    };
+    rerender(<ReviewChartWorkspace {...props} model={demo} />);
+    expect(screen.getByText(/1 笔成交尚无对应收盘柱，已按时间标记/)).toBeVisible();
+    expect(screen.getAllByText(/尚无对应收盘柱，已按时间标记/)).toHaveLength(2);
+    expect(screen.queryByText(/无对应 K 线/)).not.toBeInTheDocument();
+
+    // The latest closed bar excludes a fill exactly at its closing boundary.
+    const boundary = { ...beforeFirstClose, executedAt: "2025-01-02T02:30:00.000Z" };
+    rerender(<ReviewChartWorkspace {...props} model={{
+      ...demo, cursor: boundary.executedAt, executions: [boundary],
+    }} />);
+    expect(screen.queryByText(/成交所在区间缺少行情/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/尚无对应收盘柱，已按时间标记/)).toHaveLength(2);
+
+    rerender(<ReviewChartWorkspace {...props} model={demo} settings={{ ...props.settings, showExecutions: false }} />);
+    expect(screen.getByText(/1 笔成交尚无对应收盘柱，成交标记已关闭/)).toBeVisible();
+    expect(screen.getAllByText(/尚无对应收盘柱，成交标记已关闭/)).toHaveLength(2);
   });
 });

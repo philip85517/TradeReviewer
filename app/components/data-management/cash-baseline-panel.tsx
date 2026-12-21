@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
 import { CashClientError } from "../../lib/cash/cash-client";
 import {
@@ -49,6 +49,9 @@ type ConflictState = {
   scopeKey: symbol;
   generation: number;
 };
+
+const EMPTY_ACCOUNTS: readonly { id: string; label: string }[] = [];
+const EMPTY_SCOPE_ACCOUNT_IDS: readonly string[] = [];
 
 function emptyDraft(accountId = ""): Draft {
   return {
@@ -110,21 +113,21 @@ function isSaveSuccess(result: SaveResult): boolean {
   return result !== false;
 }
 
-export function CashBaselinePanel({
-  embedded = false,
-  state,
-  accounts,
-  scopeAccountIds = [],
-  nature,
-  simulationRunId,
-  loading,
-  saving,
-  error,
-  onSave,
-}: CashBaselinePanelProps) {
+export function useCashBaselinePanel(props: CashBaselinePanelProps | null, active: boolean): ReactElement | null {
+  const embedded = props?.embedded ?? false;
+  const state = props?.state;
+  const accounts = props?.accounts ?? EMPTY_ACCOUNTS;
+  const scopeAccountIds = props?.scopeAccountIds ?? EMPTY_SCOPE_ACCOUNT_IDS;
+  const nature = props?.nature ?? "live";
+  const simulationRunId = props?.simulationRunId ?? null;
+  const loading = props?.loading;
+  const saving = props?.saving;
+  const error = props?.error;
+  const hasScope = props !== null;
   const scopeIdentity = JSON.stringify([nature, simulationRunId, accounts.map((account) => account.id), [...scopeAccountIds].sort()]);
   // Returning to the same accounts starts a new edit session, even on A → B → A.
-  const scopeKey = useMemo(() => Symbol(scopeIdentity), [scopeIdentity]);
+  const noScopeKey = useMemo(() => Symbol("no-cash-baseline-scope"), []);
+  const scopeKey = useMemo(() => hasScope ? Symbol(scopeIdentity) : noScopeKey, [hasScope, noScopeKey, scopeIdentity]);
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(accounts[0]?.id));
   const [draftScopeKey, setDraftScopeKey] = useState(scopeKey);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -162,15 +165,15 @@ export function CashBaselinePanel({
   }, [accounts, scopeKey]);
 
   const visible = useMemo(
-    () => state.records.filter((record) => scopeMatches(record, nature, simulationRunId) && accounts.some((account) => account.id === record.accountId)),
-    [accounts, nature, simulationRunId, state.records],
+    () => (state?.records ?? []).filter((record) => scopeMatches(record, nature, simulationRunId) && accounts.some((account) => account.id === record.accountId)),
+    [accounts, nature, simulationRunId, state?.records],
   );
   const visibleKeys = useMemo(() => new Set(visible.map(cashBaselineKey)), [visible]);
   const history = useMemo(
-    () => historyFor(state).filter((record) => visibleKeys.has(cashBaselineKey(record))),
+    () => (state ? historyFor(state) : []).filter((record) => visibleKeys.has(cashBaselineKey(record))),
     [state, visibleKeys],
   );
-  const scopeChanged = draftScopeKey !== scopeKey;
+  const scopeChanged = !props || draftScopeKey !== scopeKey;
   const activeDraft = scopeChanged ? emptyDraft(accounts[0]?.id) : draft;
   const effectiveEditingId = editingId && !scopeChanged && visible.some((record) => record.id === editingId) ? editingId : null;
   const editing = effectiveEditingId ? visible.find((record) => record.id === effectiveEditingId) : undefined;
@@ -180,6 +183,7 @@ export function CashBaselinePanel({
   const activeConflict = conflict?.scopeKey === scopeKey ? conflict.record : null;
 
   const update = (patch: Partial<Draft>) => {
+    if (!props) return;
     setDraft((current) => scopeChanged ? { ...activeDraft, ...patch } : { ...current, ...patch });
     setDraftScopeKey(scopeKey);
     setMessage(null);
@@ -188,6 +192,7 @@ export function CashBaselinePanel({
   };
 
   const edit = (record: CashBaselineRecord) => {
+    if (!props) return;
     setEditingId(record.id);
     setDraft(recordToDraft(record));
     setDraftScopeKey(scopeKey);
@@ -216,7 +221,7 @@ export function CashBaselinePanel({
   };
 
   const submit = async () => {
-    if (busy) return;
+    if (!props || busy) return;
     const submitScopeKey = scopeKey;
     const submitGeneration = scopeGeneration.current;
     const source = activeDraft.source?.trim() ?? "";
@@ -254,7 +259,7 @@ export function CashBaselinePanel({
     setSubmitError(null);
     setConflict(null);
     try {
-      const result = await onSave(mutation);
+      const result = await props.onSave(mutation);
       const requestIsCurrent = mounted.current
         && currentScopeKey.current === submitScopeKey
         && scopeGeneration.current === submitGeneration;
@@ -279,6 +284,8 @@ export function CashBaselinePanel({
       if (requestIsCurrent) setSubmitting(false);
     }
   };
+
+  if (!props || !active) return null;
 
   return (
     <section className={styles.panel} aria-label={embedded ? undefined : "现金基准"}>
@@ -367,4 +374,8 @@ export function CashBaselinePanel({
       )}
     </section>
   );
+}
+
+export function CashBaselinePanel(props: CashBaselinePanelProps) {
+  return useCashBaselinePanel(props, true);
 }

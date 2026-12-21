@@ -52,6 +52,7 @@ const replayChartHarness = vi.hoisted(() => {
       flush: vi.fn().mockResolvedValue(undefined),
       getViewport: vi.fn(() => viewport),
       restoreViewport: vi.fn(),
+      restoreWorkingViewport: undefined as ReturnType<typeof vi.fn> | undefined,
       fitAll: vi.fn(),
     },
   };
@@ -264,7 +265,7 @@ function renderRecall(
   evidencePublication?: RecallEvidencePublication,
   evidenceClient?: Pick<import("../../lib/storage/sqlite-http-client").SqliteHttpClient, "getRecallEvidence" | "retryRecallEvidence">,
 ) {
-  const view = (currentEpisode: TradeEpisode, currentPublication?: RecallEvidencePublication) => (
+  const view = (currentEpisode: TradeEpisode, currentPublication?: RecallEvidencePublication, candles = candlesByTimeframe) => (
     <RecallWorkspace
       episode={currentEpisode}
       evidencePublication={currentPublication}
@@ -274,7 +275,7 @@ function renderRecall(
       instruments={[{ ...currentEpisode.instrument, market: "US" }]}
       timeframeAvailability={availability}
       importedTimelineCandles={replayCandles}
-      candlesByTimeframe={candlesByTimeframe}
+      candlesByTimeframe={candles}
       settings={settings}
       initialDrawings={initialDrawings}
       repository={repository}
@@ -285,7 +286,11 @@ function renderRecall(
     />
   );
   const rendered = render(view(nextEpisode, evidencePublication));
-  return { ...rendered, rerenderEpisode: (episode: TradeEpisode, publication?: RecallEvidencePublication) => rendered.rerender(view(episode, publication)) };
+  return {
+    ...rendered,
+    rerenderEpisode: (episode: TradeEpisode, publication?: RecallEvidencePublication) => rendered.rerender(view(episode, publication)),
+    refreshCandles: () => rendered.rerender(view(nextEpisode, evidencePublication, { ...candlesByTimeframe, "1D": [...candlesByTimeframe["1D"]] })),
+  };
 }
 
 function openMoreRecords() {
@@ -351,6 +356,7 @@ beforeEach(() => {
   replayChartHarness.handle.getViewport.mockClear();
   replayChartHarness.handle.getViewport.mockReturnValue(replayChartHarness.viewport);
   replayChartHarness.handle.restoreViewport.mockClear();
+  replayChartHarness.handle.restoreWorkingViewport = undefined;
   replayChartHarness.handle.fitAll.mockClear();
 });
 
@@ -403,6 +409,29 @@ describe("RecallWorkspace autosave reconciliation", () => {
     expect(screen.getByRole("navigation", { name: "独立交易" })).toHaveTextContent("待记录");
     expect(screen.getAllByRole("button", { name: /待留存快照/ })).toHaveLength(2);
     expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-execution-cursor", "fill-3");
+  });
+
+  it("keeps compact desktop missing snapshot guidance within the revealed boundary", async () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1080);
+    const initial = createRecallDocument(replayEpisode);
+    initial.snapshots = [retainedSnapshot(replayEpisode)];
+    renderRecall(replayEpisode, initial);
+    await screen.findByRole("button", { name: "更多 / 记录" });
+    openMoreRecords();
+    fireEvent.click(screen.getByRole("button", { name: "保存并完成回合复盘" }));
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/下一笔决策.*留存当前快照/);
+    expect(alert).not.toHaveTextContent(/第2笔决策|第3笔决策/);
+    expect(screen.getByText("1 笔已揭示决策")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "下一笔决策" }));
+    expect(alert).toHaveTextContent(/第2笔决策/);
+    expect(alert).not.toHaveTextContent(/第3笔决策/);
+    expect(screen.getByText("2 笔已揭示决策")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "完整历史" }));
+    expect(screen.getByText("3 笔已揭示决策")).toBeInTheDocument();
   });
 
   it("keeps the replay bar compact while preserving record actions behind More", async () => {
@@ -667,14 +696,24 @@ describe("RecallWorkspace autosave reconciliation", () => {
     const replayCursor = chart.getAttribute("data-cursor");
     const replayExecutionCursor = chart.getAttribute("data-execution-cursor");
 
+    fireEvent.click(screen.getByRole("button", { name: "add drawing" }));
+    const undo = screen.getByRole("button", { name: "撤销绘图" });
+    expect(undo).toBeEnabled();
     await openMoreRecords();
     fireEvent.click(screen.getAllByRole("button", { name: "完整历史" }).at(-1)!);
     await waitFor(() => expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-execution-cursor", "fill-3"));
+    expect(undo).toBeDisabled();
+    expect(screen.getByRole("button", { name: "锁定全部图形" })).toBeDisabled();
+    fireEvent.keyDown(undo, { key: "z", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "add Text" }));
     fireEvent.click(screen.getAllByRole("button", { name: "返回回放" }).at(-1)!);
     await waitFor(() => {
       expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-cursor", replayCursor);
       expect(screen.getByTestId("mock-replay-chart")).toHaveAttribute("data-execution-cursor", replayExecutionCursor);
     });
+    expect(undo).toBeEnabled();
+    fireEvent.click(undo);
+    expect(screen.getByRole("button", { name: "图层" })).toBeDisabled();
   });
 
   it("keeps both replay cursors when switching to a timeframe with an incomplete bar", async () => {
@@ -1188,25 +1227,46 @@ describe("RecallWorkspace autosave reconciliation", () => {
     }
   });
 
-  it("restores a retained viewport while editing and the working viewport on exit", async () => {
+  it("restores a retained viewport while editing and the working viewport on exit after switching snapshots", async () => {
     const workingViewport = { ...replayChartHarness.viewport, rightOffset: 9 };
     replayChartHarness.handle.getViewport.mockReturnValue(workingViewport);
     const initial = createRecallDocument(episode, "2025-01-02T10:00:00.000Z");
     const snapshot = retainedSnapshot(episode);
-    const withSnapshot: RecallDocument = { ...initial, snapshots: [snapshot] };
+    const globalSnapshot = { ...retainedSnapshot(episode, "global"), id: "snapshot-global", viewport: { ...replayChartHarness.viewport, rightOffset: 5 } };
+    const withSnapshot: RecallDocument = { ...initial, snapshots: [snapshot, globalSnapshot] };
     renderRecall(episode, withSnapshot);
     await waitFor(() => expect(screen.getByText("更多 / 记录", { exact: true })).toBeInTheDocument());
     await openAllSnapshotRecords();
     await waitFor(() => expect(screen.getByRole("button", { name: "编辑决策 1快照" })).toBeInTheDocument());
 
+    fireEvent.click(screen.getByRole("button", { name: "完整历史" }));
+    expect(screen.getByText(/完整历史：当前回合成交全部显示/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "编辑决策 1快照" }));
+    expect(screen.queryByText(/完整历史：当前回合成交全部显示/)).toBeNull();
     await waitFor(() => expect(replayChartHarness.handle.restoreViewport).toHaveBeenCalledWith(snapshot.viewport));
+    replayChartHarness.handle.getViewport.mockReturnValue(replayChartHarness.viewport);
+    fireEvent.click(screen.getByRole("button", { name: "编辑全局总结快照" }));
+    await waitFor(() => expect(replayChartHarness.handle.restoreViewport).toHaveBeenLastCalledWith(globalSnapshot.viewport));
+    const workspace = screen.getByLabelText("导入交易回忆复盘工作区");
+    const textTool = screen.getByRole("button", { name: "文字标注" });
+    expect(textTool).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyDown(workspace, { key: "t", isComposing: true });
+    expect(textTool).toHaveAttribute("aria-pressed", "false");
+    for (const key of ["ArrowRight", "ArrowLeft", "j", "k", " "]) {
+      expect(fireEvent.keyDown(workspace, { key })).toBe(true);
+    }
+    fireEvent.keyDown(workspace, { key: "t" });
+    expect(textTool).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "add drawing" }));
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    expect(screen.getByRole("button", { name: "删除全局总结快照" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "编辑决策 1快照" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "删除决策 1快照" })).toBeEnabled();
+    expect(screen.getByText(/当前快照有未提交编辑/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "返回工作图" }));
-    expect(confirmSpy).toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toHaveTextContent("当前快照有未提交编辑");
+    fireEvent.click(screen.getByRole("dialog").querySelector("button")!);
     await waitFor(() => expect(replayChartHarness.handle.restoreViewport).toHaveBeenLastCalledWith(workingViewport));
-    confirmSpy.mockRestore();
+    expect(screen.getByText(/完整历史：当前回合成交全部显示/)).toBeInTheDocument();
   });
 
   it("restores the saved phase viewport when the chart handle becomes ready asynchronously", async () => {
@@ -1252,7 +1312,10 @@ describe("RecallWorkspace autosave reconciliation", () => {
     }
   });
 
-  it("keeps a saved phase viewport from being overwritten during the phase switch", async () => {
+  it.each([
+    ["the working viewport restore is available", true],
+    ["the working viewport restore is unavailable", false],
+  ] as const)("keeps a saved phase viewport from being overwritten during the phase switch when %s", async (_label, hasWorkingViewportRestore) => {
     const preEntryViewport = { ...replayChartHarness.viewport, rightOffset: 12 };
     const collapsedViewport = { ...replayChartHarness.viewport, rightOffset: 1, logicalRange: { from: 26, to: 28 } };
     const initial = createRecallDocument(replayEpisode, "2025-01-02T10:00:00.000Z");
@@ -1277,10 +1340,16 @@ describe("RecallWorkspace autosave reconciliation", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "买入前判断" })).toBeInTheDocument());
     replayChartHarness.handle.getViewport.mockReturnValue(collapsedViewport);
     replayChartHarness.handle.restoreViewport.mockClear();
+    replayChartHarness.handle.restoreWorkingViewport = hasWorkingViewportRestore ? vi.fn() : undefined;
 
     fireEvent.click(screen.getByRole("button", { name: "买入前判断" }));
 
-    await waitFor(() => expect(replayChartHarness.handle.restoreViewport).toHaveBeenCalledWith(preEntryViewport));
+    if (hasWorkingViewportRestore) {
+      await waitFor(() => expect(replayChartHarness.handle.restoreWorkingViewport).toHaveBeenCalledWith(preEntryViewport));
+      expect(replayChartHarness.handle.restoreViewport).not.toHaveBeenCalledWith(preEntryViewport);
+    } else {
+      await waitFor(() => expect(replayChartHarness.handle.restoreViewport).toHaveBeenCalledWith(preEntryViewport));
+    }
     await waitFor(() => expect(repository.save).toHaveBeenCalled(), { timeout: 2500 });
     const saved = vi.mocked(repository.save).mock.calls.at(-1)![0];
     expect(saved.working.phaseContexts?.["pre-entry"]?.viewport).toEqual(preEntryViewport);
@@ -2065,17 +2134,29 @@ describe("structured plan sidebar", () => {
   });
 
   it("keeps invalid price text across closing and blocks capturing the stale valid draft", async () => {
-    renderRecall(episode, createRecallDocument(episode, "2025-01-02T10:00:00.000Z"));
+    const initial = createRecallDocument(episode, "2025-01-02T10:00:00.000Z");
+    renderRecall(episode, initial);
     fireEvent.click(await screen.findByRole("button", {name:"买入前判断"}));
     await screen.findByLabelText("计划入场");
     fireEvent.change(screen.getByLabelText("计划入场"), {target:{value:"10"}});
     fireEvent.change(screen.getByLabelText("计划入场"), {target:{value:"10oops"}});
+    expect(document.querySelector(".recall-status")).toHaveTextContent("未提交");
+    expect(document.querySelector(".recall-status")).not.toHaveTextContent("已保存");
     fireEvent.click(screen.getByRole("button",{name:"关闭计划侧栏"}));
     fireEvent.click(screen.getByRole("button",{name:"计划侧栏"}));
     expect(screen.getByLabelText("计划入场")).toHaveValue("10oops");
     fireEvent.click(screen.getByRole("button",{name:"留存当前快照"}));
     await waitFor(()=>expect(screen.getAllByRole("alert").some(node=>node.textContent?.includes("请先修正计划输入"))).toBe(true));
     expect(replayChartHarness.handle.capture).not.toHaveBeenCalled();
+  });
+
+  it("protects browser unload while invalid local input is pending", async () => {
+    renderRecall(episode, createRecallDocument(episode, "2025-01-02T10:00:00.000Z"));
+    fireEvent.click(await screen.findByRole("button", { name: "买入前判断" }));
+    fireEvent.change(await screen.findByLabelText("计划入场"), { target: { value: "10oops" } });
+    const beforeUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
   });
 
   it("carries accepted capture stamps into a newer local edit without replacing a newer capture", () => {
@@ -2373,28 +2454,36 @@ it("reloads server plan input after a conflict instead of reusing the stale loca
   const server = structuredClone(initial);
   server.revision = 1;
   server.plans!.drafts[0].input = applyRecallSizing({ ...server.plans!.drafts[0].input, sizeInputValue: "1200" });
+  const reloadResponse = Promise.withResolvers<RecallDocument>();
   const repository: RecallRepository = {
-    load: vi.fn().mockResolvedValueOnce(initial).mockResolvedValue(server),
+    load: vi.fn().mockResolvedValueOnce(initial).mockReturnValue(reloadResponse.promise),
     fetch: vi.fn(),
     save: vi.fn()
       .mockRejectedValueOnce(new RecallRepositoryError(409, "revision-conflict", "External edit"))
       .mockImplementation(async (document: RecallDocument) => ({ ...document, revision: document.revision + 1 })),
   };
 
-  renderRecall(episode, initial, repository);
+  const rendered = renderRecall(episode, initial, repository);
   fireEvent.click(await screen.findByRole("button", { name: "买入前判断" }));
   const quantity = await screen.findByLabelText("计划数量");
   expect(quantity).toHaveValue("1100");
   fireEvent.change(quantity, { target: { value: "1300" } });
   await waitFor(() => expect(repository.save).toHaveBeenCalled(), { timeout: 2500 });
   const reload = await screen.findByRole("button", { name: "重新载入" });
-  vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
   fireEvent.click(reload);
+  expect(screen.getByRole("dialog")).toHaveTextContent("重新载入将用服务端版本");
+  fireEvent.click(screen.getByRole("dialog").querySelector("button")!);
   expect(quantity).toHaveValue("1300");
   expect(repository.load).toHaveBeenCalledTimes(1);
   fireEvent.click(reload);
+  fireEvent.click(screen.getByRole("dialog", { name: "确认操作" }).querySelector("button.primary")!);
 
+  await waitFor(() => expect(repository.load).toHaveBeenCalledTimes(2));
+  // Quotes can arrive after the discard confirmation but before the server draft.
+  rendered.refreshCandles();
+  await act(async () => reloadResponse.resolve(server));
   await waitFor(() => expect(screen.getByLabelText("计划数量")).toHaveValue("1200"));
+  expect(repository.load).toHaveBeenCalledTimes(2);
   fireEvent.change(screen.getByLabelText("计划数量"), { target: { value: "1300" } });
   fireEvent.change(screen.getByLabelText("计划入场"), { target: { value: "11" } });
   await waitFor(() => expect(repository.save).toHaveBeenCalledTimes(2), { timeout: 2500 });
@@ -2462,6 +2551,37 @@ it("leaves loading when market hydration restores the current draft after a canc
   expect(await screen.findByRole("button", {name: "add drawing"})).toBeInTheDocument();
   expect(screen.queryByText("正在读取复盘草稿…")).not.toBeInTheDocument();
   expect(repository.load).toHaveBeenCalledTimes(3);
+});
+
+it("does not show the previous round chart or playback after a same-instrument round load fails", async () => {
+  const otherEpisode = { ...episode, id: "episode-other" };
+  const initial = createRecallDocument(episode, "2025-01-02T10:00:00.000Z");
+  const retry = Promise.withResolvers<RecallDocument>();
+  const repository: RecallRepository = {
+    load: vi.fn().mockResolvedValueOnce(initial).mockRejectedValueOnce(new Error("B 回合读取失败"))
+      .mockReturnValueOnce(retry.promise).mockResolvedValueOnce(initial),
+    fetch: vi.fn(),
+    save: vi.fn(),
+  };
+
+  const rendered = renderRecall(episode, initial, repository);
+  expect(await screen.findByTestId("mock-replay-chart")).toBeInTheDocument();
+
+  rendered.rerenderEpisode(otherEpisode);
+
+  await waitFor(() => expect(repository.load).toHaveBeenCalledWith(otherEpisode.id));
+  expect(await screen.findByRole("alert")).toHaveTextContent("B 回合读取失败");
+  expect(screen.queryByTestId("mock-replay-chart")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "下一根 K 线" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "add drawing" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "重试读取复盘草稿" }));
+  await waitFor(() => expect(repository.load).toHaveBeenCalledTimes(3));
+  rendered.rerenderEpisode(episode);
+  await screen.findByTestId("mock-replay-chart");
+  await act(async () => retry.resolve(createRecallDocument(otherEpisode)));
+  expect(screen.getByTestId("mock-replay-chart")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("keeps an orphaned pre-entry context unrevealed and explicitly unassigned after fill replacement", async () => {

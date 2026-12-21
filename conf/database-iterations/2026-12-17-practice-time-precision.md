@@ -16,4 +16,4 @@
 
 ## 隔离小样
 
-[升级测试](../../app/lib/library-read-model/business-projection-read-port.test.ts)在 v33 四个模拟范围中注入版本记录写入故障，验证事务回滚，重试仅命中一个范围，重算后第 2 页第 7 对仍为 99.40，原始成交不变，重复初始化没有再次失效。[回放测试](../../app/lib/library-read-model/pair-replay-server.test.ts)核对原始时间戳及交易日。[详情测试](../../app/components/library-preview/practice-detail.test.tsx)核对可见日期、标题和机器可读日期。此次验证限隔离夹具，部署库演练、实际切换和验收尚待记录。
+[升级测试](../../app/lib/library-read-model/business-projection-read-port.test.ts)在 v33 四个模拟范围中注入版本记录写入故障，验证事务回滚，重试仅命中一个范围，重算后第 2 页第 7 对仍为 99.40，原始成交不变，重复初始化没有再次失效。[回放测试](../../app/lib/library-read-model/pair-replay-server.test.ts)核对原始时间戳及交易日。[详情测试](../../app/components/simulation-library/practice-detail.test.tsx)核对可见日期、标题和机器可读日期。此次验证限隔离夹具，部署库演练、实际切换和验收尚待记录。

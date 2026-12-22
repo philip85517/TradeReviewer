@@ -109,6 +109,11 @@ export function readLiveBrowse(params: BrowseParams): LiveBrowseUrlResult {
   if (mode === "stocks" || mode === "queue") browse.mode = mode;
   else if (mode !== undefined) invalid(notices, "视图");
   if (mode === "stocks") browse.showFills = false;
+  const tab = one(params.tab);
+  if (tab === "fills" && mode === undefined) {
+    browse.mode = "stocks";
+    browse.showFills = true;
+  } else if (tab !== undefined && tab !== "fills") invalid(notices, "交易库标签");
   const fillFrom = one(params.fillFrom);
   const fillTo = one(params.fillTo);
   if (fillFrom !== undefined || fillTo !== undefined) {
@@ -247,7 +252,10 @@ export function liveBrowseHref(
     params.set("rangeMode", "all");
   }
 
+  const fillsUrl = state.showFills === true || (state.showFills !== false && state.mode !== "queue" &&
+    Boolean(state.fillDescending || state.fillRange || (state.fillPage && state.fillPage > 1)));
   if (state.mode === "queue") params.set("mode", "queue");
+  else if (fillsUrl) params.set("tab", "fills");
   else if (state.showFills === false) params.set("mode", "stocks");
   if (state.fillRange) {
     params.set("fillFrom", state.fillRange.from);

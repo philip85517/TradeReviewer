@@ -44,8 +44,9 @@ it('matches the old four reads after actual store and projection writes and hand
     expect(normalize(await actual.readPracticeDetail(row.key, ctx))).toEqual(normalize({
       ...legacy, practice: { ...legacy.practice, returnRate }, capital,
       financial: { ...legacy.financial, returnRate },
-      actions: legacy.actions.filter(a => a.id !== 'replay').map(a => a.id === 'save-capital'
-        ? { ...a, available: true, reason: '', reasonCode: '' } : a),
+      actions: legacy.actions.filter(a => a.id !== 'replay' && a.id !== 'import').flatMap(a => a.id === 'save-capital'
+        ? [{ id: 'edit-date', label: '更正练习日期', available: true, reason: '', reasonCode: '' },
+          { ...a, available: true, reason: '', reasonCode: '' }] : [a]),
     }));
     expect(normalize(await actual.readPairPage(row.key, { pageIndex: 99, pageSize: 6 }, ctx))).toEqual(normalize(await reference.readPairPage(row.key, { pageIndex: 99, pageSize: 6 }, ctx)));
   }
@@ -141,7 +142,8 @@ it('atomically expires v33 date-only scopes and republishes their history and pa
     db.exec('DROP TRIGGER interrupt');
     initializeSqlite(db);
     const changed = versions.all();
-    expect(changed).toEqual(before.map((v, i) => ({ ...v, version: Number(v.version) + (i === 0 ? 2 : 1), dirty: 1 })));
+    // v34 targets the first scope. Both v35 and v40 invalidate all scopes.
+    expect(changed).toEqual(before.map((v, i) => ({ ...v, version: Number(v.version) + 2 + (i === 0 ? 1 : 0), dirty: 1 })));
     await expect(port.readPracticePage(query, context)).rejects.toMatchObject({ reason: 'initializing' });
     expect(projection.publish(projection.capturePending())).toBe('published');
     const page = await port.readPracticePage(query, context);

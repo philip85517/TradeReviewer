@@ -1,8 +1,9 @@
+import { readFxSnapshot } from '../fx/storage';
 import type { DatabaseSync } from 'node:sqlite';
 import { pairReplayFrame } from './pair-replay-server';
 import type { PairReplayAction, PairReplayFrame, PairReplayTarget } from './pair-replay';
 import Decimal from 'decimal.js';
-import { LibraryReadError, type LibraryReadPort, type ReadContext, type PracticeQuery, type PracticeKey, type PairPage } from '../library-preview/contracts';
+import { LibraryReadError, type LibraryReadPort, type ReadContext, type PracticeQuery, type PracticeKey, type PairPage } from '../simulation-library/contracts';
 import { buildStatistics, type StatisticsSample, type StatisticsSelection } from '../library-statistics';
 import type { ProjectionSummary } from './business-projection-store';
 import { summarizePracticeAmounts } from './practice-amounts';
@@ -38,7 +39,7 @@ export function createBusinessProjectionReadPort(db: DatabaseSync): BusinessPort
     c.signal.throwIfAborted(); db.exec('BEGIN');
     try {
       const h = db.prepare('SELECT instance,rule_version,generation,initial_complete,last_error FROM library_projection_head WHERE id=1').get() as { instance: string; rule_version: number; generation: number; initial_complete: number; last_error: string | null } | undefined;
-      if (!h || h.rule_version !== 2) throw new BusinessProjectionUnavailable('initializing');
+      if (!h || h.rule_version !== 3) throw new BusinessProjectionUnavailable('initializing');
       const dirty = !!db.prepare('SELECT 1 FROM library_projection_versions WHERE dirty=1 LIMIT 1').get();
       if (h!.last_error && dirty) throw new BusinessProjectionUnavailable('failed');
       if (!h!.initial_complete) throw new BusinessProjectionUnavailable('initializing');
@@ -141,7 +142,7 @@ export function createBusinessProjectionReadPort(db: DatabaseSync): BusinessPort
           WHERE practice_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as { practice_id: string; model_json: string }[];
         const byId = new Map(models.map(model => [model.practice_id, model.model_json]));
         const rows = ids.map(id => (JSON.parse(byId.get(id)!) as ProjectionSummary).row);
-        return { query: { ...q, search: q.search.trim(), pageIndex }, rows, pageCount, totalCount, ...summarizePracticeAmounts(matching), snapshotVersion: token };
+        return { query: { ...q, search: q.search.trim(), pageIndex }, rows, pageCount, totalCount, ...summarizePracticeAmounts(matching, readFxSnapshot(db)), snapshotVersion: token };
       });
     },
     async readStatistics(q, selection, c) {
@@ -172,7 +173,13 @@ export function createBusinessProjectionReadPort(db: DatabaseSync): BusinessPort
           ? money(new Decimal(m.gross.value.amount).minus(m.fees.value.amount), currency)
           : unknown('unsupported', '成交配对不完整');
         const open = m.row.openQuantity.state === 'known' && !new Decimal(m.row.openQuantity.value).isZero();
-        return { practice: m.row, snapshotVersion: token, source: { name: m.source, format: 'TradingView CSV' }, financial: { realizedGross: m.gross, unrealizedGross: open ? unknown('missing-end-price', '存在未平仓持仓，缺少期末行情') : zero, totalFees, practiceNet: m.row.net, closedNet, closedFees: m.fees, retainedOpenFees: open ? openFees : zero, returnRate: m.row.returnRate }, capital: m.capital ?? { value: unknown('missing-capital', '缺少本金'), origin: 'default' as const, version: 'unknown' }, endValuation: open ? unknown('missing-end-price', '存在未平仓持仓，缺少期末行情') : unknown('no-open-position', '无未平仓持仓，无需估值'), pairs: pairs(r, 1, token), actions: [{ id: 'import', label: '导入', available: false, reasonCode: 'read-only', reason: '当前阶段尚未接入导入' }, { id: 'save-capital', label: '保存资本', available: m.capital?.value.state === 'known', reasonCode: m.capital?.value.state === 'known' ? '' : 'read-only', reason: m.capital?.value.state === 'known' ? '' : '当前阶段尚未接入保存' }, ...(m.row.pairCount.state === 'known' && m.row.pairCount.value > 0 ? [] : [{ id: 'replay', label: '回放', available: false, reasonCode: 'unsupported', reason: '没有完整成交配对' }])] };
+        const unrealizedGross = open
+          ? (m.unrealizedGross ?? unknown('missing-end-price', '存在未平仓持仓，缺少期末行情'))
+          : (m.unrealizedGross ?? zero);
+        const endValuation = open
+          ? (m.endValuation ?? unknown('missing-end-price', '存在未平仓持仓，缺少期末行情'))
+          : (m.endValuation ?? unknown('no-open-position', '无未平仓持仓，无需估值'));
+        return { practice: m.row, snapshotVersion: token, source: { name: m.source, format: 'TradingView CSV' }, financial: { realizedGross: m.gross, unrealizedGross, totalFees, practiceNet: m.row.net, closedNet, closedFees: m.fees, retainedOpenFees: open ? openFees : zero, returnRate: m.row.returnRate }, capital: m.capital ?? { value: unknown('missing-capital', '缺少本金'), origin: 'default' as const, version: 'unknown' }, endValuation, pairs: pairs(r, 1, token), actions: [{ id: 'edit-date', label: '更正练习日期', available: true, reasonCode: '', reason: '' }, { id: 'save-capital', label: '保存资本', available: m.capital?.value.state === 'known', reasonCode: m.capital?.value.state === 'known' ? '' : 'read-only', reason: m.capital?.value.state === 'known' ? '' : '当前阶段尚未接入保存' }, ...(m.row.pairCount.state === 'known' && m.row.pairCount.value > 0 ? [] : [{ id: 'replay', label: '回放', available: false, reasonCode: 'unsupported', reason: '没有完整成交配对' }])] };
       });
     },
     async readPairReplay(key, action, step, c) {

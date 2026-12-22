@@ -1,4 +1,4 @@
-import type { PracticeKey, Money, PracticeRow } from '../library-preview/contracts';
+import type { PracticeKey, Money, PracticeRow } from '../simulation-library/contracts';
 import type { Candle } from '../market/types';
 import type { TradeExecution } from '../trades/types';
 

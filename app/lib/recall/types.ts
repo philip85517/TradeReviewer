@@ -1,6 +1,7 @@
 import type { NormalizedDrawing } from "../chart/drawings";
 import type { Candle, Timeframe } from "../market/types";
 import type { TradeEpisode } from "../trades/types";
+import type { RecallStrategyBinding } from "./strategy-binding";
 
 /** A chart viewport is intentionally open ended so the chart package can add fields without a migration. */
 export type RecallViewport = {
@@ -107,6 +108,8 @@ export type RecallCompletedVersion = Omit<
 };
 
 export type RecallDocument = {
+  /** Optional on legacy documents; when present this is a bind-time strategy snapshot. */
+  strategyBinding?: RecallStrategyBinding;
   exitEvaluations?: import("./exit-evaluations").RecallExitEvaluationState;
   /** Optional episode-level manual attribution, absent on legacy documents. */
   manualEvaluations?: import("./manual-evaluations").RecallManualEvaluationState;

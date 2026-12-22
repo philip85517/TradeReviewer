@@ -12,6 +12,7 @@ import type { DrawingTool } from "../../lib/chart/drawings";
 import type { Timeframe } from "../../lib/market/types";
 import type { ChartSettings } from "../../lib/storage/chart-settings-contract";
 import type { SqliteHttpClient } from "../../lib/storage/sqlite-http-client";
+import { persistChartSettings } from "../chart/chart-settings-sync";
 
 type WorkspaceChartActionsOptions = {
   activeCursor: string;
@@ -46,10 +47,7 @@ export function createWorkspaceChartActions({
   return {
     onToggleLayers: () => setLayersOpen((open) => !open),
     onSettingsChange: (next: ChartSettings) => {
-      setSettings(next);
-      void storageClient.putSettings(next).catch(() => {
-        setImportError("图表设置未能保存到 SQLite，请稍后重试。");
-      });
+      persistChartSettings({ next, setSettings, storageClient, setImportError });
     },
     onToolChange: setActiveTool,
     onDrawingCommand: applyCommand,

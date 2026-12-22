@@ -2,7 +2,7 @@
 
 import { createWorkspaceViewActions, useWorkspaceRoomState, useWorkspaceRooms } from "./workspace/use-workspace-rooms";
 import { useWorkspaceEvidence, useDirectoryAuthority } from "./workspace/use-directory-authority";
-import { HoldingReviewEntry } from "./workspace/holding-review-entry";
+import { DirectReviewEntry, type StrategyReviewTarget } from "./workspace/strategy-review-entry";
 import { WorkspaceLibraryPage } from "./workspace/workspace-library-page";
 import { WorkspaceDataPage } from "./workspace/workspace-data-page";
 import { WorkspaceSettingsPage } from "./workspace/workspace-settings-page";
@@ -99,6 +99,7 @@ export type TradeReviewWorkspaceProps = {
   initialView?: "insights" | "data" | "settings";
   homeLibraryEntry?: {
     accounts: string[]; market: string; from: string | null; to: string | null;
+    strategyReview?: StrategyReviewTarget;
     holdingReview?: { holdingId: string; version: string };
     instrumentId?: string; returnTo?: string; notice?: string;
     browse?: Partial<TradeLibraryBrowseState>; reportCurrency?: SharedScope["reportCurrency"];
@@ -441,7 +442,7 @@ export function TradeReviewWorkspace({
       suggestionDecisions, setSuggestionDecisions, episodeReviews, setEpisodeReviews,
     });
   const insights = useWorkspaceInsights({
-    scopedTradeLibraryEntries,
+    activeView, scopedTradeLibraryEntries,
     sharedAccountOptions,
     tradeLibraryEntries,
     needsInsightEpisodeContexts: activeView !== "review" || !selectedImportedInstrument,
@@ -664,13 +665,15 @@ export function TradeReviewWorkspace({
     },
   });
 
+  const [directSource, setDirectSource] = useState<"home" | "strategy" | "consumed">();
+  const strategySource = directSource === "strategy" && activeView === "review" && reviewReturnView === "library";
   const navigationView = activeView === "review" && !showDemo && selectedImportedInstrument ? reviewReturnView : activeView;
   const currentRoom = navigationView === "dashboard" ? "home" : navigationView === "review" ? null : navigationView;
   const navInert = stockDrawerOpen || Boolean(dataTarget);
   const { shell, workspaceHistory, selectRoom, leaveWorkspace } = useWorkspaceRooms({
     enabled: Boolean(formalSimulationEntry && !showDemo),
     contentReady: Boolean(directoryPage || storageState === "ready"),
-    current: currentRoom ?? "library", inert: navInert, activeView, root: workspaceRoot,
+    current: strategySource ? "strategy" : currentRoom ?? "library", inert: navInert, activeView, root: workspaceRoot,
     homeReturnTo: homeLibraryEntry?.returnTo, librarySourceSnapshot,
     onReturnToDashboardSource: returnToDashboardSource,
     onReturnToLibrary: () => {
@@ -680,21 +683,19 @@ export function TradeReviewWorkspace({
     onRoomView: setActiveView, setPlaying, requestRoomNavigation, saveList: liveList.savePosition,
   });
 
-  const [holdingOpened, setHoldingOpened] = useState(false);
-  const returnFromReview = holdingOpened && reviewReturnView === "dashboard"
+  const holdingOpened = directSource === "home";
+  const returnFromReview = strategySource ? () => requestRoomNavigation("策略", () =>
+    leaveWorkspace("/strategy?reviewReturn=" + encodeURIComponent(homeLibraryEntry!.strategyReview!.episodeId))) : holdingOpened && reviewReturnView === "dashboard"
     ? () => selectRoom("home") : returnToWorkspace;
-
+  if (directSource === "strategy" && activeView !== "review") setDirectSource("consumed");
   if (blockingView) return blockingView;
-  if (homeLibraryEntry?.holdingReview && !holdingOpened && activeView === "library") {
-    return <HoldingReviewEntry entry={homeLibraryEntry} entries={scopedTradeLibraryEntries}
-      onHome={() => selectRoom("home")}
-      onOpen={({ instrumentId, episodeId, scopeRevision }) => {
-        if (!scopeRevision || libraryDataScope.context.current?.revision !== scopeRevision) return false;
-        if (!openLibraryEpisode(instrumentId, episodeId, undefined, "dashboard")) return false;
-        setLibraryCandidateIds(new Set([episodeId]));
-        setReviewQueueIds([episodeId]);
-        setHoldingOpened(true);
-        return true;
+  if (!directSource && activeView === "library" && (homeLibraryEntry?.holdingReview || homeLibraryEntry?.strategyReview)) {
+    return <DirectReviewEntry entry={homeLibraryEntry} entries={scopedTradeLibraryEntries} selectRoom={selectRoom}
+      scopeRevision={() => libraryDataScope.context.current?.revision} openLibraryEpisode={openLibraryEpisode}
+      opened={(source, id) => {
+        setLibraryCandidateIds(new Set([id]));
+        setReviewQueueIds([id]);
+        setDirectSource(source);
       }} />;
   }
 
@@ -952,7 +953,7 @@ export function TradeReviewWorkspace({
                   importedAvailability, selectedMarketState, retryMarketRead, marketDataJobs,
                   invalidatePendingImportedReplayRestore, setTimeframe, enqueueImportedTimeframeState,
                   setSettings, setImportError, startMarketDataUpdate, openDataCheck,
-                  returnFromReview, reviewReturnView,
+                  returnFromReview, reviewReturnView: strategySource ? "strategy" : reviewReturnView,
                 }}
               />
             ) : demoReview?.chart}

@@ -1,4 +1,6 @@
-# 首页目录的交易所资料（待发布）
+# 首页目录的交易所资料
+
+> **2026-12-21 本机部署复核**　代码已随本机版本发布，已核对首页四市场账户目录、范围和汇总。未在生产逐项重放交易所资料变更。见[切换与验收记录](2026-12-21-release.md)。下文保留原始记录，状态和发布限制以当时为准。
 
 SQLite v33 无 DDL 变化。首页完整发布的 `home_full_release.manifest_json` 将 versions.catalog 从 catalog-v1 更新为 catalog-v2-listing-exchange。`home_full_module` 的 catalog 从本次来源版本内的证券资料写入可选 listingExchange。不推断未观测的美股交易所。exchange 原市场标识、成交归属和金额算法不变。不回填历史原件。
 

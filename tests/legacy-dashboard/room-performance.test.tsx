@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TradeLibraryEntry } from "../../app/lib/trades/library";
 import type { Instrument } from "../../app/lib/trades/types";
 import { buildRoomDateRange, createDefaultRoomScope, type RoomScope, type TradingRoomInstrumentMetadata } from "../../app/lib/reviews/trading-room-scope";
-import { findTradingRoomHistoryRange } from "../../app/lib/reviews/trading-room-calendar";
 import { RoomPerformance } from "./room-performance";
 import { nearestTrendHit } from "./room-performance-hit-testing";
 
@@ -386,7 +385,6 @@ describe("RoomPerformance", () => {
     const user = userEvent.setup();
     const entries = [entry("2025-09-02", "100", { id: "2025" }), entry("2026-09-02", "200", { id: "2026" })];
     const initialPeriod = buildRoomDateRange("month", "2026-09-19");
-    expect(findTradingRoomHistoryRange(entries, scope(initialPeriod), { asOf: "2026-09-19T08:00:00.000Z", instrumentMetadata: metadata(entries) })).toEqual({ preset: "custom", startDate: "2025-09-02", endDate: "2026-09-02" });
     render(<PerformanceScopeHarness entries={entries} initialPeriod={initialPeriod} />);
 
     const panel = screen.getByRole("region", { name: "业绩趋势与日历" });

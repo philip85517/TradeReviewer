@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays } from "lucide-react";
-import { presetRange, validateDateRange, type PracticeDatePreset, type PracticeDateRange } from "../../lib/library-preview/practice-date-range";
+import { presetRange, validateDateRange, type PracticeDatePreset, type PracticeDateRange } from "../../lib/simulation-library/practice-date-range";
 import "./practice-date-filter.css";
 
 type Props = { value: PracticeDateRange; onChange: (value: PracticeDateRange) => void; now?: () => Date };

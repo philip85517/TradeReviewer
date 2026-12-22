@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import Decimal from "decimal.js";
 import type { StatisticsMember, StatisticsReport, StatisticsSelection } from "../../lib/library-statistics";
 import { InfoPopover } from "../simulation-library/info-popover";
-import { formatMoney } from "../../lib/library-preview/format";
+import { formatMoney } from "../../lib/simulation-library/format";
 import { displayMoneyValue, formatLibraryMoney, formatLibraryNumber } from "./library-money";
 import styles from "./statistics-panel.module.css";
 

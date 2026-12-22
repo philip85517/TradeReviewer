@@ -6,6 +6,8 @@ import {
   type Model,
 } from "./business-practice-builder";
 import { withPracticeCapital } from "./practice-capital";
+import { applyPracticeEndingValuation, readEndingClose } from "./practice-valuation";
+import { materializePracticeDate, withPracticeDate } from "./practice-date";
 
 type Version = {
   run_id: string;
@@ -13,7 +15,7 @@ type Version = {
   instrument_id: string;
   version: number;
 };
-export type ProjectionSummary = Omit<Model, "pairs">;
+export type ProjectionSummary = Omit<Model, "pairs" | "openEntries">;
 type Item = Version & { model: Model | null; issue?: "account" | "date" };
 export type ProjectionCapture = {
   instance: string;
@@ -21,7 +23,7 @@ export type ProjectionCapture = {
   ruleVersion: number;
   items: Item[];
 };
-const RULE = 2;
+const RULE = 3;
 export function createBusinessProjectionStore(db: DatabaseSync) {
   const head = () =>
     db.prepare("SELECT * FROM library_projection_head WHERE id=1").get() as {
@@ -77,12 +79,25 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
               `SELECT id,record_count,reconciliation_json FROM import_batches WHERE CASE WHEN json_valid(reconciliation_json) THEN json_extract(reconciliation_json,'$.simulationRunId') END = ?`,
             )
             .all(v.run_id) as unknown as Batch[];
-          const model = buildBusinessPracticeModels(rows, batches)[0] ?? null;
+          const built = buildBusinessPracticeModels(rows, batches)[0] ?? null;
+          const valued = built
+            ? applyPracticeEndingValuation(db, built, rows)
+            : null;
+          const dated = valued
+            ? withPracticeDate(db, valued, {
+                runId: v.run_id,
+                account: JSON.parse(v.account) as string,
+                instrumentId: v.instrument_id,
+              })
+            : null;
+          const model = dated
+            ? withPracticeCapital(db, dated, rows)
+            : null;
           return {
             ...v,
             // Empty scopes are tombstones, not invalid practices.
             ...(!model && rows.length ? { issue: rows[0].account?.trim() ? "date" : "account" } : {}),
-            model: model ? withPracticeCapital(db, model, rows) : null,
+            model,
           };
         });
         db.exec("COMMIT");
@@ -100,20 +115,6 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
     publish(
       capture: ProjectionCapture,
     ): "published" | "stale" | "already-published" {
-      const prepared = capture.items.map((item) => ({
-        ...item,
-        json: item.model
-          ? JSON.stringify({
-              row: item.model.row,
-              gross: item.model.gross,
-              fees: item.model.fees,
-              openFees: item.model.openFees,
-              source: item.model.source,
-              capital: item.model.capital,
-            })
-          : null,
-        pairs: item.model?.pairs.map((p) => JSON.stringify(p)) ?? [],
-      }));
       db.exec("BEGIN IMMEDIATE");
       try {
         const h = check();
@@ -155,14 +156,70 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
           db.exec("ROLLBACK");
           return "stale";
         }
+        // Date overlays and stable ordinals are written only after the same
+        // pending-version fence used by the projection itself is validated.
+        for (const item of capture.items) {
+          if (item.model) {
+            item.model = materializePracticeDate(db, item.model, {
+              runId: item.run_id,
+              account: JSON.parse(item.account) as string,
+              instrumentId: item.instrument_id,
+            });
+          }
+        }
+        const prepared = capture.items.map((item) => ({
+          ...item,
+          json: item.model
+            ? JSON.stringify({
+                row: item.model.row,
+                gross: item.model.gross,
+                fees: item.model.fees,
+                openFees: item.model.openFees,
+                endTradingDate: item.model.endTradingDate,
+                endValuation: item.model.endValuation,
+                unrealizedGross: item.model.unrealizedGross,
+                source: item.model.source,
+                capital: item.model.capital,
+              })
+            : null,
+          pairs: item.model?.pairs.map((p) => JSON.stringify(p)) ?? [],
+        }));
+        const setValuationDependency = db.prepare(`
+          INSERT INTO library_projection_valuation_dependencies
+            (run_id,account,instrument_id,end_trading_date,currency)
+          VALUES (?,?,?,?,?)
+          ON CONFLICT(run_id,account,instrument_id) DO UPDATE SET
+            end_trading_date=excluded.end_trading_date,
+            currency=excluded.currency
+        `);
+        const clearValuationDependency = db.prepare(`
+          DELETE FROM library_projection_valuation_dependencies
+          WHERE run_id=? AND account=? AND instrument_id=?
+        `);
+        for (const item of capture.items) {
+          const model = item.model;
+          // Only valued or quote-pending open practices have an ending date.
+          if (model?.endTradingDate && model.gross.state === "known") {
+            const currency = model.gross.value.currency;
+            const captured = model.endValuation?.state === "known" ? model.endValuation.value.price : null;
+            // A candle can arrive before the first dependency is published.
+            // Check it under the write lock before committing any snapshot.
+            if (captured !== readEndingClose(db, item.instrument_id, model.endTradingDate, currency)) {
+              db.exec("ROLLBACK");
+              return "stale";
+            }
+            setValuationDependency.run(
+              item.run_id, item.account, item.instrument_id,
+              model.endTradingDate, currency,
+            );
+          } else {
+            clearValuationDependency.run(item.run_id, item.account, item.instrument_id);
+          }
+        }
         if (!current.length && h.initial_complete) {
           db.exec("ROLLBACK");
           return "already-published";
         }
-        const buckets = new Set<string>();
-        const old = db.prepare(
-          "SELECT account,instrument_id,practice_date FROM library_projection_practices WHERE run_id=? AND account=? AND instrument_id=?",
-        );
         const del = db.prepare(
           "DELETE FROM library_projection_practices WHERE run_id=? AND account=? AND instrument_id=?",
         );
@@ -183,26 +240,12 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
         );
         for (const item of prepared) {
           const args = [item.run_id, item.account, item.instrument_id] as const;
-          const previous = old.get(...args) as
-            | { account: string; instrument_id: string; practice_date: string }
-            | undefined;
-          if (previous)
-            buckets.add(
-              JSON.stringify([
-                previous.account,
-                previous.instrument_id,
-                previous.practice_date,
-              ]),
-            );
           del.run(...args);
           delPairs.run(...args);
           clearIssue.run(...args);
           if (item.issue) recordIssue.run(...args, item.issue);
           if (item.model) {
             const r = item.model.row;
-            buckets.add(
-              JSON.stringify([item.account, r.instrument.id, r.practiceDate]),
-            );
             ins.run(
               ...args,
               r.key.practiceId,
@@ -225,33 +268,6 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
           db.prepare(
             "UPDATE library_projection_versions SET dirty=0 WHERE run_id=? AND account=? AND instrument_id=?",
           ).run(...args);
-        }
-        const bucketQuery = db.prepare(
-          "SELECT run_id,account,instrument_id,practice_id,model_json FROM library_projection_practices WHERE account=? AND instrument_id=? AND practice_date=?",
-        );
-        const update = db.prepare(
-          "UPDATE library_projection_practices SET model_json=? WHERE run_id=? AND account=? AND instrument_id=?",
-        );
-        for (const bucket of buckets) {
-          const args = JSON.parse(bucket) as [string, string, string];
-          const entries = bucketQuery.all(...args) as {
-            run_id: string;
-            account: string;
-            instrument_id: string;
-            practice_id: string;
-            model_json: string;
-          }[];
-          entries.sort((a, b) => a.practice_id.localeCompare(b.practice_id));
-          entries.forEach((e, i) => {
-            const model = JSON.parse(e.model_json) as ProjectionSummary;
-            model.row.sequence = i + 1;
-            update.run(
-              JSON.stringify(model),
-              e.run_id,
-              e.account,
-              e.instrument_id,
-            );
-          });
         }
         db.prepare(
           "UPDATE library_projection_head SET generation=generation+1,initial_complete=1,published_at=?,last_error=NULL WHERE id=1",

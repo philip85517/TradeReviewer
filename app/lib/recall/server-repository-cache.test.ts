@@ -218,7 +218,7 @@ describe("authoritative episode cache through recall saves", () => {
     } finally { other.close(); }
   }));
 
-  it("respects other-connection commit and rollback and replaces the single entry", () => withDatabase((db, path) => {
+  it("respects other-connection commit and rollback while retaining both LRU entries", () => withDatabase((db, path) => {
     const first = planned(db, trade("first"));
     const second = planned(db, trade("second", "US:OTHER"));
     const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
@@ -237,9 +237,26 @@ describe("authoritative episode cache through recall saves", () => {
       save(db, second.document);
       reads.mockClear();
       saved = save(db, saved);
-      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads).toHaveBeenCalledTimes(0);
       expect(getRecallDocument(db, first.episode.id)).toEqual(saved);
     } finally { other.close(); }
+  }));
+
+  it("keeps sixteen authoritative episodes and evicts the least recently used seventeenth", () => withDatabase(db => {
+    const fixtures = Array.from({ length: 17 }, (_, index) => planned(db, trade(`buy-${index}`, `US:TEST${index}`)));
+    const reads = vi.spyOn(SqliteStore.prototype, "getLibraryScope");
+    const saved = fixtures.slice(0, 16).map(({ document }) => save(db, document));
+    expect(reads).toHaveBeenCalledTimes(16);
+
+    // Touch the oldest entry so the second entry becomes the LRU, then load a
+    // seventeenth entry. The touched first entry must survive the eviction.
+    save(db, saved[0]!);
+    save(db, fixtures[16]!.document);
+    expect(reads).toHaveBeenCalledTimes(17);
+    save(db, getRecallDocument(db, fixtures[0]!.episode.id)!);
+    expect(reads).toHaveBeenCalledTimes(17);
+    save(db, getRecallDocument(db, fixtures[1]!.episode.id)!);
+    expect(reads).toHaveBeenCalledTimes(18);
   }));
 });
 

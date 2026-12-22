@@ -1,18 +1,21 @@
 "use client";
 
 import { useEffect } from "react";
-import { isChartSettings, type ChartSettings } from "../../lib/storage/chart-settings-contract";
+import type { ChartSettings } from "../../lib/storage/chart-settings-contract";
 import { createSqliteHttpClient } from "../../lib/storage/sqlite-http-client";
+import {
+  applyPersistedChartSettings,
+  currentChartSettingsGeneration,
+} from "./chart-settings-sync";
 
 let pending: Promise<ChartSettings | undefined> | undefined;
 
 export function syncPersistedChartSettings() {
+  const readGeneration = currentChartSettingsGeneration();
   // Share an in-flight read across mounts. Later navigation may follow a settings change.
   return pending ??= createSqliteHttpClient().getSettings()
     .then(value => {
-      if (!isChartSettings(value)) return undefined;
-      document.documentElement.dataset.colorScheme = value.colorScheme;
-      return value;
+      return applyPersistedChartSettings(value, readGeneration);
     })
     .catch(() => undefined)
     .finally(() => { pending = undefined; });

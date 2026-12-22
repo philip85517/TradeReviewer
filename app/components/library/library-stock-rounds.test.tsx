@@ -289,7 +289,7 @@ describe("LibraryStockRounds", () => {
     const runB = item("run-update-b", "2026-03-02T10:00:00Z", { nature: "simulation", runId: "run-b" });
     view.rerender(<LibraryStockRounds {...props} groups={[group([runA, runB])]} />);
     expect(button).toHaveTextContent("模拟盘");
-    expect(button).toHaveTextContent("2 个模拟运行 · 展开查看");
+    expect(button).not.toHaveTextContent("模拟运行 · 展开查看");
     view.rerender(<LibraryStockRounds {...props} groups={[group([completed])]} />);
     expect(button).toHaveTextContent("实盘");
     expect(button).not.toHaveTextContent("2 个模拟运行");
@@ -442,7 +442,7 @@ describe("LibraryStockRounds", () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: /^展开Alpha Beta交易回合（[^，]+，[^）]+）$/ }));
-    expect(screen.getAllByText(/模拟运行 · Alpha Beta（ABC） ·/)).toHaveLength(2);
+    expect(screen.getAllByRole("heading", { name: "模拟回合" })).toHaveLength(2);
     expect(screen.getAllByText("进入复盘 →")).toHaveLength(3);
     await user.click(screen.getAllByRole("button", { name: "打开Alpha Beta第1次交易 共享账户" })[1]);
     expect(onOpenRound).toHaveBeenCalledWith(rows[1], ["live-episode", "run-a-episode", "run-b-episode"]);
@@ -671,8 +671,8 @@ describe("LibraryStockRounds", () => {
     );
 
     expect(screen.getAllByRole("heading", { name: "来源未知回合" })).toHaveLength(1);
-    expect(screen.getAllByRole("heading", { name: "模拟运行 · 运行标识缺失" })).toHaveLength(1);
-    expect(screen.getAllByRole("heading", { name: /^模拟运行 · Alpha Beta（ABC） ·/ })).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { name: "模拟回合（来源待识别）" })).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { name: "模拟回合" })).toHaveLength(1);
   });
 
   it("shows separate per-run amounts and the multi-run expansion cue", async () => {
@@ -714,8 +714,8 @@ describe("LibraryStockRounds", () => {
       />,
     );
 
-    expect(screen.getByText("2 个模拟运行 · 展开查看")).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { name: /^模拟运行 ·/ })).toHaveLength(2);
+    expect(screen.queryByText("2 个模拟运行 · 展开查看")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: "模拟回合" })).toHaveLength(2);
     expect(screen.getByText(/CNY 10/)).toBeInTheDocument();
     expect(screen.getByText(/CNY 20/)).toBeInTheDocument();
     expect(screen.queryByText(/CNY 30/)).not.toBeInTheDocument();

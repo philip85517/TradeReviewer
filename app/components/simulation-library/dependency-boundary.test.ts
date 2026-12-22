@@ -46,6 +46,6 @@ describe('preview dependency boundary', () => {
         expect(resolved, `${file}: ${target}`).toBeTruthy(); if (resolved) visit(resolved);
       }
     }
-    visit(resolve('app/components/simulation-library/library-preview.tsx'));
+    visit(resolve('app/components/simulation-library/simulation-library.tsx'));
   });
 });

@@ -1,6 +1,8 @@
 import { RefreshCw, Search, X } from 'lucide-react';
+import Decimal from 'decimal.js';
 import { useRef, useState } from 'react';
-import type { LibraryOptions, PracticeKey, PracticePage, PracticeQuery } from '../../lib/library-preview/contracts';
+import type { LibraryOptions, PracticeKey, PracticePage, PracticeQuery } from '../../lib/simulation-library/contracts';
+import { formatMoney } from '../../lib/simulation-library/format';
 import { MetricValue } from './metric-value';
 import { InfoPopover } from './info-popover';
 import './practice-list.css';
@@ -19,6 +21,20 @@ type Props = {
   onOpen?: (key: PracticeKey, target: HTMLElement) => void;
 };
 const defaultQuery: PracticeQuery = { from: '', to: '', market: 'all', accountId: 'all', search: '', sort: 'date-asc', pageIndex: 1, pageSize: 6 };
+function hasOpenQuantity(value: PracticePage['rows'][number]['openQuantity']) {
+  if (value.state !== 'known') return false;
+  try { return new Decimal(value.value).gt(0); } catch { return false; }
+}
+function valuationStatus(row: PracticePage['rows'][number]) {
+  if (!hasOpenQuantity(row.openQuantity)) return null;
+  if (row.net.state === 'known') return '已估值';
+  return row.net.reasonCode === 'missing-end-price' ? '待期末行情' : '估值待补';
+}
+function scopeCurrency(page: PracticePage | null) {
+  if (!page) return '';
+  if (page.scopeNet.state === 'known') return page.scopeNet.value.currency;
+  return page.scopeNet.reasonCode === 'missing-fx' ? 'CNY' : '';
+}
 
 export function PracticeSearch({ query, onQueryChange, onRefresh }: Pick<Props, 'onQueryChange' | 'onRefresh'> & {query: PracticeQuery}) {
   const [draft, setDraft] = useState({ applied: query.search, text: query.search, submitted: null as string | null });
@@ -66,9 +82,11 @@ export function PracticeList({ historyRevision, page, error, onRefresh, pending 
           <PracticeSearch key={historyRevision} query={query} onRefresh={onRefresh} onQueryChange={onQueryChange} />
         </div>
         <div className="practice-list-total">
-          <span>范围总盈亏（CNY）</span>
+          <span>范围总盈亏{scopeCurrency(page) && `（${scopeCurrency(page)}）`}</span>
           {page ? <MetricValue value={page.scopeNet} /> : <span>—</span>}
           <span>当前筛选全部练习，非当前页</span>
+          {page?.scopeFx && <span className="practice-list-fx-note">混币折算：CNY · 汇率日期 {page.scopeFx.rateDate} · {page.scopeFx.cacheStatus === 'cached' ? '缓存' : '最新快照'}</span>}
+          {page?.scopeNet.state === 'unknown' && page.scopeNet.reasonCode === 'missing-fx' && <span className="practice-list-fx-note practice-list-fx-note--missing">混币折算：汇率待补齐</span>}
         </div>
         <div className="practice-list-feedback">
           {page && (error ? <span>上次结果 · 更新未生效</span> : pending ? <span>上次结果 · 更新中</span> : null)}
@@ -87,13 +105,16 @@ export function PracticeList({ historyRevision, page, error, onRefresh, pending 
             <th>练习</th><th>标的</th><th>代码</th><th>成交笔数</th>
             <th><InfoPopover label="内部配对说明">内部配对是练习内成交之间的配对，不代表独立练习。</InfoPopover>内部配对</th><th>未平仓数量</th>
           </tr></thead>
-          <tbody>{page?.rows.map(row => <tr key={row.key.practiceId}>
+          <tbody>{page?.rows.map(row => {
+            const status = valuationStatus(row);
+            return <tr key={row.key.practiceId}>
             <td>{row.practiceDate}</td>
-            <td><div className="practice-identity"><button id={`practice-row-${row.key.practiceId}`} type="button" className="practice-button" aria-describedby={!onOpen ? 'practice-open-reason' : undefined} aria-disabled={!onOpen || undefined} onClick={event => onOpen?.(row.key, event.currentTarget)}>{row.instrument.name} · {row.practiceDate} #{String(row.sequence).padStart(2, '0')}</button><InfoPopover label="查看完整练习身份">{row.instrument.name} · {row.practiceDate} #{String(row.sequence).padStart(2, '0')}</InfoPopover></div></td>
+            <td><div className="practice-identity"><button id={`practice-row-${row.key.practiceId}`} type="button" className="practice-button" aria-describedby={!onOpen ? 'practice-open-reason' : undefined} aria-disabled={!onOpen || undefined} onClick={event => onOpen?.(row.key, event.currentTarget)}>{row.instrument.name} · {row.practiceDate} #{String(row.sequence).padStart(2, '0')}</button><InfoPopover label="查看完整练习身份"><div>{row.instrument.name} · {row.practiceDate} #{String(row.sequence).padStart(2, '0')}</div><div>原币净盈亏：{formatMoney(row.net).fullValue}</div><div>练习收益率：{row.returnRate.state === 'known' ? new Decimal(row.returnRate.value).times(100).toDecimalPlaces(4).toString() + '%' : row.returnRate.reason}</div></InfoPopover></div></td>
             <td><span className="practice-instrument" title={row.instrument.name}>{row.instrument.name}</span></td><td>{row.instrument.symbol}</td><td>{row.executionCount}</td>
             <td>{row.pairCount.state === 'known' ? row.pairCount.value : <>—<InfoPopover label="内部配对数量未知说明">{row.pairCount.reason}</InfoPopover></>}</td>
-            <td>{row.openQuantity.state === 'known' ? <span title={row.openQuantity.value}>{row.openQuantity.value}</span> : <>—<InfoPopover label="未平仓数量未知说明">{row.openQuantity.reason}</InfoPopover></>}</td>
-          </tr>)}</tbody>
+            <td><span className="practice-open-quantity">{row.openQuantity.state === 'known' ? <span title={row.openQuantity.value}>{row.openQuantity.value}</span> : <>—<InfoPopover label="未平仓数量未知说明">{row.openQuantity.reason}</InfoPopover></>}{status && <span className={`practice-valuation-status practice-valuation-status--${status === '已估值' ? 'valued' : 'pending'}`}>{status}</span>}</span></td>
+          </tr>;
+          })}</tbody>
         </table>
       </div>
       <footer className="practice-list-footer">

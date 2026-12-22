@@ -1,5 +1,6 @@
+import { NO_REVEALED_EXECUTIONS } from "../../lib/replay/recall-replay";
 import { RecallRepositoryError } from "../../lib/recall/repository";
-import type { RecallDocument, RecallWorkingContext } from "../../lib/recall/types";
+import type { RecallDocument, RecallPhase, RecallWorkingContext } from "../../lib/recall/types";
 
 /**
  * Apply a save response without allowing an older network request to replace
@@ -68,7 +69,13 @@ export function reconcileRecallSaveResponse(
 export function upsertDecisionDraft(
   drafts: RecallWorkingContext[] | undefined,
   context: RecallWorkingContext,
+  phase?: RecallPhase,
 ): RecallWorkingContext[] {
+  // Pre-entry has its own phase context. In a multi-decision replay the
+  // holding context may now point at B, leaving this as the only copy of A.
+  if (phase === "pre-entry" && drafts?.some(draft =>
+    draft.decisionId === context.decisionId && draft.executionCursor !== NO_REVEALED_EXECUTIONS
+  )) return drafts;
   return [
     ...(drafts ?? []).filter((draft) => draft.decisionId !== context.decisionId),
     context,

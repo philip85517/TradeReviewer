@@ -2,8 +2,9 @@ import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import type { Room } from "../shell/app-shell";
 import type { WorkspaceView } from "./workspace-bootstrap";
 import { readWorkspacePosition, restoreWorkspacePosition, type WorkspacePosition } from "./history-position";
+import { readTradesRoute } from "../../trades/trades-url";
 
-type Page = Exclude<Room, "home">;
+type Page = Exclude<Room, "home" | "strategy">;
 type Entry = { session: string; index: number };
 type Location = { entry: Entry; browserIndex?: number };
 type Options = {
@@ -32,10 +33,8 @@ function browserEntry() {
 }
 
 function page(url: URL): Page | undefined {
-  if (url.pathname !== "/trades") return;
-  const view = url.searchParams.get("view");
-  if (view === "simulation") return;
-  return view === "insights" || view === "settings" || view === "data" ? view : "library";
+  const route = readTradesRoute(url);
+  return route.kind === "workspace" ? route.view : undefined;
 }
 
 function readLocation(): Location {
@@ -171,7 +170,7 @@ export function useWorkspaceHistory(options: Options) {
       // popstate runs after the URL has changed. Return to the exact source
       // entry before showing the existing async save/cancel dialog.
       event.stopImmediatePropagation();
-      returning.current = () => options.guard(target.pathname === "/home" ? "home" : next ?? "library", () => {
+      returning.current = () => options.guard(target.pathname === "/home" ? "home" : target.pathname === "/strategy" ? "strategy" : next ?? "library", () => {
         approved.current = target.href;
         history.go(delta);
       });

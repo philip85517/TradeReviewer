@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { LiveDetail } from "../trades/live-directory";
+import type { LiveFillPageOptions } from "./live-index-store";
 import type { TradeRevision, TradeRevisionResult, TradeRevisionDeltaResult } from "./trade-revisions";
 import type { DatabaseSync } from "node:sqlite";
 import type { TagSuggestionRecord } from "../insights/types";
@@ -78,8 +79,8 @@ export class SqliteStore {
     return this.query.getLiveDirectory();
   }
 
-  getLiveFillPage(page: number, revision: string) {
-    return this.query.getLiveFillPage(page, revision);
+  getLiveFillPage(page: number, revision: string, options?: LiveFillPageOptions) {
+    return this.query.getLiveFillPage(page, revision, options);
   }
 
   matchesLiveDirectoryRevision(revision: string): boolean {

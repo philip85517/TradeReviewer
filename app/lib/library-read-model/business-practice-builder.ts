@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import Decimal from "decimal.js";
 import { canonicalInstrumentId } from "../instruments/display-name";
 import { practiceDateFromFileName } from "../trades/practice-file-date";
-import type { PracticeDetail, PracticeKey, PracticeRow, PairPage } from "../library-preview/contracts";
+import type { PracticeDetail, PracticeKey, PracticeRow, PairPage } from "../simulation-library/contracts";
 const known = <T>(value: T) => ({ state: "known" as const, value });
 const unknown = (reasonCode = "unavailable", reason = "缺少可靠数据") => ({ state: "unknown" as const, reasonCode, reason });
 const hash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -49,11 +49,19 @@ export type Raw = {
 };
 export type Model = {
   row: PracticeRow;
+  /** Immutable date parsed from the current source; omitted from projection JSON. */
+  sourcePracticeDate?: string;
   pairs: PairPage["rows"];
   gross: ReturnType<typeof money> | ReturnType<typeof unknown>;
   fees: ReturnType<typeof money> | ReturnType<typeof unknown>;
   openFees: ReturnType<typeof money> | ReturnType<typeof unknown>;
   source: string;
+  /** Unmatched entries retained for the historical terminal valuation. */
+  openEntries?: Raw[];
+  /** Historical terminal valuation for an unmatched entry, when captured. */
+  endTradingDate?: string;
+  endValuation?: PracticeDetail["endValuation"];
+  unrealizedGross?: PracticeDetail["financial"]["unrealizedGross"];
   /** Filled by the capital projection after the trade model is built. */
   capital?: PracticeDetail["capital"];
 };
@@ -153,6 +161,7 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
             fees = new Decimal(0),
             openQuantity = new Decimal(0),
             openFees = new Decimal(0);
+          const openEntries: Raw[] = [];
           const pairs: PairPage["rows"][number][] = [];
           for (const [pairId, p] of entries) {
             try {
@@ -164,6 +173,7 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
               if (!exit) {
                 openQuantity = openQuantity.plus(entry.quantity);
                 openFees = openFees.plus(entry.fee);
+                openEntries.push(entry);
                 continue;
               }
               if (!validFill(exit) || entry.side === exit.side ||
@@ -264,6 +274,7 @@ export function buildBusinessPracticeModels(rows: Raw[], batches: Batch[]): Mode
               ? money(openFees, first.currency)
               : unknown("unsupported", "成交配对不完整"),
             source,
+            ...(partial ? { openEntries } : {}),
           });
         }
         models.sort(

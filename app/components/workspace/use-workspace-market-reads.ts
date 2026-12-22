@@ -328,7 +328,9 @@ export function useWorkspaceMarketReads({
 
   const dialogDailyId = dataTarget?.instrument.id;
   const replayDailyId = activeView === "review" ? selectedRawImportedInstrument?.instrument.id : undefined;
-  const limitDaily = Boolean(quotedEntry && (activeView === "library" || activeView === "review"));
+  // Settings needs quotes for pending items. Only fetch full histories for
+  // explicit consumers and batch failures, just like the library.
+  const limitDaily = Boolean(quotedEntry && (activeView === "library" || activeView === "review" || activeView === "settings"));
   // In full-inventory mode the separate interactive subscriber promotes the
   // selected read. A focus change must not cancel the other stocks in flight.
   const historyPriorityId = limitDaily ? dialogDailyId ?? replayDailyId ?? detailDailyId : undefined;

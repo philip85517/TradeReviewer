@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { CoverageSegment, DailyCandleRecord } from "../../lib/market/contracts";
 import type { MarketDataSyncStatus } from "../../lib/market/sync-status";
@@ -21,6 +21,7 @@ import {
 import type { Category } from "../insights/pattern-insights";
 
 type WorkspaceInsightsInput = {
+  activeView: string;
   scopedTradeLibraryEntries: TradeLibraryEntry[];
   sharedAccountOptions: readonly ReviewAccountOption[];
   tradeLibraryEntries: TradeLibraryEntry[];
@@ -32,6 +33,7 @@ type WorkspaceInsightsInput = {
 };
 
 export function useWorkspaceInsights({
+  activeView,
   scopedTradeLibraryEntries,
   sharedAccountOptions,
   tradeLibraryEntries,
@@ -41,6 +43,12 @@ export function useWorkspaceInsights({
   suggestionDecisions,
   dailyCoverageByInstrument,
 }: WorkspaceInsightsInput) {
+  const strategyReturn = useRef<{
+    filter: string; episodeId: string; top: number; outcomeView: "overall" | "market" | "ipo";
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (activeView !== "review" && activeView !== "insights") strategyReturn.current = null;
+  }, [activeView]);
   const [summaryFilters, setSummaryFilters] = useState(initialReviewSummaryFilters);
   const [summaryDrafts, setSummaryDrafts] = useState<ReviewSummaryDrafts>({});
   const [insightsTab, setInsightsTab] = useState<"summary" | "patterns">("summary");
@@ -104,6 +112,7 @@ export function useWorkspaceInsights({
   }, [dailyCoverageByInstrument, marketDataCandles, marketDataStatuses, scopedTradeLibraryEntries, suggestionDecisions, summaryScope]);
 
   return {
+    strategyReturn,
     summaryFilters,
     setSummaryFilters,
     summaryDrafts,

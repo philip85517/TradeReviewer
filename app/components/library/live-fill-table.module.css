@@ -122,6 +122,7 @@
 .status[data-status="completed"] { color: #87dfb5; }
 .status[data-status="pending"] { color: #efc37a; }
 .empty { padding: 36px 12px; text-align: center; color: var(--muted); font-size: 14px; }
+.message { padding: 8px 12px; color: var(--muted); font-size: 12px; }
 
 @media (max-width: 1330px) {
   .head, .row { grid-template-columns: 234fr 177fr 166fr 83fr 120fr 144fr 116fr 82fr; }

@@ -158,7 +158,7 @@ export function useRecallPhase({
               phaseContexts: { ...working.phaseContexts, [phase]: context },
               ...(owner && working.editingContext?.decisionId === owner ? {
                 editingContext: context,
-                decisionDrafts: upsertDecisionDraft(working.decisionDrafts, context),
+                decisionDrafts: upsertDecisionDraft(working.decisionDrafts, context, phase),
               } : {}),
             } };
           });

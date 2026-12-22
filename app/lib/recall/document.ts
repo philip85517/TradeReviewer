@@ -4,6 +4,7 @@ import { reconcileRecallManualEvaluationAssociations, validateRecallManualEvalua
 import { validateRecallPlans, recallPlanAssociationBoundary } from "./plans";
 import { validateRecallRetainedState } from "./retained-bundles";
 import { validateRecallStoryboard } from "./storyboard";
+import { RecallStrategyBindingValidationError, validateRecallStrategyBinding } from "./strategy-binding";
 import { Temporal } from "@js-temporal/polyfill";
 
 import type { TradeEpisode } from "../trades/types";
@@ -392,6 +393,18 @@ function validateBaseDocument(
   for (const draft of document.working.decisionDrafts ?? []) {
     if (!decisionIds.has(draft.decisionId)) {
       invalid(`working.decisionDrafts references unknown decision ${draft.decisionId}`);
+    }
+  }
+  if (document.strategyBinding !== undefined) {
+    try {
+      validateRecallStrategyBinding(document.strategyBinding, {
+        decisionExecutionIds: new Map(
+          (decisions as RecallDecision[]).map((decision) => [decision.id, new Set(decision.executionIds)]),
+        ),
+      });
+    } catch (error) {
+      if (error instanceof RecallStrategyBindingValidationError) invalid(error.message);
+      throw error;
     }
   }
   if (!["in-progress", "completed", "needs-confirmation"].includes(String(document.status))) {

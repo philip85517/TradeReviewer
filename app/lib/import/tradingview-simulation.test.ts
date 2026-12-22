@@ -80,19 +80,16 @@ describe("TradingView simulation CSV", () => {
     });
   });
 
-  it("requires the real TradingView fee header instead of silently dropping fees", () => {
+  it("accepts exports without a fee column and defaults fees to zero", () => {
     const input = new TextEncoder().encode(csv(sampleRows).replace("手续费 CNY", "手续费"));
     expect(detectTradingViewSimulationCsv(input)).toMatchObject({
-      matched: false,
-      diagnostics: [expect.objectContaining({
-        code: "invalid-tradingview-csv",
-        message: expect.stringContaining("手续费 CNY"),
-      })],
+      matched: true,
+      confidence: 1,
     });
     expect(parseTradingViewSimulationCsv(input, {
       fileName: "回放交易_SSE_600330_2026-09-03.csv",
       sourceFileId: "missing-fee-header",
-    })).toMatchObject({ blocked: true, records: [] });
+    })).toMatchObject({ blocked: false, records: expect.arrayContaining([expect.objectContaining({ fee: "0" })]) });
   });
 
   it("normalizes paired long and short rows without using the filename date", () => {
@@ -197,6 +194,39 @@ describe("TradingView simulation CSV", () => {
     ]);
   });
 
+  it("blocks a mixed instrument file with row diagnostics and zero records", () => {
+    const source = csv(sampleRows)
+      .replace("交易编号,", "交易编号,交易品种,")
+      .split("\n")
+      .map((line, index) => index === 0 ? line : line.replace(/^([^,]*),/, "$1,600330,"))
+      .join("\n")
+      .replace("2,600330,空头出场", "2,600001,空头出场");
+    const result = parseTradingViewSimulationCsv(new TextEncoder().encode(source), {
+      fileName: "回放交易_SSE_600330_2026-09-03.csv",
+      sourceFileId: "mixed-symbol",
+    });
+    expect(result).toMatchObject({ blocked: true, records: [] });
+    expect(result.diagnostics).toEqual([expect.objectContaining({
+      code: "mixed-tradingview-instrument",
+      row: 4,
+    })]);
+  });
+
+  it("blocks malformed rows instead of partially writing the batch", () => {
+    const result = parseTradingViewSimulationCsv(new TextEncoder().encode(csv([
+      ...sampleRows,
+      ["bad", "多头进场", "not-a-date", "Buy market order", "8", "1", "8", "0", "0", "0", "0", "0", "0", "0", "0", "0", "1"],
+    ])), {
+      fileName: "回放交易_SSE_600330_2026-09-03.csv",
+      sourceFileId: "malformed-row",
+    });
+    expect(result).toMatchObject({ blocked: true, records: [] });
+    expect(result.diagnostics).toEqual([expect.objectContaining({
+      code: "invalid-tradingview-row",
+      row: 6,
+    })]);
+  });
+
   it("carries two closed pairs and an open tail through SqliteStore and the projection detail", async () => {
     const input = new TextEncoder().encode(csv([
       [
@@ -266,7 +296,9 @@ describe("TradingView simulation CSV", () => {
       expect(detail.financial.closedFees).toEqual({ state: "known", value: { amount: "3", currency: "CNY" } });
       expect(detail.financial.retainedOpenFees).toEqual({ state: "known", value: { amount: "3", currency: "CNY" } });
       expect(detail.financial.totalFees).toEqual({ state: "known", value: { amount: "6", currency: "CNY" } });
-      expect(detail.financial.practiceNet).toMatchObject({ state: "unknown", reasonCode: "open-position" });
+      // 07 closed the position-state ambiguity: without an end price the
+      // financial result is unknown for the missing-end-price reason.
+      expect(detail.financial.practiceNet).toMatchObject({ state: "unknown", reasonCode: "missing-end-price" });
       expect(detail.financial.unrealizedGross).toMatchObject({ state: "unknown", reasonCode: "missing-end-price" });
       expect(detail.capital.value).toEqual({ state: "known", value: { amount: "100000", currency: "CNY" } });
       expect(detail.actions.find((action) => action.id === "save-capital")).toMatchObject({ available: true, reason: "", reasonCode: "" });

@@ -6,7 +6,6 @@ import {
 import { reviewTagLabel } from "../../lib/reviews/review-tags";
 import { dashboardStableShortId } from "../../lib/reviews/dashboard";
 import { tradeExecutionTradingDate, type TradeLibraryEntry } from "../../lib/trades/library";
-import { tradingViewEpisodeBusinessScope } from "../../lib/trades/tradingview-account-identity";
 
 export type LibraryFilterOption = Readonly<{
   id: string;
@@ -17,7 +16,6 @@ export type LibraryFilterOptions = Readonly<{
   brokers: readonly LibraryFilterOption[];
   accounts: readonly LibraryFilterOption[];
   years: readonly LibraryFilterOption[];
-  simulationRuns: readonly LibraryFilterOption[];
   positionStatuses: readonly LibraryFilterOption[];
   dataStatuses: readonly LibraryFilterOption[];
   tags: readonly LibraryFilterOption[];
@@ -110,44 +108,6 @@ function accountOptions(entries: TradeLibraryEntry[]): LibraryFilterOption[] {
     .sort(compareOption);
 }
 
-function runOptions(entries: TradeLibraryEntry[]): LibraryFilterOption[] {
-  const runs = new Map<string, { instrumentName: string; symbol: string }>();
-  const add = (runId: string | undefined, entry: TradeLibraryEntry) => {
-    if (!runId || runs.has(runId)) return;
-    runs.set(runId, {
-      instrumentName: entry.instrument.name,
-      symbol: entry.instrument.symbol,
-    });
-  };
-  for (const entry of entries) {
-    const legacyEpisodes = entry.episodes.filter(
-      ({ episode }) => !tradingViewEpisodeBusinessScope(episode),
-    );
-    const legacyRunIds = new Set(
-      legacyEpisodes
-        .map(({ episode }) => episode.simulationRunId)
-        .filter((runId): runId is string => Boolean(runId)),
-    );
-    if (
-      entry.episodes.length === 0 ||
-      (legacyEpisodes.length > 0 && (!entry.simulationRunId || legacyRunIds.has(entry.simulationRunId)))
-    ) add(entry.simulationRunId, entry);
-    for (const item of entry.episodes) {
-      if (tradingViewEpisodeBusinessScope(item.episode)) continue;
-      add(item.episode.simulationRunId, entry);
-      for (const execution of item.episode.executions) {
-        add(execution.source.simulationRunId, entry);
-      }
-    }
-  }
-  return [...runs.entries()]
-    .map(([id, instrument]) => ({
-      id,
-      label: formatSimulationRunLabel(id, instrument),
-    }))
-    .sort(compareOption);
-}
-
 function yearOptions(entries: TradeLibraryEntry[]): LibraryFilterOption[] {
   const years = new Set<string>();
   for (const entry of entries) {
@@ -178,7 +138,6 @@ export function buildLibraryFilterOptions(entries: TradeLibraryEntry[]): Library
     brokers: brokerOptions(entries),
     accounts: accountOptions(entries),
     years: yearOptions(entries),
-    simulationRuns: runOptions(entries),
     positionStatuses: valueOptions([
       { id: "open", label: "持仓中" },
       { id: "closed", label: "已平仓" },

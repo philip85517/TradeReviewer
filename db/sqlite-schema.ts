@@ -1,3 +1,4 @@
+import { PRACTICE_DATE_V42 } from "./practice-date-schema";
 import { LIVE_INDEX_HOLDING_QUOTE_SCHEMA, LIVE_INDEX_HOLDING_QUOTE_GUARDED_TRIGGERS } from "./live-index-holding-quote-schema";
 import { LIVE_MARKET_BADGE_SCHEMA } from "./live-market-badge-schema";
 import { LIVE_INDEX_SCHEMA } from "./live-index-schema";
@@ -11,6 +12,9 @@ import { createHash } from "node:crypto";
 
 import { TRADINGVIEW_ACCOUNT_MIGRATION_SCHEMA } from "./tradingview-account-migration-schema";
 import { PRACTICE_CAPITAL_SCHEMA } from "./practice-capital-schema";
+import { IMPORT_BATCH_SCOPE_SCHEMA } from "./import-batch-scope-schema";
+import { LIBRARY_PROJECTION_VALUATION_V40 } from "./library-projection-valuation-schema";
+import { STRATEGY_SCHEMA_V41 } from "./strategy-schema";
 
 export interface SqliteMigration {
   readonly version: number;
@@ -618,4 +622,8 @@ ${LIVE_INDEX_HOLDING_QUOTE_GUARDED_TRIGGERS}
 ${HOME_DAILY_CANDLE_TRIGGER_GUARD_V37}
   `),
   migration(38, "adopt-home-full-release-schema", HOME_FULL_SCHEMA),
+  migration(39, "index-import-batch-account-and-monthly-scopes", IMPORT_BATCH_SCOPE_SCHEMA),
+  migration(40, "historical-ending-candle-valuation", LIBRARY_PROJECTION_VALUATION_V40),
+  migration(41, "create-strategy-workbench-tables", STRATEGY_SCHEMA_V41),
+  migration(42, "persist-practice-dates-and-sequences", PRACTICE_DATE_V42),
 ];

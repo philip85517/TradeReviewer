@@ -1,0 +1,144 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { StrategyDefinition, StrategyDefinitionInput, StrategyRun } from "../../lib/contracts/strategy";
+import { DefinitionEditor } from "./definition-editor";
+import { strategyApi as api } from "./strategy-api";
+import { RunPanel } from "./run-panel";
+import { LinkedReviews, readReviewPosition } from "./linked-reviews";
+import "./workbench.css";
+
+const storageKey = "strategy:selected";
+function remember(id: string) {
+  try { sessionStorage.setItem(storageKey, id); } catch { /* navigation still works */ }
+}
+
+export function StrategyWorkbench() {
+  const [items, setItems] = useState<StrategyDefinition[]>([]);
+  const [selected, setSelected] = useState<StrategyDefinition>();
+  const [run, setRun] = useState<StrategyRun>();
+  const [editor, setEditor] = useState<"new" | "edit">();
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [linked, setLinked] = useState(false);
+  const [position, setPosition] = useState<ReturnType<typeof readReviewPosition>>();
+  const linkedTrigger = useRef<HTMLButtonElement>(null);
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      const definitions = await api.list();
+      let last = "";
+      try { last = sessionStorage.getItem(storageKey) ?? ""; } catch { /* select first */ }
+      const source = readReviewPosition();
+      const current = definitions.find(d => d.id === (source?.strategy ?? last)) ?? definitions[0];
+      const restored = current && await api.latest(current);
+      if (cancelled) return;
+      if (source && source.strategy === current?.id) {
+        setPosition(source);
+        setLinked(true);
+      }
+      setItems(definitions);
+      setSelected(current);
+      setRun(restored);
+      setBusy(false);
+    }
+    void load().catch(e => {
+      if (!cancelled) { setError(e.message); setBusy(false); }
+    });
+    return () => { cancelled = true; };
+  }, [attempt]);
+
+  async function execute(work: () => Promise<void>) {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await work();
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "请求失败，请重试");
+      return false;
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+  function choose(definition: StrategyDefinition | undefined, active?: StrategyRun) {
+    remember(definition?.id ?? "");
+    setSelected(definition);
+    setRun(active);
+  }
+  function save(input: StrategyDefinitionInput) {
+    void execute(async () => {
+      const next = await api.save(input, editor === "edit" ? selected : undefined);
+      setItems([next, ...items.filter(d => d.id !== next.id)]);
+      choose(next);
+      setEditor(undefined);
+    });
+  }
+  function remove() {
+    if (!selected || !window.confirm(`确认删除策略“${selected.name}”？已保存的运行记录将保留。`)) return;
+    void execute(async () => {
+      await api.remove(selected);
+      const remaining = items.filter(d => d.id !== selected.id);
+      setItems(remaining);
+      choose(remaining[0]);
+      if (remaining[0]) setRun(await api.latest(remaining[0]));
+    });
+  }
+  const open = (action: "new" | "edit") => { setError(""); setEditor(action); };
+  return <main className="st-workbench">
+    <header className="st-heading">
+      <div><h1>策略工作台</h1><p>日涨幅轮动（演示） · 双标的模拟行情 · 人民币</p></div>
+      <div className="st-actions">
+        {selected && <>
+          <select aria-label="选择策略" value={selected.id} disabled={busy}
+            onChange={e => {
+              const item = items.find(d => d.id === e.target.value)!;
+              void execute(async () => choose(item, await api.latest(item)));
+            }}>
+            {items.map(d => <option key={d.id} value={d.id}>{d.name} · v{d.version}</option>)}
+          </select>
+          <button ref={linkedTrigger} disabled={busy} aria-haspopup="dialog" onClick={() => setLinked(true)}>关联复盘</button>
+          <button disabled={busy} onClick={() => open("edit")}>编辑</button>
+          <button disabled={busy} onClick={remove}>删除</button>
+        </>}
+        <button className="st-primary" disabled={busy || (!items.length && !!error)}
+          onClick={() => open("new")}>新建策略</button>
+      </div>
+    </header>
+    {linked && selected && <LinkedReviews definition={selected} position={position} close={() => {
+      setLinked(false);
+      setPosition(undefined);
+      const state = { ...history.state };
+      delete state.strategyReview;
+      history.replaceState(state, "", "/strategy");
+      requestAnimationFrame(() => linkedTrigger.current?.focus({ preventScroll: true }));
+    }} />}
+    {!editor && error && <div className="st-error" role="alert">{error}
+      <button disabled={busy} onClick={() => { setBusy(true); setError(""); setAttempt(a => a + 1); }}>重新读取</button>
+    </div>}
+    {editor && <DefinitionEditor definition={editor === "edit" ? selected : undefined}
+      busy={busy} error={error} save={save} cancel={() => { setEditor(undefined); setError(""); }} />}
+    {selected && run ? <RunPanel key={run.id} definition={selected} run={run}
+      busy={busy} suspended={linked || !!editor || !!error}
+      advance={() => execute(async () => setRun(await api.advance(run)))}
+      view={date => execute(async () => setRun(await api.view(run, date)))} /> :
+      <section className="st-card st-start">
+        <h2>{selected?.name ?? (busy ? "正在读取策略…" : error ? "策略暂不可用" : "尚未创建策略")}</h2>
+        {selected ? <>
+          <p>v{selected.version} · {selected.market} · {selected.currency}</p>
+          <dl>{(["entry", "risk", "exit"] as const).map((key, i) => <div key={key}>
+            <dt>{["入场", "风控", "退出"][i]}</dt><dd>{selected.rules[key].map(r => r.label).join(" · ")}</dd>
+          </div>)}</dl>
+          <button className="st-primary" disabled={busy || !!error}
+            onClick={() => void execute(async () => setRun(await api.start(selected)))}>开始回放</button>
+        </> : !busy && !error && <p>新建策略，保存入场、风控和退出检查清单后，观察逐日调仓。</p>}
+      </section>}
+    <p className="st-caption">高市值 · 流动性 · 周线回撤 EMA20　暂缺可核验的历史市值与真实成交额，尚未开放运行。</p>
+  </main>;
+}

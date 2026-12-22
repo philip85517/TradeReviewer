@@ -9,6 +9,7 @@ import { snapshotOwnerLabel } from "./recall-format";
 import { useToast } from "../ui/toast-provider";
 import type { RecallPersistence } from "./use-recall-persistence";
 import type { RecallChartHandle, RecallConfirmRequest } from "./recall-workspace";
+import { marketRevealCursor } from "./recall-working-graph";
 
 type SnapshotCaptureOptions = {
   chartHandleRef: RefObject<RecallChartHandle | null>;
@@ -110,8 +111,14 @@ export function useRecallSnapshotCapture({
         setError("截图文字可能被裁切；已取消留存，请调整视野后重试。");
         return;
       }
+      const drawingCutoff = replay && !snapshotEdit
+        ? marketRevealCursor(replay) ?? replay.cursor
+        : undefined;
+      const snapshotDrawings = drawingCutoff
+        ? drawingHistoryRef.current.present.filter(drawing => drawing.createdAtCursor <= drawingCutoff)
+        : drawingHistoryRef.current.present;
       const nextSnapshot = {
-        ...createSnapshot(undefined, selectedDecisionId, timeframe, replay, drawingHistoryRef.current.present, chartCandles, captureResult),
+        ...createSnapshot(undefined, selectedDecisionId, timeframe, replay, snapshotDrawings, chartCandles, captureResult),
         phase,
         hasSeenFuture: document.working.hasSeenFuture === true,
       };
@@ -137,6 +144,7 @@ export function useRecallSnapshotCapture({
     setDocument,
     setError,
     showToast,
+    snapshotEdit,
     timeframe,
     unmatchedDecisionIds,
   ]);

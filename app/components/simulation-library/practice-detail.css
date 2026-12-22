@@ -31,7 +31,11 @@
 .practice-detail__grid dt { color:#a8b6cb; font-size:12px; }
 .practice-detail__grid dd { margin:4px 0 0; overflow-wrap:anywhere; }
 .practice-detail__reason { font-size:12px; color:#a8b6cb; margin-left:4px; }
+.practice-detail__end-valuation, .practice-detail__valuation-missing { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px; }
+.practice-detail__valuation-missing strong { color:#f3ba2f; font-weight:500; }
+.practice-detail__grid, .practice-detail__metrics { font-variant-numeric:tabular-nums; }
 .practice-detail__actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+div.practice-detail__actions { align-items:flex-start; }
 @media(max-width:899px) { .practice-detail__metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:599px) { .practice-detail__metrics { grid-template-columns:1fr; } .practice-detail__header { align-items:flex-start; flex-direction:column; } }
 .practice-detail, .practice-detail__panel, .practice-detail__metrics, .practice-detail__metrics > div { min-width:0; }
@@ -62,4 +66,20 @@
 .practice-detail__actions :is(input, select) {
   min-height:36px; border:1px solid #40566d; border-radius:6px; padding:0 8px;
   font-size:14px; color:inherit; background:#162332;
+}
+
+.practice-detail__actions button {
+  min-height:36px; padding:0 12px; color:#e4f0ff; border:1px solid #5075a0;
+  border-radius:6px; background:#213a57; cursor:pointer;
+}
+.practice-detail__actions button:hover:not(:disabled) { background:#2d4869; }
+.practice-detail__actions button:disabled { opacity:.55; cursor:default; }
+.practice-detail__actions label { display:flex; gap:8px; align-items:center; }
+/* Reserve a message line while editing so a failed request does not move
+   the adjacent action or the retry target. */
+form.practice-detail__actions { position:relative; padding-bottom:28px; max-width:100%; }
+form.practice-detail__actions button[type=submit] { min-width:104px; }
+form.practice-detail__actions [role=alert] {
+  position:absolute; bottom:0; left:0; right:0;
+  font-size:13px; line-height:20px; color:#ffc7ba;
 }

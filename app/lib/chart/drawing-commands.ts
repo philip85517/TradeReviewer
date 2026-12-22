@@ -75,7 +75,8 @@ export function applyDrawingCommand(
   }
 
   if (command.type === "clear-unlocked") {
-    const next = present.filter((drawing) => drawing.locked);
+    const next = present.filter((drawing) =>
+      drawing.locked || (knowledgeCursor !== undefined && drawing.createdAtCursor > knowledgeCursor));
     return next.length === present.length ? history : commit(history, next);
   }
 

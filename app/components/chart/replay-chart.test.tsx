@@ -5,7 +5,7 @@ import { createRef, startTransition, Suspense, type ComponentProps } from "react
 import type { Time } from "lightweight-charts";
 import * as capture from "./canonical-chart-capture";
 
-const engine = vi.hoisted(() => ({ primitive: null as ReturnType<typeof createExecutionMarkerPrimitive> | null, primitiveMarkers: [] as Array<{ price: number; executionIds?: string[] }>, priceRange:{from:0,to:0}, data: [] as { time: number }[], visible: [] as number[], range: { from: 0, to: 0 }, rangeCalls: [] as Array<{ from: number; to: number }>, rangeDataCounts: [] as number[], rangeHandler: null as (() => void) | null, setDataCalls: 0, planLines: [] as {price:number; title:string}[], removedLines: 0, markers: [] as unknown[], seriesOptions: [] as unknown[], clickHandler: null as ((param: { point?: {x:number;y:number}; hoveredInfo?: { objectId?: unknown } }) => void) | null }));
+const engine = vi.hoisted(() => ({ primitive: null as ReturnType<typeof createExecutionMarkerPrimitive> | null, primitiveMarkers: [] as Array<{ price: number; executionIds?: string[] }>, priceRange:{from:0,to:0}, data: [] as { time: number }[], visible: [] as number[], range: { from: 0, to: 0 }, rangeCalls: [] as Array<{ from: number; to: number }>, rangeDataCounts: [] as number[], rangeHandler: null as (() => void) | null, crosshairHandler: null as unknown, setDataCalls: 0, planLines: [] as {price:number; title:string}[], removedLines: 0, removedCharts: 0, detachedPrimitives: 0, markers: [] as unknown[], seriesOptions: [] as unknown[], clickHandler: null as ((param: { point?: {x:number;y:number}; hoveredInfo?: { objectId?: unknown } }) => void) | null }));
 vi.mock("./drawing-canvas", () => ({ DrawingCanvas: () => null }));
 vi.mock("lightweight-charts", () => ({
   TickMarkType: { Year: 0, Month: 1, DayOfMonth: 2, Time: 3, TimeWithSeconds: 4 },
@@ -13,8 +13,8 @@ vi.mock("lightweight-charts", () => ({
   createSeriesMarkers: () => ({ setMarkers: (markers: unknown[]) => { engine.markers = markers; } }),
   defaultHorzScaleBehavior: () => class {},
   createChartEx: () => ({
-    applyOptions: () => {}, remove: () => {}, subscribeCrosshairMove: () => {}, subscribeClick: (handler: (param: { point?: {x:number;y:number}; hoveredInfo?: { objectId?: unknown } }) => void) => { engine.clickHandler = handler; }, unsubscribeClick: () => { engine.clickHandler = null; },
-    timeScale: () => ({ subscribeVisibleLogicalRangeChange: (handler: () => void) => { engine.rangeHandler = handler; }, fitContent: () => { engine.visible = engine.data.map(bar => bar.time); }, getVisibleLogicalRange: () => engine.range, getVisibleRange: () => { const from = engine.data[Math.max(0, Math.round(engine.range.from))]?.time; const to = engine.data[Math.min(engine.data.length - 1, Math.round(engine.range.to))]?.time; return from === undefined || to === undefined ? null : { from, to }; }, setVisibleLogicalRange: (range: { from: number; to: number }) => { engine.range = range; engine.rangeCalls.push(range); engine.rangeDataCounts.push(engine.data.length); } }),
+    applyOptions: () => {}, remove: () => { engine.removedCharts += 1; }, subscribeCrosshairMove: (handler: unknown) => { engine.crosshairHandler = handler; }, unsubscribeCrosshairMove: () => { engine.crosshairHandler = null; }, subscribeClick: (handler: (param: { point?: {x:number;y:number}; hoveredInfo?: { objectId?: unknown } }) => void) => { engine.clickHandler = handler; }, unsubscribeClick: () => { engine.clickHandler = null; },
+    timeScale: () => ({ subscribeVisibleLogicalRangeChange: (handler: () => void) => { engine.rangeHandler = handler; }, unsubscribeVisibleLogicalRangeChange: () => { engine.rangeHandler = null; }, fitContent: () => { engine.visible = engine.data.map(bar => bar.time); }, getVisibleLogicalRange: () => engine.range, getVisibleRange: () => { const from = engine.data[Math.max(0, Math.round(engine.range.from))]?.time; const to = engine.data[Math.min(engine.data.length - 1, Math.round(engine.range.to))]?.time; return from === undefined || to === undefined ? null : { from, to }; }, setVisibleLogicalRange: (range: { from: number; to: number }) => { engine.range = range; engine.rangeCalls.push(range); engine.rangeDataCounts.push(engine.data.length); } }),
     addSeries: (kind: string) => ({
       attachPrimitive: (primitive: ReturnType<typeof createExecutionMarkerPrimitive>) => {
         if (!("setMarkers" in primitive)) return;
@@ -29,12 +29,13 @@ vi.mock("lightweight-charts", () => ({
         }
         primitive.attached?.({ chart: { timeScale: () => ({ timeToCoordinate: () => 100, logicalToCoordinate: () => 100, width: () => 300 }) }, series: { priceToCoordinate: () => 100 }, requestUpdate: () => {} } as never);
       },
+      detachPrimitive: () => { engine.detachedPrimitives += 1; },
       setData: (data: { time: number }[]) => { if (kind === "candle") { engine.data = data; engine.setDataCalls += 1; } },
       applyOptions: (options: unknown) => { if (kind === "candle") engine.seriesOptions.push(options); }, priceToCoordinate: (p:number)=>p, coordinateToPrice:(p:number)=>p, priceScale: () => ({ applyOptions: () => {}, setVisibleRange:(r:{from:number;to:number})=>{engine.priceRange=r;} }), createPriceLine: (line: {price:number; title:string}) => { engine.planLines.push(line); return { applyOptions: () => {} }; }, removePriceLine: () => { engine.removedLines++; },
     }),
   }),
 }));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); engine.data = []; engine.visible = []; engine.range = { from: 0, to: 0 }; engine.rangeCalls = []; engine.rangeDataCounts = []; engine.rangeHandler = null; engine.setDataCalls = 0; engine.markers = []; engine.primitive = null; engine.primitiveMarkers = []; engine.seriesOptions = []; engine.clickHandler = null; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); engine.data = []; engine.visible = []; engine.range = { from: 0, to: 0 }; engine.rangeCalls = []; engine.rangeDataCounts = []; engine.rangeHandler = null; engine.crosshairHandler = null; engine.setDataCalls = 0; engine.markers = []; engine.primitive = null; engine.primitiveMarkers = []; engine.seriesOptions = []; engine.clickHandler = null; engine.removedCharts = 0; engine.detachedPrimitives = 0; });
 
 it("keeps axis ticks short while preserving Beijing dates across midnight", () => {
   const time = "2025-12-31T20:30:45Z";
@@ -67,6 +68,41 @@ it("invalidates chart preparation for visible input mutations and preserves the 
   const replacement = { ...bars[1], tradingDates: [...bars[1].tradingDates] };
   bars[1] = replacement;
   expect(slot.observe(bars, executions).observation.valid()[0]).toBe(replacement);
+});
+
+it("cancels a late SDK import when the chart unmounts", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const props: ComponentProps<typeof ReplayChart> = {
+    candles: [{ time: "2025-01-02T10:00:00Z", open: 1, high: 3, low: 1, close: 2, volume: 10 }],
+    executions: [], cursor: "2025-01-03T00:00:00Z", averageCost: 0, drawings: [], activeTool: "cursor",
+    episodeId: "late-import", selectedDrawingId: null, plannedRiskAmount: undefined, currency: "USD",
+    onSelectDrawing: () => {}, onCommand: () => {},
+    settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
+  };
+  render(<ReplayChart {...props} />);
+  cleanup();
+  await act(async () => { await Promise.resolve(); });
+  expect(engine.primitive).toBeNull();
+  expect(engine.removedCharts).toBe(0);
+});
+
+it("detaches SDK subscriptions and primitives on chart unmount", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const props: ComponentProps<typeof ReplayChart> = {
+    candles: [{ time: "2025-01-02T10:00:00Z", open: 1, high: 3, low: 1, close: 2, volume: 10 }],
+    executions: [], cursor: "2025-01-03T00:00:00Z", averageCost: 0, drawings: [], activeTool: "cursor",
+    episodeId: "unmount", selectedDrawingId: null, plannedRiskAmount: undefined, currency: "USD",
+    onSelectDrawing: () => {}, onCommand: () => {},
+    settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "teal-red" },
+  };
+  render(<ReplayChart {...props} />);
+  await waitFor(() => expect(engine.primitive).not.toBeNull());
+  cleanup();
+  expect(engine.removedCharts).toBe(1);
+  expect(engine.detachedPrimitives).toBe(1);
+  expect(engine.clickHandler).toBeNull();
+  expect(engine.rangeHandler).toBeNull();
+  expect(engine.crosshairHandler).toBeNull();
 });
 
 it("updates marker data after a same-array execution mutation", async () => {

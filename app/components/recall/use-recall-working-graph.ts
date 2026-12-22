@@ -9,7 +9,7 @@ import { decisionDraftFor, nowIso, touchRecallDraft, upsertDecisionDraft } from 
 import { cloneDrawings, drawingsAtDecisionBoundary } from "./recall-snapshot";
 import {
   type WorkingGraph, decisionForExecution, mapCursorToTimeframe, marketRevealCursor, matchingTimeframeViews, persistedEditingContext,
-  replayStateIsLater, restorePersistedWorkingGraph, revealRecallExecutionBoundary, timeframeCandles,
+  replayStateIsLater, restorePersistedWorkingGraph, revealRecallExecutionBoundary, selectHoldingDrawings, timeframeCandles,
 } from "./recall-working-graph";
 import type { RecallWorkspaceProps } from "./recall-workspace-types";
 import type { RecallPersistence } from "./use-recall-persistence";
@@ -29,7 +29,6 @@ type WorkingGraphOptions = Pick<RecallPersistence, "document" | "setDocument" | 
     historyMode: boolean;
     historyReplayBackupRef: RefObject<RecallReplayCursor | null>;
     editingSnapshotId: string | null;
-    drawingHistory: DrawingHistory;
     drawingHistoryRef: RefObject<DrawingHistory>;
     setDrawingHistory: (history: DrawingHistory) => void;
     setPlaying: (playing: boolean) => void;
@@ -47,7 +46,7 @@ type WorkingGraphOptions = Pick<RecallPersistence, "document" | "setDocument" | 
 export function useRecallWorkingGraph({
   document, setDocument, markDirty, currentExecutions, chartExecutions,
   phase, replay, timeframe, selectedDecisionId, historyMode, historyReplayBackupRef,
-  editingSnapshotId, drawingHistory, drawingHistoryRef, importedTimelineCandles,
+  editingSnapshotId, drawingHistoryRef, importedTimelineCandles,
   candlesByTimeframe, timeframeAvailability, activeContextModeRef, globalWorkingContextRef,
   stageWorkingContextsRef, chartHandleRef, pendingViewportGraphRef, requestReveal, readWorkingViewport, historyWindowsRef,
   setDrawingHistory, setPlaying, setPhase, setTimeframe, setReplay, setSelectedDecisionId,
@@ -64,12 +63,24 @@ export function useRecallWorkingGraph({
     const stageDecisionId = activeContextModeRef.current === "decision" && nextSelectedDecisionId && nextSelectedDecisionId !== "global"
       ? nextSelectedDecisionId
       : null;
+    const holdingDrawings = selectHoldingDrawings({
+      phase,
+      nextReplay,
+      owner: stageDecisionId ?? "global",
+      phaseContexts: document?.working.phaseContexts,
+    });
     // Revisit the destination's annotations without restoring its later replay cursor.
     // A saved empty drawing list is intentional. Only a new decision inherits drawings.
-    const savedDrawings = stageDecisionId && stageDecisionId !== selectedDecisionId
-      ? stageWorkingContextsRef.current.get(stageDecisionId)?.drawings
-        ?? decisionDraftFor(document?.working.decisionDrafts, stageDecisionId)?.drawings
+    const enteringHoldingFromPreEntry = phase === "pre-entry" && nextReplay.revealedExecutions.length > 0;
+    const decisionDraft = stageDecisionId
+      ? decisionDraftFor(document?.working.decisionDrafts, stageDecisionId)
       : undefined;
+    // The active in-memory graph may belong to the pre-entry editor.
+    const savedDrawings = enteringHoldingFromPreEntry
+      ? holdingDrawings ?? decisionDraft?.drawings
+      : stageDecisionId && stageDecisionId !== selectedDecisionId
+        ? stageWorkingContextsRef.current.get(stageDecisionId)?.drawings ?? decisionDraft?.drawings
+        : undefined;
     if (savedDrawings) {
       const history = createDrawingHistory(cloneDrawings(savedDrawings));
       drawingHistoryRef.current = history;
@@ -78,8 +89,9 @@ export function useRecallWorkingGraph({
     // A step within the current holding view can move a panned chart.
     // Phase and decision transitions keep their own restore semantics.
     const isHoldingStep = phase === "holding" && nextSelectedDecisionId === selectedDecisionId;
+    const currentDrawings = drawingHistoryRef.current.present;
     const graph: WorkingGraph = {
-      drawings: cloneDrawings(savedDrawings ?? drawingHistory.present),
+      drawings: cloneDrawings(savedDrawings ?? currentDrawings),
       replay: nextReplay,
       timeframe,
       viewport: isHoldingStep ? undefined : globalWorkingContextRef.current?.viewport ?? chartHandleRef.current?.getViewport(),
@@ -96,7 +108,7 @@ export function useRecallWorkingGraph({
           selectedDecisionId: stageDecisionId,
           editingContext: context,
           ...(isHoldingStep ? { phaseContexts: { ...current.working.phaseContexts, [phase]: context } } : {}),
-          decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, context),
+          decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, context, enteringHoldingFromPreEntry ? "holding" : phase),
         },
       }) : current);
     } else {
@@ -110,16 +122,16 @@ export function useRecallWorkingGraph({
           executionCursor: nextReplay.executionCursor,
           selectedDecisionId: nextSelectedDecisionId,
           timeframe,
-          drawings: cloneDrawings(drawingHistory.present),
+          drawings: cloneDrawings(currentDrawings),
           editingContext: undefined,
           ...(isHoldingStep ? { phaseContexts: { ...current.working.phaseContexts, [phase]: persistedEditingContext("global", "global", graph) } } : {}),
         },
       }) : current);
     }
     markDirty();
-  }, [activeContextModeRef, chartHandleRef, document?.working.decisionDrafts, drawingHistoryRef,
+  }, [activeContextModeRef, chartHandleRef, document?.working.decisionDrafts, document?.working.phaseContexts, drawingHistoryRef,
     globalWorkingContextRef, pendingViewportGraphRef, setDrawingHistory,
-    setReplay, setSnapshotEditDirty, stageWorkingContextsRef, setDocument, drawingHistory.present, editingSnapshotId, historyMode, markDirty, phase, requestReveal, selectedDecisionId, timeframe]);
+    setReplay, setSnapshotEditDirty, stageWorkingContextsRef, setDocument, editingSnapshotId, historyMode, markDirty, phase, requestReveal, selectedDecisionId, timeframe]);
 
   // History is a temporary projection. Only the underlying working view
   // can become the departing phase, global graph or decision draft.
@@ -160,7 +172,7 @@ export function useRecallWorkingGraph({
         ...graph, viewport: graph.viewport ?? globalWorkingContextRef.current?.viewport,
       };
     } else if (selectedDecisionId && selectedDecisionId !== "global") {
-      stageWorkingContextsRef.current.set(selectedDecisionId, graph);
+      if (phase !== "pre-entry") stageWorkingContextsRef.current.set(selectedDecisionId, graph);
       leavingStageContext = persistedEditingContext("decision", selectedDecisionId, graph);
     }
     setSelectedDecisionId(decisionId);
@@ -192,7 +204,7 @@ export function useRecallWorkingGraph({
           hasSeenFuture: current.working.hasSeenFuture === true
             || Boolean(currentReplay && replayStateIsLater(global.replay, currentReplay, currentExecutions)),
           ...(leavingStageContext
-            ? { decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, leavingStageContext) }
+            ? { decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, leavingStageContext, phase) }
             : {}),
         },
       }) : current);
@@ -202,16 +214,24 @@ export function useRecallWorkingGraph({
     const decision = document.decisions.find((item) => item.id === decisionId);
     if (!decision) return;
     activeContextModeRef.current = "decision";
-    const persistedStage = decisionDraftFor(document.working.decisionDrafts, decisionId);
+    // The sidebar can jump straight from pre-entry to the opening fill.
+    // A pre-entry edit or period switch may have cached that editor under the same id.
+    const holding = document.working.phaseContexts?.holding;
+    const persistedStage = phase === "pre-entry" && holding?.decisionId === decisionId
+      ? holding
+      : decisionDraftFor(document.working.decisionDrafts, decisionId);
+    const cachedStage = phase === "pre-entry" && persistedStage
+      ? undefined
+      : stageWorkingContextsRef.current.get(decisionId);
     const boundarySnapshot = document.snapshots.filter((snapshot) => snapshot.decisionId === decisionId).at(-1);
-    const nextTimeframe = stageWorkingContextsRef.current.get(decisionId)?.timeframe
+    const nextTimeframe = cachedStage?.timeframe
       ?? (persistedStage && timeframeAvailability[persistedStage.timeframe].enabled ? persistedStage.timeframe : undefined)
       ?? (boundarySnapshot && timeframeAvailability[boundarySnapshot.timeframe].enabled ? boundarySnapshot.timeframe : timeframe);
     const nextCandles = timeframeCandles(nextTimeframe, { importedTimelineCandles, candlesByTimeframe });
     const persistedStageGraph = persistedStage
       ? restorePersistedWorkingGraph({ ...persistedStage, timeframe: nextTimeframe }, document.decisions, currentExecutions, nextCandles)
       : undefined;
-    const savedStage = stageWorkingContextsRef.current.get(decisionId) ?? persistedStageGraph;
+    const savedStage = cachedStage ?? persistedStageGraph;
     const boundaryExecution = options.boundaryExecutionId
       ? currentExecutions.find((execution) => execution.id === options.boundaryExecutionId && decision.executionIds.includes(execution.id))
       : undefined;

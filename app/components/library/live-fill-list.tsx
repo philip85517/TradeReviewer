@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { reviewState, type ReviewQueueItem } from "../../lib/reviews/review-queue";
 import type { LiveDirectoryModel } from "../../lib/trades/live-directory-client";
-import { buildLiveFills, liveFillPage, type LiveFillPage } from "../../lib/trades/live-fills";
+import { buildLiveFills, liveFillPage, LIVE_FILL_PAGE_SIZE, type LiveFillPage } from "../../lib/trades/live-fills";
 import type { TradeLibraryBrowseState } from "./library-browse-state";
 import { LiveFillTable } from "./live-fill-table";
 
@@ -14,6 +14,7 @@ type Props = {
   revision?: string;
   rows: ReviewQueueItem[];
   activity?: { from: string | null; to: string | null } | null;
+  onFilteredEpisodeIds?: (episodeIds: string[] | undefined) => void;
   children: ReactNode;
 };
 
@@ -24,41 +25,61 @@ type ExpandedFillScope = NonNullable<TradeLibraryBrowseState["expandedFill"]> & 
 
 // A directory page is scoped to one publication. Never combine a late or
 // stale page response with another account, review revision or filter.
-function useIndexedPage(first: LiveFillPage | undefined, revision: string | undefined, page: number) {
-  const [read, setRead] = useState<{revision: string; page: number; result?: LiveFillPage}>();
+function useIndexedPage(
+  first: LiveFillPage | undefined,
+  revision: string | undefined,
+  page: number,
+  options: { descending: boolean; from?: string; to?: string },
+) {
+  const [read, setRead] = useState<{key: string; result?: LiveFillPage}>();
   const [attempt, setAttempt] = useState(0);
+  const key = `${revision ?? ""}|${page}|${options.descending ? "1" : "0"}|${options.from ?? ""}|${options.to ?? ""}`;
   useEffect(() => {
-    if (!revision || !first || page === 1) return;
+    if (!revision || !first || (!options.descending && !options.from && !options.to && page === 1)) return;
     const request = new AbortController();
     const params = new URLSearchParams({ fillPage: String(page), revision });
+    if (options.descending) params.set("descending", "1");
+    if (options.from) params.set("from", options.from);
+    if (options.to) params.set("to", options.to);
     void fetch(`/api/storage/live-directory?${params}`, { signal: request.signal, cache: "no-store" })
       .then(async response => {
         if (!response.ok) throw Error("目录已变化");
         const result: LiveFillPage = await response.json();
-        if (result.page !== page || result.total !== first.total || !Array.isArray(result.rows)) throw Error("页码已变化");
-        if (!request.signal.aborted) setRead({revision, page, result});
+        const lastPage = Math.max(1, Math.ceil(result.total / LIVE_FILL_PAGE_SIZE));
+        const expectedPage = Math.min(page, lastPage);
+        if (result.page !== expectedPage || !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.rows)) throw Error("页码已变化");
+        if (!request.signal.aborted) setRead({key, result});
       }).catch(() => {
-        if (!request.signal.aborted) setRead({revision, page});
+        if (!request.signal.aborted) setRead({key});
       });
     return () => request.abort();
-  }, [first, revision, page, attempt]);
-  const current = read && read.revision === revision && read.page === page ? read : undefined;
+  }, [first, revision, page, key, options.descending, options.from, options.to, attempt]);
+  const current = read?.key === key ? read : undefined;
+  const sameRevision = read?.key.startsWith(`${revision ?? ""}|`) ?? false;
   return {
-    result: page === 1 ? first : current?.result,
+    result: !options.descending && !options.from && !options.to && page === 1 ? first : current?.result,
+    fallback: sameRevision ? read?.result ?? first : first,
     error: current && !current.result,
     retry: () => { setRead(undefined); setAttempt(n => n + 1); },
   };
 }
 
-export function LiveFillList({ browse, update, directory, revision, rows, activity, children }: Props) {
+export function LiveFillList({ browse, update, directory, revision, rows, activity, onFilteredEpisodeIds, children }: Props) {
   const { fillPage = 1, fillRange, fillDescending = false, expandedFill } = browse;
-  const indexed = useIndexedPage(directory?.fillPage, revision, fillPage);
+  const indexed = useIndexedPage(directory?.fillPage, revision, fillPage, {
+    descending: fillDescending,
+    from: fillRange?.from,
+    to: fillRange?.to,
+  });
   const from = activity?.from ?? "";
   const to = activity?.to ?? "";
   const fills = useMemo(() => directory ? undefined : buildLiveFills(rows).filter(({ tradingDate: day }) =>
     (!from || day >= from) && (!to || day <= to) &&
     (!fillRange || (day >= fillRange.from && day <= fillRange.to))), [directory, rows, from, to, fillRange]);
   const page = fills ? liveFillPage(fills, fillPage, fillDescending) : indexed.result;
+  useEffect(() => {
+    onFilteredEpisodeIds?.(directory && fillRange ? page?.episodeIds : undefined);
+  }, [directory, fillRange, onFilteredEpisodeIds, page]);
   const instruments = useMemo(() => new Map(directory
     ? directory.instruments.map(({ instrument }) => [instrument.id, instrument] as const)
     : rows.map(({ entry }) => [entry.instrument.id, entry.instrument] as const)), [directory, rows]);
@@ -71,15 +92,17 @@ export function LiveFillList({ browse, update, directory, revision, rows, activi
   useEffect(() => {
     if (page && page.page !== fillPage) update({ fillPage: page.page, expandedFill: undefined });
   }, [page, fillPage, update]);
-  if (!page) return indexed.error ? (
-    <div className="library-empty" role="alert">成交页读取失败或目录已变化，请重试或刷新交易库。
+  const tablePage = page ?? indexed.fallback ?? liveFillPage([], 1);
+  const errorMessage = !page && indexed.error ? (
+    <>成交页读取失败或目录已变化，请重试或刷新交易库。
       <button type="button" onClick={indexed.retry}>重试读取</button>
       <button type="button" onClick={() => changePage(1)}>返回第一页</button>
-    </div>
-  ) : <p className="library-empty" role="status">正在读取第 {fillPage} 页成交…</p>;
+    </>
+  ) : undefined;
   return (
     <LiveFillTable
-      page={page} busy={false} instrument={fill => instruments.get(fill.instrumentId)!}
+      page={tablePage} busy={!page} instrument={fill => instruments.get(fill.instrumentId)!}
+      status={errorMessage}
       state={fill => {
         const states = fill.episodeIds.map(id => statuses.get(id) ?? "pending");
         return states.includes("pending") ? "pending" : states.includes("deferred") ? "deferred" : "completed";

@@ -12,6 +12,7 @@ import { RecallExitEvaluations } from "./recall-exit-evaluations";
 import { RecallManualEvaluations } from "./recall-manual-evaluations";
 import { RecallPlanRevisionSection } from "./recall-plan-revisions";
 import { RecallPlanSidebar } from "./recall-plan-sidebar";
+import { RecallStrategyBindingPanel } from "./recall-strategy-binding";
 import { executionLabel, formatMarketCursor } from "./recall-format";
 
 type RecallKnowledgeCutoff = {
@@ -94,7 +95,14 @@ export function RecallStagePanels({
       phase={phase}
       compactReadOnly={phase !== "pre-entry"}
       hasSeenFuture={document.working.hasSeenFuture}
-      primaryContent={phase === "pre-entry" ? undefined : <div className="recall-plan-primary-content">
+      primaryContent={phase === "pre-entry" ? <RecallStrategyBindingPanel
+        phase={phase}
+        document={document}
+        knowledgeCutoff={knowledgeCutoff}
+        episode={displayEpisode}
+        readOnly={Boolean(editingSnapshotId)}
+        onChangeDocument={onChangeDocument}
+      /> : <div className="recall-plan-primary-content">
         {exitAtCursor && <section aria-label="本次退出">
           <h3>退出记录</h3>
           <p>{formatMarketCursor(exitAtCursor.executedAt, instrumentMarket).slice(0, executionHasExactTime(exitAtCursor) ? 16 : 10)} · {executionLabel(exitAtCursor)}</p>
@@ -115,6 +123,14 @@ export function RecallStagePanels({
           readOnly={Boolean(editingSnapshotId)}
           evaluationRevisionIds={editingSnapshotId ? viewedBundle?.evaluationRevisionIds ?? [] : undefined}
           onValidationChange={onEvaluationValidationChange}
+          onChangeDocument={onChangeDocument}
+        />}
+        {phase === "post-review" && <RecallStrategyBindingPanel
+          phase={phase}
+          document={viewedBundle ? { ...document, decisions: viewedBundle.decisions } : document}
+          knowledgeCutoff={knowledgeCutoff}
+          episode={displayEpisode}
+          readOnly={Boolean(editingSnapshotId)}
           onChangeDocument={onChangeDocument}
         />}
         {phase === "post-review" && <RecallManualEvaluations

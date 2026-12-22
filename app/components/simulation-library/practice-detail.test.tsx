@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PracticeDetailView } from './practice-detail';
-import { createMockReadPort } from '../../lib/library-preview/mock-read-port';
+import { createMockReadPort } from '../../lib/simulation-library/mock-read-port';
 
 const load = (scenario: 'reference' | 'pagination' | 'extreme' = 'reference', practiceId = 'A') => createMockReadPort(scenario).readPracticeDetail({ practiceId }, { signal: new AbortController().signal });
 const callbacks = () => ({ onBack: vi.fn(), onPairPage: vi.fn(), onRetry: vi.fn() });
@@ -201,6 +201,13 @@ describe('practice detail', () => {
     expect(screen.getByText('70')).toBeInTheDocument();
     expect(screen.getByText(/7\.00/)).toBeInTheDocument();
     expect(screen.getAllByText(/缺少结束时点价格/).length).toBeGreaterThan(0);
+    expect(screen.getByText('待期末行情')).toBeInTheDocument();
+  });
+  it('does not request an ending quote for a fully closed practice', async () => {
+    const detail = await load('reference', 'B');
+    render(<PracticeDetailView detail={detail} pairs={detail.pairs} status="ready" error="" {...callbacks()} />);
+    expect(screen.getByText(/无需估值/)).toBeInTheDocument();
+    expect(screen.queryByText('待期末行情')).not.toBeInTheDocument();
   });
   it('shows full source and independently sourced practice, historical and import times', async () => {
     const detail = await load();

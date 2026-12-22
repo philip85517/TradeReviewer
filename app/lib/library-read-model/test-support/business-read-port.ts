@@ -7,7 +7,7 @@ import {
   type LibraryReadPort,
   type PairPage,
   type ReadContext,
-} from "../../library-preview/contracts";
+} from "../../simulation-library/contracts";
 import { summarizePracticeAmounts } from "../practice-amounts";
 const known = <T>(value: T) => ({ state: "known" as const, value });
 const unknown = (reasonCode = "unavailable", reason = "缺少可靠数据") => ({

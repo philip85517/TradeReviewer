@@ -334,7 +334,7 @@ describe("LibraryFilterDrawer", () => {
     expect(trigger).toHaveFocus();
   });
 
-  it("shows simulation runs only for a compatible simulation scope and keeps stable friendly identity", async () => {
+  it("keeps simulation-run selection in the shared scope instead of the legacy drawer", async () => {
     const user = userEvent.setup();
     const liveState = { ...baseState, tradeNature: "live" as const };
     render(<Harness initial={liveState} />);
@@ -347,7 +347,6 @@ describe("LibraryFilterDrawer", () => {
     render(<Harness initial={baseState} />);
     await user.click(screen.getByRole("button", { name: "打开高级筛选" }));
     const simulationDialog = screen.getByRole("dialog", { name: "高级筛选" });
-    expect(within(simulationDialog).getByRole("combobox", { name: "模拟运行" })).toBeInTheDocument();
-    expect(within(simulationDialog).getByRole("option", { name: /Alpha Beta（ABC）/ })).toBeInTheDocument();
+    expect(within(simulationDialog).queryByRole("combobox", { name: "模拟运行" })).not.toBeInTheDocument();
   });
 });

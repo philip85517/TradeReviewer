@@ -64,6 +64,12 @@ describe("live browse URL protocol", () => {
     expect(readLiveBrowse(Object.fromEntries(new URL(href, "http://localhost").searchParams)).browse)
       .toEqual({mode: "stocks", ...fields});
     expect(readLiveBrowse({fillPage: "-1", fillFrom: "2026-02-30", fillTo: "2026-03-06"}).browse).toEqual({});
+    expect(readLiveBrowse({tab: "fills", fillOrder: "desc"}).browse).toMatchObject({mode: "stocks", showFills: true, fillDescending: true});
+    expect(liveBrowseHref("/trades", {...DEFAULT_TRADE_LIBRARY_BROWSE_STATE, fillDescending: true}, liveScope(), null))
+      .toBe("/trades?tab=fills&fillOrder=desc");
+    const queueHref = liveBrowseHref("/trades", {...DEFAULT_TRADE_LIBRARY_BROWSE_STATE, mode: "queue", showFills: true, fillDescending: true}, liveScope(), null);
+    expect(new URL(queueHref, "http://localhost").searchParams.get("mode")).toBe("queue");
+    expect(new URL(queueHref, "http://localhost").searchParams.has("tab")).toBe(false);
   });
 
   it("rejects object-shaped or unsafe values without throwing", () => {

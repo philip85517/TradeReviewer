@@ -1,7 +1,7 @@
 import "server-only";
 
 import { readMarketBadges } from "../live-market-badges";
-import { liveBody, liveIndexRevision, matchingLiveDetail, matchingLiveDirectory, matchingLiveResult, parseLiveBridge, parsePublishedJson, readHoldingQuotes, readLiveFillPage } from "../live-index-store";
+import { liveBody, liveIndexRevision, matchingLiveDetail, matchingLiveDirectory, matchingLiveResult, parseLiveBridge, parsePublishedJson, readHoldingQuotes, readLiveFillPage, type LiveFillPageOptions } from "../live-index-store";
 import { isLiveCatalog, isLiveDetail } from "../live-projection-guards";
 import type { LiveDetail } from "../../trades/live-directory";
 import { buildRecallEvidenceEpisodes } from "../../recall/evidence-episodes";
@@ -65,6 +65,11 @@ export class InvalidLibraryScopeError extends Error {
 const verifiedDirectories = new WeakMap<DatabaseSync, {
   stamp: string;
   row: NonNullable<ReturnType<typeof matchingLiveDirectory>>;
+  fields: {
+    instruments: ReturnType<WorkspaceReads["getInstruments"]>;
+    reviews: ReturnType<WorkspaceReads["getReviews"]>;
+    recallSummaries: ReturnType<typeof listRecallReviewSummaries>;
+  };
   liveDirectoryRevision: string;
 }>();
 
@@ -128,7 +133,7 @@ export class WorkspaceQueryService {
     const liveDirectoryRevision = createHash("sha256").update(row.digest)
       .update(JSON.stringify(fields)).digest("hex");
     if (stamp !== undefined && stamp === directoryStamp(this.database)) {
-      verifiedDirectories.set(this.database, { stamp, row, liveDirectoryRevision });
+      verifiedDirectories.set(this.database, { stamp, row, fields, liveDirectoryRevision });
     }
     return { row, fields, liveDirectoryRevision };
   }
@@ -143,13 +148,16 @@ export class WorkspaceQueryService {
   getLiveDirectory(): LiveDirectoryBootstrap | null {
     const cacheable = !this.database.isTransaction;
     return new RecallEvidenceIndex(this.database).capture(() => {
-      const snapshot = this.directorySnapshot(cacheable ? directoryStamp(this.database) : undefined);
+      const snapshot = this.verifiedDirectory(cacheable);
       if (!snapshot) return null;
-      const { row, fields, liveDirectoryRevision } = snapshot;
+      const { row, liveDirectoryRevision } = snapshot;
       const fillPage = readLiveFillPage(row.body, 1);
       if (!fillPage) return null;
       const catalog = parsePublishedJson(row.body.slice(0, row.body.indexOf("\n")));
       if (!isLiveCatalog(catalog)) return null;
+      // The verified fields are shared only inside this connection. Clone the
+      // cached value at the boundary so a caller cannot mutate a later read.
+      const fields = structuredClone(snapshot.fields);
       // Directory badges use status only. Never write these summaries back to
       // storage. Management and retry paths always load the full bootstrap.
       const marketDataJobs = readMarketBadges(this.database);
@@ -165,12 +173,12 @@ export class WorkspaceQueryService {
     }).facts;
   }
 
-  getLiveFillPage(page: number, revision: string) {
+  getLiveFillPage(page: number, revision: string, options?: LiveFillPageOptions) {
     const cacheable = !this.database.isTransaction;
     return new RecallEvidenceIndex(this.database).capture(() => {
       const snapshot = this.verifiedDirectory(cacheable);
       if (!snapshot || snapshot.liveDirectoryRevision !== revision) return null;
-      return readLiveFillPage(snapshot.row.body, page);
+      return readLiveFillPage(snapshot.row.body, page, options, snapshot.row);
     }).facts;
   }
 
@@ -242,17 +250,30 @@ export class WorkspaceQueryService {
       // Keep complete account documents: empty months and cash/IPO reversal chains
       // are evidence too. Never narrow their headers into invented scoped imports.
       const imports = this.database.prepare(`
+    with target_batches(batch_id) as (
+      select e.import_batch_id
+      from executions e
+      where e.account=? and e.instrument_id=? and e.import_batch_id is not null
+      union
+      select b.id
+      from import_batches b
+      join (
+        select distinct json_extract(e.evidence_json,'$.source.fileFingerprint') as source_fingerprint
+        from executions e
+        where e.account=? and e.instrument_id=?
+          and json_extract(e.evidence_json,'$.source.fileFingerprint') is not null
+      ) f on f.source_fingerprint=b.source_fingerprint
+      union
+      select s.batch_id
+      from import_batch_scopes s
+      where s.account_id=?
+    )
     select b.reconciliation_json, r.request_json as revision_request_json
-    from import_batches b left join trade_revisions r on r.id=b.id
-    where b.id in (select import_batch_id from executions where account=? and instrument_id=?)
-     or b.source_fingerprint in (select json_extract(evidence_json,'$.source.fileFingerprint') from executions where account=? and instrument_id=?)
-     or json_extract(b.reconciliation_json,'$.monthly.accountId')=?
-     or exists(select 1 from json_each(b.reconciliation_json,'$.monthly.positions') p where json_extract(p.value,'$.accountId')=?)
-     or exists(select 1 from json_each(b.reconciliation_json,'$.monthly.events') e where json_extract(e.value,'$.accountId')=?)
-     or exists(select 1 from json_each(b.reconciliation_json,'$.monthly.zeroStockEvidence') z where json_extract(z.value,'$.accountId')=?)
-     or json_extract(r.request_json,'$.accountId')=?
+    from target_batches t
+    join import_batches b on b.id=t.batch_id
+    left join trade_revisions r on r.id=b.id
     order by b.imported_at desc,b.id
-   `).all(scope.accountId, scope.instrumentId, scope.accountId, scope.instrumentId, ...Array(5).fill(scope.accountId)) as Row[];
+   `).all(scope.accountId, scope.instrumentId, scope.accountId, scope.instrumentId, scope.accountId) as Row[];
       const importHistory = imports.map(row => projectImportHistoryMonthly(parseJson<ImportHistoryEntry>(row.reconciliation_json, "import history"), row.revision_request_json));
       const matching = (v: {
         accountId: string;
@@ -278,8 +299,13 @@ export class WorkspaceQueryService {
       `).all(scope.instrumentId, scope.accountId) as Row[];
       const monthlyRows = this.database.prepare(`
         select b.reconciliation_json, r.request_json as revision_request_json
-        from import_batches b left join trade_revisions r on r.id=b.id
-        where json_type(b.reconciliation_json,'$.monthly')='object'
+        from (
+          select distinct batch_id
+          from import_batch_scopes
+          where has_monthly=1
+        ) s
+        join import_batches b on b.id=s.batch_id
+        left join trade_revisions r on r.id=b.id
         order by b.imported_at desc, b.id
       `).all() as Row[];
       const evidence = buildRecallEvidenceEpisodes({

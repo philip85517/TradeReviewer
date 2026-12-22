@@ -33,7 +33,7 @@ import {
 } from "react";
 
 import {
-  createDrawingHistory, redoDrawingAtCursor, undoDrawingAtCursor, type DrawingHistory,
+  createDrawingHistory, type DrawingHistory,
 } from "../../lib/chart/drawing-commands";
 import type { DrawingTool, NormalizedDrawing } from "../../lib/chart/drawings";
 import { type Candle, type Timeframe } from "../../lib/market/types";
@@ -368,7 +368,7 @@ export function RecallWorkspace({
   const showingFullHistory = historyMode && !editingSnapshotId;
   const {
     visibleDrawings, manageableDrawings, canUndo, canRedo, allLocked,
-    commitDrawingHistory, applyCommand, onUndo, onRedo, onClear, onToggleLock,
+    applyCommand, onUndo, onRedo, onClear, onToggleLock,
   } = useRecallDrawings({
     drawingHistory, drawingHistoryRef, setDrawingHistory, episodeStartedAt: episode.startedAt,
     replay, timeframe, phase, selectedDecisionId, snapshotEdit, document, editingSnapshotId,
@@ -424,11 +424,7 @@ export function RecallWorkspace({
     historyMode: showingFullHistory,
     navigationLocked: Boolean(editingSnapshotId) || phase === "post-review",
     canPlay: Boolean(replay && replay.revealedCandles.length < allCandles.length),
-    changeDrawingHistory: redo => {
-      if (!replay) return;
-      const change = redo ? redoDrawingAtCursor : undoDrawingAtCursor;
-      commitDrawingHistory(change(drawingHistoryRef.current, replay.cursor, timeframe));
-    },
+    changeDrawingHistory: redo => redo ? onRedo() : onUndo(),
     selectText: () => { setPlaying(false); setActiveTool("text"); },
     nextBar, nextDecision,
     previousBar: () => { if (replay) setWorking(eventReplaySource().rewindBar(replay)); },

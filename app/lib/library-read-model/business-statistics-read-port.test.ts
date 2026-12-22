@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { initializeSqlite } from '../../../db/sqlite';
-import type { PracticeQuery } from '../library-preview/contracts';
+import type { PracticeQuery } from '../simulation-library/contracts';
 import { createBusinessProjectionReadPort } from './business-projection-read-port';
 import { handleLibraryRead } from './business-server';
 

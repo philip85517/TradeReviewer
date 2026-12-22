@@ -29,11 +29,20 @@ import { OutcomeStructure } from "./outcome-structure";
 import { OutcomeDiagnostics } from "./outcome-diagnostics";
 import { IpoBreakdown } from "./ipo-breakdown";
 import { MarketBreakdown } from "./market-breakdown";
+import { StrategyAttributionPanel } from "./strategy-attribution-panel";
 import styles from "./pattern-insights.module.css";
 import { SegmentedTabs } from "./segmented-tabs";
 
 export type Category = "all" | InsightCategory;
 type OutcomeView = "overall" | "ipo" | "market";
+export type PatternInsightsStrategyReturn = {
+  current: {
+    filter: string;
+    episodeId: string;
+    top: number;
+    outcomeView: OutcomeView;
+  } | null;
+};
 
 type Props = {
   report: PatternInsightReport;
@@ -57,6 +66,8 @@ type Props = {
   initialOutcomeView?: OutcomeView;
   category?: Category;
   onCategoryChange?: (category: Category) => void;
+  scopedEpisodeIds?: ReadonlySet<string>;
+  strategyReturn?: PatternInsightsStrategyReturn;
 };
 
 const CATEGORY_OPTIONS: Array<{
@@ -332,6 +343,7 @@ export function PatternInsights({
   onRejectSuggestion,
   onRevokeSuggestion,
   onOpenEpisode,
+  scopedEpisodeIds, strategyReturn,
   initialOutcomeView = "overall",
   category: controlledCategory,
   onCategoryChange,
@@ -401,6 +413,8 @@ export function PatternInsights({
         </div>
       </header>
 
+      {scopedEpisodeIds && strategyReturn && <StrategyAttributionPanel ids={scopedEpisodeIds}
+        position={strategyReturn} open={onOpenEpisode} outcome={outcomeView} restore={setOutcomeView} />}
       {activeOutcomeView && (
         <section aria-label="收益结构分析" style={{ marginTop: 18 }}>
           <SegmentedTabs

@@ -1,4 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -21,13 +24,20 @@ afterEach(() => {
   for (const database of databases.splice(0)) database.close();
 });
 
-function memoryStore(initial: CashBaselineState = emptyCashBaselineState()): CashSettingsStore & { settings: Record<string, unknown> } {
+function memoryStore(initial: CashBaselineState = emptyCashBaselineState()): CashSettingsStore & { settings: Record<string, unknown>; updateSettingCalls: ReturnType<typeof vi.fn> } {
   let settings: Record<string, unknown> = { [CASH_SETTINGS_KEY]: initial };
-  const store = {
+  const updateSettingCalls = vi.fn();
+  const updateSetting = <T>(key: string, update: (current: unknown) => T): T => {
+    updateSettingCalls(key, update);
+    const next = update(settings[key]);
+    settings = { ...settings, [key]: next };
+    return next;
+  };
+  const store: CashSettingsStore = {
     getSettings: vi.fn(() => settings),
-    putSettings: vi.fn((next: Record<string, unknown>) => { settings = { ...settings, ...next }; }),
-  } satisfies CashSettingsStore;
-  return { ...store, get settings() { return settings; } };
+    updateSetting,
+  };
+  return { ...store, updateSettingCalls, get settings() { return settings; } };
 }
 
 const live = {
@@ -110,7 +120,7 @@ describe("/api/trading-room/cash/baselines", () => {
     const state = await edited.json() as CashBaselineState;
     expect(state.records).toHaveLength(1);
     expect(state.records[0]).toMatchObject({ id: first.records[0].id, balance: "99.25", asOf: "2026-09-02T00:00:00.000Z" });
-    expect(store.putSettings).toHaveBeenCalledWith({ [CASH_SETTINGS_KEY]: state });
+    expect(store.updateSettingCalls).toHaveBeenCalledWith(CASH_SETTINGS_KEY, expect.any(Function));
 
     const reopened = await handlers.GET(new Request("http://localhost"));
     expect(await reopened.json()).toEqual(state);
@@ -190,7 +200,7 @@ describe("/api/trading-room/cash/baselines", () => {
     ]) {
       expect((await handlers.PUT(new Request("http://localhost", { method: "PUT", body: JSON.stringify(body) }))).status).toBe(400);
     }
-    expect(store.putSettings).not.toHaveBeenCalled();
+    expect(store.updateSettingCalls).not.toHaveBeenCalled();
     expect((await handlers.PUT(new Request("http://localhost", { method: "PUT", body: "{" }))).status).toBe(400);
 
     const failing = memoryStore();
@@ -200,5 +210,73 @@ describe("/api/trading-room/cash/baselines", () => {
 
     const malformed = memoryStore({ version: 1, records: [{ ...live, id: "bad", balance: "NaN", updatedAt: "2026-09-26T00:00:00.000Z" }] });
     expect((await createCashBaselineHandlers(malformed).GET(new Request("http://localhost"))).status).toBe(503);
+  });
+
+  it("redacts storage details from a failed formal save", async () => {
+    const failing = memoryStore();
+    failing.save = vi.fn(() => { throw new Error("SQLITE_CORRUPT: /private/path/cash.sqlite"); });
+    const response = await createCashBaselineHandlers(failing).PUT(new Request("http://localhost", {
+      method: "PUT",
+      body: JSON.stringify(live),
+    }));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { code: "storage-unavailable", message: "现金基准暂时不可用" } });
+  });
+
+  it("keeps distinct baseline writes from two SQLite connections", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "cash-baseline-race-"));
+    const file = join(directory, "settings.sqlite");
+    const first = new DatabaseSync(file);
+    const second = new DatabaseSync(file);
+    try {
+      initializeSqlite(first);
+      initializeSqlite(second);
+      const left = { ...live, accountId: "account-a" };
+      const right = { ...live, accountId: "account-b" };
+      const [a, b] = await Promise.all([
+        createCashBaselineHandlers(new CashBaselineStore(first)).PUT(new Request("http://localhost", { method: "PUT", body: JSON.stringify(left) })),
+        createCashBaselineHandlers(new CashBaselineStore(second)).PUT(new Request("http://localhost", { method: "PUT", body: JSON.stringify(right) })),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([200, 200]);
+      const check = new DatabaseSync(file);
+      try {
+        const row = check.prepare("select value_json from app_settings where key = ?").get(CASH_SETTINGS_KEY) as { value_json: string };
+        const persisted = JSON.parse(row.value_json) as CashBaselineState;
+        expect(persisted.records.map(record => record.accountId).sort()).toEqual(["account-a", "account-b"]);
+      } finally {
+        check.close();
+      }
+    } finally {
+      first.close();
+      second.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("allows only one same-revision cash baseline writer across two connections", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "cash-baseline-cas-"));
+    const file = join(directory, "settings.sqlite");
+    const first = new DatabaseSync(file);
+    const second = new DatabaseSync(file);
+    try {
+      initializeSqlite(first);
+      initializeSqlite(second);
+      const [a, b] = await Promise.all([
+        createCashBaselineHandlers(new CashBaselineStore(first)).PUT(new Request("http://localhost", { method: "PUT", body: JSON.stringify(live) })),
+        createCashBaselineHandlers(new CashBaselineStore(second)).PUT(new Request("http://localhost", { method: "PUT", body: JSON.stringify(live) })),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([200, 409]);
+      const check = new DatabaseSync(file);
+      try {
+        const row = check.prepare("select value_json from app_settings where key = ?").get(CASH_SETTINGS_KEY) as { value_json: string };
+        expect((JSON.parse(row.value_json) as CashBaselineState).records).toHaveLength(1);
+      } finally {
+        check.close();
+      }
+    } finally {
+      first.close();
+      second.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

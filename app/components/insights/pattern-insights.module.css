@@ -39,3 +39,42 @@
   font: inherit;
   white-space: nowrap;
 }
+
+.attribution {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #29374a);
+  background: var(--panel, #101a29);
+  font-size: 13px;
+}
+.attribution header, .attributionRow, .attribution label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.attribution h2 { font-size: 16px; margin: 0; }
+.attribution p, .attribution small { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+.attribution select, .attribution button {
+  font: inherit;
+  color: inherit;
+  background: #172436;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid #384d66;
+  border-radius: 6px;
+  cursor: pointer;
+  max-width: 360px;
+}
+.attribution button { color: #a7ccff; }
+.attribution button:hover { background: #243d5a; }
+.attributionGroup, .attributionRow {
+  border-top: 1px solid var(--line, #29374a);
+  margin-top: 12px;
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+.attributionGroup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 16px; }
+.attributionGroup small { grid-column: 1/-1; margin: 0; }

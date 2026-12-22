@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHttpLibraryReadPort } from './http-read-port';
-import { createMockReadPort } from '../library-preview/mock-read-port';
+import { createMockReadPort } from '../simulation-library/mock-read-port';
 import { buildStatistics } from '../library-statistics';
 
 const signal = new AbortController().signal;

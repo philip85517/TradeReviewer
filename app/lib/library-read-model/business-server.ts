@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { openReadonlySqliteDatabase } from '../../../db/sqlite';
 import { resolveRuntimeConfig } from '../../../scripts/runtime-config.mjs';
-import { LibraryReadError, type PracticeQuery } from '../library-preview/contracts';
+import { LibraryReadError, type PracticeQuery } from '../simulation-library/contracts';
 import type { StatisticsSelection } from '../library-statistics';
 import { BusinessProjectionUnavailable, createBusinessProjectionReadPort } from './business-projection-read-port';
 

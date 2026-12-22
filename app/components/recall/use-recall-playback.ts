@@ -232,7 +232,7 @@ export function useRecallPlayback({
             ...current.working,
             selectedDecisionId: stageDecisionId,
             editingContext: context,
-            decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, context),
+            decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, context, phase),
             phaseContexts: { ...current.working.phaseContexts, [phase]: context },
           },
         }) : current);

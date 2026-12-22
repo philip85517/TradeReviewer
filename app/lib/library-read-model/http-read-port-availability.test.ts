@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHttpLibraryReadPort } from './http-read-port';
-import { createMockReadPort } from '../library-preview/mock-read-port';
+import { createMockReadPort } from '../simulation-library/mock-read-port';
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
 const unavailable = (availability: string) => json({error:{code:'network',message:availability,retryable:true,availability}},503);
 const input = {mode:'simulation' as const,from:'',to:''};

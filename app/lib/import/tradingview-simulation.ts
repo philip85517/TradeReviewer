@@ -34,7 +34,6 @@ const REQUIRED_HEADERS = [
   "大小（价值）",
   "净损益 CNY",
   "回报 %",
-  "手续费 CNY",
   "有利波动 CNY",
   "有利波动 %",
   "不利波动 CNY",
@@ -179,6 +178,25 @@ export function detectTradingViewSimulationCsv(
   } catch {
     return { matched: false, confidence: 0 };
   }
+}
+
+const instrumentHeaders = ["交易品种", "标的", "证券代码", "股票代码", "品种", "Symbol", "symbol", "ticker"];
+const accountHeaders = ["账户", "账户名称", "Account", "account"];
+
+function headerContextValues(
+  input: ArrayBuffer | Uint8Array,
+  names: readonly string[],
+): Array<{ value: string; row: number }> {
+  const [headers = [], ...rows] = csvRecords(input);
+  const indexes = headers.map(text).map((header, index) => names.includes(header) ? index : -1).filter(index => index >= 0);
+  return rows.flatMap((values, index) => indexes
+    .map(column => ({ value: text(values[column]), row: index + 2 }))
+    .filter(item => item.value));
+}
+
+function contextSymbol(value: string): string {
+  const match = value.toUpperCase().match(/(?:SSE|SHSE|SZSE|SZE|SZ)?[-_ ]?(\d{6})/);
+  return match?.[1] ?? value.trim().toUpperCase();
 }
 
 function contextFromFileName(fileName: string): TradingViewSimulationContext | undefined {
@@ -348,6 +366,19 @@ export function parseTradingViewSimulationCsv(
     }]);
   }
 
+  const contextDiagnostics: ImportDiagnostic[] = [];
+  const symbols = headerContextValues(input, instrumentHeaders);
+  const unexpectedSymbols = symbols.filter(item => contextSymbol(item.value) !== context.symbol);
+  for (const item of unexpectedSymbols) {
+    contextDiagnostics.push(diagnostic("mixed-tradingview-instrument", `第 ${item.row} 行标的 ${item.value} 与文件名标的不一致`, item.row, item.value));
+  }
+  const accounts = headerContextValues(input, accountHeaders);
+  const accountValues = [...new Set(accounts.map(item => item.value.toUpperCase()))];
+  if (accountValues.length > 1) {
+    for (const item of accounts) contextDiagnostics.push(diagnostic("mixed-tradingview-account", `第 ${item.row} 行账户与文件中其他账户不一致`, item.row));
+  }
+  if (contextDiagnostics.length > 0) return blockedSimulation(contextDiagnostics);
+
   const rows = csvRows(input).map((row, index) => ({
     row,
     sourceRow: index + 2,
@@ -355,6 +386,7 @@ export function parseTradingViewSimulationCsv(
   const groups = new Map<string, PairedRows>();
   const diagnostics: ImportDiagnostic[] = [];
   const exclusions: ImportExclusion[] = [];
+  let fatal = false;
 
   for (const current of rows) {
     let id: string;
@@ -371,11 +403,13 @@ export function parseTradingViewSimulationCsv(
     } catch (error) {
       const message = error instanceof Error ? error.message : "字段无法识别";
       diagnostics.push(diagnostic("invalid-tradingview-row", `第 ${current.sourceRow} 行无法导入：${message}`, current.sourceRow));
+      fatal = true;
       continue;
     }
     const pair = groups.get(id) ?? { id };
     if (pair[currentRole]) {
       diagnostics.push(diagnostic("duplicate-tradingview-role", `交易编号 ${id} 存在重复${currentRole === "entry" ? "进场" : "出场"}行`, current.sourceRow, id));
+      fatal = true;
       continue;
     }
     pair[currentRole] = current;
@@ -400,6 +434,7 @@ export function parseTradingViewSimulationCsv(
         }
       } else {
         exclusions.push(exclusion(pair.id));
+        fatal = true;
       }
       continue;
     }
@@ -422,6 +457,7 @@ export function parseTradingViewSimulationCsv(
     } catch (error) {
       const message = error instanceof Error ? error.message : "配对字段无法识别";
       diagnostics.push(diagnostic("invalid-tradingview-pair", `交易编号 ${pair.id} 无法导入：${message}`, pair.entry.sourceRow, pair.id));
+      fatal = true;
       exclusions.push(exclusion(pair.id));
     }
   }
@@ -440,7 +476,12 @@ export function parseTradingViewSimulationCsv(
   for (const id of ambiguous) {
     diagnostics.push(diagnostic("ambiguous-tradingview-order", `交易编号 ${id} 日期精度不足以确定同日顺序或存在相反持仓，请拆分或修正后重试`, groups.get(id)?.entry?.sourceRow, id));
     exclusions.push(exclusion(id));
+    fatal = true;
   }
+  // A malformed row/pair must never leave a partially importable batch.  Keep
+  // the legal unmatched entry tail, but return no records for every other
+  // diagnostic so callers cannot accidentally persist a partial file.
+  if (fatal) return blockedSimulation(diagnostics);
   const acceptedRecords = records.filter(record => !ambiguous.has(record.source.sourceTradeId!));
   const roleOrder = (record: TradeExecution) => groups.get(record.source.sourceTradeId!)?.entry?.sourceRow === record.source.row ? 0 : 1;
   acceptedRecords.sort((left, right) =>

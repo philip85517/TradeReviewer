@@ -31,6 +31,8 @@ import {
 } from "./execution-validation";
 import { projectImportHistoryMonthly, importSnapshot, continueExecution, canCarryAccountCorrection, replacementConflict } from "./execution-evidence";
 
+export class TradingViewFileChangedError extends Error {}
+
 export class ExecutionImportRepo {
   constructor(
     private readonly database: DatabaseSync,
@@ -87,6 +89,40 @@ export class ExecutionImportRepo {
     return withSqliteTransaction(this.database, () => {
       const result = this.mergeExecutionsInTransaction(input.executions, input);
       for (const entry of input.importHistory ?? []) this.putImportHistory(entry);
+      return result;
+    });
+  }
+
+  /** Strict, idempotent boundary used by the TradingView simulation importer. */
+  mergeTradingViewImport(input: MergeTradeDataInput): ExecutionMergeReport {
+    if (!input || !Array.isArray(input.executions) || !Array.isArray(input.importHistory) || input.importHistory.length !== 1) {
+      throw new Error("Invalid TradingView import");
+    }
+    input.executions.forEach(validateExecution);
+    input.importHistory.forEach(validateImportHistory);
+    return withSqliteTransaction(this.database, () => {
+      const batch = input.importHistory![0];
+      const existing = this.database.prepare("select id, simulation_run_id from import_batches where id = ?").get(batch.id) as { id: string; simulation_run_id: string | null } | undefined;
+      // A fingerprint identifies the complete source file.  Once its batch is
+      // present, equivalent re-imports must not rewrite imported_at, history,
+      // or reviewed execution evidence.
+      if (existing) {
+        if (existing.simulation_run_id !== (batch.simulationRunId ?? null)) throw new Error("Strict simulation import conflict");
+        return { inserted: 0, duplicate: input.executions.length, conflict: 0 };
+      }
+      // A changed export needs a user decision. Never create another practice
+      // for the same source name until the replacement workflow exists.
+      const sameName = this.database.prepare(`
+        SELECT 1 FROM import_batches
+        WHERE source_type = 'tradingview' AND trade_nature = 'simulation' AND source_name = ?
+        LIMIT 1
+      `).get(batch.fileName);
+      if (sameName) throw new TradingViewFileChangedError();
+      const result = this.mergeExecutionsInTransaction(input.executions, {
+        importHistory: input.importHistory,
+        strictReconciliation: true,
+      });
+      this.putImportHistory(batch);
       return result;
     });
   }
@@ -197,7 +233,7 @@ export class ExecutionImportRepo {
 
   mergeExecutionsInTransaction(
     incoming: readonly TradeExecution[],
-    options: Omit<MergeTradeDataInput, "executions"> = {},
+    options: Omit<MergeTradeDataInput, "executions"> & { strictReconciliation?: boolean } = {},
   ): ExecutionMergeReport {
     incoming.forEach(validateExecution);
     const evidenceById = new Map<string, StoredExecutionEvidence>();
@@ -257,6 +293,9 @@ export class ExecutionImportRepo {
       simulationContexts.set(fingerprint,execution.instrument.id);
     }
     const reconciliation = reconcileExecutions(current, preparedIncoming);
+    if (options.strictReconciliation && reconciliation.conflicts.length > 0) {
+      throw new Error("Strict simulation import conflict");
+    }
     const monthly = options.importHistory?.flatMap(entry => entry.monthly ? [entry.monthly] : []) ?? [];
     const acceptedIncoming = reconciliation.acceptedIncoming.map(row => {
       const previous = originalById.get(row.id);

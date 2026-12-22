@@ -1,14 +1,8 @@
 import { openSqliteDatabase } from "../../../../db/sqlite";
+import { noStoreJson } from "../../../lib/http";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
 
 export const runtime = "nodejs";
-
-function json(body: unknown, status = 200) {
-  return Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store" },
-  });
-}
 
 export async function GET(request?: Request) {
   try {
@@ -16,7 +10,7 @@ export async function GET(request?: Request) {
       headers: { "Cache-Control": "no-store", "Content-Type": "application/json" },
     });
   } catch {
-    return json(
+    return noStoreJson(
       { error: { code: "database-unavailable", message: "Storage database is unavailable" } },
       503,
     );

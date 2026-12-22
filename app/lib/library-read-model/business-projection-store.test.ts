@@ -253,7 +253,7 @@ it("invalidates REPLACE old and new scopes and batch record counts", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-it("renumbers only the affected same-date summary bucket", () => {
+it("keeps a surviving practice ordinal after its same-date neighbor is removed", () => {
   const dir = mkdtempSync(
     join(process.cwd(), ".data/library-projection-acceptance-"),
   );
@@ -303,7 +303,7 @@ it("renumbers only the affected same-date summary bucket", () => {
   expect(rows()).toEqual([1, 2]);
   db.prepare("DELETE FROM executions WHERE id='a'").run();
   projection.publish(projection.capturePending());
-  expect(rows()).toEqual([1]);
+  expect(rows()).toEqual([2]);
   db.close();
   rmSync(dir, { recursive: true, force: true });
 });

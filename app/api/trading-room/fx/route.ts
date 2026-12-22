@@ -5,19 +5,21 @@ import {
 } from "../../../lib/fx/fx-service";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
 import type { DatabaseSync } from "node:sqlite";
-import { assertSameOriginMutation, apiErrorResponse, drainMutationBody } from "../../../lib/http";
+import { apiErrorResponse, assertSameOriginMutation, noStoreJson } from "../../../lib/http";
+import { validateFxMutation } from "../../fx/http";
 
 export const runtime = "nodejs";
 
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store" },
-  });
+function storageError(): Response {
+  return noStoreJson({ error: { code: "storage-unavailable", message: "汇率状态暂时不可用" } }, 503);
 }
 
-function storageError(): Response {
-  return json({ error: { code: "storage-unavailable", message: "汇率状态暂时不可用" } }, 503);
+async function refreshFx(service: FxService): Promise<Response> {
+  try {
+    return noStoreJson(await service.refresh());
+  } catch {
+    return storageError();
+  }
 }
 
 export function createFxHandlers(service: FxService) {
@@ -25,18 +27,14 @@ export function createFxHandlers(service: FxService) {
     async GET(request: Request) {
       void request;
       try {
-        return json(await service.ensureDaily());
+        return noStoreJson(await service.ensureDaily());
       } catch {
         return storageError();
       }
     },
     async POST(request: Request) {
       try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
-      try {
-        return json(await service.refresh());
-      } catch {
-        return storageError();
-      }
+      return refreshFx(service);
     },
   };
 }
@@ -61,14 +59,13 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    assertSameOriginMutation(request);
-    await drainMutationBody(request);
+    await validateFxMutation(request);
   } catch (error) {
     return apiErrorResponse(error);
   }
   try {
     const database = openSqliteDatabase();
-    return await createFxHandlers(getDefaultService(database)).POST(request);
+    return await refreshFx(getDefaultService(database));
   } catch {
     return storageError();
   }

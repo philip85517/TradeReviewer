@@ -3,22 +3,16 @@ import {
   readFxSnapshot,
 } from "../../lib/fx/storage";
 import { refreshFxSnapshot } from "../../lib/fx/service";
-import { assertSameOriginMutation, apiErrorResponse, drainMutationBody } from "../../lib/http";
+import { apiErrorResponse, noStoreJson } from "../../lib/http";
+import { validateFxMutation } from "./http";
 
 export const runtime = "nodejs";
 
-function json(body: unknown, status = 200) {
-  return Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store" },
-  });
-}
-
 export async function GET() {
   try {
-    return json({ snapshot: readFxSnapshot(openSqliteDatabase()) });
+    return noStoreJson({ snapshot: readFxSnapshot(openSqliteDatabase()) });
   } catch {
-    return json(
+    return noStoreJson(
       { error: { code: "database-unavailable", message: "汇率快照存储不可用" } },
       503,
     );
@@ -28,17 +22,16 @@ export async function GET() {
 export async function POST(request?: Request) {
   if (request) {
     try {
-      assertSameOriginMutation(request);
-      await drainMutationBody(request);
+      await validateFxMutation(request);
     } catch (error) {
       return apiErrorResponse(error);
     }
   }
   try {
     const result = await refreshFxSnapshot(openSqliteDatabase());
-    return json(result, result.status === "unavailable" ? 503 : 200);
+    return noStoreJson(result, result.status === "unavailable" ? 503 : 200);
   } catch {
-    return json(
+    return noStoreJson(
       { error: { code: "database-unavailable", message: "汇率快照存储不可用" } },
       503,
     );

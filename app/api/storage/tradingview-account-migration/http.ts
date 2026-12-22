@@ -1,8 +1,6 @@
 import { openSqliteDatabase } from "../../../../db/sqlite";
 import { TRADINGVIEW_CANONICAL_ACCOUNT_ID } from "../../../lib/trades/tradingview-account-identity";
-import {
-  TradingViewAccountMigrationStore,
-} from "../../../lib/storage/tradingview-account-migration-store";
+import { getCommittedAliases } from "../../../lib/storage/tradingview-account-migration-aliases";
 import {
   TradingViewMigrationTransactionError,
   type TradingViewMigrationCommitRequest,
@@ -10,7 +8,7 @@ import {
   type TradingViewMigrationRollbackPreviewRequest,
   type TradingViewMigrationRollbackRequest,
 } from "../../../lib/storage/tradingview-account-migration-contracts";
-import { ApiDomainError, assertSameOriginMutation, readBoundedJson, apiErrorResponse, LARGE_JSON_BODY_LIMIT } from "../../../lib/http";
+import { ApiDomainError, assertSameOriginMutation, readBoundedJson, apiErrorResponse, LARGE_JSON_BODY_LIMIT, noStoreJson } from "../../../lib/http";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -27,15 +25,8 @@ const COMMIT_KEYS = new Set([
 const ROLLBACK_PREVIEW_KEYS = new Set(["operationId", "expectedAfterSnapshotDigest"]);
 const ROLLBACK_KEYS = new Set(["operationId", "rollbackOperationId", "expectedAfterSnapshotDigest"]);
 
-function response(body: unknown, status = 200): Response {
-  return Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store" },
-  });
-}
-
 function failure(code: string, message: string, status: number): Response {
-  return response({ error: { code, message } }, status);
+  return noStoreJson({ error: { code, message } }, status);
 }
 
 function invalid(message = "Invalid migration request"): Response {
@@ -62,6 +53,12 @@ function parseStringArray(value: unknown): string[] | undefined {
 async function body(request: Request): Promise<unknown> {
   assertSameOriginMutation(request);
   return readBoundedJson(request, LARGE_JSON_BODY_LIMIT);
+}
+
+async function migrationStore() {
+  // Keep the migration transaction graph out of ordinary reads and invalid POSTs.
+  const { TradingViewAccountMigrationStore } = await import("../../../lib/storage/tradingview-account-migration-store");
+  return new TradingViewAccountMigrationStore(openSqliteDatabase());
 }
 
 function parsePreview(value: unknown): { input: TradingViewMigrationPreviewRequest; sourceAccountIds?: string[]; canonicalAccountId?: string } | undefined {
@@ -161,10 +158,10 @@ export async function postPreview(request: Request): Promise<Response> {
   const input = parsePreview(parsed);
   if (!input) return invalid();
   try {
-    const result = new TradingViewAccountMigrationStore(openSqliteDatabase()).preview(input.input);
+    const result = (await migrationStore()).preview(input.input);
     if (input.canonicalAccountId && result.canonicalAccountId !== input.canonicalAccountId) return invalid();
     if (input.sourceAccountIds && !sameStrings([...input.sourceAccountIds].sort(), sourceIdsFromPreview(result))) return invalid();
-    return response(result);
+    return noStoreJson(result);
   } catch (error) {
     if (isTransactionError(error)) return transactionFailure(error);
     return unexpectedFailure();
@@ -182,7 +179,7 @@ export async function postCommit(request: Request): Promise<Response> {
   const input = parseCommit(parsed);
   if (!input) return invalid();
   try {
-    return response(new TradingViewAccountMigrationStore(openSqliteDatabase()).commit(input));
+    return noStoreJson((await migrationStore()).commit(input));
   } catch (error) {
     if (isTransactionError(error)) return transactionFailure(error);
     return unexpectedFailure();
@@ -200,10 +197,10 @@ export async function postRollbackPreview(request: Request): Promise<Response> {
   const input = parseRollbackPreview(parsed);
   if (!input) return invalid();
   try {
-    const result = new TradingViewAccountMigrationStore(openSqliteDatabase()).rollbackPreview(input);
+    const result = (await migrationStore()).rollbackPreview(input);
     const missing = result.blockers.find((blocker) => blocker.code === "migration-operation-not-found");
     if (missing) return failure("not-found", "Migration operation not found", 404);
-    return response(result);
+    return noStoreJson(result);
   } catch (error) {
     if (isTransactionError(error)) return transactionFailure(error);
     return unexpectedFailure();
@@ -221,7 +218,7 @@ export async function postRollback(request: Request): Promise<Response> {
   const input = parseRollback(parsed);
   if (!input) return invalid();
   try {
-    return response(new TradingViewAccountMigrationStore(openSqliteDatabase()).rollback(input));
+    return noStoreJson((await migrationStore()).rollback(input));
   } catch (error) {
     if (isTransactionError(error)) return transactionFailure(error);
     return unexpectedFailure();
@@ -244,8 +241,8 @@ export async function getAliases(request: Request): Promise<Response> {
   const params = query(request, new Set(["operationId"]));
   if (!params) return invalid();
   try {
-    const aliases = new TradingViewAccountMigrationStore(openSqliteDatabase()).getCommittedAliases(params.get("operationId"));
-    return response({ aliases });
+    const aliases = getCommittedAliases(openSqliteDatabase(), params.get("operationId"));
+    return noStoreJson({ aliases });
   } catch {
     return unexpectedFailure();
   }
@@ -271,7 +268,7 @@ export async function getProvisional(request: Request): Promise<Response> {
       "select account_id, currency, amount, as_of, status, source, revision, updated_at from account_principal_provisionals where account_id = ?",
     ).get(accountId) as ProvisionalRow | undefined;
     if (!row) return failure("not-found", "Account provisional not found", 404);
-    return response({
+    return noStoreJson({
       accountId: row.account_id,
       currency: row.currency,
       amount: row.amount,

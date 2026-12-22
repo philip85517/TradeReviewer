@@ -16,6 +16,7 @@ import { getSqliteStore } from "../../../lib/storage/sqlite-store";
 import type { StoredInstrument } from "../../../lib/storage/sqlite-contracts";
 import type { TradeExecution } from "../../../lib/trades/types";
 import type { RoomTargetCurrency } from "../../../lib/reviews/trading-room-scope";
+import { noStoreJson } from "../../../lib/http";
 
 export const runtime = "nodejs";
 
@@ -26,12 +27,8 @@ export type CashReadStore = {
   getInstruments: () => StoredInstrument[];
 };
 
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
-}
-
 function error(code: "invalid-request" | "storage-unavailable", message: string, status: number): Response {
-  return json({ error: { code, message } }, status);
+  return noStoreJson({ error: { code, message } }, status);
 }
 
 function validDate(value: string | null): value is string {
@@ -107,7 +104,7 @@ export function createCashHandlers(store: CashReadStore, db?: DatabaseSync) {
             instrumentMetadata: metadataFrom(instruments),
           });
         };
-        return json(db ? cachedCashSummary(db, JSON.stringify(selection), calculate) : calculate());
+        return noStoreJson(db ? cachedCashSummary(db, JSON.stringify(selection), calculate) : calculate());
       } catch {
         return error("storage-unavailable", "现金数据暂时不可用", 503);
       }

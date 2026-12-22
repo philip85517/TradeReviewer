@@ -161,7 +161,18 @@ export function sortExecutions(executions: TradeExecution[]) {
 }
 
 type InstantParser = (value: string) => bigint;
-const parseInstant: InstantParser = (value) => Temporal.Instant.from(value).epochNanoseconds;
+const parseInstant: InstantParser = (value) => {
+  // Only exact UTC round trips qualify. Date can silently normalize invalid
+  // days, and non-millisecond instants must keep Temporal's full precision.
+  if ((value.length === 20 || value.length === 24) && value.endsWith("Z")) {
+    const iso = value.length === 20 ? value.slice(0, -1) + ".000Z" : value;
+    const millis = Date.parse(iso);
+    if (Number.isFinite(millis) && new Date(millis).toISOString() === iso) {
+      return BigInt(millis) * BigInt(1_000_000);
+    }
+  }
+  return Temporal.Instant.from(value).epochNanoseconds;
+};
 
 function sortWithParser(executions: TradeExecution[], parser: InstantParser) {
   return executions.map(sortEntry).sort((left, right) => compareExecutionEntries(left, right, parser)).map(({ execution }) => execution);

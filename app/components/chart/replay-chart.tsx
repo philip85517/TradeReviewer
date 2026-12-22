@@ -4,25 +4,31 @@ import { flushSync } from "react-dom";
 import {
   CANONICAL_CAPTURE_FRAME,
   copyChartOptions,
-  createExecutionMarkerPainter,
   renderCanonicalChartCapture,
   type CanonicalCaptureScene,
-  type CanonicalChartMarker,
-  type MarkerProjection,
 } from "./canonical-chart-capture";
+import {
+  buildPreparedReplayChartMarkers as buildPreparedReplayChartMarkersFromFacts,
+  executionDisplayTime,
+  type ChartTimelineData,
+  type ReplayChartMarker,
+} from "./replay-execution-markers";
+import { chartTime, isTimeAnchoredExecution } from "./replay-chart-time";
+import {
+  createExecutionMarkerPrimitive,
+  type ReplayExecutionMarkerPrimitive,
+} from "./replay-marker-primitive";
+export { executionDisplayTime, createExecutionMarkerPrimitive };
+export type { ChartTimelineData, ReplayChartMarker, ReplayExecutionMarkerPrimitive };
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   IChartApi,
-  IPrimitivePaneRenderer,
-  IPrimitivePaneView,
   IPriceLine,
   ISeriesApi,
-  ISeriesPrimitive,
   Logical,
   Time,
   TickMarkType,
 } from "lightweight-charts";
-import type { CanvasRenderingTarget2D } from "fancy-canvas";
 
 import type {
   DrawingTool,
@@ -36,14 +42,10 @@ import {
   formatBeijingUnixSeconds,
 } from "../../lib/replay/format-time";
 import type { ChartSettings } from "../../lib/storage/chart-settings";
-import { markerDisplayGeometry, markerLogicalPosition, markerRightLabelBoundary, markerTimelineTimes } from "../../lib/chart/marker-geometry";
-import { displayTimeForCandle } from "../../lib/replay/display-time";
+import { markerLogicalPosition, markerTimelineTimes } from "../../lib/chart/marker-geometry";
 import { formatPrice } from "../../lib/market/format-price";
 import type { TradeExecution } from "../../lib/trades/types";
-import { tradeScopeKey } from "../../lib/trades/types";
-import {
-  mapExecutionsToCandles,
-} from "../../lib/replay/execution-markers";
+import { mapExecutionsToCandles } from "../../lib/replay/execution-markers";
 import type {
   ReviewChartLocateRequest,
   ReviewChartLocateResult,
@@ -59,10 +61,17 @@ import {
 import {
   fitChartToCandles,
   mountReplayChartLifecycle,
-  VOLUME_TOP,
   type ReplayChartClickParam,
   type ReplayChartCrosshairHandler,
 } from "./replay-chart-lifecycle";
+import {
+  calculatePlanPriceRange,
+  planPriceLineOptions,
+  validPlanPriceLines,
+  useReplayChartPlanLineLayout,
+  useReplayChartPlanLineResources,
+  type PlanPriceLine,
+} from "./replay-chart-plan-lines";
 
 export type ChartViewport = {
   version: 1;
@@ -105,7 +114,7 @@ type Props = {
   onPlanPriceChange?: (id: string, price: string) => void;
   onPlanInteractionStart?: () => void;
   onPlanPriceSelect?: (id: string) => void;
-  planPriceLines?: { id: string; price: number; title: string }[];
+  planPriceLines?: PlanPriceLine[];
   hidePlanPriceAction?: boolean;
   drawings: NormalizedDrawing[];
   activeTool: DrawingTool;
@@ -169,22 +178,6 @@ const CrosshairHud = memo(forwardRef<CrosshairHudHandle, { currentCandle?: Candl
   );
 }));
 
-export function executionDisplayTime(execution: TradeExecution) {
-  const source = execution.source.sourceTimestampText ?? execution.executedAt;
-  const date = /^(\d{4})[-/]?(\d{2})[-/]?(\d{2})/.exec(source) ?? /^(\d{4})-(\d{2})-(\d{2})/.exec(execution.executedAt);
-  if (execution.source.timePrecision === "date-only" || execution.executedAt.length === 10) {
-    return date ? `${date[1]}-${date[2]}-${date[3]}（仅日期）` : "日期未知（仅日期）";
-  }
-  return formatBeijingDateTime(execution.executedAt);
-}
-
-function chartTime(time: string) {
-  const milliseconds = Date.parse(time);
-  return Number.isFinite(milliseconds)
-    ? Math.floor(milliseconds / 1000) as Time
-    : null;
-}
-
 type ChartCandleData = {
   time: Time;
   open: number;
@@ -194,21 +187,6 @@ type ChartCandleData = {
   volume: number;
 };
 
-export type ChartTimelineData = {
-  time: Time;
-  open?: number;
-  high?: number;
-  low?: number;
-  close?: number;
-  volume?: number;
-};
-
-export type ReplayChartMarker = CanonicalChartMarker & {
-  /** Source fills represented by this visual marker. */
-  executionIds?: string[];
-  fillCount?: number;
-  side?: TradeExecution["side"];
-};
 
 export type ReplayChartRevealRequest = {
   id: number;
@@ -474,257 +452,6 @@ function priceRangeIncludingValues(
   return { from: low - padding, to: high + padding };
 }
 
-type MarkerPositionState = {
-  long: number;
-  short: number;
-  unknown: boolean;
-  directionUnknown: boolean;
-};
-
-function markerQuantity(execution: TradeExecution) {
-  const quantity = Number(execution.quantity);
-  return Number.isFinite(quantity) && quantity > 0 ? quantity : null;
-}
-
-function markerDelta(execution: TradeExecution) {
-  const quantity = markerQuantity(execution);
-  if (quantity === null) return null;
-  switch (execution.source.positionEffect) {
-    case "open-long": return { long: quantity, short: 0, directionKnown: true };
-    case "close-long": return { long: -quantity, short: 0, directionKnown: true };
-    case "open-short": return { long: 0, short: quantity, directionKnown: true };
-    case "close-short": return { long: 0, short: -quantity, directionKnown: true };
-    default: return execution.side === "buy"
-      ? { long: quantity, short: 0, directionKnown: false }
-      : { long: -quantity, short: 0, directionKnown: false };
-  }
-}
-
-function actionLabelForExecution(
-  execution: TradeExecution,
-  before: MarkerPositionState,
-  after: MarkerPositionState,
-) {
-  const inventoryKnown = !before.unknown && !after.unknown && !before.directionUnknown && !after.directionUnknown;
-  switch (execution.source.positionEffect) {
-    case "open-long": return before.long > 0 && !before.unknown && !before.directionUnknown ? "加仓" : "买入";
-    case "close-long": return inventoryKnown && after.long <= 0 && before.long > 0 ? "清仓" : "减仓";
-    case "open-short": return before.short > 0 && !before.unknown && !before.directionUnknown ? "加空" : "卖出开仓";
-    case "close-short": return inventoryKnown && after.short <= 0 && before.short > 0 ? "买入平仓" : "减空";
-    default:
-      if (execution.side === "buy") return before.long > 0 && !before.unknown && !before.directionUnknown ? "加仓" : "买入";
-      if (before.long > 0 && !before.unknown && !before.directionUnknown) return inventoryKnown && after.long <= 0 ? "清仓" : "减仓";
-      return "卖出";
-  }
-}
-
-export type ReplayExecutionMarkerPrimitive = ISeriesPrimitive<Time> & {
-  setMarkers: (markers: readonly ReplayChartMarker[]) => void;
-  setOwnedMarkers: (markers: readonly ReplayChartMarker[], avoidCandles?: boolean) => void;
-  executionIdsAt: (x: number, y: number) => string[];
-};
-
-export function createExecutionMarkerPrimitive(
-  getCandleData: () => readonly ChartTimelineData[],
-): ReplayExecutionMarkerPrimitive {
-  let chart: IChartApi | null = null;
-  let series: ISeriesApi<"Candlestick"> | null = null;
-  let requestUpdate: (() => void) | null = null;
-  let markers: readonly ReplayChartMarker[] = [];
-  const markerPainter = createExecutionMarkerPainter();
-  let ownedScene: ReturnType<typeof markerPainter.createOwnedScene>;
-  // Only the pair renderer needs measured text to position diamonds. Hit-test
-  // exactly the painted frame and discard it when the revealed markers change.
-  let painted: Map<CanonicalChartMarker, { x: number; y: number }> | undefined;
-  const prepareResolver = () => {
-    const times = getCandleData().map((candle) => Number(candle.time)).filter(Number.isFinite);
-    const sorted = times.every((time, index) => index === 0 || times[index - 1] <= time);
-    return (target: number): number | null => {
-      if (!Number.isFinite(target) || times.length === 0) return null;
-      if (!sorted) return markerLogicalPosition(times, target);
-      let lo = 0;
-      let hi = times.length;
-      while (lo < hi) {
-        const mid = lo + Math.floor((hi - lo) / 2);
-        if (times[mid] < target) lo = mid + 1;
-        else hi = mid;
-      }
-      if (lo === times.length) return null;
-      if (target === times[lo]) return lo;
-      if (lo === 0) return null;
-      const previous = times[lo - 1];
-      const span = times[lo] - previous;
-      if (!(span > 0)) return null;
-      return lo - 1 + (target - previous) / span;
-    };
-  };
-  const createTimeToX = () => {
-    let resolve: ReturnType<typeof prepareResolver> | undefined;
-    return (time: Time) => {
-      resolve ??= prepareResolver();
-      const seconds = numericChartTime(time);
-      if (seconds === null || !chart) return null;
-      const logical = resolve(seconds);
-      if (logical === null) return null;
-      const exactCandleTime = Number.isInteger(logical);
-      return exactCandleTime
-        ? chart.timeScale().timeToCoordinate(time) ?? chart.timeScale().logicalToCoordinate(logical as Logical) ?? null
-        : chart.timeScale().logicalToCoordinate(logical as Logical) ?? null;
-    };
-  };
-  const createHitGeometry = () => {
-    const timeToX = createTimeToX();
-    return (marker: ReplayChartMarker) => {
-      if (painted) return painted.get(marker);
-      if (!chart || !series) return;
-      const anchorX = timeToX(marker.time);
-      const anchorY = series.priceToCoordinate(marker.price);
-      if (anchorX === null || anchorY === null) return;
-      const maxX = chart.timeScale().width?.();
-      return markerDisplayGeometry({
-        anchorX, anchorY, position: marker.position, offsetX: marker.offsetX, offsetY: marker.offsetY,
-        maxX, rightLabelBoundaryX: markerRightLabelBoundary(maxX ?? NaN, series.priceScale?.().width?.()),
-      });
-    };
-  };
-  const renderer: IPrimitivePaneRenderer = {
-    draw(target: CanvasRenderingTarget2D) {
-      if (!chart || !series) return;
-      const liveChart = chart;
-      const liveSeries = series;
-      target.useMediaCoordinateSpace(({ context, mediaSize }) => {
-        const resolveTime = createTimeToX();
-        const times = new Map<Time, number | null>();
-        const prices = new Map<number, number | null>();
-        const plotWidth = liveChart.timeScale().width?.();
-        const priceScaleWidth = liveSeries.priceScale().width?.();
-        const projection: MarkerProjection = {
-          timeToX: (time: Time) => {
-            if (!times.has(time)) times.set(time, resolveTime(time));
-            return times.get(time)!;
-          },
-          priceToY: (price: number) => {
-            if (!prices.has(price)) prices.set(price, liveSeries.priceToCoordinate(price) ?? null);
-            return prices.get(price)!;
-          },
-          maxY: mediaSize.height,
-          maxX: Number.isFinite(plotWidth) && (plotWidth as number) > 0 ? plotWidth : mediaSize.width,
-          rightLabelBoundaryX: Number.isFinite(plotWidth) && (plotWidth as number) > 0
-            ? markerRightLabelBoundary(plotWidth as number, priceScaleWidth)
-            : mediaSize.width,
-        };
-        painted?.clear();
-        if (painted && markers.length) {
-          const scale = liveChart.timeScale();
-          projection.candlePane = {
-            painted,
-            candles: getCandleData(),
-            indexAt: x => scale.coordinateToLogical(x),
-            xAt: i => scale.logicalToCoordinate(i as Logical),
-            barSpacing: scale.options().barSpacing,
-            bottom: mediaSize.height * VOLUME_TOP,
-          };
-        }
-        if (ownedScene) markerPainter.drawOwned(context, ownedScene, projection);
-        else markerPainter.draw(context, markers, projection);
-      });
-    },
-  };
-  const view: IPrimitivePaneView = {
-    zOrder: () => "top",
-    renderer: () => renderer,
-  };
-  return {
-    setMarkers(nextMarkers: readonly ReplayChartMarker[]) {
-      painted = undefined;
-      ownedScene = undefined;
-      markerPainter.releaseOwnedScene();
-      markers = nextMarkers;
-      if (!markers.length) markerPainter.clear();
-      requestUpdate?.();
-    },
-    setOwnedMarkers(nextMarkers: readonly ReplayChartMarker[], avoidCandles = false) {
-      painted = avoidCandles ? new Map() : undefined;
-      markerPainter.releaseOwnedScene();
-      ownedScene = markerPainter.createOwnedScene(nextMarkers);
-      markers = ownedScene ? ownedScene.markers as readonly ReplayChartMarker[] : nextMarkers;
-      if (!markers.length) markerPainter.clear();
-      requestUpdate?.();
-    },
-    attached(parameters: { chart: IChartApi; series: ISeriesApi<"Candlestick">; requestUpdate: () => void }) {
-      chart = parameters.chart;
-      series = parameters.series;
-      requestUpdate = parameters.requestUpdate;
-    },
-    detached() {
-      painted?.clear();
-      ownedScene = undefined;
-      markerPainter.clear();
-      chart = null;
-      series = null;
-      requestUpdate = null;
-    },
-    updateAllViews() {},
-    executionIdsAt(x: number, y: number) {
-      if (!chart || !series) return [];
-      const ids: string[] = [];
-      const geometryFor = createHitGeometry();
-      for (const marker of markers) {
-        const geometry = geometryFor(marker);
-        if (!geometry) continue;
-        if (Math.hypot(x - geometry.x, y - geometry.y) <= 14) ids.push(...(marker.executionIds ?? []));
-      }
-      return [...new Set(ids)];
-    },
-    hitTest(x: number, y: number) {
-      if (!chart || !series) return null;
-      const geometryFor = createHitGeometry();
-      let nearest: { marker: ReplayChartMarker; distance: number } | null = null;
-      for (const marker of markers) {
-        const geometry = geometryFor(marker);
-        if (!geometry) continue;
-        const distance = Math.hypot(x - geometry.x, y - geometry.y);
-        if (distance <= 14 && (!nearest || distance < nearest.distance)) nearest = { marker, distance };
-      }
-      const hit = nearest;
-      const executionId = hit?.marker.executionIds?.[0];
-      if (!hit || !executionId) return null;
-      return { externalId: executionId, distance: hit.distance, hitTestPriority: 2, cursorStyle: "pointer", zOrder: "top", itemType: "marker" };
-    },
-    autoscaleInfo(startTimePoint: Logical, endTimePoint: Logical) {
-      const resolve = prepareResolver();
-      const prices = markers.flatMap((marker) => {
-        if (!Number.isFinite(marker.price)) return [];
-        const seconds = numericChartTime(marker.time);
-        const logical = seconds === null ? null : resolve(seconds);
-        return logical !== null && logical >= Number(startTimePoint) && logical <= Number(endTimePoint)
-          ? [marker.price]
-          : [];
-      });
-      if (prices.length === 0) return null;
-      const min = Math.min(...prices);
-      const max = Math.max(...prices);
-      const padding = Math.max((max - min) * 0.08, Math.abs(max) * 0.01, 0.000001);
-      return {
-        priceRange: {
-          minValue: min - padding,
-          maxValue: max + padding,
-        },
-      };
-    },
-    paneViews: () => [view],
-  } as unknown as ReplayExecutionMarkerPrimitive;
-}
-
-function isTimeAnchoredExecution(execution: TradeExecution) {
-  return execution.source.tradingSession !== "grey-market" &&
-    execution.source.timePrecision !== "date-only" &&
-    execution.source.sourceTimeKind !== "date" &&
-    execution.source.sourceTimeKind !== "order" &&
-    chartTime(execution.executedAt) !== null &&
-    Number.isFinite(Number(execution.price));
-}
-
 /**
  * Build the exact time axis known to the replay. Unmapped timestamped fills
  * are registered as Lightweight Charts whitespace points; they carry no OHLC
@@ -876,39 +603,13 @@ function useValueSnapshot<T>(values: unknown[], capture: () => T) {
   return next;
 }
 
-type MarkerExecutionFact = {
-  execution: TradeExecution;
-  inputIndex: number;
-  candleTime?: string;
-  time: Time;
-  candle?: Candle;
-};
-
-function executionMarkerFacts(
+function buildPreparedReplayChartMarkers(
   executions: readonly TradeExecution[],
+  positionEvents: readonly StatementEvent[],
+  highlightedExecutionId: string | undefined,
   observation: ChartObservation,
-) {
-  const candleByTime = new Map(observation.valid().map((candle) => [candle.time, candle]));
-  const mapped = new Map(
-    observation.mapped()
-      .filter((marker) => candleByTime.has(marker.candleTime))
-      .map((marker) => [marker.executionId, marker.candleTime]),
-  );
-  return executions
-    .map((execution, inputIndex): MarkerExecutionFact | null => {
-      const candleTime = mapped.get(execution.id);
-      const time = chartTime(candleTime ?? (isTimeAnchoredExecution(execution) ? execution.executedAt : ""));
-      if (time === null) return null;
-      return { execution, inputIndex, candleTime, time, candle: candleTime ? candleByTime.get(candleTime) : undefined };
-    })
-    .filter((fact): fact is MarkerExecutionFact => fact !== null)
-    .sort((left, right) => {
-      const leftTime = Date.parse(left.execution.executedAt);
-      const rightTime = Date.parse(right.execution.executedAt);
-      const leftOrder = Number.isFinite(leftTime) ? leftTime : Number.POSITIVE_INFINITY;
-      const rightOrder = Number.isFinite(rightTime) ? rightTime : Number.POSITIVE_INFINITY;
-      return leftOrder - rightOrder || left.inputIndex - right.inputIndex;
-    });
+): ReplayChartMarker[] {
+  return buildPreparedReplayChartMarkersFromFacts(executions, positionEvents, highlightedExecutionId, observation);
 }
 
 export function buildReplayChartMarkers(
@@ -917,110 +618,12 @@ export function buildReplayChartMarkers(
   positionEvents: readonly StatementEvent[] = [],
   highlightedExecutionId?: string,
 ): ReplayChartMarker[] {
-  return buildPreparedReplayChartMarkers(executions, positionEvents, highlightedExecutionId, prepareChartObservation(candles, executions));
-}
-
-function buildPreparedReplayChartMarkers(
-  executions: readonly TradeExecution[],
-  positionEvents: readonly StatementEvent[], highlightedExecutionId: string | undefined,
-  observation: ChartObservation,
-): ReplayChartMarker[] {
-  const validChartCandles = observation.valid();
-  const validChartTimes = new Set(validChartCandles.flatMap((candle) => {
-    const time = chartTime(candle.time);
-    return time === null ? [] : [time];
-  }));
-  const executionFacts = executionMarkerFacts(executions, observation);
-  const markerOffsetByExecutionId = new Map<string, number>();
-  const markerOffsetYByExecutionId = new Map<string, number>();
-  const sameTimeFacts = new Map<number, MarkerExecutionFact[]>();
-  for (const fact of executionFacts) {
-    const key = Number(fact.time);
-    const group = sameTimeFacts.get(key) ?? [];
-    group.push(fact);
-    sameTimeFacts.set(key, group);
-  }
-  for (const facts of sameTimeFacts.values()) {
-    const sideLanes = new Map<TradeExecution["side"], number>();
-    facts.forEach((fact, index) => {
-      const lane = sideLanes.get(fact.execution.side) ?? 0;
-      sideLanes.set(fact.execution.side, lane + 1);
-      markerOffsetByExecutionId.set(
-        fact.execution.id,
-        (index - (facts.length - 1) / 2) * 18,
-      );
-      markerOffsetYByExecutionId.set(
-        fact.execution.id,
-        fact.execution.side === "buy" ? lane * 22 : lane === 0 ? 0 : -lane * 22,
-      );
-    });
-  }
-  const stateByScope = new Map<string, MarkerPositionState>();
-  const executionMarkers = executionFacts.flatMap((fact): ReplayChartMarker[] => {
-    const { execution } = fact;
-    const stateKey = `${execution.accountId}:${tradeScopeKey(execution)}`;
-    const before = stateByScope.get(stateKey) ?? { long: 0, short: 0, unknown: false, directionUnknown: false };
-    const after = { ...before };
-    const delta = markerDelta(execution);
-    if (!delta) {
-      after.unknown = true;
-      if (!execution.source.positionEffect) after.directionUnknown = true;
-    } else {
-      if (!delta.directionKnown) after.directionUnknown = true;
-      if (execution.source.positionEffect === "open-short" || execution.source.positionEffect === "close-short") {
-        after.short = Math.max(0, after.short + delta.short);
-      } else {
-        after.long = Math.max(0, after.long + delta.long);
-      }
-    }
-    const actionLabel = actionLabelForExecution(execution, before, after);
-    stateByScope.set(stateKey, after);
-    const price = fact.candle
-      ? execution.side === "buy" ? fact.candle.low : fact.candle.high
-      : Number(execution.price);
-    if (!Number.isFinite(price)) return [];
-    const highlighted = highlightedExecutionId === execution.id;
-    return [{
-      time: fact.time,
-      price,
-      position: execution.side === "buy" ? "belowBar" : "aboveBar",
-      color: highlighted ? "#f3ba2f" : execution.side === "buy" ? "#26a69a" : "#ef5350",
-      shape: "diamond",
-      actionLabel,
-      text: `${highlighted ? "★ " : ""}${actionLabel}`,
-      executionIds: [execution.id],
-      fillCount: 1,
-      offsetX: markerOffsetByExecutionId.get(execution.id) ?? 0,
-      offsetY: markerOffsetYByExecutionId.get(execution.id) ?? 0,
-      side: execution.side,
-    }];
-  });
-  const markers = [
-    ...executionMarkers,
-    ...[...new Map(positionEvents.map((event) => [event.id, event])).values()]
-      .filter((event) => event.kind === "ipo" && event.quantity && event.displayTimePolicy === "session-open")
-      .map((event): ReplayChartMarker | null => {
-        const candleTime = displayTimeForCandle(validChartCandles, {
-          at: event.date,
-          policy: event.displayTimePolicy,
-        });
-        const time = candleTime ? chartTime(candleTime) : null;
-        if (time === null || !validChartTimes.has(time)) return null;
-        const candle = validChartCandles.find((candidate) => candidate.time === candleTime);
-        return {
-          time,
-          price: candle?.low ?? 0,
-          position: "belowBar",
-          color: "#a78bfa",
-          shape: "diamond",
-          actionLabel: "配售",
-          text: `配售 ${event.quantity}`,
-        };
-      }),
-  ];
-  return markers
-    .filter((marker): marker is ReplayChartMarker => marker !== null)
-    .sort((left, right) => Number(left.time) - Number(right.time));
+  return buildPreparedReplayChartMarkers(
+    executions,
+    positionEvents,
+    highlightedExecutionId,
+    prepareChartObservation(candles, executions),
+  );
 }
 
 function chartTimeLabel(time: Time) {
@@ -1783,12 +1386,7 @@ export function ReplayChart({
     locateToken,
   ]);
 
-  useEffect(() => {
-    const series = seriesRef.current;
-    if (!chartReady || !series) return;
-    const lines = (planPriceLines ?? []).filter(line => Number.isFinite(line.price) && line.price > 0).map(line => series.createPriceLine({ price: line.price, title: line.title, color: "#f3ba2f", lineWidth: 1, lineStyle: 2, axisLabelVisible: true }));
-    return () => { for (const line of lines) series.removePriceLine(line); };
-  }, [chartReady, planPriceLines]);
+  useReplayChartPlanLineResources({ chartReady, planPriceLines, seriesRef });
 
   useEffect(() => {
     if (!chartReady) return;
@@ -1928,7 +1526,7 @@ export function ReplayChart({
         volumeScaleOptions: copyChartOptions(volume.priceScale().options()),
         candles: structuredClone(validCandles(current.candles)),
         markers: structuredClone(current.markerData),
-        priceLines: [copyChartOptions(costLineRef.current!.options()), ...(current.planPriceLines ?? []).filter(line => Number.isFinite(line.price) && line.price > 0).map(line => ({ price: line.price, title: line.title, color: "#f3ba2f", lineWidth: 1 as const, lineStyle: 2, axisLabelVisible: true }))],
+        priceLines: [copyChartOptions(costLineRef.current!.options()), ...planPriceLineOptions(current.planPriceLines)],
         drawings: structuredClone(drawingsRef.current),
         logicalRange: { ...viewport.logicalRange }, priceRange: { ...viewport.priceRange },
         currency: current.currency, plannedRiskAmount: current.plannedRiskAmount,
@@ -1972,52 +1570,20 @@ export function ReplayChart({
     return () => onReady?.(null);
   }, [chartReady, onReady]);
 
-  const safePlanLines = (planPriceLines ?? []).filter(
-    line => Number.isFinite(line.price) && line.price > 0,
-  );
+  const safePlanLines = validPlanPriceLines(planPriceLines);
   // Position the HTML controls against the chart's committed external scale.
-  useLayoutEffect(() => {
-    const visible: { button: HTMLButtonElement; y: number }[] = [];
-    for (const line of planPriceLines ?? []) {
-      const button = planHitControls.current.get(line.id);
-      if (!button) continue;
-      const y = seriesRef.current?.priceToCoordinate(line.price);
-      if (y == null || !Number.isFinite(y) || y < 20 || y > chartSizeRef.current.height - 20) {
-        button.style.display = "none";
-        continue;
-      }
-      button.style.display = "";
-      button.style.top = `${y - 18}px`;
-      visible.push({ button, y });
-    }
-
-    // Keep each hit target centered on its price. Only overlapping rows need
-    // horizontal space. Measure after showing previously off-screen buttons.
-    const placed: { y: number; left: number; button: HTMLButtonElement }[] = [];
-    for (const { button, y } of visible) {
-      let left = 8;
-      for (const other of placed) {
-        if (Math.abs(y - other.y) >= 36) continue;
-        const width = Math.ceil(other.button.getBoundingClientRect().width || other.button.offsetWidth);
-        left = Math.max(left, other.left + width + 4);
-      }
-      placed.push({ button, y, left });
-    }
-    for (const { button, left } of placed) button.style.left = `${left}px`;
-  }, [chartReady, coordinateVersion, planPriceLines]);
+  useReplayChartPlanLineLayout({
+    chartReady,
+    coordinateVersion,
+    chartSizeRef,
+    planPriceLines,
+    controlsRef: planHitControls,
+    seriesRef,
+  });
   const fitPlanPrices = () => {
-    const revealedPrices = validChartCandles
-      .filter(candle => Date.parse(candle.time) <= Date.parse(cursor))
-      .flatMap(candle => [candle.low, candle.high]);
-    const prices = [...safePlanLines.map(line => line.price), ...revealedPrices];
-    if (!prices.length) return;
-    const low = Math.min(...prices);
-    const high = Math.max(...prices);
-    const padding = Math.max((high - low) * 0.1, high * 0.01);
-    seriesRef.current?.priceScale().setVisibleRange({
-      from: Math.max(0.000001, low - padding),
-      to: high + padding,
-    });
+    const range = calculatePlanPriceRange(planPriceLines, validChartCandles, cursor);
+    if (!range) return;
+    seriesRef.current?.priceScale().setVisibleRange(range);
     setCoordinateVersion(version => version + 1);
   };
   useLayoutEffect(() => { fitPlanPricesRef.current = fitPlanPrices; });

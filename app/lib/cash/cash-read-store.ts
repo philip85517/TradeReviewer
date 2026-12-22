@@ -28,6 +28,40 @@ function executionInstrumentMap(
   ]));
 }
 
+/** Cash calculations need settlement and timing facts, not the statement
+ * fragments, positions, screenshots, or pair reports carried by evidence. The
+ * parser still validates the source once, but this boundary deliberately drops
+ * those deep objects before a connection-level read snapshot can retain it. */
+function cashExecution(execution: TradeExecution): TradeExecution {
+  const source = execution.source;
+  const projectedSource: TradeExecution["source"] = {
+    platform: source.platform,
+    row: source.row,
+    ...(source.sourceOrder !== undefined ? { sourceOrder: source.sourceOrder } : {}),
+    ...(source.tradingNature !== undefined ? { tradingNature: source.tradingNature } : {}),
+    ...(source.tradeNature !== undefined ? { tradeNature: source.tradeNature } : {}),
+    ...(source.simulationRunId !== undefined ? { simulationRunId: source.simulationRunId } : {}),
+    ...(source.timePrecision !== undefined ? { timePrecision: source.timePrecision } : {}),
+    ...(source.sourceTimeKind !== undefined ? { sourceTimeKind: source.sourceTimeKind } : {}),
+    ...(source.tradingDate !== undefined ? { tradingDate: source.tradingDate } : {}),
+    ...(source.marketCalendarDate !== undefined ? { marketCalendarDate: source.marketCalendarDate } : {}),
+    ...(source.sourceTimestampText !== undefined ? { sourceTimestampText: source.sourceTimestampText } : {}),
+    ...(source.grossAmount !== undefined ? { grossAmount: source.grossAmount } : {}),
+    ...(source.cashChange !== undefined ? { cashChange: source.cashChange } : {}),
+    ...(source.feeStatus !== undefined ? { feeStatus: source.feeStatus } : {}),
+    ...(source.settlement ? {
+      settlement: {
+        currency: source.settlement.currency,
+        quantity: source.settlement.quantity,
+        grossAmount: source.settlement.grossAmount,
+        netAmount: source.settlement.netAmount,
+        fees: { ...source.settlement.fees },
+      },
+    } : {}),
+  };
+  return { ...execution, source: projectedSource };
+}
+
 /** Read only the columns needed to calculate cash from an already committed DB snapshot. */
 export function readCashExecutions(
   database: DatabaseSync,
@@ -39,5 +73,8 @@ export function readCashExecutions(
            evidence_json, trade_nature, simulation_run_id
     from executions
   `).iterate() as Iterable<Row>;
-  return sortExecutions(Array.from(rows, (row) => readExecutionRow(row, undefined, instrumentMap)));
+  const executions = Array.from(rows, (row) => readExecutionRow(row, undefined, instrumentMap));
+  // Sorting must see the full source order evidence. Project only after the
+  // canonical reconciliation order has been established.
+  return sortExecutions(executions).map(cashExecution);
 }

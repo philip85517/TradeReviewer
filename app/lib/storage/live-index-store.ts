@@ -87,6 +87,13 @@ export type LiveFillPageOptions = {
 type FillPublicationCache = {
   body: string;
   fills: LiveFillPage["rows"];
+  range?: FilteredFillCache;
+};
+
+type FilteredFillCache = {
+  key: string;
+  fills: LiveFillPage["rows"];
+  episodeIds: string[];
 };
 
 // A verified directory row is request-scoped to the current publication. The
@@ -118,9 +125,11 @@ function copyLiveFillPage(page: LiveFillPage): LiveFillPage {
   };
 }
 
+/** Return a defensive response copy for paths that scan the publication. */
 export function readLiveFillPage(body: string, page: number, options?: LiveFillPageOptions, publication?: object): LiveFillPage | null {
   if (!Number.isSafeInteger(page) || page < 1) return null;
-  if (!options || (!options.descending && !options.from && !options.to)) {
+  const hasDateFilter = Boolean(options?.from || options?.to);
+  if (!options || (!options.descending && !hasDateFilter)) {
     let start = 0;
     for (let i = 0; i < page; i++) {
       const newline = body.indexOf("\n", start);
@@ -132,21 +141,39 @@ export function readLiveFillPage(body: string, page: number, options?: LiveFillP
     return isLiveFillPage(result, page) ? result : null;
   }
 
-  // Filtered requests need the complete publication sequence before slicing;
-  // taking a page first would make a narrow date range depend on page layout.
   const cached = publication && fillPublicationCache.get(publication);
+  let publicationCache = cached;
+
   const fills = cached?.body === body
     ? cached.fills
     : parsePublishedFills(body);
   if (!fills) return null;
-  if (publication && (!cached || cached.body !== body)) fillPublicationCache.set(publication, { body, fills });
-  const filtered = fills.filter(fill =>
-    (!options.from || fill.tradingDate >= options.from) &&
-    (!options.to || fill.tradingDate <= options.to));
-  const result = liveFillPage(filtered, page, options.descending);
-  if (options.from || options.to) {
-    result.episodeIds = [...new Set(filtered.flatMap(fill => fill.episodeIds))];
+  if (publication && (!cached || cached.body !== body)) {
+    publicationCache = { body, fills };
+    fillPublicationCache.set(publication, publicationCache);
   }
+
+  // Keep descending, no-date reads on the original full-publication
+  // validation path, but do not run an identity filter over every fill.
+  if (!hasDateFilter) return copyLiveFillPage(liveFillPage(fills, page, options.descending));
+
+  // Filtered requests need the complete publication sequence before slicing;
+  // taking a page first would make a narrow date range depend on page layout.
+  const rangeKey = JSON.stringify([options.from ?? null, options.to ?? null]);
+  let filtered = publicationCache?.range?.key === rangeKey ? publicationCache.range : undefined;
+  if (!filtered) {
+    const rangeFills = fills.filter(fill =>
+      (!options.from || fill.tradingDate >= options.from) &&
+      (!options.to || fill.tradingDate <= options.to));
+    filtered = {
+      key: rangeKey,
+      fills: rangeFills,
+      episodeIds: [...new Set(rangeFills.flatMap(fill => fill.episodeIds))],
+    };
+    if (publicationCache) publicationCache.range = filtered;
+  }
+  const result = liveFillPage(filtered.fills, page, options.descending);
+  result.episodeIds = filtered.episodeIds;
   return copyLiveFillPage(result);
 }
 

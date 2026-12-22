@@ -479,6 +479,12 @@ export function runWorkspaceBootstrapEffect(input: WorkspaceBootstrapInput): () 
       const concurrentEntry = boundIndex && !alreadyLoaded && !reloadRequested && !showDemo &&
         homeLibraryEntry && isDefaultDirectoryLocation() &&
         !evidencePublicationRef.current && pendingMigrationReloads.current.length === 0;
+      // A formal settings entry can still carry the verified full live index
+      // from bootstrap. Publish its quote owner so settings' pending-item
+      // status labels use the same checked batch projection as the library.
+      const settingsQuotes = boundIndex && !alreadyLoaded && !reloadRequested && !showDemo &&
+        formalSimulationEntry && initialWorkspaceView === "settings" && homeLibraryEntry &&
+        !evidencePublicationRef.current && pendingMigrationReloads.current.length === 0;
       // A restored filter or sort needs the complete list, not the default
       // directory's fixed totals. A verified full index still supports batch
       // quotes. Keep scoped reads, reloads and raw fallbacks on their own path.
@@ -504,7 +510,7 @@ export function runWorkspaceBootstrapEffect(input: WorkspaceBootstrapInput): () 
       const enqueueSnapshot = () => {
         const sameIndex = directoryPage && directoryPage.liveIndexRevision === bootstrap.liveIndexRevision;
         setDirectoryPage(undefined);
-        setQuoteOwner(concurrentEntry || restoredListQuotes || (directoryPage && boundIndex) ? publication : undefined);
+        setQuoteOwner(concurrentEntry || settingsQuotes || restoredListQuotes || (directoryPage && boundIndex) ? publication : undefined);
         const now = new Date();
         const quoteDay = roomTodayKey(now);
         const canCarryQuote = (id: string) => {

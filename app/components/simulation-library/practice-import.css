@@ -1,0 +1,44 @@
+.practice-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.practice-import-feedback {
+  position: fixed;
+  right: 24px;
+  top: 12px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  max-height: 100px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  z-index: 20;
+  max-width: min(420px, calc(100vw - 48px));
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #40566d;
+  border-radius: 8px;
+  background: #162332;
+  box-shadow: 0 8px 24px rgb(16 24 40 / 12%);
+  color: #e4f0ff;
+  font-size: 12px;
+}
+
+.practice-import-feedback.error {
+  color: #ffc7ba;
+}
+
+.practice-import-feedback button { background:none; border:0; color:inherit; cursor:pointer; min-width:36px; height:36px; }
+
+.library-preview .practice-import #simulation-import-button {
+  height:36px; padding:0 12px; color:#e4f0ff; border:1px solid #5075a0;
+  border-radius:6px; background:#213a57; line-height:20px;
+}
+.library-preview .practice-import #simulation-import-button:hover { background:#2d4869; }
+@media (min-width: 1080px) and (max-width: 1160px) {
+  .library-preview .filters:has(.practice-import) { column-gap: 12px; }
+}

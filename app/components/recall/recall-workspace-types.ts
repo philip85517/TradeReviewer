@@ -24,7 +24,7 @@ export type RecallChartHandle = {
 
 export type RecallRepository = ReturnType<typeof createRecallRepository>;
 
-export type RecallLeaveDestination = "首页" | "交易库" | "分析" | "数据" | "设置";
+export type RecallLeaveDestination = "首页" | "交易库" | "分析" | "策略" | "数据" | "设置";
 
 export type RecallLeaveGuard = (destination?: RecallLeaveDestination) => Promise<boolean>;
 

@@ -233,6 +233,18 @@ describe("buildTradingRoomCalendar", () => {
     expect(historyModel.summary.money.originalByCurrency).toEqual({ USD: "35" });
   });
 
+  it("finds the full CN trading history outside the selected performance month", () => {
+    const stock = instrument({ id: "CN-SH:600000", symbol: "600000", market: "CN-SH", currency: "CNY" });
+    const entries = [
+      closedEntry("2025-09-02", "100", { id: "2025", instrument: stock }),
+      closedEntry("2026-09-02", "200", { id: "2026", instrument: stock }),
+    ];
+    expect(findTradingRoomHistoryRange(entries, scope(buildRoomDateRange("month", "2026-09-19")), {
+      asOf: "2026-09-19T08:00:00.000Z",
+      instrumentMetadata: metadata(entries),
+    })).toEqual({ preset: "custom", startDate: "2025-09-02", endDate: "2026-09-02" });
+  });
+
   it("uses today rather than a historical custom end when asOf is omitted", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-21T08:00:00.000Z"));

@@ -136,12 +136,11 @@ describe("library filter option formatting", () => {
       { id: "account-z", label: "共享账户（账户2）" },
     ]);
     expect(options.brokers).toEqual([{ id: "futu", label: "富途" }]);
-    expect(options.simulationRuns).toHaveLength(1);
     expect(options.years).toEqual([{ id: "2026", label: "2026 年" }]);
     expect(options.tags).toEqual([{ id: "breakout", label: "突破" }]);
   });
 
-  it("does not expose source runs from a canonical TradingView account", () => {
+  it("does not expose legacy simulation-run choices from library filter options", () => {
     const legacy = entry();
     const canonicalExecution = {
       ...legacy.executions[0],
@@ -173,17 +172,13 @@ describe("library filter option formatting", () => {
       episodes: [canonicalEpisode],
     };
 
-    expect(buildLibraryFilterOptions([canonical]).simulationRuns).toEqual([]);
-
     const mixed = {
       ...canonical,
       simulationRunId: "tradingview:source:canonical-stale",
       executions: [canonicalExecution, legacy.executions[0]],
       episodes: [canonicalEpisode, legacy.episodes[0]],
     };
-    const mixedRuns = buildLibraryFilterOptions([mixed]).simulationRuns.map(option => option.id);
-    expect(mixedRuns).toContain("tradingview:source:US:ABC:long-run-id");
-    expect(mixedRuns).not.toContain("tradingview:source:canonical-stale");
-    expect(mixedRuns).not.toContain("tradingview:source:one");
+    expect(buildLibraryFilterOptions([canonical])).not.toHaveProperty("simulationRuns");
+    expect(buildLibraryFilterOptions([mixed])).not.toHaveProperty("simulationRuns");
   });
 });

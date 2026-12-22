@@ -15,7 +15,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { RoomNavIcon } from '../room-navigation';
 import './app-shell.css';
 
-export type Room = 'home' | 'library' | 'insights' | 'data' | 'settings';
+export type Room = 'home' | 'library' | 'insights' | 'strategy' | 'data' | 'settings';
 
 export type RoomShellConfig = {
   current: Room;
@@ -59,6 +59,7 @@ function useDesktopShell() {
 }
 
 function currentRoom(pathname: string, search: string): Room {
+  if (pathname === '/strategy') return 'strategy';
   if (pathname === '/home') return 'home';
   const view = new URLSearchParams(search).get('view');
   if (view === 'insights') return 'insights';
@@ -68,6 +69,7 @@ function currentRoom(pathname: string, search: string): Room {
 }
 
 function roomHref(room: Room, pathname: string, search: string) {
+  if (room === 'strategy') return '/strategy';
   if (room === 'home') return '/home';
   if (room === 'library') {
     const params = new URLSearchParams(search);
@@ -82,11 +84,12 @@ const roomLabels = {
   home: '首页',
   library: '交易库',
   insights: '分析',
+  strategy: '策略',
   data: '数据',
   settings: '设置',
 } as const;
 
-const enabledRooms: Room[] = ['home', 'library', 'insights', 'data'];
+const enabledRooms: Room[] = ['home', 'library', 'insights', 'strategy', 'data'];
 
 // The server-rendered rail is visible before React can handle a click.
 const subscribeHydration = () => () => {};
@@ -118,18 +121,6 @@ function RoomRail({ config }: { config: RoomShellConfig }) {
             <span>{roomLabels[room]}</span>
           </button>
         ))}
-        <button
-          type="button"
-          className="room-item room-strategy"
-          disabled
-          aria-disabled="true"
-          aria-label="策略，未开放"
-          title="策略功能尚未开放"
-        >
-          <RoomNavIcon name="策略" />
-          <span>策略</span>
-          <small>未开放</small>
-        </button>
         <button
           type="button"
           className="room-item room-settings"
@@ -182,7 +173,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const desktop = useDesktopShell();
   const search = searchParams.toString();
-  const shellRoute = pathname === '/home' || pathname === '/trades';
+  const shellRoute = pathname === '/home' || pathname === '/trades' || pathname === '/strategy';
   const current = currentRoom(pathname, search);
   const [registration, setRegistration] = useState<Registration | null>(null);
 

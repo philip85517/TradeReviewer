@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import { LibraryReadError } from '../library-preview/contracts';
+import { LibraryReadError } from '../simulation-library/contracts';
 import { CalendarOutOfRangeError, expectedTradingDates } from '../market/calendar';
 import type { DailyCandleRecord, SupportedMarket } from '../market/contracts';
 import { marketTimeZone, marketTradingDate } from '../market/trading-date';

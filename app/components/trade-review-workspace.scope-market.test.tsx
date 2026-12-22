@@ -66,6 +66,82 @@ it.each([false, true])("publishes a delayed recall summary without restarting ma
   expect(read.mock.calls.length).toBe(readsBefore);
   expect(aborts).toBe(abortsBefore);
 });
+it("keeps the historical-read fallback in settings when no verified index owner exists", async () => {
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  window.localStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+  const client = { ...createLegacySqliteClient(), getBootstrap: vi.fn(async () => bootstrap) };
+  const read = vi.spyOn(client, "getMarketData").mockImplementation(async input => ({
+    candles: [], intervalCoverage: [],
+    ...(input.dailyOnly ? { dailyCandles: [], coverage: [] } : {}),
+  }));
+  render(<TradeReviewWorkspace
+    initialView="settings"
+    initialFrame={{ cursorIndex: 0, cursor: "2026-11-20T14:30:00Z", candles15m: [], executions: [], canGoBack: false, canGoForward: false }}
+    showDemo={false}
+    storageClient={client}
+    legacyStateExporter={async () => null}
+    activeAliasLoader={async () => []}
+    homeLibraryEntry={fullLibraryEntry({})}
+  />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "设置" })).toHaveAttribute("aria-current", "page"));
+  await waitFor(() => expect(client.getBootstrap).toHaveBeenCalled());
+  await waitFor(() => expect(read.mock.calls.some(([input]) => input.dailyOnly)).toBe(true));
+
+  fireEvent.click(screen.getByRole("button", { name: "交易库" }));
+  await waitFor(() => expect(document.querySelector(".library-stock-row")).not.toBeNull());
+  fireEvent.click(document.querySelector<HTMLButtonElement>(".library-stock-row")!);
+  fireEvent.click(await screen.findByRole("button", { name: /打开.*第.*次交易/ }));
+  await waitFor(() => expect(read.mock.calls.some(([input]) => input.dailyOnly)).toBe(true));
+});
+it("keeps a verified settings quote owner batch for status labels without daily hydration", async () => {
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  window.localStorage.clear();
+  const previousUrl = location.href;
+  window.history.replaceState(null, "", "/trades?view=settings");
+  const indexedBootstrap = {
+    ...bootstrap,
+    livePairIndex: prepareLivePairIndex(bootstrap).index,
+    liveIndexRevision: "live-index",
+  } satisfies StorageBootstrap;
+  const batchCalls: MarketRequest[][] = [];
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/storage/bootstrap") return Response.json(indexedBootstrap);
+    if (url === "/api/storage/library-market") {
+      const body = JSON.parse(String(init?.body)) as { items: MarketRequest[] };
+      batchCalls.push(body.items);
+      return Response.json({ items: body.items.map(item => ({
+        ...item, dailyStatus: "stale", hasDaily: true, hasCoverage: true,
+        latest: { instrumentId: item.id, tradingDate: "2026-11-30", open: "10", high: "11", low: "9", close: "10", volume: "1", currency: item.currency, provider: "yahoo", providerSymbol: item.id.slice(3), adjustmentMode: "raw", fetchedAt: "2026-11-30T22:00:00Z" },
+        holding: { instrumentId: item.id, tradingDate: "2026-11-30", open: "10", high: "11", low: "9", close: "10", volume: "1", currency: item.currency, provider: "yahoo", providerSymbol: item.id.slice(3), adjustmentMode: "raw", fetchedAt: "2026-11-30T22:00:00Z" },
+      })) });
+    }
+    if (url.startsWith("/api/storage/market-data?")) return Response.json({ candles: [], intervalCoverage: [], dailyCandles: [], coverage: [] });
+    if (url.startsWith("/api/storage/instruments/metadata?")) return Response.json({ instruments: [] });
+    if (url.includes("/api/storage/recall/summaries")) return Response.json({ summaries: [] });
+    return Response.json({});
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(<TradeReviewWorkspace
+      initialView="settings"
+      formalSimulationEntry
+      initialFrame={{ cursorIndex: 0, cursor: "2026-11-20T14:30:00Z", candles15m: [], executions: [], canGoBack: false, canGoForward: false }}
+      showDemo={false}
+      legacyStateExporter={async () => null}
+      activeAliasLoader={async () => []}
+      homeLibraryEntry={fullLibraryEntry({})}
+    />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "设置" })).toHaveAttribute("aria-current", "page"));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === "/api/storage/bootstrap")).toBe(true));
+    await waitFor(() => expect(batchCalls.length).toBeGreaterThan(0));
+    expect(fetcher.mock.calls.filter(([url]) => url.startsWith("/api/storage/market-data?")).length).toBe(0);
+
+  } finally {
+    cleanup();
+    window.history.replaceState(null, "", previousUrl);
+  }
+});
 it("publishes daily and intraday market values under one scoped publication", async () => {
   vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
   window.localStorage.clear(); vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));

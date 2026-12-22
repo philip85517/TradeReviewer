@@ -17,8 +17,6 @@ export type LibraryFilterDrawerProps = {
   entries: TradeLibraryEntry[];
   /** Reuse the parent scope's memoized options when available. */
   options?: LibraryFilterOptions;
-  /** Resolve run choices against draft accounts before applying either field. */
-  runsForAccounts?: (accounts: readonly string[]) => readonly LibraryFilterOption[];
   /** Keep the draft mounted while the non-modal surface is collapsed. */
   open?: boolean;
   /** The advanced-filter trigger used as the fixed-position anchor. */
@@ -34,7 +32,6 @@ type DrawerDraft = Pick<
   | "year"
   | "closeDateFrom"
   | "closeDateTo"
-  | "simulationRunId"
   | "positionStatus"
   | "dataStatus"
   | "tag"
@@ -47,7 +44,6 @@ function draftFrom(value: TradeLibraryBrowseState): DrawerDraft {
     year: value.year,
     closeDateFrom: value.closeDateFrom ?? null,
     closeDateTo: value.closeDateTo ?? null,
-    simulationRunId: value.simulationRunId,
     positionStatus: value.positionStatus,
     dataStatus: value.dataStatus,
     tag: value.tag,
@@ -78,7 +74,6 @@ export function LibraryFilterDrawer({
   value,
   entries,
   options: providedOptions,
-  runsForAccounts,
   open = true,
   triggerRef,
   onApply,
@@ -95,20 +90,10 @@ export function LibraryFilterDrawer({
   // do not change the scope that owns this local edit.
   const appliedKey = JSON.stringify([value.market, value.tradeNature, value.account, draftFrom(value)]);
   const [previousKey, setPreviousKey] = useState(appliedKey);
-  const simulationRuns = useMemo(
-    () => runsForAccounts?.(draft.accounts) ?? options.simulationRuns,
-    [draft.accounts, options.simulationRuns, runsForAccounts],
-  );
   if (appliedKey !== previousKey) {
     setPreviousKey(appliedKey);
     setDraft(draftFrom(value));
-  } else if (runsForAccounts && draft.simulationRunId !== "all" &&
-    !simulationRuns.some(run => run.id === draft.simulationRunId)) {
-    // An invalidated run stays cleared even if the draft later broadens again.
-    setDraft({ ...draft, simulationRunId: "all" });
   }
-  const showSimulationRuns = value.tradeNature === "simulation" ||
-    (value.tradeNature === "all" && simulationRuns.length > 0);
   const live = value.tradeNature === "live";
   const { closeDateFrom: from, closeDateTo: to } = draft;
   // Live URLs carry an inclusive pair. A half range would disappear on reload.
@@ -197,7 +182,6 @@ export function LibraryFilterDrawer({
     year: "all",
     closeDateFrom: null,
     closeDateTo: null,
-    simulationRunId: "all",
     positionStatus: "all",
     dataStatus: "all",
     tag: "all",
@@ -221,7 +205,6 @@ export function LibraryFilterDrawer({
       account: draft.accounts.length === 1 ? draft.accounts[0] : "all",
       year: draft.year,
       ...(live ? { closeDateFrom: from, closeDateTo: to } : {}),
-      simulationRunId: draft.simulationRunId,
       positionStatus: draft.positionStatus,
       dataStatus: draft.dataStatus,
       tag: draft.tag,
@@ -322,13 +305,6 @@ export function LibraryFilterDrawer({
           </select>
         </label>
 
-        {showSimulationRuns && simulationRuns.length > 0 && <label className={styles.field}>
-          <span>模拟运行</span>
-          <select aria-label="模拟运行" value={draft.simulationRunId} onChange={(event) => update("simulationRunId", event.target.value)}>
-            <option value="all">{runsForAccounts ? "未指定运行" : "全部模拟运行"}</option>
-            {simulationRuns.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-          </select>
-        </label>}
 
         <details className={styles.section}>
           <summary>其他条件</summary>

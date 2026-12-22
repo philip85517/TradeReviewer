@@ -5,13 +5,7 @@ import {LiveWorkspace} from './live-workspace';
 import {getDemoReplayFrame} from '../lib/demo/server-replay-provider';
 import {fullLibraryEntry} from '../components/home/full-library';
 import {readLiveBrowse} from '../components/library/live-browse-url';
-
-type FormalWorkspaceView = 'insights' | 'data' | 'settings';
-
-function readFormalWorkspaceView(value: string | string[] | undefined): FormalWorkspaceView | undefined {
- if (typeof value !== 'string') return undefined;
- return value === 'insights' || value === 'data' || value === 'settings' ? value : undefined;
-}
+import {readTradesRoute, serializeTradesSearchParams} from './trades-url';
 
 async function isDocumentNavigation() {
  let request;
@@ -24,14 +18,19 @@ async function isDocumentNavigation() {
 
 export default async function Trades({searchParams}:{searchParams?:Promise<Record<string,string|string[]|undefined>>}){
  const params = await searchParams ?? {};
- if (params.view === 'simulation') return <TradingLibraryHost initialSearch={new URLSearchParams(Object.entries(params).flatMap(([key, value]) => typeof value === 'string' ? [[key, value]] : [])).toString()} />;
+ const route = readTradesRoute(params);
+ if (route.kind === 'simulation') return <TradingLibraryHost initialSearch={serializeTradesSearchParams(params)} />;
  const source = fullLibraryEntry(params);
  const { browse, reportCurrency, notice } = readLiveBrowse(params);
- const entry = { ...source, browse, reportCurrency, notice: [source.notice, notice].filter(Boolean).join('；') };
+ const strategyReview = route.kind === "workspace" && route.view === "library" && !source.holdingReview &&
+  typeof params.strategyReview === "string" && typeof params.strategyVersion === "string"
+  ? { episodeId: params.strategyReview, versionId: params.strategyVersion } : undefined;
+ const entry = { ...source, strategyReview, browse, reportCurrency, notice: [source.notice, notice].filter(Boolean).join('；') };
  const keys = Object.keys(params);
  const defaultList = !keys.length || (keys.length === 1 && params.mode === 'stocks');
  if (defaultList && await isDocumentNavigation()) {
   preload('/api/trading-room/fx', { as: 'fetch', crossOrigin: 'anonymous' });
  }
- return <LiveWorkspace initialFrame={getDemoReplayFrame()} showDemo={false} formalSimulationEntry initialView={readFormalWorkspaceView(params.view)} homeLibraryEntry={entry}/>;
+ const initialView = route.kind === 'workspace' && route.view !== 'library' ? route.view : undefined;
+ return <LiveWorkspace initialFrame={getDemoReplayFrame()} showDemo={false} formalSimulationEntry initialView={initialView} homeLibraryEntry={entry}/>;
 }

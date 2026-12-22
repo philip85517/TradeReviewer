@@ -53,3 +53,6 @@ next-env.d.ts
 
 # Active debug service output; accepted startup evidence is archived separately
 /.scratch/native-debug-baseline/reports/actual-debug-restart.log
+
+# Runtime test-result reports are archived under the ignored worktree .data directory
+/.scratch/test-resource-results/

@@ -144,7 +144,7 @@ export function FullHomepage() {
     else openLibrary(trigger);
     return;
    }
-   shell.push(`/trades?view=${room}`);
+   shell.push(room === 'strategy' ? '/strategy' : `/trades?view=${room}`);
   },
  });
  useEffect(()=>{if(!typed.current||composing.current||detail||detailPending||searchOpen||query===request.query)return;const timer=setTimeout(()=>{typed.current=false;change({query});},300);return()=>clearTimeout(timer);},[query,request.query,change,compositionEnd,detail,detailPending,searchOpen]);

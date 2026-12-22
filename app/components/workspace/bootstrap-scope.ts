@@ -68,6 +68,26 @@ export function readPersistedSharedScope(): SharedScope | null {
 // Only the list presentation differs. The explicit stocks link still takes
 // precedence over a saved scope, so preference restoration stays bare-route only.
 export function isDefaultDirectoryLocation() {
-  return location.pathname === "/trades" && !location.hash &&
-    (!location.search || location.search === "?mode=stocks");
+  if (location.pathname !== "/trades" || location.hash) return false;
+  if (!location.search || location.search === "?mode=stocks") return true;
+  const params = new URLSearchParams(location.search);
+  const allowed = new Set(["tab", "fillOrder", "fillFrom", "fillTo", "fillPage"]);
+  if ([...params.keys()].some(key => !allowed.has(key))) return false;
+  if (params.has("tab") && (params.getAll("tab").length !== 1 || params.get("tab") !== "fills")) return false;
+  if (!params.has("tab") && !["fillOrder", "fillFrom", "fillTo", "fillPage"].some(key => params.has(key))) return false;
+  if (params.getAll("fillOrder").length > 1 || (params.has("fillOrder") && params.get("fillOrder") !== "desc")) return false;
+  if (params.getAll("fillPage").length > 1 || (params.has("fillPage") && !/^[1-9]\d{0,5}$/.test(params.get("fillPage")!))) return false;
+  const from = params.get("fillFrom");
+  const to = params.get("fillTo");
+  if (params.getAll("fillFrom").length > 1 || params.getAll("fillTo").length > 1) return false;
+  if ((from === null) !== (to === null)) return false;
+  if (from !== null && to !== null) {
+    const day = (value: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const date = new Date(`${value}T00:00:00.000Z`);
+      return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+    };
+    if (!day(from) || !day(to) || from > to) return false;
+  }
+  return true;
 }

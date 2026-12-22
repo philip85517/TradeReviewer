@@ -457,7 +457,7 @@ describe("independent Recall integration review", () => {
   });
 
   it("restores an earlier decision boundary instead of retaining a later decision's Text", async () => {
-    const firstText = drawing("first-text", "买入判断");
+    const firstText = { ...drawing("first-text", "买入判断"), createdAtCursor: candle.time };
     const laterText = drawing("later-text", "后续判断");
     const initial = {
       ...documentWithDecisionSnapshots(episode),
@@ -664,6 +664,54 @@ describe("independent Recall integration review", () => {
 
     const visible = JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!) as NormalizedDrawing[];
     expect(visible.some((item) => item.id === "future-global")).toBe(false);
+  });
+
+  it("uses the revealed market cutoff for same-day drawings while keeping the draft", async () => {
+    const marketCutoff = "2026-01-20T11:54:00.000Z";
+    const knowledgeCutoff = "2026-01-20T16:00:00.000Z";
+    const futureDrawing = { ...drawing("same-day-future", "未来标注"), createdAtCursor: knowledgeCutoff };
+    const initial = createRecallDocument(episode);
+    initial.working = {
+      ...initial.working,
+      phase: "holding",
+      selectedDecisionId: "global",
+      cursor: knowledgeCutoff,
+      executionCursor: "fill-1",
+      drawings: [futureDrawing],
+      phaseContexts: {
+        holding: {
+          mode: "global",
+          decisionId: "global",
+          drawings: [futureDrawing],
+          timeframe: "1D",
+          cursor: knowledgeCutoff,
+          executionCursor: "fill-1",
+          revealedCandleCursor: marketCutoff,
+        },
+      },
+    };
+    let persisted = initial;
+    const repository = repositoryFor(initial, async next => {
+      persisted = { ...next, revision: next.revision + 1 };
+      return persisted;
+    });
+    renderRecall(episode, initial, repository);
+    await settleLoad();
+
+    expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)).toEqual([]);
+    chartHarness.nextDrawing = { ...drawing("same-day-now", "当前标注"), createdAtCursor: knowledgeCutoff };
+    fireEvent.click(screen.getByRole("button", { name: "add text" }));
+    const visible = JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!) as NormalizedDrawing[];
+    expect(visible).toEqual(expect.arrayContaining([expect.objectContaining({ id: "same-day-now", createdAtCursor: marketCutoff })]));
+    expect(visible.some((item) => item.id === "same-day-future")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "清空绘图" }));
+    expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)).toEqual([]);
+    await waitFor(() => expect(persisted.working.drawings).toEqual([
+      expect.objectContaining({ id: "same-day-future", createdAtCursor: knowledgeCutoff }),
+    ]), { timeout: 2000 });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "留存当前快照" })));
+    await waitFor(() => expect(persisted.snapshots.at(-1)?.drawings).toEqual([]), { timeout: 2000 });
   });
 
   it("captures the global working graph when completion starts from a decision overlay", async () => {
@@ -1025,6 +1073,116 @@ describe("three phase chart workspace", () => {
 });
 
 describe("phase persistence and input safety", () => {
+  it("preserves holding annotations when replaying forward again after returning to pre-entry", async () => {
+    const replayEpisode = episodeWithExecutions("phase-replay-annotations");
+    const base = createRecallDocument(replayEpisode);
+    const initial: RecallDocument = {
+      ...base,
+      working: {
+        ...base.working,
+        phase: "pre-entry",
+        cursor: new Date(Date.parse(replayEpisode.executions[0]!.executedAt) - 1).toISOString(),
+        executionCursor: NO_REVEALED_EXECUTIONS,
+        hasSeenFuture: false,
+      },
+    };
+    let persisted = initial;
+    const repository = repositoryFor(initial, async next => {
+      persisted = { ...next, revision: next.revision + 1 };
+      return persisted;
+    });
+    repository.load.mockImplementation(async () => persisted);
+    renderRecall(replayEpisode, initial, repository);
+    await settleLoad();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "买入前判断" })));
+    fireEvent.click(screen.getByRole("button", { name: "下一根 K 线" }));
+    expect(screen.getByRole("button", { name: "持仓过程" })).toHaveAttribute("aria-pressed", "true");
+
+    chartHarness.nextDrawing = { ...drawing("holding-text", "持仓判断"), episodeId: replayEpisode.id };
+    fireEvent.click(screen.getByRole("button", { name: "add text" }));
+    chartHarness.nextDrawing = {
+      ...drawing("holding-line", ""),
+      episodeId: replayEpisode.id,
+      tool: "trend-line",
+      anchors: [
+        { time: candle.time, price: 10 },
+        { time: secondCandle.time, price: 10.5 },
+      ],
+    };
+    fireEvent.click(screen.getByRole("button", { name: "add text" }));
+    expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "holding-text" }), expect.objectContaining({ id: "holding-line" })]),
+    );
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "买入前判断" })));
+    expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)).toEqual([]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "下一根 K 线" })));
+
+    await waitFor(() => expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "holding-text" }), expect.objectContaining({ id: "holding-line" })]),
+    ), { timeout: 2000 });
+    await waitFor(() => expect(persisted.working.phaseContexts?.holding?.drawings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "holding-text" }),
+      expect.objectContaining({ id: "holding-line" }),
+    ])), { timeout: 2000 });
+  });
+
+  it("preserves the same decision owner when replaying forward again", async () => {
+    const replayEpisode = episodeWithExecutions("decision-replay-annotations");
+    const base = createRecallDocument(replayEpisode);
+    const decisionId = replayEpisode.executions[0]!.id;
+    const earlyCursor = new Date(Date.parse(replayEpisode.executions[0]!.executedAt) - 1).toISOString();
+    const preEntryContext = {
+      mode: "decision" as const,
+      decisionId,
+      drawings: [],
+      timeframe: "1D" as const,
+      cursor: earlyCursor,
+      executionCursor: NO_REVEALED_EXECUTIONS,
+    };
+    const initial: RecallDocument = {
+      ...base,
+      working: {
+        ...base.working,
+        phase: "pre-entry",
+        selectedDecisionId: decisionId,
+        cursor: earlyCursor,
+        executionCursor: NO_REVEALED_EXECUTIONS,
+        hasSeenFuture: false,
+        editingContext: preEntryContext,
+        phaseContexts: { "pre-entry": preEntryContext },
+        decisionDrafts: [preEntryContext],
+      },
+    };
+    let persisted = initial;
+    const repository = repositoryFor(initial, async next => {
+      persisted = { ...next, revision: next.revision + 1 };
+      return persisted;
+    });
+    repository.load.mockImplementation(async () => persisted);
+    renderRecall(replayEpisode, initial, repository);
+    await settleLoad();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "买入前判断" })));
+    fireEvent.click(screen.getByRole("button", { name: "下一根 K 线" }));
+    expect(screen.getByRole("button", { name: "持仓过程" })).toHaveAttribute("aria-pressed", "true");
+
+    chartHarness.nextDrawing = { ...drawing("decision-holding-text", "决策持仓"), episodeId: replayEpisode.id };
+    fireEvent.click(screen.getByRole("button", { name: "add text" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "买入前判断" })));
+    expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)).toEqual([]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "下一根 K 线" })));
+
+    await waitFor(() => expect(JSON.parse(screen.getByTestId("review-chart").getAttribute("data-drawings")!)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "decision-holding-text" })]),
+    ), { timeout: 2000 });
+    await waitFor(() => expect(persisted.working.phaseContexts?.holding?.decisionId).toBe(decisionId), { timeout: 2000 });
+    expect(persisted.working.phaseContexts?.holding?.drawings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "decision-holding-text" })]),
+    );
+  });
+
   it("freezes phase snapshots, restores edits on reload, and retains the decision owner", async () => {
     const episode = episodeWithExecutions("phase-persist");
     let persisted = createRecallDocument(episode);
@@ -1302,7 +1460,7 @@ describe("rewinding while editing the second decision", () => {
     initial.working.phase = "holding";
     const session = await openSecondDecision(initial);
     addText("late-text", "卖出后判断");
-    expect(visibleDrawings()).toMatchObject([{ id: "late-text", createdAtCursor: secondCandle.knowledgeAt }]);
+    expect(visibleDrawings()).toMatchObject([{ id: "late-text", createdAtCursor: secondCandle.time }]);
     fireEvent.click(previousBar());
 
     function checkEmpty() {
@@ -1404,7 +1562,7 @@ it("uses the clicked execution boundary while retaining that decision's Text dra
         cursor: candle.knowledgeAt!,
         executionCursor: "fill-1",
         revealedCandleCursor: candle.time,
-        drawings: [{ ...drawing("marker-first-text", "买入判断"), episodeId: markerEpisode.id }],
+        drawings: [{ ...drawing("marker-first-text", "买入判断"), episodeId: markerEpisode.id, createdAtCursor: candle.time }],
       }, {
         mode: "decision",
         decisionId: "fill-2",
@@ -1430,7 +1588,12 @@ it("uses the clicked execution boundary while retaining that decision's Text dra
   await act(async () => chartHarness.onExecutionSelect?.("fill-1"));
   const chart = screen.getByTestId("review-chart");
   expect(chart).toHaveAttribute("data-candle-count", "0");
-  expect(JSON.parse(chart.getAttribute("data-drawings")!)).toMatchObject([{ id: "marker-first-text" }]);
+  expect(JSON.parse(chart.getAttribute("data-drawings")!)).toEqual([
+    expect.objectContaining({ id: "marker-first-text" }),
+  ]);
+  expect(JSON.parse(chart.getAttribute("data-drawings")!)).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: "marker-late-text" })]),
+  );
   expect(screen.queryByText("已有成交，尚无完整 K 线")).not.toBeInTheDocument();
   expect(screen.getByText(/查看首根收盘价/)).toBeInTheDocument();
 });

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { PracticeDetail } from '../../lib/library-preview/contracts';
+import type { PracticeDetail } from '../../lib/simulation-library/contracts';
 
 export function PracticeCapitalEditor({ detail, onSaved }: { detail: PracticeDetail; onSaved: () => void }) {
   const [editing, setEditing] = useState(false);
@@ -10,9 +10,16 @@ export function PracticeCapitalEditor({ detail, onSaved }: { detail: PracticeDet
   const [error, setError] = useState('');
   if (detail.capital.value.state !== 'known') return null;
   const { currency, amount } = detail.capital.value.value;
-  if (!editing) return <button type="button" onClick={() => setEditing(true)}>设置练习本金</button>;
+  const cancel = () => {
+    if (saving) return;
+    setEditing(false); setScope('custom'); setError('');
+    requestAnimationFrame(() => document.getElementById('edit-practice-capital')?.focus());
+  };
+  if (!editing) return <button id="edit-practice-capital" type="button" onClick={() => setEditing(true)}>设置练习本金</button>;
 
-  return <form className="practice-detail__actions" onSubmit={async event => {
+  return <form className="practice-detail__actions" onKeyDown={event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); }
+  }} onSubmit={async event => {
     event.preventDefault();
     if (saving) return;
     const draft = new FormData(event.currentTarget);
@@ -32,7 +39,7 @@ export function PracticeCapitalEditor({ detail, onSaved }: { detail: PracticeDet
     } catch { setError('未能确认保存结果，请重新打开练习核对。'); }
     finally { setSaving(false); }
   }}>
-    <select aria-label="本金适用范围" value={scope} disabled={saving} onChange={e => setScope(e.target.value)}>
+    <select autoFocus aria-label="本金适用范围" value={scope} disabled={saving} onChange={e => setScope(e.target.value)}>
       <option value="custom">仅本次练习</option>
       <option value="default">修改 {currency} 默认本金</option>
       {detail.capital.origin === 'custom' && <option value="inherit">本次恢复默认</option>}
@@ -42,7 +49,7 @@ export function PracticeCapitalEditor({ detail, onSaved }: { detail: PracticeDet
       disabled={saving} required maxLength={64} /></label>}
     {scope === 'default' && <span>将重算所有使用该币种默认本金的练习，单独设置的练习保持不变。</span>}
     <button type="submit" disabled={saving}>{saving ? '正在保存…' : '保存本金'}</button>
-    <button type="button" disabled={saving} onClick={() => { setEditing(false); setScope('custom'); setError(''); }}>取消</button>
+    <button type="button" disabled={saving} onClick={cancel}>取消</button>
     {error && <span role="alert">{error}</span>}
   </form>;
 }

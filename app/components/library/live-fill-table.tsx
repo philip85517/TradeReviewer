@@ -23,6 +23,7 @@ type LiveFillTableProps = {
   to: string;
   onDates: (from: string, to: string) => void;
   busy: boolean;
+  status?: ReactNode;
 };
 
 function FillDates({ from, to, onDates, busy }: Pick<LiveFillTableProps, "from" | "to" | "onDates" | "busy">) {
@@ -71,6 +72,7 @@ function placePriceHint(cell: HTMLElement | null) {
 export function LiveFillTable({
   page, instrument, state, expandedId, onToggle, children, onPage, descending, onSort,
   from, to, onDates, busy,
+  status,
 }: LiveFillTableProps) {
   const priceDescriptionPrefix = useId();
   const pages = Math.max(1, Math.ceil(page.total / LIVE_FILL_PAGE_SIZE));
@@ -96,6 +98,7 @@ export function LiveFillTable({
           <span>标的</span><span>代码</span><span>方向</span>
           <span>数量</span><span>价格</span><span>费用</span><span>状态</span>
         </div>
+        {status && <div className={styles.message} role="alert">{status}</div>}
         {!page.rows.length && !busy && (
           <p className={styles.empty}>当前筛选范围内没有成交，请调整成交日期或其他筛选条件。</p>
         )}

@@ -56,6 +56,8 @@ export function WorkspaceInsightsPage({
         <LazyPatternInsights
           report={report}
           facts={facts}
+          strategyReturn={insights.strategyReturn}
+          scopedEpisodeIds={ids}
           suggestions={pattern.suggestionsReady
             ? pattern.suggestions.filter(suggestion => ids.has(suggestion.episodeId))
             : []}

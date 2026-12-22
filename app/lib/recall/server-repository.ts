@@ -1,4 +1,4 @@
-import { validateRecallExitEvaluations } from "./exit-evaluations";
+import { getRecallExitDecisions, validateRecallExitEvaluations } from "./exit-evaluations";
 import { rebuildRecallEvaluationProjections } from "./evaluation-projections";
 import { rebuildRecallManualEvaluationProjections } from "./manual-evaluation-projections";
 import { retainRecallActualMetrics } from "./metric-retention";
@@ -29,6 +29,7 @@ import type {
   RecallSaveInput,
   RecallSaveResult,
 } from "./types";
+import type { RecallStrategyBinding } from "./strategy-binding";
 
 type Row = Record<string, unknown>;
 
@@ -116,17 +117,38 @@ export function getRecallDocument(
 
 export const loadRecallDocument = getRecallDocument;
 
-type CachedAuthoritativeEpisode = {
-  episodeId: string;
+type AuthoritativeEpisodeCache = {
   instance: string;
   version: number;
   instruments: TradeEpisode["instrument"][];
-  episode: TradeEpisode;
+  entries: Map<string, TradeEpisode>;
 };
 
-// One entry per connection; the facts version is checked again immediately
-// before the write so the expensive qualification can happen outside the lock.
-const authoritativeEpisodeCache = new WeakMap<DatabaseSync, CachedAuthoritativeEpisode>();
+const AUTHORITATIVE_EPISODE_CACHE_LIMIT = 16;
+
+// One bounded LRU per connection.  The facts version is checked again
+// immediately before the write so qualification can happen outside the lock.
+// A facts-version or execution-instrument change invalidates every entry: a
+// single episode can be affected by monthly evidence or a shared instrument
+// projection, so retaining unrelated entries would be unsound.
+const authoritativeEpisodeCache = new WeakMap<DatabaseSync, AuthoritativeEpisodeCache>();
+
+function cacheFor(database: DatabaseSync, head: EvidenceVersion, instruments: TradeEpisode["instrument"][]): AuthoritativeEpisodeCache {
+  let cache = authoritativeEpisodeCache.get(database);
+  if (!cache || cache.instance !== head.instance || cache.version !== head.factsVersion || !isDeepStrictEqual(cache.instruments, instruments)) {
+    cache = { instance: head.instance, version: head.factsVersion, instruments, entries: new Map() };
+    authoritativeEpisodeCache.set(database, cache);
+  }
+  return cache;
+}
+
+function clearAuthoritativeEpisodeCache(database: DatabaseSync): void {
+  authoritativeEpisodeCache.get(database)?.entries.clear();
+}
+
+function cachedExecutionInstruments(database: DatabaseSync): TradeEpisode["instrument"][] | undefined {
+  return authoritativeEpisodeCache.get(database)?.instruments;
+}
 
 type EvidenceVersion = { instance: string; factsVersion: number };
 
@@ -149,10 +171,16 @@ function currentEpisode(database: DatabaseSync, document: RecallDocument, head: 
   // Keep the instrument projection used by execution reads, including its
   // JSON validation. Lookup metadata that does not affect a fill is ignored.
   const instruments = head ? store.getExecutionInstruments() : undefined;
-  const cached = authoritativeEpisodeCache.get(database);
-  if (head && cached && cached.episodeId === episodeId && cached.instance === head.instance &&
-      cached.version === head.factsVersion && isDeepStrictEqual(cached.instruments, instruments)) return cached.episode;
-  authoritativeEpisodeCache.delete(database);
+  const cache = head && instruments ? cacheFor(database, head, instruments) : undefined;
+  if (cache) {
+    const cached = cache.entries.get(episodeId);
+    if (cached) {
+      // Map insertion order is the recency order for this bounded cache.
+      cache.entries.delete(episodeId);
+      cache.entries.set(episodeId, cached);
+      return cached;
+    }
+  }
 
   let episode: TradeEpisode | undefined;
   const executionIds = [...new Set(document.decisions.flatMap(decision => decision.executionIds))];
@@ -178,10 +206,90 @@ function currentEpisode(database: DatabaseSync, document: RecallDocument, head: 
     episode = buildTradeEpisodes(executions).find((candidate) => candidate.id === episodeId);
   }
   if (!episode) throw new RecallNotFoundError(`Unknown episode: ${episodeId}`);
-  if (head && instruments) authoritativeEpisodeCache.set(database, {
-    episodeId, instance: head.instance, version: head.factsVersion, instruments, episode,
-  });
+  if (cache && instruments) {
+    cache.entries.set(episodeId, episode);
+    if (cache.entries.size > AUTHORITATIVE_EPISODE_CACHE_LIMIT) {
+      const oldest = cache.entries.keys().next().value;
+      if (typeof oldest === "string") cache.entries.delete(oldest);
+    }
+  }
   return episode;
+}
+
+function strategyBindingIdentityMatches(left: RecallStrategyBinding, right: RecallStrategyBinding): boolean {
+  return left.strategyId === right.strategyId &&
+    left.strategyVersionId === right.strategyVersionId &&
+    left.strategyVersion === right.strategyVersion &&
+    isDeepStrictEqual(left.rules, right.rules);
+}
+
+function validateStrategyBindingAgainstDatabase(
+  database: DatabaseSync,
+  binding: RecallStrategyBinding | undefined,
+  previous: RecallStrategyBinding | undefined,
+): void {
+  if (!binding) return;
+  const tables = database.prepare(
+    "select count(*) as count from sqlite_master where type='table' and name in ('strategy_definitions','strategy_versions')",
+  ).get() as Row | undefined;
+  if (tables?.count !== 2) {
+    throw new RecallValidationError("strategy binding requires the strategy version tables");
+  }
+  const row = database.prepare(`
+    select v.strategy_id, v.version, v.rules_json, d.name, d.archived
+    from strategy_versions v
+    join strategy_definitions d on d.id = v.strategy_id
+    where v.id = ?
+  `).get(binding.strategyVersionId) as Row | undefined;
+  if (!row) throw new RecallValidationError("strategy binding references an unknown immutable strategy version");
+  if (row.strategy_id !== binding.strategyId) {
+    throw new RecallValidationError("strategy binding strategyId does not match strategy version");
+  }
+  if (row.version !== binding.strategyVersion) {
+    throw new RecallValidationError("strategy binding strategyVersion does not match strategy version");
+  }
+  let rules: unknown;
+  try {
+    rules = JSON.parse(String(row.rules_json));
+  } catch {
+    throw new RecallValidationError("strategy version rules are invalid JSON");
+  }
+  if (!isDeepStrictEqual(rules, binding.rules)) {
+    throw new RecallValidationError("strategy binding rules must match the immutable strategy version snapshot");
+  }
+
+  const historicalIdentity = previous && strategyBindingIdentityMatches(previous, binding);
+  if (historicalIdentity) {
+    if (binding.name !== previous.name) {
+      throw new RecallValidationError("strategy binding name cannot change for an existing version snapshot");
+    }
+    // A rename or archive after binding must not rewrite an existing snapshot.
+    return;
+  }
+  if (Number(row.archived) !== 0) {
+    throw new RecallValidationError("new strategy bindings require an active strategy");
+  }
+  if (row.name !== binding.name) {
+    throw new RecallValidationError("strategy binding name does not match the strategy definition");
+  }
+}
+
+function validateStrategyExitIdentity(document: RecallDocument, episode: TradeEpisode | undefined): void {
+  const checks = document.strategyBinding?.exitChecks;
+  if (!checks?.length) return;
+  if (!episode) throw new RecallNotFoundError("Recall episode is required for strategy exit checks");
+  const exits = new Map(getRecallExitDecisions(document, episode).map(exit => [exit.decisionId, exit.executionIds]));
+  for (const check of checks) {
+    const executions = exits.get(check.decisionId);
+    if (!executions || executions.length !== check.executionIds.length ||
+        !executions.every(id => check.executionIds.includes(id))) {
+      throw new RecallValidationError("strategy exit must match every authoritative closing execution of the decision");
+    }
+    if (check.comparedPlanVersionId !== null &&
+        !document.plans?.versions.some(version => version.id === check.comparedPlanVersionId)) {
+      throw new RecallValidationError("strategy exit references an unknown plan version");
+    }
+  }
 }
 
 export function saveRecallDocument(
@@ -211,6 +319,7 @@ export function saveRecallDocument(
     draft = reconcileRecallManualEvaluationAssociations(draft);
     const needsEpisode = input.finalize === true || Boolean(draft.exitEvaluations?.drafts.length) ||
       Boolean(draft.manualEvaluations?.drafts.length) || Boolean(draft.plans?.drafts.length) ||
+      Boolean(draft.strategyBinding?.exitChecks?.length) ||
       (draft.retainedBundles ?? []).some(bundle => !previousBefore?.retainedBundles?.some(old => old.id === bundle.id));
     const before = needsEpisode ? dataVersion(database) : undefined;
     const facts = needsEpisode ? evidenceFactsVersion(database) : undefined;
@@ -230,7 +339,7 @@ export function saveRecallDocument(
         // bypass facts_version. Recheck those only on a concurrent commit.
         const changed = facts?.instance !== current?.instance || facts?.factsVersion !== current?.factsVersion;
         if (changed || (before !== dataVersion(database) && (!facts || !isDeepStrictEqual(
-          authoritativeEpisodeCache.get(database)?.instruments, getSqliteStore(database).getExecutionInstruments(),
+          cachedExecutionInstruments(database), getSqliteStore(database).getExecutionInstruments(),
         )))) throw new RecallConflictError("Recall evidence changed while the document was being qualified");
       }
 
@@ -239,6 +348,8 @@ export function saveRecallDocument(
       const finalize = input.finalize === true;
       let formal: RecallCompletedVersion | undefined = existing ? formalFromRow(existing) : undefined;
       const previous = existing ? rowDocument(existing) : undefined;
+      validateStrategyBindingAgainstDatabase(database, draft.strategyBinding, previous?.strategyBinding);
+      validateStrategyExitIdentity(draft, authoritativeEpisode);
       validateRecallExitEvaluations(draft, authoritativeEpisode);
       validateRecallManualEvaluations(draft);
       validateRecallManualEvaluationEvidenceChanges(previous, draft);
@@ -281,7 +392,7 @@ export function saveRecallDocument(
       return { document: draft, revision: nextRevision };
     });
   } catch (error) {
-    authoritativeEpisodeCache.delete(database);
+    clearAuthoritativeEpisodeCache(database);
     throw error;
   }
 }

@@ -32,13 +32,11 @@ import {
 import { buildPendingClosingFacts } from "../../lib/reviews/trading-room-pending";
 import type { RoomTargetCurrency } from "../../lib/reviews/trading-room-scope";
 import { tradeNatureForReviewRow } from "./library-browse-state";
-import { formatSimulationRunLabel } from "./library-filter-options";
 import { libraryMoneyClass } from "./library-money";
 import { episodePositionLabel } from "./episode-position";
 import { StockExecutionLedger } from "./stock-execution-ledger";
 import {
   groupLibraryRoundRows,
-  librarySimulationRunIds,
   type LibraryRoundGroup,
 } from "./library-round-groups";
 import styles from "./library-stock-rounds.module.css";
@@ -102,15 +100,10 @@ function runLabel(group: LibraryRoundGroup) {
     case "unknown": return "来源未知回合";
     case "simulation":
       if (group.scope === "canonical-account") return TRADINGVIEW_CANONICAL_ACCOUNT_LABEL;
-      if (group.scope === "missing-run") return "模拟运行 · 运行标识缺失";
-      {
-        const first = group.rows[0];
-        const presentation = instrumentPresentation(first.entry.instrument);
-        return `模拟运行 · ${formatSimulationRunLabel(group.runId, {
-          instrumentName: presentation.primaryName,
-          symbol: first.entry.instrument.symbol,
-        })}`;
-      }
+      // The formal simulation scope owns run selection. Keep the internal
+      // identity split for old links, but do not expose obsolete run labels in
+      // the live-library grouping UI.
+      return group.scope === "missing-run" ? "模拟回合（来源待识别）" : "模拟回合";
   }
 }
 
@@ -408,7 +401,6 @@ type StockRowProps = Pick<LibraryStockRoundsProps,
   stockPerformance?: LibraryPerformanceSummary;
   reportCurrency: NonNullable<LibraryStockRoundsProps["reportCurrency"]>;
   closingDates: ReturnType<typeof useCompletedClosingDates>;
-  simulationRunCount: number;
   marketLabel?: string;
   marketStatus?: MarketDataSyncStatus;
 };
@@ -422,7 +414,7 @@ function shallowEqual<T extends object>(a: T, b: T) {
 // Only reuse the summary. Expanded rounds always read the current queue and callbacks.
 const StockRow = memo(function StockRow({
   entry, allRows, expanded, roundsId, position, reviewedCount, metadataFailed,
-  stockPerformance, reportCurrency, closingDates, simulationRunCount, marketLabel, marketStatus,
+  stockPerformance, reportCurrency, closingDates, marketLabel, marketStatus,
   onToggleExpanded, money, natureLabel, marketDataStatusLabel, reviewTagLabel,
 }: StockRowProps) {
   const instrumentId = entry.instrument.id;
@@ -464,7 +456,6 @@ const StockRow = memo(function StockRow({
           {entry.cumulativeR === null ? "累计 R —" : `累计 ${entry.cumulativeR}R`} · {entry.confirmedTagIds.length === 0 ? "标签待确认" : entry.confirmedTagIds.map(reviewTagLabel).join("、")}
         </small>
         <small>复盘进度 {reviewedCount}/{indexed ? entry.episodeCount : allRows.length || entry.episodeCount}</small>
-        {simulationRunCount > 1 && <small>{simulationRunCount} 个模拟运行 · 展开查看</small>}
         <small>{sampleCoverageLabel(stockMetrics)}</small>
         {notes.map(note => <small key={note}>{note}</small>)}
       </span>
@@ -624,7 +615,6 @@ export function LibraryStockRounds({
         const displayedRows = includeReviewed && reviewStatus !== "all" ? allRows : rows;
         const displayedRoundGroups = expanded ? groupLibraryRoundRows(displayedRows) : [];
         const indexed = "firstDay" in entry;
-        const simulationRunCount = indexed ? 0 : librarySimulationRunIds(allRows).size;
         const pendingCount = expanded ? allRows.filter((row) => reviewState(row.item) === "pending").length : 0;
         const reviewedCount = indexed && !roundsOnly
           ? entry.reviewedCount
@@ -641,7 +631,6 @@ export function LibraryStockRounds({
               metadataFailed={localizedMetadataFailures?.has(canonicalInstrumentId(entry.instrument.symbol, entry.instrument.market)) ?? false}
               stockPerformance={performanceByInstrument?.get(instrumentId)}
               reportCurrency={reportCurrency} closingDates={closingDates}
-              simulationRunCount={simulationRunCount}
               marketLabel={market.marketDataLabels?.[instrumentId]} marketStatus={market.marketDataStatuses[instrumentId]}
               onToggleExpanded={onToggleExpanded} money={money} natureLabel={natureLabel}
               marketDataStatusLabel={marketDataStatusLabel} reviewTagLabel={reviewTagLabel}

@@ -39,7 +39,13 @@
 .practice-instrument { display: block; overflow-wrap: anywhere; }
 
 .practice-list-total { min-height: 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; line-height: 20px; }
-.practice-list-total .metric-value { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; vertical-align: middle; font-size: 18px; line-height: 24px; }
+.practice-list-total .metric-value { font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; vertical-align: middle; font-size: 18px; line-height: 24px; }
+.practice-list-fx-note { flex: 0 1 auto; color: #a8b6cb; white-space: nowrap; }
+.practice-list-fx-note--missing { color: #f3ba2f; }
+.practice-open-quantity { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100%; white-space: nowrap; }
+.practice-valuation-status { display: inline-flex; align-items: center; min-height: 20px; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 11px; line-height: 18px; }
+.practice-valuation-status--valued { color: var(--market-up, #26a69a); }
+.practice-valuation-status--pending { color: #f3ba2f; }
 
 @media (width < 1160px) {
   .practice-list-toolbar { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }

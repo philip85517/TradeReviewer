@@ -2194,3 +2194,78 @@
     grid-column: 1 / -1;
   }
 }
+
+.recall-strategy-binding {
+  display: grid;
+  gap: 12px;
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--line, #243145);
+}
+.recall-strategy-binding__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.recall-strategy-binding h3 { margin: 0; font-size: 14px; }
+.recall-strategy-binding p { margin: 4px 0 0; color: #9cb0ca; font-size: 12px; line-height: 1.45; }
+.recall-strategy-binding__version {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--line, #243145);
+  border-radius: 4px;
+  color: #b5c9e3;
+  font-size: 11px;
+}
+.recall-strategy-binding__select,
+.recall-strategy-binding__check {
+  display: grid;
+  gap: 5px;
+  color: #c6d7eb;
+  font-size: 12px;
+}
+.recall-strategy-binding__select select {
+  min-height: 36px;
+  width: 100%;
+  padding: 0 9px;
+  border: 1px solid var(--line, #243145);
+  border-radius: 6px;
+  color: var(--text, #e7edf6);
+  background: #111b29;
+}
+.recall-strategy-binding__status { color: #f1c27d !important; }
+.recall-strategy-binding__snapshot { font-variant-numeric: tabular-nums; }
+.recall-strategy-binding__checks { display: grid; gap: 10px; }
+.recall-strategy-binding__group {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 10px 10px;
+  border: 1px solid var(--line, #243145);
+  border-radius: 6px;
+}
+.recall-strategy-binding__group legend { padding: 0 4px; color: #c6d7eb; font-size: 12px; }
+.recall-strategy-binding__check {
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 3px 7px;
+  min-height: 30px;
+  cursor: pointer;
+}
+.recall-strategy-binding__check input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: #74b5ff; }
+.recall-strategy-binding__check small { grid-column: 2; color: #8fa5c0; font-size: 11px; line-height: 1.35; }
+.recall-strategy-binding__check--disabled { cursor: default; opacity: .65; }
+.recall-strategy-binding__empty { padding: 2px 0; }
+.recall-strategy-binding--post { margin-top: 12px; }
+.recall-strategy-binding__exit-list { display: grid; gap: 10px; }
+.recall-strategy-binding__exit {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line, #243145);
+  border-radius: 6px;
+  background: rgba(17, 27, 41, .5);
+}
+.recall-strategy-binding__exit h4 { margin: 0; color: #d6e4f5; font-size: 12px; }
+.recall-strategy-binding__exit p { margin: 0; }

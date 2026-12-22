@@ -1,0 +1,142 @@
+.st-workbench {
+  max-width: 1552px;
+  margin: auto;
+  padding: 24px 32px 32px;
+  color: var(--text);
+  font: 400 14px/20px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.st-workbench :is(h1, h2, h3, p, dl, dd) { margin: 0; overflow-wrap: anywhere; }
+.st-workbench h1 { font: 650 24px/32px var(--font-ui); }
+.st-workbench h2 { font: 600 18px/26px var(--font-ui); }
+.st-workbench h3 { font: 600 15px/22px var(--font-ui); }
+.st-workbench :is(p, small, dt), .st-metric span { color: var(--muted); }
+.st-workbench small { font-size: 12px; line-height: 16px; }
+.st-heading, .st-actions, .st-editor footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.st-heading { justify-content: space-between; margin-bottom: 20px; }
+.st-heading p { margin-top: 4px; }
+.st-workbench :is(button, input, select, textarea) {
+  appearance: auto;
+  height: 36px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 12px;
+  font: 500 14px/20px var(--font-ui);
+}
+.st-workbench :is(button, select) { cursor: pointer; }
+.st-workbench select { max-width: 240px; }
+.st-workbench :is(button, select):disabled { opacity: .55; cursor: default; }
+.st-workbench button:not(:disabled):hover { background: var(--surface-hover); border-color: #6ca8ff; }
+.st-workbench :is(button, input, select, textarea):focus-visible { outline: 2px solid #9ec8ff; outline-offset: 2px; }
+.st-workbench button[aria-pressed=true] { background: var(--surface-elevated); border-color: #6ca8ff; }
+.st-workbench button.st-primary { background: #6ca8ff; border-color: #6ca8ff; color: #07172d; font-weight: 600; }
+.st-workbench button.st-primary:not(:disabled):hover { background: #94c0ff; }
+.st-workbench .st-card, .st-editor {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+}
+.st-workbench .st-start { max-width: 760px; padding: 28px; }
+.st-start p { margin-top: 8px; }
+.st-workbench .st-caption { margin-top: 20px; font-size: 12px; }
+.st-editor { width: min(560px, 96vw); max-height: 90dvh; padding: 24px; margin: auto; }
+.st-editor::backdrop { background: #040913ac; }
+.st-editor form { display: grid; gap: 12px; }
+.st-editor label { display: grid; gap: 6px; }
+.st-editor textarea { height: auto; padding: 8px 12px; resize: vertical; }
+.st-editor footer { justify-content: end; }
+.st-hint { color: var(--muted); background: var(--surface-soft); padding: 12px; border-radius: 6px; }
+.st-workbench [role=alert] { color: #ffabab; }
+.st-error { padding: 8px 0; display: flex; align-items: center; gap: 12px; }
+.st-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+.st-workbench .st-metric { display: grid; align-content: center; gap: 2px; height: 88px; }
+.st-metric strong { font: 600 28px/34px var(--font-ui); font-variant-numeric: tabular-nums; }
+.st-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
+.st-grid > div { min-width: 0; }
+.st-identity { margin-right: auto; min-width: 0; }
+.st-identity small { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-plot { height: 400px; margin-block: 12px; }
+.st-chart p { font-size: 12px; }
+.st-toolbar { margin-top: 16px; }
+.st-toolbar select[aria-label="查看日期"] { width: 144px; }
+.st-toolbar span { color: var(--muted); }
+.st-workbench dl { margin: 16px 0; }
+.st-workbench dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.st-workbench dd { text-align: right; }
+.st-inspector p { margin: 8px 0 24px; }
+@media (max-width: 1160px) {
+  .st-workbench { padding: 20px; }
+  .st-plot { height: 388px; }
+  .st-workbench .st-inspector { height: 508px; }
+  .st-toolbar { flex-wrap: wrap; }
+}
+.st-metric { position: relative; }
+.st-metric .up { color: var(--market-up); }
+.st-metric .down { color: var(--market-down); }
+.st-metric button.st-info {
+  height: 20px;
+  padding: 0 4px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+}
+.st-metric [role=status] {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 50%;
+  background: var(--surface-elevated);
+  padding: 8px 12px;
+  border-radius: 6px;
+  z-index: 2;
+  box-shadow: 0 4px 16px #0005;
+}
+.st-toolbar .st-primary { width: 80px; }
+.st-workbench .st-inspector { display: flex; flex-direction: column; height: 520px; }
+.st-inspector small { display: block; overflow-wrap: anywhere; }
+.st-inspector > small:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-tabs { display: flex; gap: 6px; margin: 12px 0; }
+.st-tabs button { padding: 0 10px; }
+.st-details { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; margin: 0 -8px 12px 0; padding-right: 8px; }
+.st-details dl { margin: 0 0 12px; }
+.st-details dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.st-details dt { color: var(--text); }
+.st-actions .st-identity { flex: 1 1 100px; }
+.st-identity small { max-width: 100%; }
+@media (max-width: 1160px) {
+  .st-toolbar span:last-child { flex-basis: 100%; }
+}
+
+.st-linked {
+  margin: auto;
+  width: min(540px, 90vw);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 20px 24px;
+}
+.st-linked::backdrop { background: rgb(3 9 18 / 62%); }
+.st-linked header, .st-linked-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.st-linked header { margin-bottom: 8px; }
+.st-linked p + p { margin-top: 16px; }
+.st-linked-list { margin-top: 16px; max-height: 52vh; overflow-y: auto; }
+.st-linked-list > div { padding: 12px 4px; border-top: 1px solid var(--border-subtle); }
+.st-linked-list small { display: block; margin-top: 4px; }
+.st-linked-list span { min-width: 0; overflow-wrap: anywhere; }
+.st-linked-list button { flex-shrink: 0; }

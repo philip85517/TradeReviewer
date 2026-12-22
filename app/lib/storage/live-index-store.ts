@@ -8,7 +8,7 @@ import { hasResolvedLiveAccount } from "./library-account-directory";
 import type { LiveIndexCounts, LiveIndexStatus } from "./live-index-contract";
 import type { LiveDirectoryBootstrap } from "./sqlite-contracts";
 import { isLiveCounts, isLiveCatalog, isLiveFillPage } from "./live-projection-guards";
-import { LIVE_FILL_PAGE_SIZE, type LiveFillPage } from "../trades/live-fills";
+import { liveFillPage, LIVE_FILL_PAGE_SIZE, type LiveFillPage } from "../trades/live-fills";
 
 // Bump when the pairing rules, serialization or raw row mapping change.
 // Rebuild indexes that could have paired tied fills before normalizing
@@ -78,17 +78,76 @@ export function parsePublishedJson(value: string): unknown {
 }
 
 /** The caller verifies the entire publication seal. Decode only the requested JSON line. */
-export function readLiveFillPage(body: string, page: number): LiveFillPage | null {
-  if (!Number.isSafeInteger(page) || page < 1) return null;
-  let start = 0;
-  for (let i = 0; i < page; i++) {
-    const newline = body.indexOf("\n", start);
-    if (newline < 0) return null;
-    start = newline + 1;
+export type LiveFillPageOptions = {
+  descending?: boolean;
+  from?: string;
+  to?: string;
+};
+
+type FillPublicationCache = {
+  body: string;
+  fills: LiveFillPage["rows"];
+};
+
+// A verified directory row is request-scoped to the current publication. The
+// weak key lets a replaced publication release its decoded fills with the row;
+// no unbounded cache keyed by response text is retained.
+const fillPublicationCache = new WeakMap<object, FillPublicationCache>();
+
+function parsePublishedFills(body: string): LiveFillPage["rows"] | null {
+  const catalogEnd = body.indexOf("\n");
+  if (catalogEnd < 0) return null;
+  const fills: LiveFillPage["rows"] = [];
+  let start = catalogEnd + 1;
+  for (let pageNumber = 1; ; pageNumber++) {
+    const end = body.indexOf("\n", start);
+    const result = parsePublishedJson(body.slice(start, end < 0 ? undefined : end));
+    if (!isLiveFillPage(result, pageNumber)) return null;
+    fills.push(...result.rows);
+    if (end < 0) break;
+    start = end + 1;
   }
-  const end = body.indexOf("\n", start);
-  const result = parsePublishedJson(body.slice(start, end < 0 ? undefined : end));
-  return isLiveFillPage(result, page) ? result : null;
+  return fills;
+}
+
+function copyLiveFillPage(page: LiveFillPage): LiveFillPage {
+  return {
+    ...page,
+    rows: page.rows.map(row => ({ ...row, episodeIds: [...row.episodeIds] })),
+    ...(page.episodeIds ? { episodeIds: [...page.episodeIds] } : {}),
+  };
+}
+
+export function readLiveFillPage(body: string, page: number, options?: LiveFillPageOptions, publication?: object): LiveFillPage | null {
+  if (!Number.isSafeInteger(page) || page < 1) return null;
+  if (!options || (!options.descending && !options.from && !options.to)) {
+    let start = 0;
+    for (let i = 0; i < page; i++) {
+      const newline = body.indexOf("\n", start);
+      if (newline < 0) return null;
+      start = newline + 1;
+    }
+    const end = body.indexOf("\n", start);
+    const result = parsePublishedJson(body.slice(start, end < 0 ? undefined : end));
+    return isLiveFillPage(result, page) ? result : null;
+  }
+
+  // Filtered requests need the complete publication sequence before slicing;
+  // taking a page first would make a narrow date range depend on page layout.
+  const cached = publication && fillPublicationCache.get(publication);
+  const fills = cached?.body === body
+    ? cached.fills
+    : parsePublishedFills(body);
+  if (!fills) return null;
+  if (publication && (!cached || cached.body !== body)) fillPublicationCache.set(publication, { body, fills });
+  const filtered = fills.filter(fill =>
+    (!options.from || fill.tradingDate >= options.from) &&
+    (!options.to || fill.tradingDate <= options.to));
+  const result = liveFillPage(filtered, page, options.descending);
+  if (options.from || options.to) {
+    result.episodeIds = [...new Set(filtered.flatMap(fill => fill.episodeIds))];
+  }
+  return copyLiveFillPage(result);
 }
 
 export function detailDigest(directorySeal: string, instrumentId: string, body: string) {

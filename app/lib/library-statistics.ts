@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import type { PracticeKey } from "./library-preview/contracts";
+import type { PracticeKey } from "./simulation-library/contracts";
 
 export type StatisticsMode = "live" | "simulation";
 export type StatisticsSelection = { metric: "rate" | "amount"; bucket: number | null; page: number };

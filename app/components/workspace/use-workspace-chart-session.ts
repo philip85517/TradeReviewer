@@ -10,9 +10,14 @@ import type { EpisodeReviewState } from "../../lib/storage/review-storage";
 import type { PendingImportedReplayRestore } from "./use-workspace-market-reads";
 import { replayCursorForEpisode } from "./episode-timeline";
 import {
+  applyChartSettingsToDocument,
+  createChartSettingsSetter,
+} from "../chart/chart-settings-sync";
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -37,12 +42,16 @@ export function useWorkspaceChartSession(
   const [activePanelTab, setActivePanelTab] = useState<"stats" | "notes">(
     "stats",
   );
-  const [settings, setSettings] = useState<ChartSettings>(
+  const [settings, setSettingsState] = useState<ChartSettings>(
     DEFAULT_CHART_SETTINGS,
   );
+  const setSettings = useMemo(
+    () => createChartSettingsSetter(setSettingsState),
+    [],
+  );
   useEffect(() => {
-    document.documentElement.dataset.colorScheme = settings.colorScheme;
-  }, [settings.colorScheme]);
+    applyChartSettingsToDocument(settings);
+  }, [settings]);
 
   const [selectedInstrumentId, setSelectedInstrumentId] = useState(
     showDemo ? "demo" : "",

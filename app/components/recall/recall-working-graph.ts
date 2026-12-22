@@ -2,6 +2,7 @@ import { candleKnowledgeAt, type Candle, type Timeframe } from "../../lib/market
 import type { TimeframeAvailability } from "../../lib/market/availability";
 import type {
   RecallDocument,
+  RecallPhase,
   RecallWorkingContext,
 } from "../../lib/recall/types";
 import {
@@ -30,6 +31,25 @@ export type WorkingGraph = {
   timeframe: Timeframe;
   viewport?: ChartViewport;
 };
+
+/** Select a saved holding graph before React state has committed a replay transition. */
+export function selectHoldingDrawings({
+  phase,
+  nextReplay,
+  owner,
+  phaseContexts,
+}: {
+  phase: RecallPhase;
+  nextReplay: RecallReplayCursor;
+  owner: string;
+  phaseContexts?: Partial<Record<RecallPhase, RecallWorkingContext>>;
+}): NormalizedDrawing[] | undefined {
+  if (phase !== "pre-entry" || nextReplay.revealedExecutions.length === 0) return undefined;
+  const saved = phaseContexts?.holding;
+  return saved?.mode === (owner === "global" ? "global" : "decision") && saved.decisionId === owner
+    ? saved.drawings
+    : undefined;
+}
 
 export function matchingTimeframeViews(
   context: RecallWorkingContext | undefined,

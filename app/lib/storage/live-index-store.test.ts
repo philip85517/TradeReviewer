@@ -95,6 +95,30 @@ it.each(["UTF-8", "UTF-16le", "UTF-16be"] as const)("publishes sealed TEXT resul
   expect(readLiveFillPage(directory.body, 2)).toBeNull();
 });
 
+it("filters and reverses every published fill page before slicing", () => {
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    id: String(index + 1), instrumentId: "US:AAA", accountId: "B",
+    tradingDate: `2026-01-${String(Math.floor(index / 10) + 1).padStart(2, "0")}`,
+    side: "buy" as const, quantity: "1", price: "1", fee: null,
+    currency: "USD", feeCurrency: "USD", episodeIds: [],
+  }));
+  const pages = Array.from({ length: 3 }, (_, page) => ({
+    page: page + 1, total: rows.length,
+    rows: rows.slice(page * 50, (page + 1) * 50),
+  }));
+  const body = [JSON.stringify({}), ...pages.map(page => JSON.stringify(page))].join("\n");
+  const descendingFirst = readLiveFillPage(body, 1, { descending: true });
+  expect(descendingFirst?.page).toBe(1);
+  expect(descendingFirst?.total).toBe(101);
+  expect(descendingFirst?.rows.slice(0, 2).map(row => row.id)).toEqual(["101", "100"]);
+  expect(readLiveFillPage(body, 2, { descending: true })?.rows.map(row => row.id)).toEqual(
+    ["51", "50", "49"].concat(Array.from({ length: 47 }, (_, i) => String(48 - i))),
+  );
+  expect(readLiveFillPage(body, 1, { from: "2026-01-11", to: "2026-01-11" })).toMatchObject({
+    page: 1, total: 1,
+  });
+});
+
 it("rebuilds a directory whose bridge disagrees with the current result", () => {
   const { db, store } = fixture();
   store.mergeTradeData({ executions: [buy, sell] });
@@ -511,12 +535,17 @@ it("binds saved drafts and reviews to one snapshot while allowing FX and market 
   expect(runLiveIndexJob(db)).toBe("published");
   const before = store.getLiveDirectory()!;
   const document = createRecallDocument(buildTradeEpisodes([buy, sell])[0], sell.executedAt);
+  const invalidation = db.prepare("UPDATE instruments SET name=name WHERE id=?").run(instrument.id);
+  expect(invalidation.changes).toBe(1);
   const instruments = store.getInstruments.bind(store);
+  let injected = 0;
   vi.spyOn(store, "getInstruments").mockImplementationOnce(() => {
+    injected += 1;
     saveRecallDocument(writer.db, { document, expectedRevision: 0 });
     return instruments();
   });
   expect(store.getLiveDirectory()).toEqual(before);
+  expect(injected).toBe(1);
   const after = store.getLiveDirectory()!;
   expect(after.reviews).toEqual(before.reviews);
   expect(after.recallSummaries).toMatchObject([{ episodeId: document.episodeId, status: "in-progress" }]);
@@ -567,6 +596,45 @@ it("binds saved drafts and reviews to one snapshot while allowing FX and market 
   expect(store.getLiveDetail(instrument.id, after.liveDirectoryRevision)).toBeNull();
   writer.db.exec("UPDATE instruments SET name='Renamed'");
   expect(store.getLiveDetail(instrument.id, reviewed.liveDirectoryRevision)).toBeNull();
+});
+
+it("reuses verified directory fields without leaking mutations or stale facts", () => {
+  const path = isolatedFile();
+  const { db, store } = fixture(path);
+  const writer = fixture(path);
+  store.mergeTradeData({ executions: [buy, sell] });
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+
+  const instruments = vi.spyOn(store, "getInstruments");
+  const first = store.getLiveDirectory()!;
+  const callsAfterFirst = instruments.mock.calls.length;
+  expect(callsAfterFirst).toBeGreaterThan(0);
+  const originalName = first.instruments[0].name;
+  first.instruments[0].name = "caller mutation";
+  const second = store.getLiveDirectory()!;
+  expect(instruments).toHaveBeenCalledTimes(callsAfterFirst);
+  expect(second.instruments[0].name).toBe(originalName);
+
+  db.exec("BEGIN");
+  db.prepare("INSERT OR REPLACE INTO app_settings(key,value_json,updated_at) VALUES(?,?,current_timestamp)")
+    .run("test.directory.rollback", JSON.stringify("temporary"));
+  expect(store.getLiveDirectory()!.settings["test.directory.rollback"]).toBe("temporary");
+  db.exec("ROLLBACK");
+  expect(store.getLiveDirectory()!.settings["test.directory.rollback"]).toBeUndefined();
+  const callsAfterRollback = instruments.mock.calls.length;
+
+  writer.store.putSettings({ "test.directory.external": "committed" });
+  const external = store.getLiveDirectory()!;
+  expect(external.settings["test.directory.external"]).toBe("committed");
+  expect(instruments.mock.calls.length).toBeGreaterThan(callsAfterRollback);
+
+  writer.store.reviseTradesDelta({
+    ...scope,
+    id: "unpublished-directory-fact",
+    changes: [{ before: sell, after: { ...sell, price: "13" } }],
+  });
+  expect(store.getLiveDirectory()).toBeNull();
 });
 
 it("requires a manual request, shares a job across connections and serves the reopened v27 result", async () => {

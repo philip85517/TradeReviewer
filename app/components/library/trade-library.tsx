@@ -20,7 +20,7 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { aggregateCandles } from "../../lib/market/aggregate";
 import type { DailyCandleRecord } from "../../lib/market/contracts";
@@ -45,7 +45,8 @@ import {
   type TradeLibraryEntry,
   type TradeLibraryEpisode,
 } from "../../lib/trades/library";
-import { ReplayChart } from "../chart/replay-chart";
+import { LibraryInlineChart } from "./library-inline-chart";
+import { loadRecallWorkspace } from "../workspace/workspace-recall-loader";
 import { EpisodeReviewEditor } from "../review/episode-review-editor";
 import type { EpisodeNotesProps } from "../review/episode-notes-panel";
 import type { TradeEpisode } from "../../lib/trades/types";
@@ -103,6 +104,23 @@ import type { RoomFxSnapshot, TradingRoomMetadataInput } from "../../lib/reviews
 import { LibraryScopeControls } from "./library-scope-controls";
 import { prepareLibraryLayout } from "./prepare-library-layout";
 import "./trade-library.css";
+
+const EMPTY_SIMULATION_RUN_OPTIONS: readonly { id: string; label: string }[] = [];
+
+let reviewWorkspacePreload: Promise<void> | null = null;
+
+/** Start the already-approved review host chunks on an explicit open click.
+ * This is a best-effort warm-up only; the real host keeps its own Suspense
+ * imports and error path when the user reaches the review route. */
+function preloadReviewWorkspace() {
+  if (reviewWorkspacePreload) return;
+  reviewWorkspacePreload = Promise.all([
+    loadRecallWorkspace(),
+    import("lightweight-charts"),
+  ]).then(() => undefined, () => {
+    reviewWorkspacePreload = null;
+  });
+}
 
 export type { TradeLibraryBrowseState } from "./library-browse-state";
 
@@ -183,7 +201,7 @@ export type TradeLibraryTarget = {
   scopeKey?: string;
 };
 
-type AdvancedFilterKind = "broker" | "account" | "year" | "simulationRunId" | "positionStatus" | "dataStatus" | "tag" | "closeDateRange" | "roomScope";
+type AdvancedFilterKind = "broker" | "account" | "year" | "positionStatus" | "dataStatus" | "tag" | "closeDateRange" | "roomScope";
 type AppliedFilterChip = {
   key: string;
   label: string;
@@ -204,7 +222,6 @@ const PAGINATION_RESET_KEYS: ReadonlySet<keyof TradeLibraryBrowseState> = new Se
   "fillDescending",
   "roomFilters",
   "tradeNature",
-  "simulationRunId",
   "reviewStatus",
   "sort",
   "positionStatus",
@@ -596,6 +613,15 @@ export function TradeLibrary({
         }
       : normalized;
   });
+  const [filteredFillEpisodeIds, setFilteredFillEpisodeIds] = useState<string[] | undefined>();
+  const onFilteredFillEpisodeIds = useCallback((episodeIds: string[] | undefined) => {
+    setFilteredFillEpisodeIds(current => {
+      if (current?.length === episodeIds?.length && current?.every((id, index) => id === episodeIds?.[index])) {
+        return current;
+      }
+      return episodeIds;
+    });
+  }, []);
   // Keep the standalone component usable when an external scope prop changes.
   // The workspace owns its own longer-lived snapshots and remounts per nature.
   const activeNature = sharedScope?.nature ?? "unscoped";
@@ -681,7 +707,12 @@ export function TradeLibrary({
   };
   const searchInput = useRef<HTMLInputElement>(null);
   const updateBrowseState = (patch: Partial<TradeLibraryBrowseState>, fullDataReady = false) => {
-    if (!fullDataReady && directory && (patch.mode === "queue" ||
+    // The lightweight live directory owns fill sorting, date filtering and
+    // page slicing. Keep those controls in the directory path so changing a
+    // fill view never upgrades the whole workspace to executions bootstrap.
+    const directoryFillPatch = directory && showingFills && Object.keys(patch).every(key =>
+      ["fillRange", "fillDescending", "fillPage", "expandedFill"].includes(key));
+    if (!fullDataReady && directory && !directoryFillPatch && (patch.mode === "queue" ||
       Object.keys(patch).some(key => PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState)))) {
       runAfterDirectory(() => {
         if (patch.query !== undefined) setDraftQuery(current => current === patch.query ? null : current);
@@ -689,7 +720,8 @@ export function TradeLibrary({
       }, patch.query);
       return;
     }
-    if (!fullDataReady && onRequireFullData && Object.keys(patch).some(key=>PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState))) {
+    if (!fullDataReady && onRequireFullData && !directoryFillPatch &&
+        Object.keys(patch).some(key=>PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState))) {
       const generation = browseGeneration.current;
       void onRequireFullData().then(()=> {
         if (generation !== browseGeneration.current) return;
@@ -833,7 +865,9 @@ export function TradeLibrary({
     },
     [entries, sharedAccountOptions],
   );
-  const simulationRunOptions = sharedSimulationRunOptions ?? advancedOptions.simulationRuns;
+  // Simulation run choices belong to the shared simulation scope. The live
+  // library no longer derives legacy run options from its entry rows.
+  const simulationRunOptions = sharedSimulationRunOptions ?? EMPTY_SIMULATION_RUN_OPTIONS;
 
   const runsForAccounts = useMemo(() => {
     if (sharedScope?.nature !== "simulation" || !sharedSimulationRunEntries) return undefined;
@@ -872,6 +906,12 @@ export function TradeLibrary({
     effectiveSimulationRunId,
   } = resolveSharedSimulationRun(entries, sharedScope, simulationRunId);
   const fillRange = showingFills ? browseState.fillRange : undefined;
+  const directoryFillCandidateIds = useMemo(() => {
+    if (!directory || !showingFills || !fillRange) return directory
+      ? new Set(directory.ordered.map(row => row.episodeId))
+      : undefined;
+    return filteredFillEpisodeIds ? new Set(filteredFillEpisodeIds) : new Set<string>();
+  }, [directory, showingFills, fillRange, filteredFillEpisodeIds]);
   const browseEntries = useMemo(
     () => fillRange ? fullLibraryActivityEntries(entries, fillRange) : hasCanonicalSimulationScope && sharedScope
       ? filterEntriesBySharedScope(entries, sharedScope)
@@ -1099,7 +1139,12 @@ export function TradeLibrary({
     () => browseRows.filter(row => reviewState(row.item) === "pending"),
     [browseRows],
   );
-  const pendingCount = directory?.pending.length ?? pendingBrowseRows.length;
+  const filteredPending = directory?.pending.filter(row => !fillRange
+    ? true
+    : filteredFillEpisodeIds?.includes(row.episodeId) ?? false);
+  const pendingCount = directory
+    ? (showingFills && fillRange ? filteredPending?.length ?? 0 : directory.pending.length)
+    : pendingBrowseRows.length;
   const stockCount = directory?.stocks.length ?? filteredEntries.length;
   const roundCount = directory?.ordered.length ?? browseRows.length;
   const effectiveSort = isPerformanceSort(sort) && !performanceSortAvailability.allowed
@@ -1202,12 +1247,12 @@ export function TradeLibrary({
   );
   const performanceGroupLabels = useMemo(
     () => Object.fromEntries(
-      advancedOptions.simulationRuns.map(option => [
+      simulationRunOptions.map(option => [
         `simulation|${encodeURIComponent(option.id)}`,
         option.label,
       ]),
     ),
-    [advancedOptions.simulationRuns],
+    [simulationRunOptions],
   );
   const detailRows = mode === "stocks" && selectedEntry
     ? browseRows.filter(row => entryKey(row.entry) === entryKey(selectedEntry))
@@ -1219,10 +1264,10 @@ export function TradeLibrary({
   const openFilteredReview = (instrumentId: string, episodeId: string, queueIds: string[]) => {
     const open = directory ? committed.current.onOpenInReview : onOpenInReview;
     const candidates = new Set(directory
-      ? directory.ordered.map(row => row.episodeId)
+      ? directoryFillCandidateIds ?? []
       : browseRows.map(row => row.item.episode.id));
     // In the stocks tab an explicit expansion can also show reviewed rows.
-    if (mode === "stocks" && reviewStatus !== "all" && includeReviewedStockIds.length) {
+    if (!showingFills && mode === "stocks" && reviewStatus !== "all" && includeReviewedStockIds.length) {
       const included = new Set(includeReviewedStockIds);
       for (const group of rawStockGroups) {
         if (included.has(group.entry.instrument.id)) {
@@ -1230,7 +1275,10 @@ export function TradeLibrary({
         }
       }
     }
-    open(instrumentId, episodeId, queueIds, [...candidates]);
+    if (open) {
+      open(instrumentId, episodeId, queueIds, [...candidates]);
+      preloadReviewWorkspace();
+    }
   };
   const openQueued = (
     { entry, item }: ReviewQueueItem,
@@ -1292,18 +1340,14 @@ export function TradeLibrary({
 
   const applyAdvancedFilters = (patch: Partial<TradeLibraryBrowseState>) => {
     const accounts = patch.accounts ?? effectiveAccounts;
-    const clearedSimulationRun = patch.simulationRunId === "all" && effectiveSimulationRunId !== "all";
     updateBrowseState({
       ...patch,
       accounts,
       account: patch.account ?? (accounts.length === 1 ? accounts[0] : "all"),
-      sort: clearedSimulationRun && isPerformanceSort(sort) ? "newest" : patch.sort ?? sort,
+      sort: patch.sort ?? sort,
     });
     if (sharedScope && onSharedScopeChange && patch.accounts) {
       const scopePatch: Partial<SharedScope> = { accountIds: [...accounts] };
-      if (sharedScope.nature === "simulation" && patch.simulationRunId !== undefined) {
-        scopePatch.simulationRunId = patch.simulationRunId === "all" ? null : patch.simulationRunId;
-      }
       onSharedScopeChange(withValidRun(scopePatch));
     }
     processedIds.current.clear();
@@ -1323,7 +1367,6 @@ export function TradeLibrary({
     ...browseState.brokers,
     ...displayedAccounts,
     browseState.year !== "all" ? browseState.year : "",
-    !simulationScopeNeedsRun && effectiveSimulationRunId !== "all" ? effectiveSimulationRunId : "",
     browseState.positionStatus !== "all" ? browseState.positionStatus : "",
     browseState.dataStatus !== "all" ? browseState.dataStatus : "",
     browseState.tag !== "all" ? browseState.tag : "",
@@ -1333,7 +1376,10 @@ export function TradeLibrary({
 
   const startReview = () => {
     if (directory) {
-      const first = directory.pending[0];
+      const pending = showingFills && fillRange
+        ? directory.pending.filter(row => filteredFillEpisodeIds?.includes(row.episodeId) ?? false)
+        : directory.pending;
+      const first = pending[0];
       if (!first) return;
       runAfterDirectory(() => {
         const entry = committed.current.entries.find(candidate => candidate.instrument.id === first.instrument.id &&
@@ -1343,7 +1389,8 @@ export function TradeLibrary({
           setQueueNotice("待复盘回合已变化，请重新开始。");
           return;
         }
-        openQueued({ entry, item }, directory.ordered.map(row => row.episodeId));
+        const candidates = [...(directoryFillCandidateIds ?? [])];
+        openQueued({ entry, item }, candidates);
       });
       return;
     }
@@ -1365,15 +1412,6 @@ export function TradeLibrary({
       if (sharedScope && onSharedScopeChange) onSharedScopeChange(withValidRun({ accountIds: accounts }));
     }
     if (kind === "year") patch.year = "all";
-    if (kind === "simulationRunId") {
-      patch.simulationRunId = "all";
-      if (sort === "net-profit" || sort === "net-loss" || sort === "return-high" || sort === "return-low") {
-        patch.sort = "newest";
-      }
-      if (sharedScope && onSharedScopeChange && sharedScope.nature === "simulation") {
-        onSharedScopeChange({ simulationRunId: null });
-      }
-    }
     if (kind === "positionStatus") patch.positionStatus = "all";
     if (kind === "dataStatus") patch.dataStatus = "all";
     if (kind === "tag") patch.tag = "all";
@@ -1392,7 +1430,6 @@ export function TradeLibrary({
     ...advancedOptions.accounts.map(option => [option.id, option.label] as const),
     ...(sharedAccountOptions ?? []).map(option => [option.id, option.label] as const),
   ]);
-  const runLabels = new Map(advancedOptions.simulationRuns.map(option => [option.id, option.label]));
   const appliedFilterChips = [
     ...browseState.brokers.map(id => ({
       key: `broker:${id}`,
@@ -1410,12 +1447,6 @@ export function TradeLibrary({
       key: "year",
       label: `年份：${browseState.year}`,
       kind: "year" as const,
-    }] : []),
-    ...(!simulationScopeNeedsRun && effectiveSimulationRunId !== "all" ? [{
-      key: "simulationRunId",
-      label: `模拟运行：${runLabels.get(effectiveSimulationRunId) ?? formatSimulationRunLabel(effectiveSimulationRunId)}`,
-      kind: "simulationRunId" as const,
-      value: effectiveSimulationRunId,
     }] : []),
     ...(browseState.positionStatus !== "all" ? [{
       key: "positionStatus",
@@ -1544,11 +1575,9 @@ export function TradeLibrary({
         account: effectiveAccount,
         accounts: [...effectiveAccounts],
         tradeNature: effectiveTradeNature,
-        simulationRunId: effectiveSimulationRunId,
       }}
       entries={entries}
       options={advancedOptions}
-      runsForAccounts={runsForAccounts}
       open={filterDrawerOpen}
       triggerRef={advancedFilterTriggerRef}
       onApply={applyAdvancedFilters}
@@ -2001,7 +2030,7 @@ export function TradeLibrary({
                     {timeframe === "1W" ? "周线" : "日线"} · 本地缓存 · 买卖点
                   </span>
                 </div>
-                <ReplayChart
+                <LibraryInlineChart
                   episodeId={episode.id}
                   viewportKey={`${episode.id}:${timeframe}:${chartCandles[0]?.time ?? ""}:${chartCandles.at(-1)?.time ?? ""}`}
                   focusRange={{start:episode.startedAt,end:episode.endedAt}}
@@ -2147,7 +2176,8 @@ export function TradeLibrary({
 
       {showingFills && hasImportedEntries ? (
         <LiveFillList browse={browseState} update={updateBrowseState} activity={homeActivity}
-          directory={directory} revision={directoryRevision} rows={browseRows}>
+          directory={directory} revision={directoryRevision} rows={browseRows}
+          onFilteredEpisodeIds={onFilteredFillEpisodeIds}>
           <StockMarketContext.Provider value={stockMarket}>{stockList}</StockMarketContext.Provider>
         </LiveFillList>
       ) : stockCount === 0 ? (

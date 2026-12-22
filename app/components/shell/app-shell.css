@@ -86,7 +86,7 @@
   color: inherit;
 }
 
-.app-shell-rail[aria-busy='true'] .room-item:not(.room-strategy) {
+.app-shell-rail[aria-busy='true'] .room-item {
   cursor: wait;
 }
 
@@ -107,17 +107,6 @@
 .app-shell-rail .room-item:focus-visible {
   outline: 2px solid #a9c8ff;
   outline-offset: 2px;
-}
-
-.app-shell-rail .room-strategy {
-  color: #53647b;
-  cursor: not-allowed;
-  gap: 1px;
-}
-
-.app-shell-rail .room-strategy small {
-  color: #899bb6;
-  font: 400 10px/12px system-ui, sans-serif;
 }
 
 @media (max-width: 1039px) {

@@ -1,5 +1,7 @@
 # TradingView 模拟练习的文件名日期
 
+> **2026-12-21 本机部署复核**　代码已随本机版本发布，已有模拟投影规则 2 和读取可用。未在部署库逐项重新导入文件。见[切换与验收记录](2026-12-21-release.md)。下文保留原始记录，状态和发布限制以当时为准。
+
 2026-12-17，导入校验与练习读取的业务口径变更，待部署验收。沿用 [SQLite v33](../../db/sqlite-schema.ts) 和现有模拟投影格式，无新增 SQL、结构变更或历史回填。此前的[配对兼容迁移](2026-12-16-practice-pairs.md)仍按原计划执行。
 
 [模拟 CSV 解析](../../app/lib/import/tradingview-simulation.ts)和[练习构建](../../app/lib/library-read-model/business-practice-builder.ts)共用[文件名日期规则](../../app/lib/trades/practice-file-date.ts)。文件名只允许一个有效的 YYYYMMDD 或 YYYY-MM-DD 日期片段，重复同一天也拒绝。导入失败需修改文件名后重试。练习日统一为 YYYY-MM-DD，批次仍按原文件名和练习标识匹配，不替换历史成交时间、来源凭证或导入时间。

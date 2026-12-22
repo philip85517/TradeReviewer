@@ -13,6 +13,7 @@ FROM node:26.0.0-bookworm-slim AS runtime
 
 WORKDIR /app
 ENV NODE_ENV=production
+ENV WRANGLER_LOG_PATH=.wrangler/wrangler.log
 
 ARG DEBIAN_MIRROR=mirrors.aliyun.com
 
@@ -29,4 +30,4 @@ COPY --from=build /app /app
 
 EXPOSE 3000
 
-CMD ["npm", "run", "start", "--", "--hostname", "0.0.0.0", "--port", "3000"]
+CMD ["node", "scripts/start-local.mjs", "--hostname", "0.0.0.0", "--port", "3000"]

@@ -23,7 +23,6 @@ import {
   DEFAULT_TRADE_LIBRARY_BROWSE_STATE,
   normalizeTradeLibraryBrowseState,
 } from "./library-browse-state";
-import { formatSimulationRunLabel } from "./library-filter-options";
 import { libraryFocusKey, selectLibraryDisplayMetricRows, TradeLibrary } from "./trade-library";
 
 const xpev: Instrument = {
@@ -558,7 +557,7 @@ describe("TradeLibrary", () => {
     expect(within(screen.getByRole("dialog", { name: "高级筛选" })).getByRole("combobox", { name: "年份" })).toHaveValue("2025");
   });
 
-  it("labels applied simulation run chips from the current shared scope", async () => {
+  it("keeps a legacy run in shared scope only, without a second advanced filter", async () => {
     const onSharedScopeChange = vi.fn();
     setup({
       sharedScope: { nature: "simulation", accountIds: [], reportCurrency: "original", simulationRunId: "run-current" },
@@ -570,8 +569,8 @@ describe("TradeLibrary", () => {
       },
     });
 
-    expect(screen.getByText(`模拟运行：${formatSimulationRunLabel("run-current")}`)).toBeInTheDocument();
-    expect(screen.queryByText(`模拟运行：${formatSimulationRunLabel("run-stale")}`)).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "共享模拟运行" })).toHaveValue("run-current");
+    expect(screen.queryByText(/^模拟运行：/)).not.toBeInTheDocument();
   });
 
   it("does not merge simulation runs while the shared run is unselected", () => {
@@ -601,7 +600,7 @@ describe("TradeLibrary", () => {
       />,
     );
 
-    expect(screen.getByRole("combobox", { name: "共享模拟运行" })).toHaveValue("");
+    expect(screen.queryByRole("combobox", { name: "共享模拟运行" })).not.toBeInTheDocument();
     expect(screen.getByText(/请选择模拟运行后查看交易库/)).toBeInTheDocument();
     expect(screen.getByRole("banner", { name: "交易库页面头部" })).toHaveTextContent("交易库");
     expect(screen.getByText("0 个标的 · 0 个回合")).toBeInTheDocument();
@@ -694,32 +693,22 @@ describe("TradeLibrary", () => {
       await user.click(screen.getByRole("button", { name: /^高级筛选/ }));
       return screen.getByRole("dialog", { name: "高级筛选" });
     };
-    const runIds = (drawer: HTMLElement) => [...within(drawer).getByRole("combobox", { name: "模拟运行" }).querySelectorAll("option")]
-      .map(option => option.value);
-
     let drawer = await openDrawer();
-    expect(runIds(drawer)).toEqual(expect.arrayContaining([runA1, runA2]));
-    expect(runIds(drawer)).not.toContain(runB1);
+    expect(within(drawer).queryByRole("combobox", { name: "模拟运行" })).not.toBeInTheDocument();
 
     await user.click(within(drawer).getByRole("checkbox", { name: accountA.label }));
     await user.click(within(drawer).getByRole("checkbox", { name: accountB.label }));
-    expect(runIds(drawer)).toContain(runB1);
-    expect(runIds(drawer)).not.toContain(runA1);
-    expect(runIds(drawer)).not.toContain(runA2);
-
     await user.click(within(drawer).getByRole("button", { name: "取消" }));
     expect(onSharedScopeChange).not.toHaveBeenCalled();
 
     drawer = await openDrawer();
     await user.click(within(drawer).getByRole("checkbox", { name: accountA.label }));
     await user.click(within(drawer).getByRole("checkbox", { name: accountB.label }));
-    await user.selectOptions(within(drawer).getByRole("combobox", { name: "模拟运行" }), runB1);
     await user.click(within(drawer).getByRole("button", { name: "应用筛选" }));
 
     expect(onSharedScopeChange).toHaveBeenCalledTimes(1);
     expect(onSharedScopeChange).toHaveBeenCalledWith(expect.objectContaining({
       accountIds: [accountB.id],
-      simulationRunId: runB1,
     }));
   });
 

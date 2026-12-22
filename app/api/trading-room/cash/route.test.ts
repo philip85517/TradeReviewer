@@ -7,6 +7,7 @@ import { SqliteStore } from "../../../lib/storage/sqlite-store";
 import { describe, expect, it, vi } from "vitest";
 
 import { CASH_SETTINGS_KEY, type CashBaselineState, type CashSummary } from "../../../lib/cash/cash-model";
+import { readCashExecutions } from "../../../lib/cash/cash-read-store";
 import type { StoredInstrument } from "../../../lib/storage/sqlite-contracts";
 import type { TradeExecution } from "../../../lib/trades/types";
 import { createCashHandlers, type CashReadStore } from "./route";
@@ -89,6 +90,27 @@ function memoryStore(overrides: Partial<CashReadStore> = {}): CashReadStore & { 
 }
 
 describe("/api/trading-room/cash", () => {
+  it("matches the legacy execution projection with one instrument snapshot", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cash-reader-"));
+    const file = join(dir, "cash.sqlite");
+    const db = new DatabaseSync(file);
+    try {
+      initializeSqlite(db);
+      const store = new SqliteStore(db);
+      store.mergeTradeData({
+        instruments,
+        executions: [
+          execution("reader-sell", "sell", "32000", "2026-09-03"),
+          execution("reader-buy", "buy", "30000", "2026-09-02"),
+        ],
+      });
+      expect(readCashExecutions(db, store.getInstruments())).toEqual(store.getExecutions());
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("reuses one committed snapshot until a trade, external baseline or request changes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cash-snapshot-"));
     const file = join(dir, "cash.sqlite");
@@ -97,7 +119,7 @@ describe("/api/trading-room/cash", () => {
     try {
       initializeSqlite(db);
       const store = new SqliteStore(db);
-      const reads = vi.spyOn(store, "getExecutions");
+      const reads = vi.spyOn(store, "getInstruments");
       store.putSettings({ [CASH_SETTINGS_KEY]: baseline });
       const { GET } = createCashHandlers(store, db);
       const read = async (date = "2026-09-26") => {

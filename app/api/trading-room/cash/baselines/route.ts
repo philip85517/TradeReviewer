@@ -1,6 +1,7 @@
 import { openSqliteDatabase } from "../../../../../db/sqlite";
 import {
   CASH_SETTINGS_KEY,
+  cashBaselineKey,
   normalizeCashBaselineDraft,
   parseCashBaselineState,
   upsertCashBaseline,
@@ -23,7 +24,8 @@ export const runtime = "nodejs";
 
 export type CashSettingsStore = {
   getSettings?: () => Record<string, unknown>;
-  putSettings?: (settings: Record<string, unknown>) => void;
+  /** Legacy settings adapters must provide the same transaction boundary as the SQLite store. */
+  updateSetting?: <T>(key: string, update: (current: unknown) => T) => T;
   read?: (filter?: CashBaselineFilter) => CashBaselineStorageState;
   save?: (mutation: CashBaselineMutation) => { state: CashBaselineStorageState; record: CashBaselineStorageState["records"][number]; previous: CashBaselineStorageState["records"][number] | null };
 };
@@ -100,10 +102,18 @@ export function createCashBaselineHandlers(store: CashSettingsStore) {
           });
           return json(result.state);
         }
-        if (!store.getSettings || !store.putSettings) throw new Error("Cash settings store unavailable");
+        if (!store.getSettings || !store.updateSetting) throw new Error("Cash settings store unavailable");
         const legacyDraft = { ...draft, source: draft.source ?? "legacy" };
-        const next = upsertCashBaseline(readLegacyState(store), legacyDraft);
-        store.putSettings({ [CASH_SETTINGS_KEY]: next });
+        const next = store.updateSetting(CASH_SETTINGS_KEY, current => {
+          const state = parseCashBaselineState(current);
+          const key = cashBaselineKey(legacyDraft);
+          const currentRecord = state.records.find(record => cashBaselineKey(record) === key || (legacyDraft.id !== undefined && record.id === legacyDraft.id)) ?? null;
+          const actualRevision = currentRecord?.revision ?? null;
+          if (legacyDraft.expectedRevision !== actualRevision) {
+            throw new CashBaselineRevisionConflictError(currentRecord);
+          }
+          return upsertCashBaseline(state, legacyDraft);
+        });
         return json(next);
       } catch (cause) {
         if (cause instanceof CashBaselineRevisionConflictError) {

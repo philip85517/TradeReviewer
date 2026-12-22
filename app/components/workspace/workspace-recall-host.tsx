@@ -4,6 +4,7 @@ import { Database, Menu } from "lucide-react";
 import {
   lazy,
   Suspense,
+  useState,
   type ReactNode,
 } from "react";
 
@@ -20,13 +21,20 @@ import type { Timeframe } from "../../lib/market/types";
 import type { InstrumentMarketState } from "./market-read";
 import { marketDataDetails } from "./episode-timeline";
 import type { ReviewLayout } from "./use-review-layout";
+import { persistChartSettings } from "../chart/chart-settings-sync";
+import { getLoadedRecallWorkspace, loadRecallWorkspace } from "./workspace-recall-loader";
 
 const LazyImportManagementDrawer = lazy(() =>
   import("../import/import-management-drawer").then(module => ({ default: module.ImportManagementDrawer })),
 );
 const LazyRecallWorkspace = lazy(() =>
-  import("../recall/recall-workspace").then(module => ({ default: module.RecallWorkspace })),
+  loadRecallWorkspace().then(RecallWorkspace => ({ default: RecallWorkspace })),
 );
+
+function RecallWorkspaceSlot(props: RecallWorkspaceProps) {
+  const [Workspace] = useState(() => getLoadedRecallWorkspace() ?? LazyRecallWorkspace);
+  return <Workspace {...props} />;
+}
 
 export type WorkspaceRecallHostProps = {
   workspace: Omit<
@@ -51,7 +59,7 @@ export type WorkspaceRecallHostProps = {
   startMarketDataUpdate: ReturnType<typeof useMarketRefreshController>["startMarketDataUpdate"];
   openDataCheck: ReturnType<typeof createWorkspaceDataChecks>["openDataCheck"];
   returnFromReview: () => void;
-  reviewReturnView: ReviewReturnView;
+  reviewReturnView: ReviewReturnView | "strategy";
 };
 
 export function WorkspaceRecallHost({
@@ -87,7 +95,7 @@ export function WorkspaceRecallHost({
   return (
     <div className="recall-review-host">
       <Suspense fallback={fallback}>
-        <LazyRecallWorkspace
+        <RecallWorkspaceSlot
           {...workspace}
           focused={focusedChart}
           onFocusedChange={changeFocus}
@@ -101,10 +109,7 @@ export function WorkspaceRecallHost({
             enqueueImportedTimeframeState(nextTimeframe);
           }}
           onSettingsChange={next => {
-            setSettings(next);
-            void storageClient.putSettings(next).catch(() => {
-              setImportError("图表设置未能保存到 SQLite，请稍后重试。");
-            });
+            persistChartSettings({ next, setSettings, storageClient, setImportError });
           }}
           onRefreshMarketData={() => {
             void startMarketDataUpdate([workspace.instrument.id], {
@@ -135,7 +140,7 @@ export function WorkspaceRecallHost({
                 <Menu size={16} aria-hidden="true" />股票
               </button>
               <button type="button" className="recall-header-action" onClick={returnFromReview}>
-                返回{reviewReturnView === "dashboard" ? "我的交易室" : reviewReturnView === "insights" ? "分析" : reviewReturnView === "data" ? "数据" : reviewReturnView === "settings" ? "设置" : "交易库"}
+                返回{reviewReturnView === "strategy" ? "策略" : reviewReturnView === "dashboard" ? "我的交易室" : reviewReturnView === "insights" ? "分析" : reviewReturnView === "data" ? "数据" : reviewReturnView === "settings" ? "设置" : "交易库"}
               </button>
               <RecallDataCheckAction onInspect={ids => openDataCheck(workspace.instrument.id, workspace.episode.accountId, ids)} />
               <button type="button" className="recall-header-action" aria-pressed={focusedChart} onClick={toggleFocus}>

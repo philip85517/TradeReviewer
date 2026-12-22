@@ -3,11 +3,12 @@ import { formatMarketLabel } from './identity-labels';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import Decimal from 'decimal.js';
-import type { Fact, Money, PairPage, PracticeDetail } from '../../lib/library-preview/contracts';
-import { formatMoney } from '../../lib/library-preview/format';
+import type { Fact, Money, PairPage, PracticeDetail } from '../../lib/simulation-library/contracts';
+import { formatMoney } from '../../lib/simulation-library/format';
 import { InfoPopover } from './info-popover';
 import { MetricValue } from './metric-value';
 import { PracticeCapitalEditor } from './practice-capital-editor';
+import { PracticeDateEditor } from './practice-date-editor';
 import './practice-detail.css';
 
 type Props = { onReplay?: (pair: PairPage['rows'][number], number: number) => void; fromStatistics?: boolean; detail: PracticeDetail | null; pairs: PairPage | null; status: 'loading' | 'ready' | 'error'; error: string; onBack: () => void; onPairPage: (pageIndex: number) => void; onRetry: () => void; pairPending?: boolean; pairError?: string; onPairRetry?: () => void; retryable?: boolean };
@@ -25,6 +26,11 @@ function KnownValue({ value, pairQuantity = false }: { value: string; pairQuanti
 }
 function FactValue({ value, inlineReason = true }: { value: Fact<string>; inlineReason?: boolean }) {
   return value.state === 'known' ? <KnownValue value={value.value} /> : <span>—<InfoPopover label="查看未知原因">{value.reason}</InfoPopover>{inlineReason && <span className="practice-detail__reason">{value.reason}</span>}</span>;
+}
+function EndValuationValue({ value }: { value: PracticeDetail['endValuation'] }) {
+  if (value.state === 'known') return <span className="practice-detail__end-valuation"><span>期末价格 {value.value.price} {value.value.currency}</span><span className="practice-detail__reason">估值日期 {value.value.barEnd}</span></span>;
+  if (value.reasonCode !== 'missing-end-price') return <span className="practice-detail__reason">{value.reason}</span>;
+  return <span className="practice-detail__valuation-missing"><strong>待期末行情</strong><InfoPopover label="查看期末行情缺失原因">{value.reason}</InfoPopover><span className="practice-detail__reason">{value.reason}</span></span>;
 }
 function DisabledAction({ label, reason }: { label: string; reason: string }) {
   const id = useId();
@@ -48,6 +54,30 @@ function DisplayTime({ value, timezone, dateOnly }: { value: string; timezone: s
 }
 const sameKey = (a: PairPage['key'], b: PairPage['key']) => a.practiceId === b.practiceId && a.revisionId === b.revisionId && a.practiceVersion === b.practiceVersion;
 export function PracticeDetailView({ onReplay, fromStatistics, detail, pairs, status, error, onBack, onPairPage, onRetry, pairPending = false, pairError = '', onPairRetry, retryable = true }: Props) {
+  const root = useRef<HTMLDivElement>(null);
+  const restoreEdit = useRef<{ field: string; practice: string; top: number } | null>(null);
+  const [saved, setSaved] = useState('');
+  const onSaved = (field: string) => {
+    if (!detail) return;
+    restoreEdit.current = { field, practice: detail.practice.key.practiceId,
+      top: root.current?.closest('.library-preview')?.scrollTop ?? 0 };
+    onRetry();
+  };
+  useLayoutEffect(() => {
+    const target = restoreEdit.current;
+    if (!target || status !== 'ready' || !detail) return;
+    restoreEdit.current = null;
+    if (target.practice !== detail.practice.key.practiceId) return;
+    const container = root.current?.closest('.library-preview');
+    if (container) container.scrollTop = target.top;
+    root.current?.querySelector<HTMLButtonElement>('#edit-practice-' + target.field)?.focus();
+    setSaved(target.field === 'date' ? '练习日期已保存' : '练习本金已保存');
+  }, [detail, status]);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(''), 3500);
+    return () => clearTimeout(timer);
+  }, [saved]);
   const visible = status === 'ready' ? detail : null;
   const page = visible && pairs && sameKey(visible.practice.key, pairs.key) && visible.snapshotVersion === pairs.snapshotVersion ? pairs : null;
   const [retryIdentity, setRetryIdentity] = useState<string | null>(null);
@@ -99,7 +129,8 @@ export function PracticeDetailView({ onReplay, fromStatistics, detail, pairs, st
     ? [1, ...Array.from({ length: 3 }, (_, i) => Math.max(2, Math.min(page.pageIndex - 1, page.pageCount - 3)) + i), page.pageCount]
     : Array.from({ length: page?.pageCount ?? 0 }, (_, i) => i + 1);
   const date = (value: string, timezone: string) => { const d = new Date(value); return Number.isNaN(d.valueOf()) ? value : new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, dateStyle: 'short', timeStyle: 'short' }).format(d); };
-  return <div className="practice-detail">
+  return <div ref={root} className="practice-detail">
+    {saved && <div role="status" className="practice-import-feedback">{saved}</div>}
     <div className="practice-detail__header"><button type="button" onClick={onBack}>{fromStatistics ? '返回模拟统计' : '返回模拟练习列表'}</button>{visible && <div><h1>{visible.practice.instrument.name} · {visible.practice.practiceDate} #{String(visible.practice.sequence).padStart(2, '0')}</h1><div className="practice-detail__identity" key={JSON.stringify([visible.practice.key.practiceId, visible.practice.key.revisionId, visible.practice.key.practiceVersion, visible.snapshotVersion])}><span>{formatMarketLabel(visible.practice.instrument.market) ?? '未知市场'} · {visible.practice.instrument.symbol}</span><InfoPopover label="查看练习身份与版本"><div className="practice-detail__identity-values"><div>练习ID：{visible.practice.key.practiceId}</div><div>修订ID：{visible.practice.key.revisionId}</div><div>练习版本：{visible.practice.key.practiceVersion}</div><div>读取快照：{visible.snapshotVersion}</div><div>市场编码：{visible.practice.instrument.market}</div><div>标的编码：{visible.practice.instrument.id}</div><div>账户编码：{visible.practice.account.id}</div></div></InfoPopover></div></div>}</div>
     <div role="status" aria-live="polite">{status === 'loading' ? '正在读取练习详情…' : status === 'error' ? <>{error || '读取详情失败'} {retryable && <button type="button" onClick={onRetry}>重试</button>}</> : ''}</div>
     {visible && <>
@@ -112,10 +143,12 @@ export function PracticeDetailView({ onReplay, fromStatistics, detail, pairs, st
         {page && page.pageCount > 1 && <nav ref={navRef} aria-label="内部配对分页"><button type="button" disabled={page.pageIndex <= 1} aria-disabled={pairPending || undefined} onClick={event => begin(event.currentTarget, false, () => onPairPage(page.pageIndex - 1))}>上一页</button>{pageNumbers.map((number, i) => <span key={number}>{i > 0 && number - pageNumbers[i - 1] > 1 && <span aria-hidden="true">…</span>}<button type="button" aria-current={page.pageIndex === number ? 'page' : undefined} aria-disabled={pairPending || undefined} onClick={event => begin(event.currentTarget, false, () => onPairPage(number))}>{number}</button></span>)}<button type="button" disabled={page.pageIndex >= page.pageCount} aria-disabled={pairPending || undefined} onClick={event => begin(event.currentTarget, false, () => onPairPage(page.pageIndex + 1))}>下一页</button></nav>}
       </div>
       <div className="practice-detail__metrics"><div><span>闭合净盈亏</span><strong><MetricValue value={visible.financial.closedNet} /></strong></div><div><span>已平仓费用<InfoPopover belowMetric label="已平仓费用说明">已计入净盈亏，不再重复扣除。</InfoPopover></span><strong><NeutralMoney value={visible.financial.closedFees} inlineReason={false} /></strong></div><div><span>未平仓数量</span><strong><FactValue value={visible.practice.openQuantity} inlineReason={false} /></strong></div><div><span>留存开仓费用<InfoPopover belowMetric label="留存开仓费用说明">残余持仓保留的开仓费用。</InfoPopover></span><strong><NeutralMoney value={visible.financial.retainedOpenFees} inlineReason={false} /></strong></div></div>
-      <div className="practice-detail__panel"><h2>整份练习财务</h2><dl className="practice-detail__grid">{([['已实现毛额', visible.financial.realizedGross], ['未实现毛额', visible.financial.unrealizedGross], ['总费用', visible.financial.totalFees], ['整份净盈亏', visible.financial.practiceNet], ['资本', visible.capital.value]] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{label === '整份净盈亏' ? <><MetricValue value={value} />{value.state === 'unknown' && <span className="practice-detail__reason">{value.reason}</span>}</> : <NeutralMoney value={value} />}</dd></div>)}<div><dt>收益率</dt><dd><FactValue value={visible.financial.returnRate.state === 'known' ? { state: 'known', value: `${new Decimal(visible.financial.returnRate.value).times(100).toDecimalPlaces(4).toString()}%` } : visible.financial.returnRate} /></dd></div><div><dt>资本来源 / 版本</dt><dd>{visible.capital.origin === 'custom' ? '本次单设' : '币种默认'} / {visible.capital.version}</dd></div><div><dt>结束估值</dt><dd>{visible.endValuation.state === 'known' ? `${visible.endValuation.value.price} ${visible.endValuation.value.currency} · ${visible.endValuation.value.barEnd}` : <FactValue value={visible.endValuation} />}</dd></div></dl></div>
-      <div className="practice-detail__panel"><h2>日期与来源</h2><dl className="practice-detail__grid"><div><dt>练习日期</dt><dd>{visible.practice.practiceDate} · {visible.practice.practiceDateSource}</dd></div><div><dt>成交历史日期</dt><dd><DisplayTime value={visible.practice.historicalFrom} dateOnly={visible.practice.historicalFromDateOnly} timezone={visible.practice.displayTimezone} /> 至 <DisplayTime value={visible.practice.historicalTo} dateOnly={visible.practice.historicalToDateOnly} timezone={visible.practice.displayTimezone} /></dd></div><div><dt>导入时间</dt><dd>{date(visible.practice.importedAt, visible.practice.displayTimezone)} · {visible.practice.displayTimezone}</dd></div><div><dt>来源文件</dt><dd>{visible.source.name}</dd></div><div><dt>格式</dt><dd>{visible.source.format}</dd></div><div><dt>标的 / 账户 / 序号</dt><dd>{formatMarketLabel(visible.practice.instrument.market) ?? '未知市场'} · {visible.practice.instrument.symbol} · {visible.practice.account.label} · #{String(visible.practice.sequence).padStart(2, '0')}</dd></div></dl><p>{visible.actions.some(a => a.id === 'save-capital' && a.available) ? '日期与周期当前只读。' : '资本、日期与周期当前只读。'}</p><div className="practice-detail__actions">{visible.actions.map(action => action.id === 'save-capital' && action.available
-        ? <PracticeCapitalEditor key={visible.snapshotVersion + visible.practice.key.practiceId} detail={visible} onSaved={onRetry} />
-        : <DisabledAction key={action.id} label={action.label} reason={action.reason || '当前阶段暂不可用'} />)}</div></div>
+      <div className="practice-detail__panel"><h2>整份练习财务</h2><dl className="practice-detail__grid">{([['已实现毛额', visible.financial.realizedGross], ['未实现毛额', visible.financial.unrealizedGross], ['总费用', visible.financial.totalFees], ['整份净盈亏', visible.financial.practiceNet], ['资本', visible.capital.value]] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{label === '整份净盈亏' || label === '未实现毛额' ? <><MetricValue value={value} />{value.state === 'unknown' && <span className="practice-detail__reason">{value.reason}</span>}</> : <NeutralMoney value={value} />}</dd></div>)}<div><dt>收益率</dt><dd><FactValue value={visible.financial.returnRate.state === 'known' ? { state: 'known', value: `${new Decimal(visible.financial.returnRate.value).times(100).toDecimalPlaces(4).toString()}%` } : visible.financial.returnRate} /></dd></div><div><dt>资本来源 / 版本</dt><dd>{visible.capital.origin === 'custom' ? '本次单设' : '币种默认'} / {visible.capital.version}</dd></div><div><dt>结束估值</dt><dd><EndValuationValue value={visible.endValuation} /></dd></div></dl></div>
+      <div className="practice-detail__panel"><h2>日期与来源</h2><dl className="practice-detail__grid"><div><dt>练习日期</dt><dd>{visible.practice.practiceDate} · {visible.practice.practiceDateSource}</dd></div><div><dt>成交历史日期</dt><dd><DisplayTime value={visible.practice.historicalFrom} dateOnly={visible.practice.historicalFromDateOnly} timezone={visible.practice.displayTimezone} /> 至 <DisplayTime value={visible.practice.historicalTo} dateOnly={visible.practice.historicalToDateOnly} timezone={visible.practice.displayTimezone} /></dd></div><div><dt>导入时间</dt><dd>{date(visible.practice.importedAt, visible.practice.displayTimezone)} · {visible.practice.displayTimezone}</dd></div><div><dt>来源文件</dt><dd>{visible.source.name}</dd></div><div><dt>格式</dt><dd>{visible.source.format}</dd></div><div><dt>标的 / 账户 / 序号</dt><dd>{formatMarketLabel(visible.practice.instrument.market) ?? '未知市场'} · {visible.practice.instrument.symbol} · {visible.practice.account.label} · #{String(visible.practice.sequence).padStart(2, '0')}</dd></div></dl><div className="practice-detail__actions">{visible.actions.map(action => action.id === 'edit-date' && action.available
+        ? <PracticeDateEditor key={visible.snapshotVersion + visible.practice.key.practiceId + '-date'} detail={visible} onSaved={() => onSaved('date')} />
+        : action.id === 'save-capital' && action.available
+          ? <PracticeCapitalEditor key={visible.snapshotVersion + visible.practice.key.practiceId} detail={visible} onSaved={() => onSaved('capital')} />
+          : <DisabledAction key={action.id} label={action.label} reason={action.reason || '当前阶段暂不可用'} />)}</div></div>
     </>}
   </div>;
 }

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { roomTodayKey } from "../../../lib/reviews/trading-room-scope";
 import { cachedCashSummary } from "../../../lib/cash/cash-summary-cache";
+import { readCashExecutions } from "../../../lib/cash/cash-read-store";
 import { openSqliteDatabase } from "../../../../db/sqlite";
 import { FX_SETTINGS_KEY, toRoomFxSnapshot, type FxState } from "../../../lib/fx/room-contracts";
 import {
@@ -97,12 +98,13 @@ export function createCashHandlers(store: CashReadStore, db?: DatabaseSync) {
         const selection = { scope, accountIds: parseAccountIds(url), today: today ?? roomTodayKey(), targetCurrency };
         const calculate = () => {
           const settings = store.getSettings();
+          const instruments = store.getInstruments();
           return buildCashSummary({
             ...selection,
-            executions: store.getExecutions(),
+            executions: db ? readCashExecutions(db, instruments) : store.getExecutions(),
             baselines: parseCashBaselineState(settings[CASH_SETTINGS_KEY]).records,
             fxSnapshot: readFxSnapshot(settings[FX_SETTINGS_KEY]),
-            instrumentMetadata: metadataFrom(store.getInstruments()),
+            instrumentMetadata: metadataFrom(instruments),
           });
         };
         return json(db ? cachedCashSummary(db, JSON.stringify(selection), calculate) : calculate());

@@ -211,7 +211,7 @@ describe("SQLite storage foundation", () => {
     expect(() => initializeSqlite(database)).toThrow("checksum does not match");
   });
 
-  it("applies targeted invalidation before rebuilding all simulation scopes once on upgrade from v28", () => {
+  it("applies targeted invalidation then rebuilds simulation scopes once per rule upgrade from v28", () => {
     const database = new DatabaseSync(":memory:");
     try {
       database.exec("create table schema_migrations (version integer primary key, name text not null, checksum text not null)");
@@ -255,7 +255,9 @@ describe("SQLite storage foundation", () => {
         { account: "null", version: 8, dirty: 1 },
       ]);
       initializeSqlite(database);
-      const rebuilt = updated.map(row => ({ ...row, version: Number(row.version) + 1, dirty: 1 }));
+      // v35 (rule 2) and v40 (rule 3) each invalidate every scope once.
+      const rebuilt = updated.map(row => ({ ...row, version: Number(row.version) + 2, dirty: 1 }));
+      expect(database.prepare("select rule_version from library_projection_head").get()).toEqual({ rule_version: 3 });
       expect(versions.all()).toEqual(rebuilt);
       initializeSqlite(database);
       expect(versions.all()).toEqual(rebuilt);

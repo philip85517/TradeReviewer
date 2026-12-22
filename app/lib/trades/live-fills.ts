@@ -18,7 +18,7 @@ export type LiveFill = {
 };
 
 export const LIVE_FILL_PAGE_SIZE = 50;
-export type LiveFillPage = { page: number; total: number; rows: LiveFill[] };
+export type LiveFillPage = { page: number; total: number; rows: LiveFill[]; episodeIds?: string[] };
 
 /** The selected episodes determine membership. Amounts always come from whole source fills. */
 export function buildLiveFills(rows: readonly ReviewQueueItem[]): LiveFill[] {

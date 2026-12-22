@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { PairReplayAction, PairReplayFrame, PairReplaySelection } from '../../lib/library-read-model/pair-replay';
-import { formatMoney } from '../../lib/library-preview/format';
+import { formatMoney } from '../../lib/simulation-library/format';
 import { formatPrice } from '../../lib/market/format-price';
 import type { ChartSettings } from '../../lib/storage/chart-settings';
 import { ReplayChart, type ChartHandle, type ChartViewport } from '../chart/replay-chart';

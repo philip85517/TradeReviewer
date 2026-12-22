@@ -3,10 +3,8 @@
 import { flushSync } from "react-dom";
 import {
   CANONICAL_CAPTURE_FRAME,
-  COST_LINE_ID,
   copyChartOptions,
   createExecutionMarkerPainter,
-  createReplayPlot,
   renderCanonicalChartCapture,
   type CanonicalCaptureScene,
   type CanonicalChartMarker,
@@ -58,6 +56,13 @@ import {
   type ChartPlotBounds,
   type DrawingCanvasHandle,
 } from "./drawing-canvas";
+import {
+  fitChartToCandles,
+  mountReplayChartLifecycle,
+  VOLUME_TOP,
+  type ReplayChartClickParam,
+  type ReplayChartCrosshairHandler,
+} from "./replay-chart-lifecycle";
 
 export type ChartViewport = {
   version: 1;
@@ -189,7 +194,7 @@ type ChartCandleData = {
   volume: number;
 };
 
-type ChartTimelineData = {
+export type ChartTimelineData = {
   time: Time;
   open?: number;
   high?: number;
@@ -293,13 +298,6 @@ function candleMappingSignature(candles: readonly Candle[]) {
 
 type VisibleTimeRange = { from: Time; to: Time };
 type LogicalRange = { from: number; to: number };
-type ReplayChartClickParam = { point?: { x: number; y: number }; hoveredInfo?: { objectId?: unknown }; hoveredObjectId?: unknown };
-
-function logicalRangesEqual(left: LogicalRange | null | undefined, right: LogicalRange | null | undefined) {
-  return left !== null && left !== undefined && right !== null && right !== undefined &&
-    Math.abs(left.from - right.from) < 0.0001 && Math.abs(left.to - right.to) < 0.0001;
-}
-
 function numericChartTime(time: Time) {
   if (typeof time === "number") return time;
   if (typeof time === "string") {
@@ -520,9 +518,7 @@ function actionLabelForExecution(
   }
 }
 
-const VOLUME_TOP = 0.82;
-
-type ReplayExecutionMarkerPrimitive = ISeriesPrimitive<Time> & {
+export type ReplayExecutionMarkerPrimitive = ISeriesPrimitive<Time> & {
   setMarkers: (markers: readonly ReplayChartMarker[]) => void;
   setOwnedMarkers: (markers: readonly ReplayChartMarker[], avoidCandles?: boolean) => void;
   executionIdsAt: (x: number, y: number) => string[];
@@ -1118,20 +1114,6 @@ function viewportIdentity(key: string) {
   return key;
 }
 
-function fitChartToCandles(
-  chart: IChartApi,
-  candleCount: number,
-  setRange: (range: LogicalRange) => void = (range) => chart.timeScale().setVisibleLogicalRange(range),
-) {
-  if (candleCount <= 0) return;
-  chart.timeScale().fitContent();
-  const padding = Math.max(3, Math.ceil(candleCount * 0.04));
-  setRange({
-    from: -padding,
-    to: candleCount - 1 + padding,
-  });
-}
-
 export function ReplayChart({
   candles,
   executions,
@@ -1181,6 +1163,7 @@ export function ReplayChart({
   const onExecutionSelectRef = useRef(onExecutionSelect);
   const visibleExecutionIdsRef = useRef<Set<string>>(new Set());
   const chartClickHandlerRef = useRef<((param: ReplayChartClickParam) => void) | null>(null);
+  const crosshairHandlerRef = useRef<ReplayChartCrosshairHandler | null>(null);
   const visibleLogicalRangeHandlerRef = useRef<(() => void) | null>(null);
   const viewportKeyRef = useRef(viewportKey);
   const viewportScopeRef = useRef(viewportIdentity(viewportKey));
@@ -1395,265 +1378,46 @@ export function ReplayChart({
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || typeof ResizeObserver === "undefined") return;
-
-    let disposed = false;
-    let observer: ResizeObserver | null = null;
-
-    void import("lightweight-charts").then(
-      (library) => {
-        if (disposed) return;
-        const { ColorType, CrosshairMode, HistogramSeries, LineStyle } = library;
-        const { chart, series: candleSeries, moveCursor } = createReplayPlot(library, container, {
-          // The chart is sized by the observer below. Mixing autoSize with
-          // explicit width/height updates leaves a zero-height price scale
-          // during an update, which makes marker hit-testing throw when the
-          // series is refreshed.
-          autoSize: false,
-          width: Math.max(1, container.clientWidth),
-          height: Math.max(1, container.clientHeight),
-          layout: {
-            background: { type: ColorType.Solid, color: "#101722" },
-            textColor: "#8392a7",
-            attributionLogo: true,
-          },
-          grid: {
-            vertLines: { color: "#1c2634" },
-            horzLines: { color: "#1c2634" },
-          },
-          crosshair: {
-            mode: CrosshairMode.MagnetOHLC,
-            vertLine: {
-              color: "#52657e",
-              labelBackgroundColor: "#2f80ed",
-            },
-            horzLine: {
-              labelVisible: false,
-              color: "#52657e",
-              labelBackgroundColor: "#2f80ed",
-            },
-          },
-          rightPriceScale: {
-            borderColor: "#273345",
-            entireTextOnly: true,
-            minimumWidth: 84,
-            scaleMargins: { top: 0.08, bottom: 0.2 },
-          },
-          localization: {
-            locale: "zh-CN",
-            priceFormatter: formatPrice,
-            timeFormatter: chartTimeLabel,
-          },
-          timeScale: {
-            borderColor: "#273345",
-            timeVisible: true,
-            secondsVisible: false,
-            rightOffset: 4,
-            barSpacing: 8,
-            tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
-              chartTickLabel(
-                time,
-                tickMarkType,
-                timeframeFromViewportKey(viewportKeyRef.current),
-              ),
-          },
-        }, {
-          upColor: "#26a69a",
-          downColor: "#ef5350",
-          borderVisible: false,
-          wickUpColor: "#26a69a",
-          wickDownColor: "#ef5350",
-          priceLineVisible: true,
-          lastValueVisible: true,
-        });
-        const volumeSeries = chart.addSeries(HistogramSeries, {
-          priceFormat: { type: "volume" },
-          priceScaleId: "",
-          lastValueVisible: false,
-          priceLineVisible: false,
-        });
-        volumeSeries.priceScale().applyOptions({
-          scaleMargins: { top: VOLUME_TOP, bottom: 0 },
-        });
-        const executionMarkerPrimitive = createExecutionMarkerPrimitive(
-          () => appliedCandleDataRef.current,
-        );
-        (candleSeries as ISeriesApi<"Candlestick"> & { attachPrimitive?: (primitive: ISeriesPrimitive<Time>) => void }).attachPrimitive?.(executionMarkerPrimitive);
-        const costLine = candleSeries.createPriceLine({
-          id: COST_LINE_ID,
-          price: 0,
-          color: "#f3ba2f",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          lineVisible: false,
-          title: "成本",
-        });
-
-        chart.subscribeCrosshairMove((param) => {
-          if (disposed) return;
-          moveCursor(param);
-          const hoveredId = param.hoveredObjectId;
-          const nextHoveredId = typeof hoveredId === "string" && visibleExecutionIdsRef.current.has(hoveredId) ? hoveredId : null;
-          setHoveredExecutionId(previous => previous === nextHoveredId ? previous : nextHoveredId);
-          if (!param.time) {
-            crosshairHudRef.current?.setCrosshair(null);
-            return;
-          }
-          const value = param.seriesData.get(candleSeries);
-          if (value && "close" in value) {
-            crosshairHudRef.current?.setCrosshair({
-              time: new Date(Number(param.time) * 1000).toISOString(),
-              open: value.open,
-              high: value.high,
-              low: value.low,
-              close: value.close,
-            });
-          }
-        });
-        const handleChartClick = (param: ReplayChartClickParam) => {
-          const objectId = param.hoveredInfo?.objectId ?? param.hoveredObjectId;
-          const candidateIds = (param.point
-            ? executionMarkerPrimitive.executionIdsAt(param.point.x, param.point.y)
-            : typeof objectId === "string" ? [objectId] : []).filter(id => visibleExecutionIdsRef.current.has(id));
-          if (candidateIds.length > 1) setExecutionCandidates(candidateIds);
-          else {
-            setExecutionCandidates([]);
-            if (candidateIds[0]) onExecutionSelectRef.current?.(candidateIds[0]);
-          }
-        };
-        const clickCapableChart = chart as IChartApi & {
-          subscribeClick?: (handler: (param: ReplayChartClickParam) => void) => void;
-          unsubscribeClick?: (handler: (param: ReplayChartClickParam) => void) => void;
-        };
-        chartClickHandlerRef.current = handleChartClick;
-        clickCapableChart.subscribeClick?.(handleChartClick);
-        const handleVisibleLogicalRangeChange = () => {
-          if (disposed) return;
-          const pending = pendingLogicalRangeRef.current;
-          const current = chart.timeScale().getVisibleLogicalRange?.();
-          if (pending) {
-            const version = pendingLogicalRangeVersionRef.current;
-            if (logicalRangesEqual(pending, current)) {
-              pendingLogicalRangeRef.current = null;
-              pendingRestoreRef.current = false;
-            } else {
-              // A range-change notification can be delivered before the
-              // browser's paint that applies the target. Defer mismatch
-              // handling so a same-frame resize can reassert the target first.
-              queueMicrotask(() => {
-                if (disposed || pendingLogicalRangeVersionRef.current !== version) return;
-                const latest = chart.timeScale().getVisibleLogicalRange?.();
-                if (!logicalRangesEqual(pendingLogicalRangeRef.current, latest)) {
-                  pendingLogicalRangeRef.current = null;
-                  pendingRestoreRef.current = false;
-                }
-              });
-            }
-          }
-          setCoordinateVersion((version) => version + 1);
-        };
-        visibleLogicalRangeHandlerRef.current = handleVisibleLogicalRangeChange;
-        chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
-
-        chartRef.current = chart;
-        seriesRef.current = candleSeries;
-        volumeSeriesRef.current = volumeSeries;
-        executionMarkerPrimitiveRef.current = executionMarkerPrimitive;
-        costLineRef.current = costLine;
-        setChartReady(true);
-
-        observer = new ResizeObserver(() => {
-          if (disposed) return;
-          const width = Math.max(1, container.clientWidth);
-          const height = Math.max(1, container.clientHeight);
-          const previousWidth = chartSizeRef.current.width;
-          const previousHeight = chartSizeRef.current.height;
-          const widthChanged = previousWidth > 0 && width !== previousWidth;
-          const heightChanged = previousHeight > 0 && height !== previousHeight;
-          const rangeBeforeResize = pendingLogicalRangeRef.current ??
-            (fittedRef.current === viewportIdentity(viewportKeyRef.current)
-              ? chart.timeScale().getVisibleLogicalRange?.()
-              : null);
-          chart.applyOptions({
-            width,
-            height,
-          });
-          // Height changes do not alter the time scale. On a width change,
-          // preserve the chart-owned pending target when LWC's getter still
-          // exposes the pre-paint range; otherwise preserve the stable range.
-          if (widthChanged && width > 0) {
-            if (rangeBeforeResize) requestLogicalRange(chart.timeScale(), rangeBeforeResize, pendingRestoreRef.current);
-          }
-          chartSizeRef.current = { width, height };
-          const usable = width >= 400 && height >= 180;
-          if (!usable) {
-            waitingForUsableSizeRef.current = true;
-          } else if (
-            appliedCandleDataRef.current.length > 0 &&
-            (appliedValidCandlesRef.current.length > 0 || pendingLogicalRangeRef.current) &&
-            (waitingForUsableSizeRef.current ||
-            (!initialFitDoneRef.current && previousWidth === 0))
-          ) {
-            const timelineCount = appliedCandleDataRef.current.length;
-            if (pendingLogicalRangeRef.current) {
-              requestLogicalRange(chart.timeScale(), pendingLogicalRangeRef.current, pendingRestoreRef.current);
-            } else if (!widthChanged && fittedRef.current === viewportIdentity(viewportKeyRef.current) && rangeBeforeResize) {
-              // A completed initial request or user pan already owns this view.
-              // A height-only resize must not replace it while leaving narrow mode.
-            } else if (focusRangeRef.current && appliedValidCandlesRef.current.length > 0) {
-              chart.timeScale().fitContent();
-              requestLogicalRange(chart.timeScale(), episodeViewport(appliedValidCandlesRef.current, focusRangeRef.current));
-            } else {
-              fitChartToCandles(chart, timelineCount, (range) => requestLogicalRange(chart.timeScale(), range));
-            }
-            if (appliedValidCandlesRef.current.length > 0) {
-              initialFitDoneRef.current = true;
-              waitingForUsableSizeRef.current = false;
-              fittedRef.current = viewportIdentity(viewportKeyRef.current);
-            }
-          }
-          setCoordinateVersion((version) => version + 1);
-          // The price scale can still reflect the previous pane height until
-          // the chart paints. Recheck every coordinate consumer (including
-          // drawing anchors) without requiring a pointer move. Plan labels
-          // are only one consumer and may be absent while drawings are not.
-          if (widthChanged || heightChanged) scheduleCoordinateProbe();
-        });
-        observer.observe(container);
+    if (!container) return;
+    return mountReplayChartLifecycle({
+      container,
+      refs: {
+        chart: chartRef,
+        series: seriesRef,
+        volumeSeries: volumeSeriesRef,
+        executionMarkerPrimitive: executionMarkerPrimitiveRef,
+        costLine: costLineRef,
+        chartClickHandler: chartClickHandlerRef,
+        crosshairHandler: crosshairHandlerRef,
+        visibleLogicalRangeHandler: visibleLogicalRangeHandlerRef,
+        chartSize: chartSizeRef,
+        initialFitDone: initialFitDoneRef,
+        waitingForUsableSize: waitingForUsableSizeRef,
+        fitted: fittedRef,
+        viewportKey: viewportKeyRef,
+        focusRange: focusRangeRef,
+        pendingLogicalRange: pendingLogicalRangeRef,
+        pendingRestore: pendingRestoreRef,
+        pendingLogicalRangeVersion: pendingLogicalRangeVersionRef,
+        appliedCandleData: appliedCandleDataRef,
+        appliedValidCandles: appliedValidCandlesRef,
+        visibleExecutionIds: visibleExecutionIdsRef,
+        onExecutionSelect: onExecutionSelectRef,
       },
-    );
-
-    return () => {
-      disposed = true;
-      observer?.disconnect();
-      const clickCapableChart = chartRef.current as (IChartApi & {
-        unsubscribeClick?: (handler: (param: ReplayChartClickParam) => void) => void;
-      }) | null;
-      const chartClickHandler = chartClickHandlerRef.current;
-      if (clickCapableChart && chartClickHandler) clickCapableChart.unsubscribeClick?.(chartClickHandler);
-      chartClickHandlerRef.current = null;
-      const activeChart = chartRef.current;
-      const visibleLogicalRangeHandler = visibleLogicalRangeHandlerRef.current;
-      if (activeChart && visibleLogicalRangeHandler) {
-        activeChart.timeScale().unsubscribeVisibleLogicalRangeChange?.(visibleLogicalRangeHandler);
-      }
-      visibleLogicalRangeHandlerRef.current = null;
-      pendingLogicalRangeRef.current = null;
-      pendingRestoreRef.current = false;
-      pendingLogicalRangeVersionRef.current += 1;
-      if (seriesRef.current && executionMarkerPrimitiveRef.current) {
-        (seriesRef.current as ISeriesApi<"Candlestick"> & { detachPrimitive?: (primitive: ISeriesPrimitive<Time>) => void }).detachPrimitive?.(executionMarkerPrimitiveRef.current);
-      }
-      chartRef.current?.remove();
-      chartRef.current = null;
-      appliedCandleDataRef.current = [];
-      appliedValidCandlesRef.current = [];
-      seriesRef.current = null;
-      volumeSeriesRef.current = null;
-      executionMarkerPrimitiveRef.current = null;
-      costLineRef.current = null;
-    };
+      requestLogicalRange,
+      scheduleCoordinateProbe,
+      viewportIdentity,
+      timeframeFromViewportKey,
+      chartTickLabel,
+      priceFormatter: formatPrice,
+      timeFormatter: chartTimeLabel,
+      createExecutionMarkerPrimitive,
+      onCrosshairCandle: value => crosshairHudRef.current?.setCrosshair(value),
+      onHoveredExecutionId: next => setHoveredExecutionId(previous => previous === next ? previous : next),
+      onExecutionCandidates: setExecutionCandidates,
+      onCoordinateVersion: () => setCoordinateVersion(version => version + 1),
+      onChartReady: () => setChartReady(true),
+    });
   }, [requestLogicalRange, scheduleCoordinateProbe]);
 
   useEffect(() => {

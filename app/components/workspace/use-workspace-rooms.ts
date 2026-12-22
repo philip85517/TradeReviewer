@@ -19,7 +19,7 @@ import type { ReviewReturnView } from "./workspace-review-routing";
 
 export type WorkspaceDataTab = "import" | "quality";
 const labels = {
-  home: "首页", library: "交易库", insights: "分析", data: "数据", settings: "设置",
+  home: "首页", library: "交易库", insights: "分析", strategy: "策略", data: "数据", settings: "设置",
 } as const;
 
 export type UseWorkspaceRoomStateOptions = {
@@ -205,7 +205,7 @@ export type UseWorkspaceRoomsOptions = {
   librarySourceSnapshot: RoomPendingSourceSnapshot | null;
   onReturnToDashboardSource: () => void;
   onReturnToLibrary: () => void;
-  onRoomView: (room: Exclude<Room, "home" | "library">) => void;
+  onRoomView: (room: Exclude<Room, "home" | "library" | "strategy">) => void;
   setPlaying: (playing: boolean) => void;
   requestRoomNavigation: (destination: RecallLeaveDestination, navigate: () => void) => void;
   saveList: () => void;
@@ -276,6 +276,9 @@ export function useWorkspaceRooms(options: UseWorkspaceRoomsOptions) {
     const navigate = () => {
       options.setPlaying(false);
       switch (room) {
+        case "strategy":
+          leaveWorkspace("/strategy");
+          break;
         case "home":
           if (!options.homeReturnTo && options.librarySourceSnapshot) options.onReturnToDashboardSource();
           else leaveWorkspace(options.homeReturnTo ?? "/home");

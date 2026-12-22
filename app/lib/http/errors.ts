@@ -70,6 +70,14 @@ export class ApiServiceUnavailableError extends ApiDomainError {
   }
 }
 
+/** Build a JSON response for read paths without allowing an intermediate cache. */
+export function noStoreJson(body: unknown, status = 200): Response {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
 /** Keep legacy domain failures behind one mapping boundary during migration. */
 export function mapLegacyDomainError(error: unknown): ApiDomainError | undefined {
   if (error instanceof ApiDomainError) return error;

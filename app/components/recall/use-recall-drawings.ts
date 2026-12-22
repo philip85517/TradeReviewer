@@ -21,7 +21,7 @@ import type { RecallDocument, RecallPhase, RecallSnapshot, RecallWorkingContext 
 import type { RecallReplayCursor } from "../../lib/replay/recall-replay";
 import { cloneDrawings, stampRecallDrawingCommand } from "./recall-snapshot";
 import { nowIso, touchRecallDraft, upsertDecisionDraft } from "./recall-draft";
-import { persistedEditingContext, type WorkingGraph } from "./recall-working-graph";
+import { marketRevealCursor, persistedEditingContext, type WorkingGraph } from "./recall-working-graph";
 
 export type UseRecallDrawingsOptions = {
   drawingHistory: DrawingHistory;
@@ -50,7 +50,6 @@ export type UseRecallDrawingsResult = {
   canUndo: boolean;
   canRedo: boolean;
   allLocked: boolean;
-  commitDrawingHistory: (nextHistory: DrawingHistory) => void;
   applyCommand: (command: DrawingCommand) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -78,9 +77,16 @@ export function useRecallDrawings({
   markDirty,
   setSnapshotEditDirty,
 }: UseRecallDrawingsOptions): UseRecallDrawingsResult {
+  // Execution knowledge may be later in the day than the market bar currently
+  // revealed. Drawing visibility and edits use the market cutoff instead.
+  const drawingCursor = replay
+    ? editingSnapshotId
+      ? replay.cursor
+      : marketRevealCursor(replay) ?? replay.cursor
+    : episodeStartedAt;
   const visible = useMemo(
-    () => visibleDrawingsAtCursor(drawingHistory.present, replay?.cursor ?? episodeStartedAt, timeframe),
-    [drawingHistory.present, episodeStartedAt, replay?.cursor, timeframe],
+    () => visibleDrawingsAtCursor(drawingHistory.present, drawingCursor, timeframe),
+    [drawingHistory.present, drawingCursor, timeframe],
   );
   // Only the canvas gets a locked projection. The toolbar and layer list
   // should still describe the actual lock state of the working document.
@@ -91,14 +97,13 @@ export function useRecallDrawings({
   // The layer manager must retain hidden drawings, but never disclose drawings
   // beyond the same cursor/timeframe boundary used by the chart.
   const manageableDrawings = useMemo(() => {
-    const cursor = replay?.cursor ?? episodeStartedAt;
     return drawingHistory.present.filter((drawing) =>
-      drawing.createdAtCursor <= cursor &&
+      drawing.createdAtCursor <= drawingCursor &&
       (drawing.visibleOn === "all" || drawing.visibleOn.includes(timeframe)),
     );
-  }, [drawingHistory.present, episodeStartedAt, replay?.cursor, timeframe]);
-  const canUndo = replay ? canUndoDrawingAtCursor(drawingHistory, replay.cursor, timeframe) : false;
-  const canRedo = replay ? canRedoDrawingAtCursor(drawingHistory, replay.cursor, timeframe) : false;
+  }, [drawingHistory.present, drawingCursor, timeframe]);
+  const canUndo = replay ? canUndoDrawingAtCursor(drawingHistory, drawingCursor, timeframe) : false;
+  const canRedo = replay ? canRedoDrawingAtCursor(drawingHistory, drawingCursor, timeframe) : false;
   const allLocked = visible.length > 0 && visible.every((drawing) => drawing.locked);
 
   const commitDrawingHistory = useCallback((nextHistory: DrawingHistory) => {
@@ -127,7 +132,7 @@ export function useRecallDrawings({
             ...current.working,
             selectedDecisionId: stageDecisionId,
             editingContext: context,
-            decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, context),
+            decisionDrafts: upsertDecisionDraft(current.working.decisionDrafts, context, phase),
           },
         }) : current);
       } else {
@@ -156,6 +161,7 @@ export function useRecallDrawings({
     drawingHistoryRef,
     editingSnapshotId,
     globalWorkingContextRef,
+    phase,
     readOnly,
     markDirty,
     replay,
@@ -168,32 +174,37 @@ export function useRecallDrawings({
   ]);
 
   const applyCommand = useCallback((command: DrawingCommand) => {
+    // A canvas command can carry the logical end of an unfinished bar.
+    // Use the same cutoff for new content, edits and layer names.
+    const boundedCommand = command.type === "add"
+      ? { ...command, drawing: { ...command.drawing, createdAtCursor: drawingCursor } }
+      : command;
     const stamped = stampRecallDrawingCommand(
-      command,
+      boundedCommand,
       drawingHistory.present,
       snapshotEdit?.decisionId ?? selectedDecisionId,
       snapshotEdit?.phase ?? phase,
       document?.working.hasSeenFuture === true,
     );
-    const nextHistory = applyDrawingCommand(drawingHistory, stamped);
+    const nextHistory = applyDrawingCommand(drawingHistory, stamped, drawingCursor);
     commitDrawingHistory(nextHistory);
-  }, [commitDrawingHistory, document?.working.hasSeenFuture, drawingHistory, phase, selectedDecisionId, snapshotEdit?.decisionId, snapshotEdit?.phase]);
+  }, [commitDrawingHistory, document?.working.hasSeenFuture, drawingCursor, drawingHistory, phase, selectedDecisionId, snapshotEdit?.decisionId, snapshotEdit?.phase]);
 
   const onUndo = useCallback(() => {
-    if (replay) commitDrawingHistory(undoDrawingAtCursor(drawingHistory, replay.cursor, timeframe));
-  }, [commitDrawingHistory, drawingHistory, replay, timeframe]);
+    if (replay) commitDrawingHistory(undoDrawingAtCursor(drawingHistoryRef.current, drawingCursor, timeframe));
+  }, [commitDrawingHistory, drawingCursor, drawingHistoryRef, replay, timeframe]);
 
   const onRedo = useCallback(() => {
-    if (replay) commitDrawingHistory(redoDrawingAtCursor(drawingHistory, replay.cursor, timeframe));
-  }, [commitDrawingHistory, drawingHistory, replay, timeframe]);
+    if (replay) commitDrawingHistory(redoDrawingAtCursor(drawingHistoryRef.current, drawingCursor, timeframe));
+  }, [commitDrawingHistory, drawingCursor, drawingHistoryRef, replay, timeframe]);
 
   const onClear = useCallback(() => {
-    commitDrawingHistory(applyDrawingCommand(drawingHistory, { type: "clear-unlocked" }));
-  }, [commitDrawingHistory, drawingHistory]);
+    commitDrawingHistory(applyDrawingCommand(drawingHistory, { type: "clear-unlocked" }, drawingCursor));
+  }, [commitDrawingHistory, drawingCursor, drawingHistory]);
 
   const onToggleLock = useCallback(() => {
-    if (replay) commitDrawingHistory(setAllDrawingsLockedAtCursor(drawingHistory, replay.cursor, timeframe));
-  }, [commitDrawingHistory, drawingHistory, replay, timeframe]);
+    if (replay) commitDrawingHistory(setAllDrawingsLockedAtCursor(drawingHistory, drawingCursor, timeframe));
+  }, [commitDrawingHistory, drawingCursor, drawingHistory, replay, timeframe]);
 
   return {
     visibleDrawings,
@@ -201,7 +212,6 @@ export function useRecallDrawings({
     canUndo,
     canRedo,
     allLocked,
-    commitDrawingHistory,
     applyCommand,
     onUndo,
     onRedo,

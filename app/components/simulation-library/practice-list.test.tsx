@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PracticeList } from './practice-list';
-import { createMockReadPort } from '../../lib/library-preview/mock-read-port';
-import type { PracticeQuery } from '../../lib/library-preview/contracts';
+import { createMockReadPort } from '../../lib/simulation-library/mock-read-port';
+import type { PracticeQuery } from '../../lib/simulation-library/contracts';
 
 const query: PracticeQuery = { from: '2026-10-15', to: '2026-10-19', market: 'all', accountId: 'all', search: '', sort: 'date-asc', pageIndex: 1, pageSize: 6 };
 const load = () => createMockReadPort('reference').readPracticePage(query, { signal: new AbortController().signal });

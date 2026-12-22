@@ -1212,8 +1212,10 @@ describe("TradeLibrary", () => {
     setup({ marketStatus, openDetail: true });
     await user.click(screen.getByRole("button", { name: /第 1 次交易/ }));
     expect(screen.getByRole("heading", { name: "第 1 次交易" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(label);
-    expect(screen.getByRole("button", { name: "更新当前股票行情" }).hasAttribute("disabled")).toBe(disabled);
+    const refresh = screen.getByRole("button", { name: "更新当前股票行情" });
+    // The lazy chart can announce its own loading status at the same time.
+    expect(within(refresh.parentElement!).getByRole("status")).toHaveTextContent(label);
+    expect(refresh.hasAttribute("disabled")).toBe(disabled);
   });
 
   it("updates the selected stock from the library without leaving its episode", async () => {

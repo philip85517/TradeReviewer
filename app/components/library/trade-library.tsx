@@ -43,7 +43,6 @@ import {
 } from "../../lib/market/types";
 import {
   type TradeLibraryEntry,
-  type TradeLibraryEpisode,
 } from "../../lib/trades/library";
 import { LibraryInlineChart } from "./library-inline-chart";
 import { loadRecallWorkspace } from "../workspace/workspace-recall-loader";
@@ -64,9 +63,7 @@ import {
 } from "../../lib/reviews/review-queue";
 import { sortLibraryItems } from "../../lib/reviews/library-sorting";
 import {
-  canSortLibraryPerformance,
   fxConversion,
-  summarizeLibraryPerformance,
   type LibraryFxSnapshot,
   type LibraryPerformanceSummary,
 } from "../../lib/reviews/library-performance";
@@ -81,28 +78,40 @@ import {
   formatSimulationRunLabel,
 } from "./library-filter-options";
 import {
-  buildTradeLibraryStockGroups,
   LibraryStockRounds,
   liveInstrumentRoundNumbers,
   StockMarketContext,
-  type TradeLibraryStockGroup,
 } from "./library-stock-rounds";
 import {
-  aggregateTradeLibraryStockDisplayEntries,
-  buildTradeLibraryBrowseRows,
-  createTradeLibraryBrowseCache,
-  normalizeTradeLibraryBrowseState,
   resetTradeLibraryBrowseState,
-  tradeLibraryBrowseRangeKey,
+  createTradeLibraryBrowseCache,
   type TradeLibraryBrowseState,
 } from "./library-browse-state";
+import {
+  libraryFocusKey,
+  useTradeLibraryBrowseController,
+  useTradeLibraryFocusRestore,
+  useTradeLibraryScrollRestore,
+} from "./library-orchestration";
+export { libraryFocusKey };
+import {
+  buildTradeLibraryBrowseModel,
+  createBrowseProjection,
+  isLibraryPerformanceSort,
+  type TradeLibraryBrowseDerivedModel,
+} from "./library-browse-model";
+import {
+  displayEpisodePerformance,
+  displayInstrumentPerformance,
+  pageSlice,
+  selectLibraryDisplayMetricRows,
+} from "./library-display-metrics";
 import { FxRatesControl } from "./fx-rates-control";
 import { LibraryPerformanceSummaryView } from "./library-performance-summary";
 import type { SharedScope } from "../../lib/reviews/shared-scope";
 import { pendingFinalCloseDate } from "../../lib/reviews/trading-room-pending";
 import type { RoomFxSnapshot, TradingRoomMetadataInput } from "../../lib/reviews/trading-room-scope";
 import { LibraryScopeControls } from "./library-scope-controls";
-import { prepareLibraryLayout } from "./prepare-library-layout";
 import "./trade-library.css";
 
 const EMPTY_SIMULATION_RUN_OPTIONS: readonly { id: string; label: string }[] = [];
@@ -209,26 +218,6 @@ type AppliedFilterChip = {
   value?: string;
 };
 
-const PAGINATION_RESET_KEYS: ReadonlySet<keyof TradeLibraryBrowseState> = new Set([
-  "query",
-  "market",
-  "account",
-  "accounts",
-  "brokers",
-  "year",
-  "closeDateFrom",
-  "closeDateTo",
-  "fillRange",
-  "fillDescending",
-  "roomFilters",
-  "tradeNature",
-  "reviewStatus",
-  "sort",
-  "positionStatus",
-  "dataStatus",
-  "tag",
-]);
-
 function AppliedFilterChips({
   chips,
   onRemove,
@@ -307,12 +296,8 @@ function formatEpisodeExecutionDate(execution: TradeEpisode["executions"][number
   return `${formatMarketTradingDate(sourceDate, execution.instrument.market)}${time ? ` ${time}` : " · 来源交易日"}`;
 }
 
-function isPerformanceSort(sort: ReviewQueueSort) {
-  return sort === "net-profit" || sort === "net-loss" || sort === "return-high" || sort === "return-low";
-}
-
 function episodeLabel(
-  item: TradeLibraryEpisode,
+  item: TradeLibraryEntry["episodes"][number],
   chronologicalNumber: number,
 ) {
   const { episode, metrics } = item;
@@ -321,8 +306,6 @@ function episodeLabel(
   } · ${metrics.buyCount} 买 / ${metrics.sellCount} 卖`;
 }
 
-const LIBRARY_DISPLAY_PAGE_SIZE = 100;
-
 type ExpandedFillScope = {
   id: string;
   instrumentId: string;
@@ -330,189 +313,10 @@ type ExpandedFillScope = {
   episodeIds?: readonly string[];
 };
 
-function pageSlice<T>(items: readonly T[], page: number) {
-  const currentPage = Number.isInteger(page) && page > 0 ? page : 1;
-  const start = (currentPage - 1) * LIBRARY_DISPLAY_PAGE_SIZE;
-  return items.slice(start, start + LIBRARY_DISPLAY_PAGE_SIZE);
-}
-
-export type LibraryDisplayMetricSelection = {
-  mode: "queue" | "stocks";
-  queueRows: ReviewQueueItem[];
-  roundPage: number;
-  stockGroups: TradeLibraryStockGroup[];
-  stockPage: number;
-  expandedStockIds: readonly string[];
-  includeReviewedStockIds: readonly string[];
-  reviewStatus: TradeLibraryBrowseState["reviewStatus"];
-};
-
-/**
- * Select rows whose financial values are visible in the current list state.
- * Full rows remain available to summaries, sorting and review traversal; this
- * bounded set prevents hidden pages from doing display-only metric work.
- */
-export function selectLibraryDisplayMetricRows({
-  mode,
-  queueRows,
-  roundPage,
-  stockGroups,
-  stockPage,
-  expandedStockIds,
-  includeReviewedStockIds,
-  reviewStatus,
-}: LibraryDisplayMetricSelection): ReviewQueueItem[] {
-  if (mode === "queue") return pageSlice(queueRows, roundPage);
-
-  const expanded = new Set(expandedStockIds);
-  const rows: ReviewQueueItem[] = [];
-  for (const group of pageSlice(stockGroups, stockPage)) {
-    const instrumentId = group.entry.instrument.id;
-    if (!expanded.has(instrumentId)) continue;
-    const locallyIncluded = reviewStatus !== "all" && includeReviewedStockIds.includes(instrumentId);
-    rows.push(...(locallyIncluded ? group.allRows : group.rows));
-  }
-  return rows;
-}
-
-function displayEpisodePerformance(
-  rows: readonly ReviewQueueItem[],
-  fxSnapshot: LibraryFxSnapshot | null,
-  targetCurrency: "CNY" | "HKD" = "CNY",
-) {
-  const performance = new Map<string, LibraryPerformanceSummary>();
-  for (const row of rows) {
-    performance.set(
-      row.item.episode.id,
-      summarizeLibraryPerformance([row], fxSnapshot ?? undefined, targetCurrency),
-    );
-  }
-  return performance;
-}
-
-function displayInstrumentPerformance(
-  groups: readonly TradeLibraryStockGroup[],
-  fxSnapshot: LibraryFxSnapshot | null,
-  targetCurrency: "CNY" | "HKD" = "CNY",
-) {
-  const performance = new Map<string, LibraryPerformanceSummary>();
-  for (const group of groups) {
-    performance.set(
-      group.entry.instrument.id,
-      summarizeLibraryPerformance(group.rows, fxSnapshot ?? undefined, targetCurrency),
-    );
-  }
-  return performance;
-}
+export type { LibraryDisplayMetricSelection } from "./library-display-metrics";
+export { selectLibraryDisplayMetricRows } from "./library-display-metrics";
 
 const EMPTY_BROWSE_STATUSES: Record<string, MarketDataSyncStatus> = Object.freeze({});
-
-function sameOrderedItems<T>(left: T[], right: T[], same: (a: T, b: T) => boolean = Object.is) {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i++) {
-    if (!same(left[i], right[i])) return false;
-  }
-  return true;
-}
-
-// Scope filtering can rebuild arrays and wrappers. Every other field, including
-// the episode, metrics and review objects, must still match by identity.
-function sameBrowseFields<T extends object>(left: T, right: T, arrays: (keyof T)[], omitted?: keyof T) {
-  for (const key in left) {
-    if (!Object.hasOwn(right, key) || (!arrays.includes(key) && !Object.is(left[key], right[key]))) return false;
-  }
-  for (const key in right) {
-    if (key !== omitted && !Object.hasOwn(left, key)) return false;
-  }
-  return true;
-}
-
-function sameBrowseEpisode(left: TradeLibraryEpisode, right: TradeLibraryEpisode) {
-  return left === right || (
-    sameBrowseFields(left, right, ["confirmedTagIds"]) &&
-    sameOrderedItems(left.confirmedTagIds, right.confirmedTagIds)
-  );
-}
-
-function sameBrowseEntry(left: TradeLibraryEntry, right: TradeLibraryEntry) {
-  return left === right || (
-    sameBrowseFields(left, right, ["executions", "episodes", "confirmedTagIds"], "latestQuote") &&
-    sameOrderedItems(left.executions, right.executions) &&
-    sameOrderedItems(left.episodes, right.episodes, sameBrowseEpisode) &&
-    sameOrderedItems(left.confirmedTagIds, right.confirmedTagIds)
-  );
-}
-
-function createBrowseProjection() {
-  let committed: TradeLibraryEntry[] | undefined;
-  return {
-    select(entries: TradeLibraryEntry[]) {
-      if (committed && sameOrderedItems(committed, entries, sameBrowseEntry)) return committed;
-      return entries.map(entry => {
-        if (!("latestQuote" in entry)) return entry;
-        const row = { ...entry };
-        delete row.latestQuote;
-        return row;
-      });
-    },
-    commit(entries: TradeLibraryEntry[] | undefined) {
-      committed = entries;
-    },
-  };
-}
-
-type TradeLibraryBrowseDerivedModel = {
-  browseRows: ReviewQueueItem[];
-  allStatusBrowseRows: ReviewQueueItem[];
-  filteredEntries: TradeLibraryEntry[];
-  rawStockGroups: TradeLibraryStockGroup[];
-  performanceSummary: LibraryPerformanceSummary;
-  performanceSortAvailability: ReturnType<typeof canSortLibraryPerformance>;
-  reviewedCount: number;
-};
-
-// Focus identities describe controls, not changing labels or DOM positions.
-export function libraryFocusKey(element: Element): string | null {
-  const explicit = element.getAttribute("data-library-focus");
-  if (explicit) return `control:${explicit}`;
-  const tab = element.getAttribute("data-mode");
-  if (tab) return `tab:${tab}`;
-  const label = element.getAttribute("aria-label") ?? "";
-  if (element.matches(".review-queue-row") || element.closest(".review-queue-row-shell") || label.startsWith("打开") && label.includes("次交易")) return null;
-  if (element.closest('[aria-label="股票列表排序"]')) {
-    const column = label.split("，")[0];
-    return ["最近成交", "净盈亏", "收益率"].includes(column) ? `stock-sort:${column}` : null;
-  }
-  if (element.closest('[aria-label="回合列表排序"]')) {
-    const column = label.startsWith("按成交时间排序") ? "date" : label.startsWith("按加权收益率排序") ? "return" : /^按 .+ 净盈亏排序/.test(label) ? "pnl" : null;
-    return column ? `round-sort:${column}` : null;
-  }
-  const pagination = element.closest('nav[aria-label="股票列表分页"], nav[aria-label="回合列表分页"]');
-  if (pagination && element.matches("button")) {
-    const direction = label || element.textContent?.trim();
-    return direction === "上一页" || direction === "下一页" ? `page:${pagination.getAttribute("aria-label")}:${direction}` : null;
-  }
-  if (element.matches("summary")) {
-    const text = element.textContent?.trim() ?? "";
-    const name = ["绩效摘要", "原币绩效汇总", "统计详情", "原币金额", "折算用途与快照", "列设置"].find(value => text.startsWith(value));
-    return name ? `summary:${name}` : null;
-  }
-  return label ? `label:${label}` : null;
-}
-
-function isFocusTargetVisible(element: HTMLElement): boolean {
-  if (element.matches(":disabled")) return false;
-  let child: HTMLElement | null = null;
-  for (let current: HTMLElement | null = element; current; current = current.parentElement) {
-    if (current.hidden || current.hasAttribute("inert")) return false;
-    if (current.tagName === "DETAILS" && !current.hasAttribute("open") && child?.tagName !== "SUMMARY") return false;
-    const style = window.getComputedStyle(current);
-    if (style.display === "none" || style.visibility === "hidden") return false;
-    child = current;
-  }
-  return true;
-}
 
 /** Never mount a draft against a directory snapshot. The chart and executions
  * stay per-stock. Only scrolling or tabbing to the editor needs write authority. */
@@ -603,16 +407,29 @@ export function TradeLibrary({
   const hasImportedEntries = (directory?.stocks ?? scopeFilterEntries ?? entries).length > 0;
   const hasScopedEmptyState = !hasImportedEntries && sharedScope?.nature === "live" &&
     (directory ? directory.instruments.some(({ tradeCount }) => tradeCount > 0) : hasImportedTrades);
-  const [browseState, setBrowseState] = useState<TradeLibraryBrowseState>(() => {
-    const normalized = normalizeTradeLibraryBrowseState(initialBrowseState, defaultMode);
-    return target
-      ? {
-          ...normalized,
-          selectedInstrumentId: target.instrumentId,
-          selectedEpisodeId: target.episodeId,
-        }
-      : normalized;
+  const activeNature = sharedScope?.nature ?? "unscoped";
+  const committedData = { directory, entries, onSaveReview, onSharedScopeChange, onOpenInReview };
+  const browseController = useTradeLibraryBrowseController({
+    initialBrowseState,
+    defaultMode,
+    target,
+    activeNature,
+    directory,
+    liveFillList,
+    onRequireFullData,
+    committedData,
   });
+  const {
+    browseState,
+    browseGeneration,
+    committed,
+    draftQuery,
+    setDraftQuery,
+    queueNotice,
+    setQueueNotice,
+    updateBrowseState,
+    runAfterDirectory,
+  } = browseController;
   const [filteredFillEpisodeIds, setFilteredFillEpisodeIds] = useState<string[] | undefined>();
   const onFilteredFillEpisodeIds = useCallback((episodeIds: string[] | undefined) => {
     setFilteredFillEpisodeIds(current => {
@@ -622,29 +439,6 @@ export function TradeLibrary({
       return episodeIds;
     });
   }, []);
-  // Keep the standalone component usable when an external scope prop changes.
-  // The workspace owns its own longer-lived snapshots and remounts per nature.
-  const activeNature = sharedScope?.nature ?? "unscoped";
-  const [natureHistory, setNatureHistory] = useState(() => ({
-    current: activeNature,
-    snapshots: new Map<string, TradeLibraryBrowseState>(),
-  }));
-  const browseGeneration = useRef(0);
-  const [draftQuery, setDraftQuery] = useState<string | null>(null);
-  if (natureHistory.current !== activeNature) {
-    const snapshots = new Map(natureHistory.snapshots);
-    snapshots.set(natureHistory.current, browseState);
-    setNatureHistory({ current: activeNature, snapshots });
-    setDraftQuery(null);
-    setBrowseState(snapshots.get(activeNature) ?? {
-      ...normalizeTradeLibraryBrowseState(undefined, defaultMode),
-      tradeNature: activeNature === "unscoped" ? "live" : activeNature,
-    });
-  }
-  useLayoutEffect(() => {
-    browseGeneration.current += 1;
-    return () => { browseGeneration.current += 1; };
-  }, [activeNature]);
   const {
     mode,
     selectedInstrumentId,
@@ -679,75 +473,7 @@ export function TradeLibrary({
   const fillAccountId = showingFills ? expandedFill?.accountId : undefined;
   const expandedStockIds = useMemo(() => !showingFills ? groupedExpansion
     : fillInstrument ? [fillInstrument] : [], [showingFills, groupedExpansion, fillInstrument]);
-  // A read-only detail does not confer write authority. The workspace resolves
-  // the upgrade after the complete data and its handlers have been committed.
-  const currentData = { directory, entries, onSaveReview, onSharedScopeChange, onOpenInReview };
-  const committed = useRef(currentData);
-  useLayoutEffect(() => { committed.current = currentData; });
-  const requireComplete = async () => {
-    const generation = browseGeneration.current;
-    if (!onRequireFullData) throw Error("完整交易读取不可用");
-    await onRequireFullData();
-    if (generation !== browseGeneration.current || committed.current.directory) throw Error("交易范围已变化");
-    return committed.current;
-  };
-  const runAfterDirectory = (action: () => void, draftValue?: string) => {
-    if (!directory) return action();
-    const generation = browseGeneration.current;
-    void requireComplete().then(() => {
-      if (generation === browseGeneration.current) {
-        setQueueNotice("");
-        action();
-      }
-    }).catch(() => {
-      if (generation !== browseGeneration.current) return;
-      if (draftValue !== undefined) setDraftQuery(current => current === draftValue ? null : current);
-      setQueueNotice("读取完整交易失败，请重试。");
-    });
-  };
   const searchInput = useRef<HTMLInputElement>(null);
-  const updateBrowseState = (patch: Partial<TradeLibraryBrowseState>, fullDataReady = false) => {
-    // The lightweight live directory owns fill sorting, date filtering and
-    // page slicing. Keep those controls in the directory path so changing a
-    // fill view never upgrades the whole workspace to executions bootstrap.
-    const directoryFillPatch = directory && showingFills && Object.keys(patch).every(key =>
-      ["fillRange", "fillDescending", "fillPage", "expandedFill"].includes(key));
-    if (!fullDataReady && directory && !directoryFillPatch && (patch.mode === "queue" ||
-      Object.keys(patch).some(key => PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState)))) {
-      runAfterDirectory(() => {
-        if (patch.query !== undefined) setDraftQuery(current => current === patch.query ? null : current);
-        updateBrowseState(patch, true);
-      }, patch.query);
-      return;
-    }
-    if (!fullDataReady && onRequireFullData && !directoryFillPatch &&
-        Object.keys(patch).some(key=>PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState))) {
-      const generation = browseGeneration.current;
-      void onRequireFullData().then(()=> {
-        if (generation !== browseGeneration.current) return;
-        updateBrowseState(patch, true);
-        if (patch.query !== undefined) setDraftQuery(current => current === patch.query ? null : current);
-      }).catch(()=> {
-        if (generation !== browseGeneration.current ||
-            patch.query === undefined) return;
-        setDraftQuery(current => current === patch.query ? null : current);
-      });
-      return;
-    }
-    setBrowseState(current => {
-      const next = { ...current, ...patch };
-      const filterChanged = Object.keys(patch).some(key => PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState));
-      if (filterChanged) {
-        if (next.statistics) next.statistics = { ...next.statistics, bucket: null, page: 1 };
-        next.fillPage = 1;
-        next.expandedFill = undefined;
-        next.stockPage = 1;
-        next.roundPage = 1;
-      }
-      return next;
-    });
-  };
-  const [queueNotice, setQueueNotice] = useState("");
   // Null until first use or after an explicit reset. A closed panel keeps its draft.
   const [filterDrawerOpen, setFilterDrawerOpen] = useState<boolean | null>(null);
   const advancedFilterTriggerRef = useRef<HTMLButtonElement>(null);
@@ -755,49 +481,26 @@ export function TradeLibrary({
   const [fxSnapshot, setFxSnapshot] = useState<FxSnapshot | null>(null);
   const processedIds = useRef(new Set<string>());
   const reopenedIds = useRef(new Set<string>());
-  const sectionRef = useRef<HTMLElement>(null);
   type BrowseTab = TradeLibraryBrowseState["mode"] | "statistics" | "fills";
   const statistics = sharedScope?.nature === "live" ? browseState.statistics : undefined;
   const activeTab: BrowseTab = statistics ? "statistics" : showingFills ? "fills" : mode;
   const browseTabFocusMode = useRef<BrowseTab | null>(null);
-  const wasMountedForFocus = useRef(false);
-  const captureFocus = (event: React.FocusEvent<HTMLElement>) => {
-    if (selectedInstrumentId || selectedEpisodeId) return;
-    const key = libraryFocusKey(event.target);
-    onFocusKeyChange?.(key);
-  };
-  const wasInDetail = useRef(Boolean(selectedInstrumentId || selectedEpisodeId));
-  useLayoutEffect(() => {
-    const inDetail = Boolean(selectedInstrumentId || selectedEpisodeId);
-    const returningToList = wasInDetail.current && !inDetail;
-    wasInDetail.current = inDetail;
-    if (!returningToList && wasMountedForFocus.current) return;
-    wasMountedForFocus.current = true;
-    if (inDetail || !initialFocusKey || !sectionRef.current) return;
-    // A still-connected focused control represents a user's later choice.
-    // Do not override it when a delayed transition or return finishes.
-    const active = document.activeElement;
-    if (active && active !== document.body && active !== document.documentElement && active !== focusReturnTrigger) return;
-    const target = Array.from(sectionRef.current.querySelectorAll<HTMLElement>("[aria-label], [data-mode], [data-library-focus], button, summary, [role=button]"))
-      .find(element => libraryFocusKey(element) === initialFocusKey && isFocusTargetVisible(element));
-    target?.focus({ preventScroll: true });
-    // Only mount or returning from detail restores focus.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedInstrumentId, selectedEpisodeId]);
-
-  useLayoutEffect(() => {
-    onBrowseStateChange?.(browseState);
-  }, [browseState, onBrowseStateChange]);
+  const { sectionRef, captureFocus } = useTradeLibraryFocusRestore({
+    selectedInstrumentId,
+    selectedEpisodeId,
+    initialFocusKey,
+    focusReturnTrigger,
+    onFocusKeyChange,
+    browseState,
+    onBrowseStateChange,
+  });
   useLayoutEffect(() => {
     if (!browseTabFocusMode.current) return;
     sectionRef.current
       ?.querySelector<HTMLButtonElement>(`[data-mode="${browseTabFocusMode.current}"]`)
       ?.focus();
     browseTabFocusMode.current = null;
-  }, [activeTab]);
-  // The workspace owns scrolling when embedded; standalone libraries scroll their section.
-  const scrollOwner = () => sectionRef.current?.closest<HTMLElement>(".workspace.library-mode") ?? sectionRef.current;
-  const preparing = useRef<ReturnType<typeof prepareLibraryLayout>>(undefined);
+  }, [activeTab, sectionRef]);
   const initialDirectory = Boolean(directory && !statistics && !initialFocusKey && !target && !selectedInstrumentId &&
     !selectedEpisodeId && !scrollTop && !expandedStockIds.length && !includeReviewedStockIds.length &&
     mode === "stocks" && stockPage === 1 && sort === "newest" && !query && !accounts.length &&
@@ -805,36 +508,15 @@ export function TradeLibrary({
     !roomFilters && reviewStatus === "all" && positionStatus === "all" && dataStatus === "all" &&
     tag === "all" && sharedScope?.nature === "live" && !sharedScope.accountIds.length &&
     sharedScope.reportCurrency === "CNY");
-  useLayoutEffect(() => {
-    // Only the very first mount can take the loading state. Position restoration
-    // below still runs synchronously for both the default and returning paths.
-    if (!claimDirectoryMount?.() || !initialDirectory || window.innerWidth < 1280) return;
-    const section = sectionRef.current;
-    const owner = scrollOwner();
-    if (!section || !owner || owner === section) return;
-    const request = prepareLibraryLayout(section, owner);
-    preparing.current = request;
-    return () => {
-      request?.cancel();
-      preparing.current = undefined;
-    };
-  }, [claimDirectoryMount, initialDirectory]);
-  useLayoutEffect(() => { preparing.current?.check(); });
-  useLayoutEffect(() => {
-    const owner = scrollOwner();
-    if (!owner || selectedInstrumentId || selectedEpisodeId) return;
-    const captureScroll = () => {
-      if (!preparing.current?.pending) updateBrowseState({ scrollTop: owner.scrollTop });
-    };
-    owner.addEventListener("scroll", captureScroll);
-    return () => owner.removeEventListener("scroll", captureScroll);
+  useTradeLibraryScrollRestore({
+    sectionRef,
+    selectedInstrumentId,
+    selectedEpisodeId,
+    scrollTop,
+    initialDirectory,
+    claimDirectoryMount,
+    updateBrowseState,
   });
-  useLayoutEffect(() => {
-    const owner = scrollOwner();
-    if (!selectedInstrumentId && !selectedEpisodeId && owner) owner.scrollTop = scrollTop;
-    // Restore only when returning to the list; scrolling itself must not reposition it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedInstrumentId, selectedEpisodeId]);
 
   const selectedEntry = entries.find(
     (entry) => entryKey(entry) === selectedInstrumentId
@@ -1010,103 +692,34 @@ export function TradeLibrary({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [browseModelSource],
   );
-  const browseModel = useMemo(() => {
-    if (directory) {
-      // Only source-backed detail rows enter the legacy episode controls.
-      // The complete directory owns counts, order, valuation and pagination.
-      const rows: ReviewQueueItem[] = [];
-      const groups = new Map<string, TradeLibraryStockGroup>();
-      if (modelEntries.length) {
-        const loaded = new Map(modelEntries.flatMap(entry =>
-          entry.episodes.map(item => [item.episode.id, { entry, item }] as const)));
-        for (const indexed of directory.ordered) {
-          const row = loaded.get(indexed.episodeId);
-          if (!row || row.entry.instrument.id !== indexed.instrument.id ||
-              row.item.episode.accountId !== indexed.accountId) continue;
-          rows.push(row);
-          const id = row.entry.instrument.id;
-          const group = groups.get(id);
-          if (group) group.rows.push(row);
-          else {
-            const members = [row];
-            groups.set(id, { entry: row.entry, rows: members, allRows: members });
-          }
-        }
-      }
-      return {
-        browseRows: rows, allStatusBrowseRows: rows, filteredEntries: modelEntries,
-        rawStockGroups: [...groups.values()], performanceSummary: directory.summary,
-        performanceSortAvailability: directory.sort, reviewedCount: directory.reviewedCount,
-      };
-    }
-    const key = tradeLibraryBrowseRangeKey(browseFilterState, performanceTargetCurrency);
-    const cached = browseModelCache.get(key);
-    if (cached) return cached;
-
-    const buildSortedRows = (state: TradeLibraryBrowseState) => {
-      // The browse-state helper retains the legacy run gate. Build the
-      // filtered slice in neutral order, then apply the caller's strict
-      // account-aware performance gate and sort here.
-      const filteredRows = buildTradeLibraryBrowseRows(
-        modelEntries,
-        { ...state, sort: "newest" },
-        modelStatuses,
-        effectiveFxSnapshot,
-        performanceTargetCurrency,
-        instrumentMetadata,
-      );
-      const availability = canSortLibraryPerformance(filteredRows, state.simulationRunId);
-      const sort = isPerformanceSort(state.sort) && !availability.allowed ? "newest" : state.sort;
-      return sortLibraryItems(
-        filteredRows.map(row => ({ id: row.item.episode.id, rows: [row], value: row })),
-        sort,
-        effectiveFxSnapshot ?? undefined,
-        performanceTargetCurrency,
-      ).map(({ value }) => value);
-    };
-
-    const browseRows = buildSortedRows(browseFilterState);
-    const allStatusBrowseRows = reviewStatus === "all"
-      ? browseRows
-      : buildSortedRows(allStatusFilterState);
-    const filteredEntries = aggregateTradeLibraryStockDisplayEntries(browseRows);
-    const model: TradeLibraryBrowseDerivedModel = {
-      browseRows,
-      allStatusBrowseRows,
-      filteredEntries,
-      rawStockGroups: buildTradeLibraryStockGroups(
-        browseRows,
-        allStatusBrowseRows,
-        filteredEntries,
-      ),
-      performanceSummary: summarizeLibraryPerformance(
-        browseRows,
-        effectiveFxSnapshot ?? undefined,
-        performanceTargetCurrency,
-      ),
-      performanceSortAvailability: canSortLibraryPerformance(
-        browseRows,
-        effectiveSimulationRunId,
-      ),
-      reviewedCount: allStatusBrowseRows.filter(
-        row => reviewState(row.item) === "completed",
-      ).length,
-    };
-    browseModelCache.set(key, model);
-    return model;
-  }, [
-    allStatusFilterState,
-    directory,
-    modelEntries,
-    browseFilterState,
-    browseModelCache,
-    effectiveFxSnapshot,
-    modelStatuses,
-    instrumentMetadata,
-    reviewStatus,
-    effectiveSimulationRunId,
-    performanceTargetCurrency,
-  ]);
+  const browseModel = useMemo(
+    () => buildTradeLibraryBrowseModel({
+      directory,
+      modelEntries,
+      browseFilterState,
+      allStatusFilterState,
+      browseModelCache,
+      effectiveFxSnapshot,
+      modelStatuses,
+      instrumentMetadata,
+      reviewStatus,
+      effectiveSimulationRunId,
+      performanceTargetCurrency,
+    }),
+    [
+      allStatusFilterState,
+      directory,
+      modelEntries,
+      browseFilterState,
+      browseModelCache,
+      effectiveFxSnapshot,
+      modelStatuses,
+      instrumentMetadata,
+      reviewStatus,
+      effectiveSimulationRunId,
+      performanceTargetCurrency,
+    ],
+  );
   const {
     browseRows,
     allStatusBrowseRows,
@@ -1147,7 +760,7 @@ export function TradeLibrary({
     : pendingBrowseRows.length;
   const stockCount = directory?.stocks.length ?? filteredEntries.length;
   const roundCount = directory?.ordered.length ?? browseRows.length;
-  const effectiveSort = isPerformanceSort(sort) && !performanceSortAvailability.allowed
+  const effectiveSort = isLibraryPerformanceSort(sort) && !performanceSortAvailability.allowed
     ? "newest"
     : sort;
   const stockGroups = useMemo(
@@ -1318,7 +931,7 @@ export function TradeLibrary({
   };
 
   const updateSort = (next: ReviewQueueSort) => {
-    if (isPerformanceSort(next)) {
+    if (isLibraryPerformanceSort(next)) {
       const availability = performanceSortAvailability;
       if (!availability.allowed) {
         updateBrowseState({ sort: "newest" });
@@ -1688,7 +1301,7 @@ export function TradeLibrary({
       {filterDrawer}
       {allSharedAccountsSelected && <p className="library-all-accounts-summary">全部{sharedScope?.nature === "live" ? "实盘" : sharedScope?.nature === "simulation" ? "模拟盘" : ""}账户</p>}
       <AppliedFilterChips chips={appliedFilterChips} onRemove={removeAdvancedFilter} />
-      {isPerformanceSort(sort) && !performanceSortAvailability.allowed && <p role="status" className="review-queue-notice">绩效排序不可用：{performanceSortAvailability.reason ?? "请缩小范围"}。</p>}
+      {isLibraryPerformanceSort(sort) && !performanceSortAvailability.allowed && <p role="status" className="review-queue-notice">绩效排序不可用：{performanceSortAvailability.reason ?? "请缩小范围"}。</p>}
       {queueNotice && <p role="status" className="review-queue-notice">{queueNotice}</p>}
     </>
   );

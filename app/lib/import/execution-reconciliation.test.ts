@@ -396,6 +396,11 @@ describe("execution reconciliation", () => {
     const date = fill({ id: "date", executedAt: "2026-01-01", row: 9 });
     const invalid = fill({ id: "invalid", executedAt: "invalid", row: 1 });
     expect(sortExecutions([invalid, a, b, c]).map(x => x.id)).toEqual(["c", "b", "a", "invalid"]);
+    const seconds = fill({ id: "s", executedAt: "2026-01-01T00:00:00Z", row: 2 });
+    const millis = fill({ id: "ms", executedAt: "2026-01-01T00:00:00.001Z", row: 1 });
+    const badDay = fill({ id: "bad-day", executedAt: "2025-02-29T00:00:00Z", row: 1 });
+    expect(sortExecutions([badDay, millis, a, b, seconds, c]).map(x => x.id))
+      .toEqual(["c", "s", "b", "a", "ms", "bad-day"]);
     expect(sortExecutions([a, date]).map(x => x.id)).toEqual(["date", "a"]);
     const same1 = fill({ id: "same", executedAt: "2026-01-02T00:00:00Z", row: 1 });
     const same2 = fill({ id: "same", executedAt: "2026-01-02T00:00:00Z", row: 1 });

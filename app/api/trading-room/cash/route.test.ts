@@ -133,17 +133,34 @@ describe("/api/trading-room/cash", () => {
       expect(reads).toHaveBeenCalledTimes(1);
       store.mergeTradeData({ executions: [execution("sell", "sell", "32000")] });
       expect(await read()).toBe("102000");
+      const prepared = vi.spyOn(db, "prepare");
       new SqliteStore(other).putSettings({
         [CASH_SETTINGS_KEY]: { version: 1, records: [{ ...baseline.records[0], balance: "80000" }] },
       });
       expect(await read()).toBe("82000");
       await read("2026-09-27");
-      expect(reads).toHaveBeenCalledTimes(4);
+      // The date switch reuses the same committed input snapshot; only the
+      // selection-dependent summary is rebuilt.
+      expect(reads).toHaveBeenCalledTimes(3);
+      expect(prepared.mock.calls.some(([sql]) => /from executions\b/i.test(sql))).toBe(false);
+      prepared.mockRestore();
       db.exec("BEGIN");
       db.exec("DELETE FROM executions");
       expect(await read()).toBe("80000");
       db.exec("ROLLBACK");
       expect(await read()).toBe("82000");
+      // Reclassifying a logged operation cannot make its ledger change disappear.
+      other.exec("DELETE FROM executions WHERE id='sell'; UPDATE home_source_change SET entity_kind='reviews' WHERE seq=(SELECT max(seq) FROM home_source_change)");
+      expect(await read()).toBe("50000");
+      // Publication can compact a change before the next cash request.
+      other.exec("DELETE FROM executions WHERE id='buy'; DELETE FROM home_source_change");
+      expect(await read()).toBe("80000");
+      store.mergeTradeData({ executions: [execution("buy", "buy", "30000", "2026-09-02")] });
+      expect(await read()).toBe("50000");
+      other.exec("DROP TRIGGER home_executions_delete");
+      expect(await read()).toBe("50000");
+      other.exec("DELETE FROM executions");
+      expect(await read()).toBe("80000");
     } finally {
       other.close();
       db.close();
@@ -169,6 +186,25 @@ describe("/api/trading-room/cash", () => {
     expect(body.todayProceedsStatus).toBe("available");
     expect(store.getExecutions).toHaveBeenCalledOnce();
     expect(store.getInstruments).toHaveBeenCalledOnce();
+  });
+
+  it("keeps injected stores isolated even when they share a database connection", async () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      initializeSqlite(db);
+      const first = memoryStore();
+      const second = memoryStore();
+      second.getSettings = vi.fn(() => ({
+        [CASH_SETTINGS_KEY]: { ...baseline, records: [{ ...baseline.records[0], balance: "200000" }] },
+      }));
+      const request = new Request("http://localhost/api/trading-room/cash?nature=live&today=2026-09-26");
+      const firstResponse = await createCashHandlers(first, db).GET(request);
+      const secondResponse = await createCashHandlers(second, db).GET(request);
+      expect((await firstResponse.json() as CashSummary).cashTotal.originalByCurrency.CNY).toBe("100000");
+      expect((await secondResponse.json() as CashSummary).cashTotal.originalByCurrency.CNY).toBe("200000");
+    } finally {
+      db.close();
+    }
   });
 
   it("does not read another simulation run and accepts the canonical whole-account scope", async () => {

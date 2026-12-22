@@ -1,6 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { roomTodayKey } from "../../../lib/reviews/trading-room-scope";
-import { cachedCashSummary } from "../../../lib/cash/cash-summary-cache";
+import {
+  createCashSummaryCache,
+  type CashReadInput,
+} from "../../../lib/cash/cash-summary-cache";
 import { readCashExecutions } from "../../../lib/cash/cash-read-store";
 import { openSqliteDatabase } from "../../../../db/sqlite";
 import { FX_SETTINGS_KEY, toRoomFxSnapshot, type FxState } from "../../../lib/fx/room-contracts";
@@ -12,7 +15,7 @@ import {
   type CashInstrumentMetadata,
 } from "../../../lib/cash/cash-model";
 import { TRADINGVIEW_CANONICAL_ACCOUNT_ID } from "../../../lib/trades/tradingview-account-identity";
-import { getSqliteStore } from "../../../lib/storage/sqlite-store";
+import { getSqliteStore, SqliteStore } from "../../../lib/storage/sqlite-store";
 import type { StoredInstrument } from "../../../lib/storage/sqlite-contracts";
 import type { TradeExecution } from "../../../lib/trades/types";
 import type { RoomTargetCurrency } from "../../../lib/reviews/trading-room-scope";
@@ -82,6 +85,7 @@ function metadataFrom(instruments: readonly StoredInstrument[]): ReadonlyMap<str
 }
 
 export function createCashHandlers(store: CashReadStore, db?: DatabaseSync) {
+  const cachedSummary = db ? createCashSummaryCache(db) : undefined;
   return {
     async GET(request: Request): Promise<Response> {
       const url = new URL(request.url);
@@ -93,18 +97,22 @@ export function createCashHandlers(store: CashReadStore, db?: DatabaseSync) {
       if (today !== null && !validDate(today)) return error("invalid-request", "现金日期无效", 400);
       try {
         const selection = { scope, accountIds: parseAccountIds(url), today: today ?? roomTodayKey(), targetCurrency };
-        const calculate = () => {
+        const readInput = (executions?: CashReadInput["executions"]): CashReadInput => {
           const settings = store.getSettings();
           const instruments = store.getInstruments();
-          return buildCashSummary({
-            ...selection,
-            executions: db ? readCashExecutions(db, instruments) : store.getExecutions(),
+          return {
+            executions: db
+              ? (executions && store instanceof SqliteStore ? executions : readCashExecutions(db, instruments))
+              : store.getExecutions(),
             baselines: parseCashBaselineState(settings[CASH_SETTINGS_KEY]).records,
             fxSnapshot: readFxSnapshot(settings[FX_SETTINGS_KEY]),
             instrumentMetadata: metadataFrom(instruments),
-          });
+          };
         };
-        return noStoreJson(db ? cachedCashSummary(db, JSON.stringify(selection), calculate) : calculate());
+        const calculate = (input: CashReadInput) => buildCashSummary({ ...selection, ...input });
+        return noStoreJson(cachedSummary
+          ? cachedSummary(JSON.stringify(selection), readInput, calculate)
+          : calculate(readInput()));
       } catch {
         return error("storage-unavailable", "现金数据暂时不可用", 503);
       }
@@ -112,10 +120,21 @@ export function createCashHandlers(store: CashReadStore, db?: DatabaseSync) {
   };
 }
 
+type CashHandlers = ReturnType<typeof createCashHandlers>;
+const productionHandlers = new WeakMap<DatabaseSync, CashHandlers>();
+
+function productionHandler(db: DatabaseSync): CashHandlers {
+  const existing = productionHandlers.get(db);
+  if (existing) return existing;
+  const created = createCashHandlers(getSqliteStore(db), db);
+  productionHandlers.set(db, created);
+  return created;
+}
+
 export async function GET(request: Request): Promise<Response> {
   try {
     const db = openSqliteDatabase();
-    return await createCashHandlers(getSqliteStore(db), db).GET(request);
+    return await productionHandler(db).GET(request);
   } catch {
     return error("storage-unavailable", "现金数据暂时不可用", 503);
   }

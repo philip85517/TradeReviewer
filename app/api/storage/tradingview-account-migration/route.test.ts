@@ -1,21 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { database, store } = vi.hoisted(() => ({
-  database: { prepare: vi.fn() },
-  store: {
+const { database, store, aliasesProjection, migrationStoreConstructor } = vi.hoisted(() => {
+  const database = { prepare: vi.fn() };
+  const store = {
     preview: vi.fn(),
     commit: vi.fn(),
     rollbackPreview: vi.fn(),
     rollback: vi.fn(),
     getCommittedAliases: vi.fn(),
-  },
-}));
+  };
+  return {
+    database,
+    store,
+    aliasesProjection: vi.fn(),
+    migrationStoreConstructor: vi.fn(function () { return store; }),
+  };
+});
 
 vi.mock("../../../../db/sqlite", () => ({
   openSqliteDatabase: vi.fn(() => database),
 }));
 vi.mock("../../../lib/storage/tradingview-account-migration-store", () => ({
-  TradingViewAccountMigrationStore: vi.fn(function () { return store; }),
+  TradingViewAccountMigrationStore: migrationStoreConstructor,
+}));
+vi.mock("../../../lib/storage/tradingview-account-migration-aliases", () => ({
+  getCommittedAliases: aliasesProjection,
 }));
 
 import { POST as preview } from "./preview/route";
@@ -151,8 +160,8 @@ describe("TradingView account migration HTTP API", () => {
     });
   });
 
-  it("lists only active aliases through the store", async () => {
-    store.getCommittedAliases.mockReturnValue([
+  it("lists only active aliases through the lightweight committed projection", async () => {
+    aliasesProjection.mockReturnValue([
       { operationId, kind: "account", oldId: "old", newId: "tradingview:simulation:default" },
     ]);
 
@@ -163,7 +172,19 @@ describe("TradingView account migration HTTP API", () => {
     expect(await response.json()).toEqual({ aliases: [
       { operationId, kind: "account", oldId: "old", newId: "tradingview:simulation:default" },
     ] });
-    expect(store.getCommittedAliases).toHaveBeenCalledWith(operationId);
+    expect(aliasesProjection).toHaveBeenCalledWith(database, operationId);
+    expect(migrationStoreConstructor).not.toHaveBeenCalled();
+  });
+
+  it("does not construct the migration store for invalid POST input", async () => {
+    const response = await preview(request("/api/storage/tradingview-account-migration/preview", {
+      operationId,
+      unexpected: true,
+    }));
+
+    expect(response.status).toBe(400);
+    expect(migrationStoreConstructor).not.toHaveBeenCalled();
+    expect(database.prepare).not.toHaveBeenCalled();
   });
 
   it("reads one provisional principal without exposing SQL or accepting arbitrary query keys", async () => {

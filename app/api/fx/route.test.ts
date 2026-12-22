@@ -85,4 +85,21 @@ describe("/api/fx", () => {
       error: { code: "source-unavailable", message: "provider unavailable" },
     });
   });
+
+  it("rejects a foreign or oversized POST before opening the database", async () => {
+    const foreign = await POST(new Request("http://localhost/api/fx", {
+      method: "POST",
+      headers: { origin: "https://attacker.example" },
+    }));
+    expect(foreign.status).toBe(403);
+    expect(openSqliteDatabase).not.toHaveBeenCalled();
+
+    const oversized = await POST(new Request("http://localhost/api/fx", {
+      method: "POST",
+      body: "x".repeat(256 * 1024 + 1),
+    }));
+    expect(oversized.status).toBe(413);
+    expect(openSqliteDatabase).not.toHaveBeenCalled();
+    expect(refreshFxSnapshot).not.toHaveBeenCalled();
+  });
 });

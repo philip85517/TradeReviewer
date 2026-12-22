@@ -637,6 +637,33 @@ it("reuses verified directory fields without leaking mutations or stale facts", 
   expect(store.getLiveDirectory()).toBeNull();
 });
 
+it("retains a verified publication for filtered fills across unrelated writes", () => {
+  const path = isolatedFile();
+  const { db, store } = fixture(path);
+  const writer = fixture(path);
+  const buys = Array.from({ length: 50 }, (_, index) => ({
+    ...buy,
+    id: `directory-cache-buy-${index}`,
+    executedAt: `2026-01-02T15:${String(index).padStart(2, "0")}:00Z`,
+    source: { ...buy.source, row: index + 3 },
+  }));
+  store.mergeTradeData({ executions: [...buys, sell] });
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const revision = store.getLiveDirectory()!.liveDirectoryRevision;
+  const options = { from: "2026-01-02", to: "2026-01-03" };
+  // Warm readLiveFillPage's publication-keyed decode cache.
+  expect(store.getLiveFillPage(1, revision, options)?.rows).toHaveLength(50);
+
+  const parse = vi.spyOn(JSON, "parse");
+  writer.store.putSettings({ "test.directory.unrelated": "write" });
+  expect(store.getLiveFillPage(1, revision, options)?.rows).toHaveLength(50);
+  // The directory snapshot and bridge may be revalidated, but the sealed fill
+  // pages must not be decoded again when the complete publication is unchanged.
+  expect(parse.mock.calls.some(([value]) =>
+    typeof value === "string" && value.includes('"rows"'))).toBe(false);
+});
+
 it("requires a manual request, shares a job across connections and serves the reopened v27 result", async () => {
   const path = isolatedFile();
   const { db, store } = fixture(path);

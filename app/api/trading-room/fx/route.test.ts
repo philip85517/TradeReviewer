@@ -66,4 +66,18 @@ describe("/api/trading-room/fx", () => {
       error: { code: "storage-unavailable", message: "汇率状态暂时不可用" },
     });
   });
+
+  it("keeps injected POST validation limited to the mutation source", async () => {
+    const fx = service();
+    const { POST } = createFxHandlers(fx);
+
+    const response = await POST(new Request("http://localhost/api/trading-room/fx", {
+      method: "POST",
+      body: "x".repeat(256 * 1024 + 1),
+    }));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(state);
+    expect(fx.refresh).toHaveBeenCalledOnce();
+  });
 });

@@ -62,7 +62,7 @@ export class InvalidLibraryScopeError extends Error {
 
 // Store instances are request-scoped. Share only the verified directory row
 // (strings) and its seal across requests on the same SQLite connection.
-const verifiedDirectories = new WeakMap<DatabaseSync, {
+type VerifiedDirectory = {
   stamp: string;
   row: NonNullable<ReturnType<typeof matchingLiveDirectory>>;
   fields: {
@@ -71,7 +71,23 @@ const verifiedDirectories = new WeakMap<DatabaseSync, {
     recallSummaries: ReturnType<typeof listRecallReviewSummaries>;
   };
   liveDirectoryRevision: string;
-}>();
+};
+
+const verifiedDirectories = new WeakMap<DatabaseSync, VerifiedDirectory>();
+
+// `readLiveFillPage` keys its filtered-publication cache by the verified row
+// object.  Keep that identity only when every publication component is equal;
+// comparing just digest/revision would allow a damaged or mixed-version row to
+// borrow decoded fills from another publication.
+function sameDirectoryPublication(
+  left: VerifiedDirectory["row"],
+  right: VerifiedDirectory["row"],
+): boolean {
+  return left.revision === right.revision
+    && left.bridge === right.bridge
+    && left.body === right.body
+    && left.digest === right.digest;
+}
 
 function directoryStamp(db: DatabaseSync): string {
   // Cover instruments, reviews, recall_documents and the projection itself.
@@ -119,7 +135,7 @@ export class WorkspaceQueryService {
 
   /** The directory and detail share the workspace's live quotes, FX and market
    * status. Bind only identity, reviews and saved drafts to the publication. */
-  private directorySnapshot(stamp?: string) {
+  private directorySnapshot(stamp?: string, previous?: VerifiedDirectory) {
     const revision = liveIndexRevision(this.database);
     const row = matchingLiveDirectory(this.database, revision);
     if (!row) return null;
@@ -132,17 +148,27 @@ export class WorkspaceQueryService {
     };
     const liveDirectoryRevision = createHash("sha256").update(row.digest)
       .update(JSON.stringify(fields)).digest("hex");
+    // Reuse the immutable publication object only after reading and comparing
+    // the complete row.  Static fields above are deliberately re-read on an
+    // invalidated stamp, so reviews/instrument names still get a new revision.
+    const publication = previous && sameDirectoryPublication(previous.row, row)
+      ? previous.row
+      : row;
+    const snapshot = { row: publication, fields, liveDirectoryRevision };
     if (stamp !== undefined && stamp === directoryStamp(this.database)) {
-      verifiedDirectories.set(this.database, { stamp, row, fields, liveDirectoryRevision });
+      verifiedDirectories.set(this.database, { stamp, ...snapshot });
     }
-    return { row, fields, liveDirectoryRevision };
+    return snapshot;
   }
 
   private verifiedDirectory(cacheable: boolean) {
     // Never reuse or publish results inside a caller transaction that could roll back.
     const stamp = cacheable ? directoryStamp(this.database) : undefined;
-    const cached = verifiedDirectories.get(this.database);
-    return cached && cached.stamp === stamp ? cached : this.directorySnapshot(stamp);
+    const cached = cacheable ? verifiedDirectories.get(this.database) : undefined;
+    // A stamp miss (including an unrelated write) revalidates static fields;
+    // directorySnapshot may still retain the publication row when all four
+    // sealed row components are unchanged.
+    return cached && cached.stamp === stamp ? cached : this.directorySnapshot(stamp, cached);
   }
 
   getLiveDirectory(): LiveDirectoryBootstrap | null {

@@ -7,6 +7,10 @@ import { LibraryReadError, type LibraryReadPort, type ReadContext, type Practice
 import { buildStatistics, type StatisticsSample, type StatisticsSelection } from '../library-statistics';
 import type { ProjectionSummary } from './business-projection-store';
 import { summarizePracticeAmounts } from './practice-amounts';
+import {
+  businessProjectionSnapshotVersion,
+  isSupportedBusinessProjectionRuleVersion,
+} from './business-projection-rules';
 
 export class BusinessProjectionUnavailable extends LibraryReadError {
   constructor(public readonly reason: 'initializing' | 'updating' | 'failed') { super('network', `交易库结果不可用: ${reason}`, true); }
@@ -39,12 +43,12 @@ export function createBusinessProjectionReadPort(db: DatabaseSync): BusinessPort
     c.signal.throwIfAborted(); db.exec('BEGIN');
     try {
       const h = db.prepare('SELECT instance,rule_version,generation,initial_complete,last_error FROM library_projection_head WHERE id=1').get() as { instance: string; rule_version: number; generation: number; initial_complete: number; last_error: string | null } | undefined;
-      if (!h || h.rule_version !== 3) throw new BusinessProjectionUnavailable('initializing');
+      if (!h || !isSupportedBusinessProjectionRuleVersion(h.rule_version)) throw new BusinessProjectionUnavailable('initializing');
       const dirty = !!db.prepare('SELECT 1 FROM library_projection_versions WHERE dirty=1 LIMIT 1').get();
       if (h!.last_error && dirty) throw new BusinessProjectionUnavailable('failed');
       if (!h!.initial_complete) throw new BusinessProjectionUnavailable('initializing');
       if (dirty) throw new BusinessProjectionUnavailable('updating');
-      const token = `${h!.instance}:${h!.generation}`;
+      const token = businessProjectionSnapshotVersion(h);
       if (c.snapshotVersion && c.snapshotVersion !== token) expired();
       const result = fn(token); c.signal.throwIfAborted(); db.exec('COMMIT'); return result;
     } catch (e) { if (db.isTransaction) db.exec('ROLLBACK'); throw e; }

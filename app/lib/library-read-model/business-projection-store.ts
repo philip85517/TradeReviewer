@@ -8,13 +8,17 @@ import {
 import { withPracticeCapital } from "./practice-capital";
 import { applyPracticeEndingValuation, readEndingClose } from "./practice-valuation";
 import { materializePracticeDate, withPracticeDate } from "./practice-date";
+import {
+  BUSINESS_PROJECTION_RULE_VERSION,
+  type BusinessProjectionHead,
+  type BusinessProjectionVersion,
+  matchesBusinessProjectionFence,
+  matchesBusinessProjectionIdentity,
+  requireBusinessProjectionRuleVersion,
+  sameBusinessProjectionVersions,
+} from "./business-projection-rules";
 
-type Version = {
-  run_id: string;
-  account: string;
-  instrument_id: string;
-  version: number;
-};
+type Version = BusinessProjectionVersion;
 export type ProjectionSummary = Omit<Model, "pairs" | "openEntries">;
 type Item = Version & { model: Model | null; issue?: "account" | "date" };
 export type ProjectionCapture = {
@@ -23,7 +27,6 @@ export type ProjectionCapture = {
   ruleVersion: number;
   items: Item[];
 };
-const RULE = 3;
 export function createBusinessProjectionStore(db: DatabaseSync) {
   const head = () =>
     db.prepare("SELECT * FROM library_projection_head WHERE id=1").get() as {
@@ -33,17 +36,21 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
       initial_complete: number;
       published_at: string | null;
       last_error: string | null;
-    };
-  const pending = () =>
+    } | undefined;
+  const pending = (): Version[] =>
     db
       .prepare(
         "SELECT run_id,account,instrument_id,version FROM library_projection_versions WHERE dirty=1 ORDER BY run_id,account,instrument_id",
       )
       .all() as Version[];
-  const check = () => {
+  const check = (): BusinessProjectionHead & {
+    initial_complete: number;
+    published_at: string | null;
+    last_error: string | null;
+  } => {
     const h = head();
-    if (!h || h.rule_version !== RULE)
-      throw new Error("Unsupported library projection rule version");
+    if (!h) throw new Error("Unsupported library projection rule version");
+    requireBusinessProjectionRuleVersion(h.rule_version);
     return h;
   };
   return {
@@ -51,7 +58,7 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
       const h = check();
       return {
         instance: h.instance,
-        ruleVersion: h.rule_version,
+        ruleVersion: BUSINESS_PROJECTION_RULE_VERSION,
         generation: h.generation,
         initialComplete: !!h.initial_complete,
         pendingCount: pending().length,
@@ -104,7 +111,7 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
         return {
           instance: h.instance,
           generation: h.generation,
-          ruleVersion: h.rule_version,
+          ruleVersion: BUSINESS_PROJECTION_RULE_VERSION,
           items,
         };
       } catch (e) {
@@ -120,23 +127,11 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
         const h = check();
         const current = pending();
         if (
-          h.instance !== capture.instance ||
-          h.rule_version !== capture.ruleVersion ||
-          JSON.stringify(current) !==
-            JSON.stringify(
-              capture.items.map(
-                ({ run_id, account, instrument_id, version }) => ({
-                  run_id,
-                  account,
-                  instrument_id,
-                  version,
-                }),
-              ),
-            )
+          !matchesBusinessProjectionIdentity(capture, h) ||
+          !sameBusinessProjectionVersions(current, capture.items)
         ) {
           const exact =
-            h.instance === capture.instance &&
-            h.rule_version === capture.ruleVersion &&
+            matchesBusinessProjectionIdentity(capture, h) &&
             current.length === 0 &&
             capture.items.length > 0 &&
             capture.items.every((item) => {
@@ -152,7 +147,7 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
           db.exec("ROLLBACK");
           return exact ? "already-published" : "stale";
         }
-        if (h.generation !== capture.generation) {
+        if (!matchesBusinessProjectionFence(capture, h)) {
           db.exec("ROLLBACK");
           return "stale";
         }
@@ -281,9 +276,12 @@ export function createBusinessProjectionStore(db: DatabaseSync) {
     },
     recordFailure(message: string) {
       check();
-      db.prepare(
-        "UPDATE library_projection_head SET last_error=? WHERE id=1",
-      ).run(message);
+      const result = db.prepare(
+        "UPDATE library_projection_head SET last_error=? WHERE id=1 AND rule_version=?",
+      ).run(message, BUSINESS_PROJECTION_RULE_VERSION);
+      if (Number(result.changes) !== 1) {
+        throw new Error("Unsupported library projection rule version");
+      }
     },
   };
 }

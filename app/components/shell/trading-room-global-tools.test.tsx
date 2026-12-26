@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildInstrumentTradeSummaries } from "../../lib/trades/instruments";
 import { buildTradeLibraryEntries } from "../../lib/trades/library";
 import type { Instrument, TradeExecution } from "../../lib/trades/types";
+import type { GlobalEpisodeFact } from "../../lib/reviews/trading-room-global-entries";
 import { TradingRoomGlobalTools, type TradingRoomGlobalToolsProps } from "./trading-room-global-tools";
 
 afterEach(cleanup);
@@ -46,6 +47,36 @@ function props(overrides: Partial<TradingRoomGlobalToolsProps> = {}): TradingRoo
 }
 
 describe("TradingRoomGlobalTools", () => {
+  it("filters notifications by local identity text, reports matches, and restores the query on reopen", () => {
+    const facts: GlobalEpisodeFact[] = [
+      { instrument: { ...instrument, id: "CN-SH:603087", symbol: "603087", name: "甘李药业", market: "CN-SH", currency: "CNY" }, episodeId: "episode-603087", status: "open", startedAt: "2026-01-01", dataIssue: null, pending: false },
+      { instrument: { ...instrument, id: "CN-SZ:000001", symbol: "000001", name: "平安银行", market: "CN-SZ", currency: "CNY" }, episodeId: "episode-0001", status: "open", startedAt: "2026-01-02", dataIssue: "费用证据待核对", pending: false },
+    ];
+    const initial = props({ facts, marketDataStatuses: { "CN-SH:603087": "partial", "CN-SZ:000001": "complete" } });
+    const view = render(<TradingRoomGlobalTools {...initial} />);
+    const trigger = screen.getByRole("button", { name: "打开待处理事项" });
+    fireEvent.click(trigger);
+    const filter = screen.getByRole("searchbox", { name: "筛选待处理事项" });
+    fireEvent.change(filter, { target: { value: "603087" } });
+    expect(screen.getByText(/1\/2 项/)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /甘李药业/ })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /平安银行/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /甘李药业/ }));
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger);
+    expect(screen.getByRole("button", { name: /甘李药业/ })).toHaveFocus();
+    expect(screen.getByRole("searchbox", { name: "筛选待处理事项" })).toHaveValue("603087");
+    fireEvent.click(screen.getByRole("button", { name: "清除事项筛选" }));
+    expect(screen.getAllByRole("button", { name: /平安银行/ })).toHaveLength(1);
+    const reopened = screen.getByRole("searchbox", { name: "筛选待处理事项" });
+    expect(reopened).toHaveFocus();
+    fireEvent.change(reopened, { target: { value: "episode-0001" } });
+    expect(screen.getByText(/没有匹配/)).toBeInTheDocument();
+    view.rerender(<TradingRoomGlobalTools {...initial} scope={{ ...initial.scope, accountIds: ["account-1"] }} />);
+    expect(reopened).toHaveValue("");
+    expect(reopened).toHaveFocus();
+  });
+
   it("gates search and avoids a fake zero count while identity data is loading or failing", () => {
     const initial = props({ status: "loading" });
     const view = render(<TradingRoomGlobalTools {...initial} />);

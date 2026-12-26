@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { completeRecallDocument, createRecallDocument, validateRecallDocument } from "../../lib/recall/document";
+import { RecallRepositoryError } from "../../lib/recall/repository";
 import { freezeRecallSnapshotBundle } from "../../lib/recall/retained-bundles";
 import type { RecallDocument, RecallSnapshot } from "../../lib/recall/types";
 import type { NormalizedDrawing } from "../../lib/chart/drawings";
@@ -301,16 +302,9 @@ async function settleLoad() {
 }
 
 function openMoreRecords() {
-  const summary = screen.getByText("更多 / 记录", { exact: true });
-  if (summary instanceof HTMLButtonElement) {
-    if (summary.getAttribute("aria-expanded") !== "true") fireEvent.click(summary);
-    expect(summary).toHaveAttribute("aria-expanded", "true");
-    return;
-  }
-  const details = summary.closest("details");
-  if (!(details instanceof HTMLDetailsElement)) throw new Error("More / records disclosure is missing");
-  if (!details.open) fireEvent.click(summary);
-  expect(details.open).toBe(true);
+  const summary = screen.getByRole("button", { name: "更多 / 记录" });
+  if (summary.getAttribute("aria-expanded") !== "true") fireEvent.click(summary);
+  expect(summary).toHaveAttribute("aria-expanded", "true");
 }
 
 function openAllSnapshotRecords() {
@@ -365,7 +359,7 @@ describe("independent Recall integration review", () => {
   it("does not notify the parent when formal Recall save is rejected", async () => {
     const initial = documentWithDecisionSnapshots(episode);
     const repository = repositoryFor(initial, async () => {
-      throw new Error("formal save rejected");
+      throw new RecallRepositoryError(400, "formal-save-rejected", "formal save rejected");
     });
     const onFormalCompletion = vi.fn();
     renderRecall(episode, initial, repository, [episode], onFormalCompletion);
@@ -374,6 +368,26 @@ describe("independent Recall integration review", () => {
     openMoreRecords();
     fireEvent.click(screen.getByRole("button", { name: /保存并完成回合复盘/ }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("formal save rejected"));
+    expect(onFormalCompletion).not.toHaveBeenCalled();
+  });
+
+  it("keeps completion pending without notifying the parent when the response is lost and the old revision is read", async () => {
+    const initial = documentWithDecisionSnapshots(episode);
+    const repository = repositoryFor(initial, async () => {
+      throw new Error("response lost");
+    });
+    const onFormalCompletion = vi.fn();
+    renderRecall(episode, initial, repository, [episode], onFormalCompletion);
+    await settleLoad();
+
+    openMoreRecords();
+    const complete = screen.getByRole("button", { name: /保存并完成回合复盘/ });
+    fireEvent.click(complete);
+    expect(await screen.findByRole("button", { name: "重试保存原版本" })).toBeVisible();
+    expect(complete).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "核对保存结果" }));
+    expect(await screen.findByText("仍是旧版本 · 已保留本地内容")).toBeVisible();
+    expect(repository.save).toHaveBeenCalledTimes(1);
     expect(onFormalCompletion).not.toHaveBeenCalled();
   });
 
@@ -390,7 +404,8 @@ describe("independent Recall integration review", () => {
     const repository = repositoryFor(initial);
     renderRecall(episode, initial, repository);
     await settleLoad();
-    expect(screen.getByText(/已完成/)).not.toHaveTextContent("有草稿修改");
+    expect(screen.getByText("已完成", { exact: true })).not.toHaveTextContent("有草稿修改");
+    expect(screen.getByText("已完成 · 共 3 张（阶段 2 · 全局总结 1） · 编辑后可再次完成", { exact: true })).toBeInTheDocument();
     expect(repository.save).not.toHaveBeenCalled();
   });
 
@@ -412,7 +427,7 @@ describe("independent Recall integration review", () => {
     expect(saved.status).toBe("completed");
     expect(saved.working.drawings.some((item) => item.text === "普通编辑")).toBe(true);
     expect(saved.lastCompleted).toEqual(initial.lastCompleted);
-    expect(screen.getByText(/已完成.*有草稿修改/)).toBeTruthy();
+    expect(screen.getByText(/草稿 · 基于上次完成版/)).toBeTruthy();
   });
 
   it("keeps a completed decision overlay marked as a formal draft after autosave", async () => {
@@ -432,7 +447,7 @@ describe("independent Recall integration review", () => {
     const saved = repository.save.mock.calls[0]?.[0] as RecallDocument | undefined;
     expect(saved?.working.editingContext?.decisionId).toBe("fill-1");
     expect(saved?.working.editingContext?.drawings.some((item) => item.text === "普通编辑")).toBe(true);
-    expect(screen.getByText(/已完成.*有草稿修改/)).toBeTruthy();
+    expect(screen.getByText(/草稿 · 基于上次完成版/)).toBeTruthy();
   });
 
   it("includes Text committed by capture in the atomic completion payload", async () => {

@@ -13,8 +13,9 @@ import {
   type SharedScope,
 } from "../../lib/reviews/shared-scope";
 import { writeCanonicalSharedScope } from "../../lib/storage/migration-browser-alias";
-import { libraryFocusKey, type TradeLibraryBrowseState } from "../library/trade-library";
-import { normalizeTradeLibraryBrowseState } from "../library/library-browse-state";
+import { libraryFocusKey } from "../library/library-focus-key";
+import { normalizeTradeLibraryBrowseState, type TradeLibraryBrowseState } from "../library/library-browse-state";
+import type { TradingViewAccountMigrationAlias } from "../../lib/storage/tradingview-account-migration-client";
 
 export type WorkspaceHomeLibraryScopeEntry = {
   accounts: string[];
@@ -57,6 +58,9 @@ export function useWorkspaceScopeState(homeLibraryEntry?: WorkspaceHomeLibrarySc
   const [aliasRecoveryState, setAliasRecoveryState] = useState<"loading" | "ready" | "error">("loading");
   const [aliasRecoveryError, setAliasRecoveryError] = useState<string | null>(null);
   const [aliasRecoveryAttempt, setAliasRecoveryAttempt] = useState(0);
+  // Bootstrap owns this read. Settings consumes the scoped result instead of
+  // issuing a second active-alias request when it mounts.
+  const [activeAliases, setActiveAliases] = useState<readonly TradingViewAccountMigrationAlias[] | null>(null);
 
   useEffect(() => {
     if (!sharedScopeRestored) return;
@@ -89,6 +93,8 @@ export function useWorkspaceScopeState(homeLibraryEntry?: WorkspaceHomeLibrarySc
     setAliasRecoveryError,
     aliasRecoveryAttempt,
     setAliasRecoveryAttempt,
+    activeAliases,
+    setActiveAliases,
   };
 }
 
@@ -102,6 +108,8 @@ type WorkspaceScopeChangeInput = {
   isScoped: boolean;
   ensureFull: () => Promise<void>;
   setRetained: (value: undefined) => void;
+  /** Clear transient library selection while the shared account/run scope changes. */
+  setLibraryQueueSelection?: (snapshot: undefined) => void;
   libraryBrowseByNature: RefObject<Map<SharedScope["nature"], TradeLibraryBrowseState>>;
   setLibraryBrowseState: Dispatch<SetStateAction<TradeLibraryBrowseState | undefined>>;
   setLibraryFocusRestoreOverride: Dispatch<SetStateAction<string | null | undefined>>;
@@ -117,6 +125,7 @@ export function useWorkspaceScopeChange({
   isScoped,
   ensureFull,
   setRetained,
+  setLibraryQueueSelection,
   libraryBrowseByNature,
   setLibraryBrowseState,
   setLibraryFocusRestoreOverride,
@@ -140,6 +149,10 @@ export function useWorkspaceScopeChange({
     }
     scopeChangeGeneration.current += 1;
     setRetained(undefined);
+    // A scope can change while the library is unmounted in review. Clear the
+    // owner snapshot at the actual transition so A→B→A cannot revive A's
+    // transient checkboxes on a later return.
+    setLibraryQueueSelection?.(undefined);
     const current = scopeRef.current;
     const switching = patch.nature && patch.nature !== current.nature;
     if (switching) scopeByNature.current.set(current.nature, current);
@@ -162,7 +175,7 @@ export function useWorkspaceScopeChange({
     }
     scopeRef.current = next;
     setScope(next);
-  }, [ensureFull, focusInteractionGeneration, isScoped, libraryBrowseByNature, scopeByNature, scopeChangeGeneration, scopeRef, scopeRequestGeneration, setLibraryBrowseState, setLibraryFocusRestoreOverride, setRetained, setScope]);
+  }, [ensureFull, focusInteractionGeneration, isScoped, libraryBrowseByNature, scopeByNature, scopeChangeGeneration, scopeRef, scopeRequestGeneration, setLibraryBrowseState, setLibraryFocusRestoreOverride, setLibraryQueueSelection, setRetained, setScope]);
 
   return { updateSharedScope };
 }

@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
 import { ApiAbortedError, ApiForbiddenError, ApiPayloadTooLargeError } from "./errors";
-import { assertSameOriginMutation, DEFAULT_JSON_BODY_LIMIT, drainMutationBody, readBoundedJson } from "./request";
+import {
+  assertSameOriginMutation,
+  DEFAULT_JSON_BODY_LIMIT,
+  drainMutationBody,
+  readBoundedJson,
+  readSameOriginJson,
+} from "./request";
 
 const url = "http://127.0.0.1:3333/api/example";
 it("rejects a foreign port and a conflicting fetch site before consuming the body", () => {
@@ -12,6 +18,17 @@ it("rejects a foreign port and a conflicting fetch site before consuming the bod
     expect(() => assertSameOriginMutation(request)).toThrow(ApiForbiddenError);
     expect(request.bodyUsed).toBe(false);
   }
+});
+
+it("rejects a foreign origin before reading the JSON body", async () => {
+  const request = new Request(url, {
+    method: "POST",
+    body: "{",
+    headers: { origin: "http://127.0.0.1:3334" },
+  });
+
+  await expect(readSameOriginJson(request)).rejects.toThrow(ApiForbiddenError);
+  expect(request.bodyUsed).toBe(false);
 });
 
 it("counts incoming bytes, including ignored payloads, while accepting bodyless operations", async () => {

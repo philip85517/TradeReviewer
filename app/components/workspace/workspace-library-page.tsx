@@ -12,6 +12,7 @@ import type { RoomPendingSourceSnapshot } from "../../lib/reviews/trading-room-p
 import type { LiveDirectoryBootstrap } from "../../lib/storage/sqlite-contracts";
 import type { useMarketRefreshController } from "./use-market-refresh-controller";
 import type { useLibraryDataScope } from "./library-data-scope";
+import { clearLibraryHistoryTransient, hasLibraryHistoryTransient, libraryHistoryTransientRangeKey, readLibraryHistoryTransient, restoreLibraryHistoryTransient } from "../library/library-history-transient";
 
 type TradeLibraryProps = ComponentProps<typeof TradeLibrary>;
 type FocusByNature = Partial<Record<SharedScope["nature"], string>>;
@@ -149,6 +150,12 @@ export function WorkspaceLibraryPage(props: WorkspaceLibraryPageProps) {
     ...libraryProps
   } = props;
 
+  const restoredLibraryTransient = restoreLibraryHistoryTransient(libraryBrowseState, tradeLibraryEntries, formalSimulationEntry && !showDemo);
+  const effectiveLibraryBrowseState = restoredLibraryTransient?.browseState ?? libraryBrowseState;
+  const effectiveLibraryFocusKey = restoredLibraryTransient?.transient.focusKey ??
+    (hasLibraryHistoryTransient() ? undefined : libraryFocusByNature[libraryProps.sharedScope.nature]);
+  const currentLibraryTransient = readLibraryHistoryTransient();
+
   return (
     <div className="library-page-shell">
       {homeLibraryEntry?.notice && <p role="status">{homeLibraryEntry.notice}</p>}
@@ -185,15 +192,34 @@ export function WorkspaceLibraryPage(props: WorkspaceLibraryPageProps) {
         sharedSimulationRunEntries={libraryDataScope.isScoped ? undefined : tradeLibraryEntries}
         defaultMode="stocks"
         key={`${libraryProps.target?.requestId ?? 0}:${libraryProps.sharedScope.nature}`}
-        initialBrowseState={libraryBrowseState}
-        initialFocusKey={libraryFocusRestoreOverride === undefined ? libraryFocusByNature[libraryProps.sharedScope.nature] : libraryFocusRestoreOverride ?? undefined}
+        initialBrowseState={effectiveLibraryBrowseState}
+        queueSelectionScopeReady={libraryProps.reviewsHydrated && libraryDataScope.phase !== "loading" && libraryDataScope.phase !== "upgrading"}
+        initialFocusKey={libraryFocusRestoreOverride === undefined ? effectiveLibraryFocusKey : libraryFocusRestoreOverride ?? undefined}
         focusReturnTrigger={libraryFocusReturnTrigger}
         onFocusKeyChange={key => {
+          if (restoredLibraryTransient && key !== restoredLibraryTransient.transient.focusKey) {
+            clearLibraryHistoryTransient();
+          }
           if (libraryProps.sharedScope.nature === "live") liveList.captureFocus(key);
           const nextKey = key || undefined;
           setLibraryFocusByNature(current => current[libraryProps.sharedScope.nature] === nextKey ? current : { ...current, [libraryProps.sharedScope.nature]: nextKey });
         }}
         onBrowseStateChange={state => {
+          const transient = currentLibraryTransient ?? restoredLibraryTransient?.transient;
+          // Do not consume a valid entry while the first indexed page is still
+          // loading. Once restoration has succeeded, a missing expansion is
+          // an explicit collapse and must invalidate the one-shot snapshot.
+          const restored = restoredLibraryTransient?.transient;
+          const expansionInvalid = restored?.mode === "stocks" &&
+            (restored.expandedFill
+              ? state.showFills !== false && state.expandedFill?.id !== restored.expandedFill.id
+              : !state.expandedStockIds.includes(restored.instrumentId));
+          if (transient && (transient.rangeKey !== libraryHistoryTransientRangeKey(state) || expansionInvalid)) {
+            clearLibraryHistoryTransient();
+            setLibraryFocusByNature(current => current[libraryProps.sharedScope.nature] === transient.focusKey
+              ? { ...current, [libraryProps.sharedScope.nature]: undefined }
+              : current);
+          }
           libraryBrowseByNature.current.set(libraryProps.sharedScope.nature, state);
           liveList.commit(state);
           setLibraryFocusRestoreOverride(undefined);

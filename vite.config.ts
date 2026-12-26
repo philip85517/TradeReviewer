@@ -96,6 +96,26 @@ export default defineConfig(async ({ command, mode }) => {
   }
 
   return {
+    // Shared icons otherwise produce a request per glyph on the desktop entry.
+    // Leave route-only icons with their consumers and keep Vinext's framework group.
+    environments: command === "build" && mode === "production" ? {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              codeSplitting: {
+                groups: [{
+                  name: "shared-icons",
+                  test: /[\\/]lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/]/,
+                  minShareCount: 2,
+                  minSize: 0,
+                }],
+              },
+            },
+          },
+        },
+      },
+    } : undefined,
     server: {
       // Runtime port is authoritative; fail if it is already occupied instead
       // of silently moving the preview to another port.

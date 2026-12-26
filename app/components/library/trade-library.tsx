@@ -1,66 +1,39 @@
 "use client";
 import { useEffect } from "react";
 
-import Decimal from "decimal.js";
 import { defaultStatistics } from "../../lib/navigation/statistics-selection";
 import { liveStatisticsInput } from "../../lib/reviews/live-statistics";
 import { buildStatistics } from "../../lib/library-statistics";
 import { LiveFillList } from "./live-fill-list";
 import { fullLibraryActivityEntries } from "../home/full-library";
 import { StatisticsPanel } from "./statistics-panel";
-import { episodePositionLabel } from "./episode-position";
-import { formatLibraryMoney as money, libraryMoneyClass } from "./library-money";
+import { formatLibraryMoney as money } from "./library-money";
 
-import {
-  ArrowLeft,
-  BarChart3,
-  BookOpenCheck,
-  Clock3,
-  Database,
-  RefreshCw,
-  X,
-} from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Database } from "lucide-react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { aggregateCandles } from "../../lib/market/aggregate";
 import type { DailyCandleRecord } from "../../lib/market/contracts";
 import type { FxSnapshot } from "../../lib/fx/contracts";
 import {
   marketDataStatusLabel,
   type MarketDataSyncStatus,
 } from "../../lib/market/sync-status";
-import {
-  formatMarketTradingDate,
-  marketTradingDate,
-} from "../../lib/market/trading-date";
-import { formatBeijingDateTime } from "../../lib/replay/format-time";
 import type { EpisodeReviewRecord } from "../../lib/reviews/types";
 import { filterEntriesBySharedScope } from "../../lib/reviews/shared-scope";
 import { reviewTagLabel } from "../../lib/reviews/review-tags";
-import {
-  dailyRecordToChartCandle,
-  type Timeframe,
-} from "../../lib/market/types";
+import type { Timeframe } from "../../lib/market/types";
 import {
   type TradeLibraryEntry,
 } from "../../lib/trades/library";
-import { LibraryInlineChart } from "./library-inline-chart";
 import { loadRecallWorkspace } from "../workspace/workspace-recall-loader";
-import { EpisodeReviewEditor } from "../review/episode-review-editor";
 import type { EpisodeNotesProps } from "../review/episode-notes-panel";
 import type { TradeEpisode } from "../../lib/trades/types";
 import type { LiveDirectoryModel } from "../../lib/trades/live-directory-client";
-import { executionFeeCurrency } from "../../lib/trades/types";
 import {
   buildSharedSimulationRunState,
   resolveSharedSimulationRun,
 } from "../../lib/trades/library-simulation-scope";
-import {
-  REVIEW_QUEUE_SORT_OPTIONS,
-  reviewState,
-  type ReviewQueueItem,
-  type ReviewQueueSort,
-} from "../../lib/reviews/review-queue";
+import { reviewState } from "../../lib/reviews/review-queue";
 import { sortLibraryItems } from "../../lib/reviews/library-sorting";
 import {
   fxConversion,
@@ -71,10 +44,8 @@ import {
   dashboardMarketFilterOptions,
 } from "../../lib/reviews/dashboard";
 import { ReviewQueue } from "./review-queue";
-import { LibraryFilterDrawer } from "./library-filter-drawer";
 import {
   buildLibraryFilterOptions,
-  formatBrokerLabel,
   formatSimulationRunLabel,
 } from "./library-filter-options";
 import {
@@ -83,7 +54,6 @@ import {
   StockMarketContext,
 } from "./library-stock-rounds";
 import {
-  resetTradeLibraryBrowseState,
   createTradeLibraryBrowseCache,
   type TradeLibraryBrowseState,
 } from "./library-browse-state";
@@ -106,15 +76,25 @@ import {
   pageSlice,
   selectLibraryDisplayMetricRows,
 } from "./library-display-metrics";
-import { FxRatesControl } from "./fx-rates-control";
-import { LibraryPerformanceSummaryView } from "./library-performance-summary";
 import type { SharedScope } from "../../lib/reviews/shared-scope";
-import { pendingFinalCloseDate } from "../../lib/reviews/trading-room-pending";
 import type { RoomFxSnapshot, TradingRoomMetadataInput } from "../../lib/reviews/trading-room-scope";
 import { LibraryScopeControls } from "./library-scope-controls";
+import { LibraryEpisodeDetail } from "./library-episode-detail";
+import { LibraryHeader, type LibraryHeaderData, type LibraryHeaderState, type LibraryHeaderActions } from "./library-header";
+import { useLibraryFilterActions } from "./library-filter-actions";
+import { useLibraryFilterState } from "./library-filter-state";
+import { LibraryEmptyState } from "./library-empty-state";
+import {
+  useReviewQueueActions,
+  useLibraryQueueSelection,
+  type LibraryQueueSelectionSnapshot,
+  entryKey,
+} from "./library-queue-orchestration";
+import { clearLibraryHistoryTransient } from "./library-history-transient";
 import "./trade-library.css";
 
 const EMPTY_SIMULATION_RUN_OPTIONS: readonly { id: string; label: string }[] = [];
+const EMPTY_QUEUE_CANDIDATES: readonly string[] = [];
 
 let reviewWorkspacePreload: Promise<void> | null = null;
 
@@ -193,11 +173,12 @@ type Props = {
   roomFxSnapshot?: RoomFxSnapshot | null;
   roomFxUpdating?: boolean;
   roomFxUpdateFailed?: boolean;
+  /** Ephemeral queue selection retained while the library leaves the list. */
+  queueSelection?: LibraryQueueSelectionSnapshot;
+  onQueueSelectionChange?: (snapshot: LibraryQueueSelectionSnapshot) => void;
+  /** Keep a retained selection while the returning list is still hydrating. */
+  queueSelectionScopeReady?: boolean;
 };
-
-function entryKey(entry: TradeLibraryEntry) {
-  return `${entry.instrument.id}|${entry.scopeKey ?? "legacy"}`;
-}
 
 function natureLabel(nature: TradeLibraryEntry["tradeNature"]) {
   return nature === "simulation" ? "模拟盘" : nature === "live" ? "实盘" : "来源未知";
@@ -210,102 +191,6 @@ export type TradeLibraryTarget = {
   scopeKey?: string;
 };
 
-type AdvancedFilterKind = "broker" | "account" | "year" | "positionStatus" | "dataStatus" | "tag" | "closeDateRange" | "roomScope";
-type AppliedFilterChip = {
-  key: string;
-  label: string;
-  kind: AdvancedFilterKind;
-  value?: string;
-};
-
-function AppliedFilterChips({
-  chips,
-  onRemove,
-}: {
-  chips: AppliedFilterChip[];
-  onRemove: (kind: AdvancedFilterKind, value?: string) => void;
-}) {
-  if (chips.length === 0) return null;
-  return <div className="library-active-filter-chips" aria-label="已应用筛选">
-    {chips.map(({ key, label, kind, value }) => <span className="library-filter-chip" key={key}>
-      {label}
-      <button type="button" aria-label={`移除${label}`} onClick={() => onRemove(kind, value)}>×</button>
-    </span>)}
-  </div>;
-}
-
-function inheritedRoomFilterLabel(filters: NonNullable<TradeLibraryBrowseState["roomFilters"]>) {
-  const parts: string[] = [];
-  if (filters.assetCategory !== "all") {
-    parts.push({
-      "a-share-stock": "A股",
-      "us-stock": "美股",
-      "hk-stock": "港股",
-      etf: "ETF",
-      unknown: "未知资产",
-    }[filters.assetCategory] ?? filters.assetCategory);
-  }
-  if (filters.assetType !== "all") parts.push(filters.assetType === "stock" ? "股票" : "ETF");
-  if (filters.query) parts.push(`搜索 ${filters.query}`);
-  if (filters.instrumentIds.length > 0) parts.push(`${filters.instrumentIds.length} 个标的`);
-  if (filters.markets.length > 0) parts.push(`${filters.markets.join("、")} 市场`);
-  if (filters.currencies.length > 0) parts.push(`${filters.currencies.join("、")} 币种`);
-  if (filters.reviewStatuses.length > 0) {
-    const labels = filters.reviewStatuses.map(status => ({ pending: "待复盘", completed: "已复盘", deferred: "暂不复盘" }[status]));
-    parts.push(`复盘 ${labels.join("、")}`);
-  }
-  return `首页范围：${parts.join(" · ") || "交易室附加筛选"}`;
-}
-
-function feeCurrency(executions: TradeEpisode["executions"]): string | undefined {
-  const currencies = new Set(executions.map(executionFeeCurrency));
-  return currencies.size === 1 ? [...currencies][0] : undefined;
-}
-
-function feeLabel(execution: TradeEpisode["executions"][number]) {
-  return execution.source.feeStatus === "unknown"
-    ? "待核对"
-    : `${execution.fee} ${executionFeeCurrency(execution)}`;
-}
-
-function sourceTradingDate(execution: TradeEpisode["executions"][number]): string | null {
-  const date = execution.source.tradingDate?.trim() ?? execution.source.marketCalendarDate?.trim() ?? "";
-  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
-}
-
-function episodeOpeningDate(episode: TradeEpisode): string {
-  const first = [...episode.executions].sort((left, right) => left.executedAt.localeCompare(right.executedAt))[0];
-  return sourceTradingDate(first) ?? marketTradingDate(first?.executedAt ?? episode.startedAt, episode.instrument.market);
-}
-
-function episodeClosingDate(episode: TradeEpisode): string {
-  return episode.status === "closed"
-    ? pendingFinalCloseDate(episode)
-    : marketTradingDate(episode.endedAt ?? episode.startedAt, episode.instrument.market);
-}
-
-function formatEpisodeExecutionDate(execution: TradeEpisode["executions"][number]): string {
-  const sourceDate = sourceTradingDate(execution);
-  if (!sourceDate) {
-    return execution.source.timePrecision === "date-only"
-      ? `${formatMarketTradingDate(execution.executedAt, execution.instrument.market)} · 未提供成交时刻`
-      : formatBeijingDateTime(execution.executedAt);
-  }
-  if (execution.source.timePrecision === "date-only") return `${formatMarketTradingDate(sourceDate, execution.instrument.market)} · 未提供成交时刻`;
-  const time = formatBeijingDateTime(execution.executedAt).match(/\d{2}:\d{2}:\d{2}$/)?.[0];
-  return `${formatMarketTradingDate(sourceDate, execution.instrument.market)}${time ? ` ${time}` : " · 来源交易日"}`;
-}
-
-function episodeLabel(
-  item: TradeLibraryEntry["episodes"][number],
-  chronologicalNumber: number,
-) {
-  const { episode, metrics } = item;
-  return `第 ${chronologicalNumber} 次交易 · ${
-    episode.directionKnown === false || episode.accuracy?.reasons.includes("ambiguous-opening") ? "方向待核对" : episode.direction === "long" ? "多头" : "空头"
-  } · ${metrics.buyCount} 买 / ${metrics.sellCount} 卖`;
-}
-
 type ExpandedFillScope = {
   id: string;
   instrumentId: string;
@@ -317,42 +202,6 @@ export type { LibraryDisplayMetricSelection } from "./library-display-metrics";
 export { selectLibraryDisplayMetricRows } from "./library-display-metrics";
 
 const EMPTY_BROWSE_STATUSES: Record<string, MarketDataSyncStatus> = Object.freeze({});
-
-/** Never mount a draft against a directory snapshot. The chart and executions
- * stay per-stock. Only scrolling or tabbing to the editor needs write authority. */
-function ReviewReadBoundary({ read }: { read: () => Promise<void> }) {
-  const section = useRef<HTMLElement>(null);
-  const loader = useRef(read);
-  useLayoutEffect(() => { loader.current = read; });
-  const [failed, setFailed] = useState(false);
-  const pending = useRef(false);
-  function load() {
-    if (pending.current) return;
-    pending.current = true;
-    setFailed(false);
-    void loader.current().catch(() => {
-      pending.current = false;
-      setFailed(true);
-    });
-  }
-  useEffect(() => {
-    if (!section.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        observer.disconnect();
-        load();
-      }
-    });
-    observer.observe(section.current);
-    return () => observer.disconnect();
-  }, []);
-  return <section className="episode-review-editor" aria-label="正在读取当前回合复盘"
-    ref={section} tabIndex={0} onFocus={() => { if (!failed) load(); }} aria-live="polite">
-    {failed ? <button type="button" onClick={load}>读取复盘记录失败，重试</button>
-      : typeof IntersectionObserver === "undefined" ? <button type="button" onClick={load}>读取本机复盘记录</button>
-      : "正在读取本机复盘记录…"}
-  </section>;
-}
 
 export function TradeLibrary({
   dailyReady,
@@ -403,6 +252,9 @@ export function TradeLibrary({
   roomFxSnapshot,
   roomFxUpdating,
   roomFxUpdateFailed,
+  queueSelection,
+  onQueueSelectionChange,
+  queueSelectionScopeReady = true,
 }: Props) {
   const hasImportedEntries = (directory?.stocks ?? scopeFilterEntries ?? entries).length > 0;
   const hasScopedEmptyState = !hasImportedEntries && sharedScope?.nature === "live" &&
@@ -410,6 +262,7 @@ export function TradeLibrary({
   const activeNature = sharedScope?.nature ?? "unscoped";
   const committedData = { directory, entries, onSaveReview, onSharedScopeChange, onOpenInReview };
   const browseController = useTradeLibraryBrowseController({
+    initialFocusKey,
     initialBrowseState,
     defaultMode,
     target,
@@ -479,8 +332,6 @@ export function TradeLibrary({
   const advancedFilterTriggerRef = useRef<HTMLButtonElement>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [fxSnapshot, setFxSnapshot] = useState<FxSnapshot | null>(null);
-  const processedIds = useRef(new Set<string>());
-  const reopenedIds = useRef(new Set<string>());
   type BrowseTab = TradeLibraryBrowseState["mode"] | "statistics" | "fills";
   const statistics = sharedScope?.nature === "live" ? browseState.statistics : undefined;
   const activeTab: BrowseTab = statistics ? "statistics" : showingFills ? "fills" : mode;
@@ -493,6 +344,7 @@ export function TradeLibrary({
     onFocusKeyChange,
     browseState,
     onBrowseStateChange,
+    focusRestoreRevision: entries,
   });
   useLayoutEffect(() => {
     if (!browseTabFocusMode.current) return;
@@ -606,67 +458,24 @@ export function TradeLibrary({
     ? fxSnapshot
     : roomFxSnapshot;
 
-  // Keep expansion, selection and scroll state out of the filter derivation.
-  // Those interactions should not rebuild the 5,000-row browse model.
-  const browseFilterState = useMemo<TradeLibraryBrowseState>(
-    () => ({
-      mode: "stocks",
-      selectedInstrumentId: null,
-      selectedEpisodeId: null,
-      expandedStockIds: [],
-      includeReviewedStockIds: [],
-      query,
-      market,
-      account: effectiveAccount,
-      accounts: [...effectiveAccounts],
-      brokers: [...brokers],
-      year,
-      closeDateFrom,
-      closeDateTo,
-      roomFilters: roomFilters
-        ? {
-            ...roomFilters,
-            instrumentIds: [...roomFilters.instrumentIds],
-            markets: [...roomFilters.markets],
-            currencies: [...roomFilters.currencies],
-            reviewStatuses: [...roomFilters.reviewStatuses],
-          }
-        : null,
-      tradeNature: effectiveTradeNature,
-      simulationRunId: effectiveSimulationRunId,
-      reviewStatus,
-      sort,
-      positionStatus,
-      dataStatus,
-      tag,
-      advancedExpanded: false,
-      scrollTop: 0,
-      stockPage: 1,
-      roundPage: 1,
-    }),
-    [
-      brokers,
-      dataStatus,
-      market,
-      positionStatus,
-      query,
-      reviewStatus,
-      sort,
-      tag,
-      closeDateFrom,
-      closeDateTo,
-      roomFilters,
-      year,
-      effectiveAccount,
-      effectiveAccounts,
-      effectiveSimulationRunId,
-      effectiveTradeNature,
-    ],
-  );
-  const allStatusFilterState = useMemo<TradeLibraryBrowseState>(
-    () => ({ ...browseFilterState, reviewStatus: "all" }),
-    [browseFilterState],
-  );
+  const { browseFilterState, allStatusFilterState } = useLibraryFilterState({
+    query,
+    market,
+    effectiveAccount,
+    effectiveAccounts,
+    brokers,
+    year,
+    closeDateFrom,
+    closeDateTo,
+    roomFilters,
+    effectiveTradeNature,
+    effectiveSimulationRunId,
+    reviewStatus,
+    sort,
+    positionStatus,
+    dataStatus,
+    tag,
+  });
 
   // Status affects filtering only for a specific data filter. Keep quotes for
   // the original entries and reuse only the equivalent live stock-list facts.
@@ -872,227 +681,78 @@ export function TradeLibrary({
     : browseRows;
   const queueRows = detailRows;
   const detailIds = new Set(queueRows.map(row => row.item.episode.id));
-  // Snapshot the complete filtered result on entry. A selected batch, fill
-  // or statistics member has its own queue, independent of pagination.
-  const openFilteredReview = (instrumentId: string, episodeId: string, queueIds: string[]) => {
-    const open = directory ? committed.current.onOpenInReview : onOpenInReview;
-    const candidates = new Set(directory
-      ? directoryFillCandidateIds ?? []
-      : browseRows.map(row => row.item.episode.id));
-    // In the stocks tab an explicit expansion can also show reviewed rows.
-    if (!showingFills && mode === "stocks" && reviewStatus !== "all" && includeReviewedStockIds.length) {
-      const included = new Set(includeReviewedStockIds);
-      for (const group of rawStockGroups) {
-        if (included.has(group.entry.instrument.id)) {
-          for (const row of group.allRows) candidates.add(row.item.episode.id);
-        }
-      }
-    }
-    if (open) {
-      open(instrumentId, episodeId, queueIds, [...candidates]);
-      preloadReviewWorkspace();
-    }
-  };
-  const openQueued = (
-    { entry, item }: ReviewQueueItem,
-    requestedQueueIds?: string[],
-    batchReturn?: "row" | "columns",
-  ) => {
-    if (batchReturn) {
-      onFocusKeyChange?.(batchReturn === "row" ? `control:queue-round:${item.episode.id}` : "summary:列设置");
-    }
-    if (processedIds.current.has(item.episode.id)) reopenedIds.current.add(item.episode.id);
-    processedIds.current.delete(item.episode.id);
-    updateBrowseState({
-      selectedInstrumentId: entryKey(entry),
-      selectedEpisodeId: item.episode.id,
-    });
-    setQueueNotice("");
-    openFilteredReview(
-      entry.instrument.id,
-      item.episode.id,
-      requestedQueueIds ?? queueRows.map(row => row.item.episode.id),
-    );
-  };
-  const continueReview = () => {
-    if (selectedEpisodeId) processedIds.current.add(selectedEpisodeId);
-    const currentIndex = queueRows.findIndex(row => row.item.episode.id === selectedEpisode?.episode.id);
-    const next = queueRows.slice(Math.max(currentIndex + 1, 0)).find(row => reviewState(row.item) === "pending" && !processedIds.current.has(row.item.episode.id))
-      ?? queueRows.slice(0, Math.max(currentIndex, 0)).find(row => reopenedIds.current.has(row.item.episode.id) && reviewState(row.item) === "pending");
-    if (next) openQueued(next);
-    else {
-      updateBrowseState({
-        selectedInstrumentId: null,
-        selectedEpisodeId: null,
-        mode: "queue",
-      });
-      setQueueNotice("本轮复盘已完成。可以回看结论，或到阶段总结整理下一步。");
-    }
-  };
+  const queueSelectionCandidates = useMemo(
+    () => mode === "queue" ? browseRows.map(row => row.item.episode.id) : EMPTY_QUEUE_CANDIDATES,
+    [browseRows, mode],
+  );
+  const { selectedIds: selectedQueueIds, updateSelection: updateQueueSelection } = useLibraryQueueSelection({
+    browseState,
+    candidateIds: queueSelectionCandidates,
+    sharedScope,
+    reportCurrency,
+    scopeReady: queueSelectionScopeReady,
+    snapshot: queueSelection,
+    onSnapshotChange: onQueueSelectionChange,
+  });
+  // Queue actions share one boundary so candidate capture, focus return and
+  // review progression keep the same ordering across row, start and continue.
+  const {
+    openFilteredReview, openQueued, continueReview, startReview, resetReviewProgress, markPending,
+  } = useReviewQueueActions({
+    source: {
+      directory,
+      committed,
+      onOpenInReview,
+      preloadReviewWorkspace,
+    },
+    browse: {
+      browseState,
+      directoryFillCandidateIds,
+      showingFills,
+      fillRange,
+      filteredFillEpisodeIds,
+      browseRows,
+      pendingBrowseRows,
+      queueRows,
+      mode,
+      reviewStatus,
+      includeReviewedStockIds,
+      rawStockGroups,
+    },
+    state: {
+      onFocusKeyChange,
+      selectedEpisodeId,
+      selectedEpisodeForQueue: selectedEpisode?.episode.id,
+      updateBrowseState,
+      setQueueNotice,
+      runAfterDirectory,
+    },
+  });
 
-  const updateSort = (next: ReviewQueueSort) => {
-    if (isLibraryPerformanceSort(next)) {
-      const availability = performanceSortAvailability;
-      if (!availability.allowed) {
-        updateBrowseState({ sort: "newest" });
-        setQueueNotice(`当前范围无法按绩效排序：${availability.reason ?? "请缩小统计范围"}。`);
-        return;
-      }
-    }
-    updateBrowseState({ sort: next });
-    setQueueNotice("");
-  };
-
-  const resetBrowseFilters = () => {
-    setFilterDrawerOpen(null);
-    updateBrowseState(resetTradeLibraryBrowseState(browseState));
-    setQueueNotice("");
-    processedIds.current.clear();
-    reopenedIds.current.clear();
-  };
-
-  const applyAdvancedFilters = (patch: Partial<TradeLibraryBrowseState>) => {
-    const accounts = patch.accounts ?? effectiveAccounts;
-    updateBrowseState({
-      ...patch,
-      accounts,
-      account: patch.account ?? (accounts.length === 1 ? accounts[0] : "all"),
-      sort: patch.sort ?? sort,
-    });
-    if (sharedScope && onSharedScopeChange && patch.accounts) {
-      const scopePatch: Partial<SharedScope> = { accountIds: [...accounts] };
-      onSharedScopeChange(withValidRun(scopePatch));
-    }
-    processedIds.current.clear();
-    reopenedIds.current.clear();
-    setQueueNotice("");
-    setFilterDrawerOpen(false);
-  };
-
-  // A homepage URL can explicitly enumerate every account in the selected
-  // nature. Preserve that scope for filtering, but do not present it as seven
-  // separate local restrictions when the full account directory is selected.
-  const allSharedAccountsSelected = Boolean(sharedScope && sharedAccountOptions?.length &&
-    effectiveAccounts.length === sharedAccountOptions.length &&
-    sharedAccountOptions.every(option => effectiveAccounts.includes(option.id)));
-  const displayedAccounts = allSharedAccountsSelected ? [] : effectiveAccounts;
-  const advancedFilterCount = [
-    ...browseState.brokers,
-    ...displayedAccounts,
-    browseState.year !== "all" ? browseState.year : "",
-    browseState.positionStatus !== "all" ? browseState.positionStatus : "",
-    browseState.dataStatus !== "all" ? browseState.dataStatus : "",
-    browseState.tag !== "all" ? browseState.tag : "",
-    browseState.closeDateFrom || browseState.closeDateTo || "",
-    browseState.roomFilters ? "roomFilters" : "",
-  ].filter(Boolean).length;
-
-  const startReview = () => {
-    if (directory) {
-      const pending = showingFills && fillRange
-        ? directory.pending.filter(row => filteredFillEpisodeIds?.includes(row.episodeId) ?? false)
-        : directory.pending;
-      const first = pending[0];
-      if (!first) return;
-      runAfterDirectory(() => {
-        const entry = committed.current.entries.find(candidate => candidate.instrument.id === first.instrument.id &&
-          candidate.episodes.some(item => item.episode.id === first.episodeId && item.episode.accountId === first.accountId));
-        const item = entry?.episodes.find(item => item.episode.id === first.episodeId);
-        if (!entry || !item || reviewState(item) !== "pending") {
-          setQueueNotice("待复盘回合已变化，请重新开始。");
-          return;
-        }
-        const candidates = [...(directoryFillCandidateIds ?? [])];
-        openQueued({ entry, item }, candidates);
-      });
-      return;
-    }
-    const firstPending = pendingBrowseRows[0];
-    if (!firstPending) return;
-    openQueued(firstPending, browseRows.map(row => row.item.episode.id));
-  };
-
-  const removeAdvancedFilter = (
-    kind: AdvancedFilterKind,
-    value?: string,
-  ) => {
-    const patch: Partial<TradeLibraryBrowseState> = {};
-    if (kind === "broker" && value) patch.brokers = browseState.brokers.filter(id => id !== value);
-    if (kind === "account" && value) {
-      const accounts = effectiveAccounts.filter(id => id !== value);
-      patch.accounts = accounts;
-      patch.account = accounts.length === 1 ? accounts[0] : "all";
-      if (sharedScope && onSharedScopeChange) onSharedScopeChange(withValidRun({ accountIds: accounts }));
-    }
-    if (kind === "year") patch.year = "all";
-    if (kind === "positionStatus") patch.positionStatus = "all";
-    if (kind === "dataStatus") patch.dataStatus = "all";
-    if (kind === "tag") patch.tag = "all";
-    if (kind === "closeDateRange") {
-      patch.closeDateFrom = null;
-      patch.closeDateTo = null;
-    }
-    if (kind === "roomScope") patch.roomFilters = null;
-    updateBrowseState(patch);
-    setQueueNotice("");
-    processedIds.current.clear();
-    reopenedIds.current.clear();
-  };
-
-  const accountLabels = new Map([
-    ...advancedOptions.accounts.map(option => [option.id, option.label] as const),
-    ...(sharedAccountOptions ?? []).map(option => [option.id, option.label] as const),
-  ]);
-  const appliedFilterChips = [
-    ...browseState.brokers.map(id => ({
-      key: `broker:${id}`,
-      label: `来源平台：${advancedOptions.brokers.find(option => option.id === id)?.label ?? formatBrokerLabel(id)}`,
-      kind: "broker" as const,
-      value: id,
-    })),
-    ...displayedAccounts.map(id => ({
-      key: `account:${id}`,
-      label: `账户：${accountLabels.get(id) ?? id}`,
-      kind: "account" as const,
-      value: id,
-    })),
-    ...(browseState.year !== "all" ? [{
-      key: "year",
-      label: `年份：${browseState.year}`,
-      kind: "year" as const,
-    }] : []),
-    ...(browseState.positionStatus !== "all" ? [{
-      key: "positionStatus",
-      label: `持仓状态：${browseState.positionStatus === "open" ? "持仓中" : "已平仓"}`,
-      kind: "positionStatus" as const,
-    }] : []),
-    ...(browseState.dataStatus !== "all" ? [{
-      key: "dataStatus",
-      label: `行情：${browseState.dataStatus === "complete" ? "完整" : "待补齐"}`,
-      kind: "dataStatus" as const,
-    }] : []),
-    ...(browseState.tag !== "all" ? [{
-      key: "tag",
-      label: `标签：${reviewTagLabel(browseState.tag)}`,
-      kind: "tag" as const,
-      value: browseState.tag,
-    }] : []),
-    ...((browseState.closeDateFrom || browseState.closeDateTo) ? [{
-      key: "closeDateRange",
-      label: `平仓日期：${browseState.closeDateFrom ?? "不限"} 至 ${browseState.closeDateTo ?? "不限"}`,
-      kind: "closeDateRange" as const,
-    }] : []),
-    ...(browseState.roomFilters ? [{
-      key: "roomScope",
-      label: inheritedRoomFilterLabel(browseState.roomFilters),
-      kind: "roomScope" as const,
-    }] : []),
-  ] satisfies AppliedFilterChip[];
+  const {
+    updateSort,
+    resetBrowseFilters,
+    applyAdvancedFilters,
+    removeAdvancedFilter,
+  } = useLibraryFilterActions({
+    browseState,
+    effectiveAccounts,
+    sort,
+    sharedScope,
+    onSharedScopeChange,
+    withValidRun,
+    performanceSortAvailability,
+    updateBrowseState,
+    setFilterDrawerOpen,
+    setQueueNotice,
+    resetReviewProgress,
+  });
 
   const toggleExpandedStock = (instrumentId: string) => {
     const expanded = expandedStockIds.includes(instrumentId)
       ? expandedStockIds.filter(id => id !== instrumentId)
       : [...expandedStockIds, instrumentId];
+    if (expanded.length < expandedStockIds.length) clearLibraryHistoryTransient();
     updateBrowseState({ expandedStockIds: expanded });
   };
 
@@ -1118,7 +778,10 @@ export function TradeLibrary({
       groups={showingFills ? visibleStockGroups : stockGroups}
       roundsOnly={showingFills}
       liveRoundNumbers={liveRoundNumbers}
-      directoryStocks={directoryPage ?? directory?.stocks}
+      // LibraryStockRounds owns stock pagination and needs the complete
+      // directory to keep the total/page count stable. Fill mode is a
+      // deliberate single-instrument scope, so retain its narrowed list.
+      directoryStocks={showingFills ? directoryPage : directory?.stocks}
       onRequireStock={directory ? id => stockActions.current.onRequireStock?.(id) ?? Promise.reject(Error("回合读取不可用")) : undefined}
       expandedStockIds={expandedStockIds}
       includeReviewedStockIds={includeReviewedStockIds}
@@ -1157,260 +820,94 @@ export function TradeLibrary({
         ...(hasFillTab && nextMode !== "queue" ? {showFills: nextMode === "fills"} : {}) });
   };
 
-  const handleBrowseTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    const currentIndex = tabs.indexOf(event.target as HTMLButtonElement);
-    if (currentIndex < 0) return;
-    const nextIndex = event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? tabs.length - 1
-        : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-    const nextTab = tabs[nextIndex];
-    const nextMode = nextTab?.dataset.mode as BrowseTab | undefined;
-    if (!nextTab || !nextMode) return;
-    event.preventDefault();
-    browseTabFocusMode.current = nextMode;
-    updateBrowseMode(nextMode);
-  };
-
-  const mobileFilterSummary = [
-    market !== "all" ? (filterOptions.marketOptions.find(option => option.value === market)?.label ?? market) : "",
-    query.trim() ? `搜索：${query.trim()}` : "",
-    reviewStatus !== "all" ? (reviewStatus === "pending" ? "待复盘" : "已复盘") : "",
-  ].filter(Boolean);
-  const mobileFilterCount = advancedFilterCount + mobileFilterSummary.length;
-  const filterDrawer = filterDrawerOpen !== null && (
-    <LibraryFilterDrawer
-      value={{
-        ...browseState,
-        account: effectiveAccount,
-        accounts: [...effectiveAccounts],
-        tradeNature: effectiveTradeNature,
-      }}
-      entries={entries}
-      options={advancedOptions}
-      open={filterDrawerOpen}
-      triggerRef={advancedFilterTriggerRef}
-      onApply={applyAdvancedFilters}
-      onClose={() => setFilterDrawerOpen(false)}
-    />
-  );
-  const advancedLabel = advancedFilterCount > 0 ? `高级筛选（${advancedFilterCount}）` : "高级筛选";
-  const updateSearch = (value: string) => {
-    const keepsDraftDuringUpgrade = Boolean(directory || onRequireFullData);
-    setDraftQuery(keepsDraftDuringUpgrade ? value : null);
-    updateBrowseState({ query: value });
-  };
-  const sharedBrowseControls = (
-    <>
-      <div className={`library-shared-browse-controls${mobileFiltersOpen ? " mobile-filters-open" : ""}`} aria-label="交易库常用筛选">
-      <button type="button" data-library-focus="mobile-filter" className="library-mobile-filter-toggle" aria-expanded={mobileFiltersOpen} onClick={() => setMobileFiltersOpen(open => !open)}>筛选{mobileFilterCount > 0 ? `（${mobileFilterCount}）` : ""}</button>
-      {mobileFilterSummary.length > 0 && <span className="library-mobile-filter-summary">{mobileFilterSummary.join(" · ")}</span>}
-      <label>
-        <span>市场</span>
-        <select
-          aria-label="按市场筛选"
-          value={market}
-          onChange={(event) => updateBrowseState({ market: event.target.value })}
-        >
-          {filterOptions.marketOptions.map(({ value, label }) => (
-            <option value={value} key={value}>{label}</option>
-          ))}
-        </select>
-      </label>
-      <div className="library-shared-search">
-        <label>
-          <span>搜索</span>
-          <input
-            ref={searchInput}
-            type="search"
-            aria-label={mode === "stocks" ? "搜索股票" : "搜索复盘回合"}
-            placeholder="名称或代码"
-            value={draftQuery ?? query}
-            onChange={event => updateSearch(event.target.value)}
-          />
-        </label>
-        {(draftQuery ?? query) && (
-          <button
-            type="button"
-            aria-label="清除交易库搜索"
-            onClick={() => {
-              updateSearch("");
-              searchInput.current?.focus();
-            }}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-      <label>
-        <span>复盘状态</span>
-        <select
-          aria-label="按复盘状态筛选"
-          value={reviewStatus}
-          onChange={(event) => updateBrowseState({ reviewStatus: event.target.value as TradeLibraryBrowseState["reviewStatus"] })}
-        >
-          <option value="all">全部回合</option>
-          <option value="pending">待复盘</option>
-          <option value="completed">已复盘</option>
-        </select>
-      </label>
-      {!showingFills && <label className="library-sort-control">
-        <span>排序</span>
-        <select
-          aria-label="交易库排序"
-          value={effectiveSort}
-          onChange={(event) => updateSort(event.target.value as ReviewQueueSort)}
-        >
-          {REVIEW_QUEUE_SORT_OPTIONS.map(option => (
-            <option value={option.value} key={option.value}>
-              {option.value === "newest" ? "最近成交在前" : option.value === "oldest" ? "最早成交在前" : option.label}
-            </option>
-          ))}
-        </select>
-      </label>}
-      <button type="button" ref={advancedFilterTriggerRef} data-library-focus="advanced" className="secondary-action" aria-haspopup="dialog" aria-label={advancedLabel} aria-describedby={sharedScope?.nature === "live" ? "library-close-range" : undefined} aria-expanded={!!filterDrawerOpen} onClick={() => {
-        if (filterDrawerOpen) {
-          setFilterDrawerOpen(false);
-          return;
-        }
-        advancedFilterTriggerRef.current?.focus({ preventScroll: true });
-        const show = () => {
-          if (document.activeElement === advancedFilterTriggerRef.current) setFilterDrawerOpen(true);
-        };
-        if (directory) runAfterDirectory(show);
-        else if (onRequireFullData) void onRequireFullData().then(show).catch(() => setQueueNotice("读取完整交易失败，请重试。"));
-        else setFilterDrawerOpen(true);
-      }}>
-        {advancedLabel}
-        {sharedScope?.nature === "live" && (
-          <span id="library-close-range" className="library-close-range">
-            {closeDateFrom || closeDateTo ? "平仓日期已筛选" : "平仓日期不限"}
-          </span>
-        )}
-      </button>
-      <button type="button" data-library-focus="reset" className="secondary-action" onClick={resetBrowseFilters}>
-        重置筛选
-      </button>
-      {!statistics && <button type="button" data-library-focus="start-review" className="primary-action" onClick={startReview} disabled={!pendingCount}>
-        开始复盘{pendingCount > 0 ? `（${pendingCount}）` : ""}
-      </button>}
-      </div>
-      {filterDrawer}
-      {allSharedAccountsSelected && <p className="library-all-accounts-summary">全部{sharedScope?.nature === "live" ? "实盘" : sharedScope?.nature === "simulation" ? "模拟盘" : ""}账户</p>}
-      <AppliedFilterChips chips={appliedFilterChips} onRemove={removeAdvancedFilter} />
-      {isLibraryPerformanceSort(sort) && !performanceSortAvailability.allowed && <p role="status" className="review-queue-notice">绩效排序不可用：{performanceSortAvailability.reason ?? "请缩小范围"}。</p>}
-      {queueNotice && <p role="status" className="review-queue-notice">{queueNotice}</p>}
-    </>
-  );
-  const fxSnapshotLabel = roomFxSnapshot === undefined
-    ? fxSnapshot
-      ? `ECB 快照 · ${fxSnapshot.rateDate}${fxSnapshot.cacheStatus === "cached" ? " · 缓存" : ""}`
-      : "独立 ECB 快照不可用；原币金额仍可查看"
-    : roomFxSnapshot
-      ? `共享 ${roomFxSnapshot.source} 快照 · ${roomFxSnapshot.asOf}${roomFxSnapshot.status === "complete" ? "" : " · 不完整"}`
-      : "共享汇率快照不可用；原币金额仍可查看";
-  const fxSnapshotDescription = roomFxSnapshot === undefined
-    ? "此处使用 ECB 参考汇率统一展示，不代表各成交日的历史绩效汇率。数据页的中行汇率用于当前估值参考，两者独立更新。"
-    : "此处沿用交易室共享汇率快照统一展示；来源与时间来自中行数据页，不代表各成交日的历史绩效汇率。";
-  const fxRatesStrip = (
-    <div className="library-fx-strip" aria-label={`交易库${reportCurrency === "original" ? "原币金额" : `${reportCurrency}折算`}`}>
-      <div>
-        <strong>{reportCurrency === "original" ? "原币金额" : `统计参考折算 · ${reportCurrency}`}</strong>
-        <span>{roomFxUpdating ? "正在更新共享汇率" : reportCurrency === "original"
-          ? `当前范围按原币显示，不合并不同币种${roomFxSnapshot === undefined ? "" : ` · ${fxSnapshotLabel}`}`
-          : fxSnapshotLabel}</span>
-        {roomFxUpdateFailed && <span>更新失败{roomFxSnapshot ? "，沿用上次有效汇率" : ""}</span>}
-        {missingConversion && !roomFxUpdating && <span>汇率未齐，暂按原币分组显示</span>}
-      </div>
-      <details>
-        <summary>折算用途与快照</summary>
-        <p>{fxSnapshotDescription}</p>
-        {roomFxSnapshot === undefined && <FxRatesControl onSnapshotChange={setFxSnapshot} />}
-      </details>
-    </div>
-  );
-  const performanceSummaryView = (
-    <LibraryPerformanceSummaryView
-      summary={performanceSummary}
-      stockCount={stockCount}
-      roundCount={roundCount}
-      reviewedCount={reviewedCount}
-      progressTotal={directory?.ordered.length ?? allStatusBrowseRows.length}
-      groupLabels={performanceGroupLabels}
-      reportCurrency={missingConversion && !roomFxUpdating ? "original" : requestedCurrency}
-      pendingConversion={roomFxUpdating && missingConversion}
-    />
-  );
   const sharedScopeControl = sharedScope && onSharedScopeChange
     ? <LibraryScopeControls scope={sharedScope} accountOptions={directory?.accounts ?? sharedAccountOptions} simulationRunOptions={simulationRunOptions} onChange={patch => runAfterDirectory(() => {
-        if (patch.nature === 'simulation' && onOpenSimulation) { onOpenSimulation(); return; }
+        if (patch.nature === "simulation" && onOpenSimulation) { onOpenSimulation(); return; }
         if (patch.nature && patch.nature !== sharedScope.nature) browseGeneration.current += 1;
         const nextPatch = withValidRun(patch);
         if (directory) committed.current.onSharedScopeChange?.(nextPatch);
         else onSharedScopeChange(nextPatch);
       })} />
     : null;
-  const libraryViewTabs = (
-    <div className="module-tabs" role="tablist" aria-label="交易库浏览视图" onKeyDown={handleBrowseTabKeyDown}>
-      {hasFillTab && <button type="button" role="tab" data-mode="fills" aria-selected={activeTab === "fills"} onClick={() => updateBrowseMode("fills")}>列表</button>}
-      <button type="button" role="tab" data-mode="stocks" aria-selected={activeTab === "stocks"} onClick={() => updateBrowseMode("stocks")}>按标的浏览</button>
-      <button type="button" role="tab" data-mode="queue" aria-selected={activeTab === "queue"} onClick={() => updateBrowseMode("queue")}>按回合浏览</button>
-      {sharedScope?.nature === "live" && <button type="button" role="tab" data-mode="statistics" aria-selected={activeTab === "statistics"} onClick={() => updateBrowseMode("statistics")}>统计</button>}
-    </div>
-  );
-  const liveToolbar = sharedScope?.nature === "live" && !!sharedScopeControl;
-  const scopeFields = <div role="group" aria-label="共享范围">{sharedScopeControl}</div>;
-  const libraryHeader = (
-    // The optional notice before the header differs between views. Keep the focused tab mounted.
-    <div key="library-header" className="library-route-header" data-live-toolbar={liveToolbar || undefined}>
-      <header role="banner" aria-label="交易库页面头部" className="library-route-title"><h1 tabIndex={-1}>交易库</h1></header>
-      <div className={liveToolbar ? "library-route-tabs room-control-bar" : "library-route-tabs"} data-content-rail>
-        {liveToolbar && scopeFields}
-        {libraryViewTabs}
-        {liveToolbar && globalSearch && <div className="room-search">{globalSearch}</div>}
-        {liveToolbar && globalTools}
-      </div>
-      <div className="library-route-tools">
-        {liveToolbar ? sourceBar : (
-          <div className="library-route-context">
-            {sourceBar}
-            <div className="library-route-status">
-              <span>浏览已导入交易并开始复盘</span>
-              <strong>{stockCount} 个标的 · {roundCount} 个回合</strong>
-              {globalTools}
-            </div>
-          </div>
-        )}
-        {!liveToolbar && <div className="library-route-scope">{scopeFields}{globalSearch}</div>}
-        {hasImportedEntries && sharedBrowseControls}
-      </div>
-    </div>
-  );
+  const emptyBrowseAction = !hasImportedEntries
+    ? onImport && <button type="button" data-library-focus="empty-import" className="primary-action" onClick={onImport}>去导入</button>
+    : <button type="button" data-library-focus="empty-reset" className="secondary-action" onClick={resetBrowseFilters}>清除筛选</button>;
   const simulationScopeNotice = simulationScopeNeedsRun
     ? <p className="library-simulation-scope-notice" role="status">请选择模拟运行后查看交易库；不会合并多个模拟运行。</p>
     : null;
   const simulationMissingRunNotice = simulationScopeNeedsRun && simulationRunOptions.length === 0 && sharedSimulationHasMissingRun
     ? <p className="library-simulation-scope-notice" role="status">当前范围的模拟成交缺少可用的运行标识，无法按运行查看。请核对导入记录。</p>
     : null;
-  const emptyBrowseAction = !hasImportedEntries
-    ? onImport && <button type="button" data-library-focus="empty-import" className="primary-action" onClick={onImport}>去导入</button>
-    : <button type="button" data-library-focus="empty-reset" className="secondary-action" onClick={resetBrowseFilters}>清除筛选</button>;
-  const emptyLibraryState = (
-    <div className="library-empty">
-      <strong>{hasScopedEmptyState ? "当前范围没有可确认的实盘成交" : "还没有导入交易"}</strong>
-      {hasScopedEmptyState && <span>可切换交易性质查看其他成交。</span>}
-      {emptyBrowseAction}
-    </div>
-  );
-
+  const libraryHeaderData: LibraryHeaderData = {
+    activeTab,
+    scopeNotice: hasImportedEntries && !viewingStatistics ? simulationScopeNotice : null,
+    hasFillTab: Boolean(hasFillTab),
+    liveToolbar: sharedScope?.nature === "live" && !!sharedScopeControl,
+    stockCount,
+    roundCount,
+    reviewedCount,
+    allStatusRoundCount: directory?.ordered.length ?? allStatusBrowseRows.length,
+    performanceGroupLabels,
+    performanceSummary,
+    performanceSortAvailability,
+    effectiveSort,
+    requestedCurrency,
+    reportCurrency,
+    missingConversion,
+    roomFxSnapshot,
+    roomFxUpdating,
+    roomFxUpdateFailed,
+    fxSnapshot,
+    queueNotice,
+    showingFills,
+    statistics: Boolean(statistics),
+    pendingCount,
+    hasImportedEntries,
+    directoryMounted: Boolean(directory),
+    sharedScope,
+    sharedScopeControl,
+    sourceBar,
+    globalTools,
+    globalSearch,
+  };
+  const libraryHeaderState: LibraryHeaderState = {
+    browseState,
+    draftQuery,
+    filterDrawerOpen,
+    mobileFiltersOpen,
+    effectiveAccount,
+    effectiveAccounts,
+    effectiveTradeNature,
+    advancedOptions,
+    entries,
+    sharedAccountOptions,
+    marketOptions: filterOptions.marketOptions,
+  };
+  const libraryHeaderActions: LibraryHeaderActions = {
+    advancedFilterTriggerRef,
+    searchInput,
+    browseTabFocusMode,
+    onUpdateBrowseState: updateBrowseState,
+    onUpdateSort: updateSort,
+    onResetFilters: resetBrowseFilters,
+    onApplyAdvancedFilters: applyAdvancedFilters,
+    onRemoveAdvancedFilter: removeAdvancedFilter,
+    onSetFilterDrawerOpen: setFilterDrawerOpen,
+    onSetMobileFiltersOpen: setMobileFiltersOpen,
+    onSetDraftQuery: setDraftQuery,
+    onRequireFullData,
+    onRunAfterDirectory: runAfterDirectory,
+    onSetQueueNotice: setQueueNotice,
+    onStartReview: startReview,
+    onUpdateMode: updateBrowseMode,
+    onFxSnapshotChange: setFxSnapshot,
+  };
+  const libraryHeader = <LibraryHeader key="library-header" data={libraryHeaderData} state={libraryHeaderState} actions={libraryHeaderActions} />;
+  const emptyLibraryState = <LibraryEmptyState hasScopedEmptyState={Boolean(hasScopedEmptyState)} action={emptyBrowseAction} />;
   if (viewingStatistics) {
     return (
       <section ref={sectionRef} className="trade-library" aria-label="交易库" onFocusCapture={captureFocus}>
         {libraryHeader}
-        {fxRatesStrip}
         <div className="library-statistics-view">
           {statisticsReport ? <StatisticsPanel report={statisticsReport} searching={!!query.trim()}
             onSelect={selection => updateBrowseState({ statistics: selection })}
@@ -1437,332 +934,42 @@ export function TradeLibrary({
   }
 
   if (selectedEntry && selectedEpisode) {
-    const { episode, metrics } = selectedEpisode;
-    const candles = candlesByInstrument[selectedEntry.instrument.id] ?? [];
-    const chartCandles = aggregateCandles(
-      candles.map(dailyRecordToChartCandle),
-      timeframe === "1W" ? "1W" : "1D",
-    );
-    const cursor =
-      chartCandles.at(-1)?.time ??
-      episode.endedAt ??
-      episode.startedAt;
-    const selectedIndex = selectedEntry.episodes.findIndex(
-      (item) => item.episode.id === episode.id,
-    );
+    const selectedIndex = selectedEntry.episodes.findIndex(item => item.episode.id === selectedEpisode.episode.id);
     const selectedNumber = selectedEntry.episodeCount - selectedIndex;
-    const waitingForDetailFx = roomFxUpdating && requestedCurrency !== "original" &&
-      selectedEntry.instrument.currency !== performanceTargetCurrency;
-    const detailOriginal = requestedCurrency === "original" || waitingForDetailFx;
-    const detailPnlCurrency = detailOriginal
-      ? selectedEntry.instrument.currency
-      : performanceTargetCurrency;
-    const detailRate = detailOriginal
-      ? new Decimal(1)
-      : fxConversion(selectedEntry.instrument.currency, performanceTargetCurrency, effectiveFxSnapshot ?? undefined).rate;
-    let detailPnl: string | null = null;
-    if (metrics.pnlAvailable !== false && metrics.netPnl !== null && detailRate) {
-      try {
-        const value = new Decimal(metrics.netPnl);
-        if (value.isFinite()) detailPnl = value.times(detailRate).toString();
-      } catch {
-        // Invalid amounts are unavailable, never treated as zero.
-      }
-    }
-
-    return (
-      <section className="trade-library trade-library-detail" aria-label="交易库">
-        <header className="library-detail-header">
-          <button
-            className="library-back"
-            aria-label="返回股票库"
-            onClick={() => {
-              updateBrowseState({
-                selectedInstrumentId: null,
-                selectedEpisodeId: null,
-              });
-            }}
-          >
-            <ArrowLeft size={15} />
-            返回股票库
-          </button>
-          <div>
-            <span className="eyebrow">
-              股票交易库 · {natureLabel(selectedEntry.tradeNature)}
-            </span>
-            <h1>
-              {selectedEntry.instrument.name}（
-              {selectedEntry.instrument.symbol}）
-            </h1>
-            <p>
-              {selectedEntry.tradingLabel} · {episode.accountLabel} · 当前回合 {episode.executions.length} 笔成交
-            </p>
-          </div>
-          {onInspectData && <button className="stock-data-entry" onClick={() => onInspectData(selectedEntry.instrument.id, selectedEpisode.episode.accountId)}>检查/修复数据</button>}
-          {onRefreshMarketData && <div className="library-market-actions">
-            <button type="button" className="secondary-action" aria-label="更新当前股票行情" disabled={pendingDaily || marketDataStatuses[selectedEntry.instrument.id] === "syncing"} onClick={() => onRefreshMarketData(selectedEntry.instrument.id)}><RefreshCw size={16} />{marketDataStatuses[selectedEntry.instrument.id] === "syncing" ? "正在更新…" : "更新行情"}</button>
-            <span role="status">{marketDataStatusLabel(marketDataStatuses[selectedEntry.instrument.id] ?? "not-requested")}</span>
-          </div>}
-          <button
-            className="library-open-review"
-            onClick={() =>
-              openFilteredReview(selectedEntry.instrument.id, episode.id, queueRows.map(row => row.item.episode.id))
-            }
-          >
-            <BookOpenCheck size={15} />
-            打开统一工作台
-          </button>
-        </header>
-
-        <div className="library-detail-layout">
-          <aside className="library-episode-rail" aria-label="交易回合列表">
-            <div className="library-episode-heading">
-              <span>交易回合</span>
-              <b>最近优先</b>
-            </div>
-            {selectedEntry.episodes.filter(item => detailIds.has(item.episode.id)).map((item) => {
-              const chronologicalNumber =
-                selectedEntry.episodeCount - selectedEntry.episodes.indexOf(item);
-              const active = item.episode.id === episode.id;
-              return (
-                <button
-                  key={item.episode.id}
-                  className={`library-episode-card ${active ? "active" : ""}`}
-                  aria-label={episodeLabel(item, chronologicalNumber)}
-                  onClick={() =>
-                    updateBrowseState({ selectedEpisodeId: item.episode.id })
-                  }
-                >
-                  <div>
-                    <strong>第 {chronologicalNumber} 次交易</strong>
-                    <span
-                      className={`library-position-chip ${item.episode.status}`}
-                    >
-                      {episodePositionLabel(item.episode)}
-                    </span>
-                  </div>
-                  <p>
-                    {formatMarketTradingDate(episodeOpeningDate(item.episode), item.episode.instrument.market)}—
-                    {item.episode.status === "closed"
-                      ? formatMarketTradingDate(episodeClosingDate(item.episode), item.episode.instrument.market)
-                      : "至今"}
-                  </p>
-                  <span className="library-review-status">
-                    {item.reviewStatus === "completed"
-                      ? "已复盘"
-                      : "待复盘"}
-                  </span>
-                  <div>
-                    <span>
-                      {item.episode.directionKnown === false || item.episode.accuracy?.reasons.includes("ambiguous-opening") ? "方向待核对" : item.episode.direction === "long" ? "多头" : "空头"} ·{" "}
-                      {item.metrics.buyCount} 买 / {item.metrics.sellCount} 卖
-                    </span>
-                    <b className={libraryMoneyClass(item.metrics.netPnl)}>
-                      {money(
-                        item.metrics.netPnl,
-                        selectedEntry.instrument.currency,
-                      )}
-                    </b>
-                  </div>
-                </button>
-              );
-            })}
-          </aside>
-
-          <div className="library-episode-content">
-            <div className="library-episode-summary">
-              <div>
-                <span className="eyebrow">当前回合</span>
-                <h2>第 {selectedNumber} 次交易</h2>
-                <p>
-                  {episode.accountLabel} ·{" "}
-                  {episode.directionKnown === false || episode.accuracy?.reasons.includes("ambiguous-opening") ? "方向待核对" : episode.direction === "long" ? "多头" : "空头"} ·{" "}
-                  {episodePositionLabel(episode)}
-                </p>
-              </div>
-              <div className="library-timeframes" aria-label="交易库K线周期">
-                <button
-                  className={timeframe === "1D" ? "active" : ""}
-                  onClick={() => onTimeframeChange("1D")}
-                >
-                  1D
-                </button>
-                <button
-                  className={timeframe === "1W" ? "active" : ""}
-                  onClick={() => onTimeframeChange("1W")}
-                >
-                  1W
-                </button>
-              </div>
-            </div>
-
-            <div className="library-metric-grid">
-              <div>
-                <span>净盈亏</span>
-                <strong className={libraryMoneyClass(detailPnl)}>
-                  {money(detailPnl, detailPnlCurrency)}
-                </strong>
-                {waitingForDetailFx && detailPnl !== null && <small>正在更新共享汇率</small>}
-                {!detailOriginal && <small>原币 {money(metrics.netPnl, selectedEntry.instrument.currency)}</small>}
-              </div>
-              <div>
-                <span>收益率</span>
-                <strong>
-                  {metrics.returnPercent === null
-                    ? "数据待补齐"
-                    : `${Number(metrics.returnPercent).toFixed(2)}%`}
-                </strong>
-              </div>
-              <div>
-                <span>成交</span>
-                <strong>
-                  {metrics.buyCount} 买 / {metrics.sellCount} 卖
-                </strong>
-              </div>
-              <div>
-                <span>费用</span>
-                <strong>{episode.executions.some(e => e.source.feeStatus === "unknown") ? "待核对" : feeCurrency(episode.executions) ? `${metrics.fees} ${feeCurrency(episode.executions)}` : "币种待核对"}</strong>
-              </div>
-              <div>
-                <span>R 倍数</span>
-                <strong>
-                  {selectedEpisode.rMultiple === null
-                    ? "—"
-                    : `${selectedEpisode.rMultiple}R`}
-                </strong>
-              </div>
-            </div>
-
-            {pendingDaily ? (
-              <div className="library-chart-empty" role="status">正在读取本地行情…</div>
-            ) : chartCandles.length > 0 ? (
-              <div className="library-chart">
-                <div className="library-chart-meta">
-                  <BarChart3 size={14} />
-                  <span>
-                    {timeframe === "1W" ? "周线" : "日线"} · 本地缓存 · 买卖点
-                  </span>
-                </div>
-                <LibraryInlineChart
-                  episodeId={episode.id}
-                  viewportKey={`${episode.id}:${timeframe}:${chartCandles[0]?.time ?? ""}:${chartCandles.at(-1)?.time ?? ""}`}
-                  focusRange={{start:episode.startedAt,end:episode.endedAt}}
-                  candles={chartCandles}
-                  executions={episode.executions}
-                  cursor={cursor}
-                  currency={selectedEntry.instrument.currency}
-                  averageCost={0}
-                  drawings={[]}
-                  activeTool="cursor"
-                  selectedDrawingId={null}
-                  plannedRiskAmount={undefined}
-                  settings={{
-                    version: 1,
-                    showGrid: true,
-                    showVolume: true,
-                    showExecutions: true,
-                    showAverageCost: true,
-                    colorScheme: "teal-red",
-                  }}
-                  onSelectDrawing={() => undefined}
-                  onCommand={() => undefined}
-                />
-              </div>
-            ) : (
-              <div className="library-chart-empty">
-                <Database size={20} />
-                <strong>{dailyReadStatuses?.[selectedEntry.instrument.id] === "storage-error" ? "日线读取失败" : "本地尚无行情"}</strong>
-                <span>使用上方“更新行情”补齐这只股票的数据。</span>
-              </div>
-            )}
-
-
-            {directory && !pendingDaily && onRequireFullData ? (
-              <ReviewReadBoundary key={episode.id} read={onRequireFullData} />
-            ) : reviewsHydrated && !pendingDaily ? (
-              <EpisodeReviewEditor
-                key={episode.id}
-                episodeId={episode.id}
-                instrumentId={selectedEntry.instrument.id}
-                netPnl={metrics.netPnl}
-                record={selectedEpisode.review}
-                onSave={async record => {
-                  await onSaveReview(record);
-                  if (!record.review.completed && !record.review.deferredReason) processedIds.current.delete(record.episodeId);
-                }}
-                onComplete={directory ? () => stockActions.current.continueReview() : continueReview}
-                {...reviewExtras?.(episode)}
-              />
-            ) : (
-              <section
-                className="episode-review-editor"
-                aria-label="正在读取当前回合复盘"
-                aria-live="polite"
-              >
-                正在读取本机复盘记录…
-              </section>
-            )}
-
-            {episode.executions.some(execution => execution.source.sourceReport) && <section className="simulation-source-report" aria-label="模拟交易源报告">
-              <h3>TradingView 源报告</h3>
-              <p>报告字段仅作来源对照，不并入本地成交账本的计算。</p>
-              {episode.executions.filter(execution => execution.source.sourceReport).map(execution => <details key={execution.id}>
-                <summary>交易 {execution.source.sourceTradeId} · 报告净盈亏 {money(execution.source.sourceReport!.netPnl, selectedEntry.instrument.currency)}</summary>
-                <dl><div><dt>报告收益率</dt><dd>{execution.source.sourceReport!.returnPercent}%</dd></div><div><dt>持仓 K 线</dt><dd>{execution.source.sourceReport!.durationBars}</dd></div></dl>
-              </details>)}
-            </section>}
-            <details className="library-execution-details">
-              <summary>成交明细 · 当前回合 {episode.executions.length} 笔</summary>
-            <div className="library-execution-table">
-              <div className="library-execution-head">
-                <span>时间</span>
-                <span>方向</span>
-                <span>数量</span>
-                <span>价格</span>
-                <span>费用</span>
-              </div>
-              {episode.executions.map((execution) => (
-                <div
-                  className="library-execution-row"
-                  data-testid="library-execution-row"
-                  key={execution.id}
-                >
-                  <span>
-                    <Clock3 size={12} />
-                    {formatEpisodeExecutionDate(execution)}
-                    {execution.source.sourceTimestampText && (
-                      <small
-                        title={`原始时间（${execution.source.sourceTimezone ?? "来源时区"}）`}
-                      >
-                        {execution.source.sourceTimestampText}
-                      </small>
-                    )}
-                  </span>
-                  <b
-                    className={
-                      execution.side === "buy" ? "positive" : "negative"
-                    }
-                  >
-                    {execution.side === "buy" ? "买入" : "卖出"}
-                  </b>
-                  <span>{execution.quantity}</span>
-                  <span>{execution.price}</span>
-                  <span>{feeLabel(execution)}</span>
-                </div>
-              ))}
-            </div>
-            </details>
-
-
-          </div>
-        </div>
-      </section>
-    );
+    return <LibraryEpisodeDetail
+      selectedEntry={selectedEntry}
+      selectedEpisode={selectedEpisode}
+      selectedNumber={selectedNumber}
+      detailEpisodeIds={detailIds}
+      candles={candlesByInstrument[selectedEntry.instrument.id] ?? []}
+      dailyReadStatuses={dailyReadStatuses}
+      pendingDaily={pendingDaily}
+      timeframe={timeframe}
+      onTimeframeChange={onTimeframeChange}
+      marketDataStatuses={marketDataStatuses}
+      onInspectData={onInspectData}
+      onRefreshMarketData={onRefreshMarketData}
+      openReview={(instrumentId, episodeId, ids) => openFilteredReview(instrumentId, episodeId, ids)}
+      queueIds={queueRows.map(row => row.item.episode.id)}
+      onSelectEpisode={episodeId => updateBrowseState({ selectedEpisodeId: episodeId })}
+      roomFxUpdating={roomFxUpdating}
+      requestedCurrency={requestedCurrency}
+      performanceTargetCurrency={performanceTargetCurrency}
+      effectiveFxSnapshot={effectiveFxSnapshot}
+      directory={directory}
+      onRequireFullData={onRequireFullData}
+      reviewsHydrated={reviewsHydrated}
+      onSaveReview={onSaveReview}
+      reviewExtras={reviewExtras}
+      onComplete={directory ? () => stockActions.current.continueReview() : continueReview}
+      markPending={markPending}
+      onBack={() => updateBrowseState({ selectedInstrumentId: null, selectedEpisodeId: null })}
+    />;
   }
 
   if (mode === "queue" && !selectionMissing) return (
     <section ref={sectionRef} className="trade-library" aria-label="交易库" onFocusCapture={captureFocus}>
-      {libraryHeader}{simulationScopeNotice}{fxRatesStrip}{performanceSummaryView}
+      {libraryHeader}
       <ReviewQueue
         entries={entries}
         rows={browseRows}
@@ -1774,6 +981,8 @@ export function TradeLibrary({
         page={roundPage}
         onPageChange={page => updateBrowseState({ roundPage: page })}
         reportCurrency={reportCurrency}
+        selectedIds={selectedQueueIds}
+        onSelectionChange={updateQueueSelection}
       />
       {browseRows.length === 0 && emptyBrowseAction && <div className="library-empty-actions">{emptyBrowseAction}</div>}
     </section>
@@ -1783,9 +992,6 @@ export function TradeLibrary({
     <section ref={sectionRef} className="trade-library" aria-label="交易库" onFocusCapture={captureFocus}>
       {selectionMissing && <p role="alert" className="navigation-notice">原股票或交易回合已变化，请重新选择。<button type="button" onClick={() => updateBrowseState({ selectedInstrumentId: null, selectedEpisodeId: null })}>重新选择</button></p>}
       {libraryHeader}
-      {simulationScopeNotice}
-      {!showingFills && fxRatesStrip}
-      {!showingFills && performanceSummaryView}
 
       {showingFills && hasImportedEntries ? (
         <LiveFillList browse={browseState} update={updateBrowseState} activity={homeActivity}

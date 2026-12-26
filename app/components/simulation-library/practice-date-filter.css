@@ -5,7 +5,7 @@
 .preview-date-filter-controls button, .preview-date-filter-panel button, .preview-date-filter-panel input { min-height: 36px; color: #e6edf7; background: #111a26; border: 1px solid #283448; border-radius: 6px; padding: 0 10px; font: inherit; }
 .preview-date-filter-controls button, .preview-date-filter-panel button { cursor: pointer; }
 .preview-date-filter button:focus-visible, .preview-date-filter input:focus-visible { outline: 2px solid #6ca8ff; outline-offset: 2px; }
-.preview-date-filter-panel { position: fixed; z-index: 1000; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; display: grid; gap: 10px; padding: 14px; color: #e6edf7; background: #111a26; border: 1px solid #283448; border-radius: 8px; box-shadow: 0 8px 24px #0008; }
+.preview-date-filter-panel { position: fixed; z-index: var(--z-date-filter); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; display: grid; gap: 10px; padding: 14px; color: #e6edf7; background: #111a26; border: 1px solid #283448; border-radius: 8px; box-shadow: 0 8px 24px #0008; }
 .preview-date-filter-panel label { display: grid; gap: 4px; }
 .preview-date-filter-panel { width: 320px; box-sizing: border-box; }
 .preview-date-filter-panel p { margin: 0; color: #ff8592; }
@@ -13,7 +13,7 @@
 .preview-date-filter-panel .preview-date-filter-presets { flex-wrap: wrap; justify-content: flex-start; }
 .preview-date-filter-panel button:disabled { opacity: .5; cursor: not-allowed; }
 
-.preview-date-filter-panel { font: 14px/20px sans-serif; }
+.preview-date-filter-panel { font: 14px/20px var(--font-ui); }
 .preview-date-filter-panel button:focus-visible, .preview-date-filter-panel input:focus-visible { outline: 2px solid #6ca8ff; outline-offset: 2px; }
 .preview-date-filter-label { line-height: 16px; }
 .preview-date-filter-controls > button { font-size: 14px; line-height: 20px; }

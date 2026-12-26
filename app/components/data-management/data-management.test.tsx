@@ -113,6 +113,85 @@ describe("DataManagement", () => {
     expect(importTab).toHaveFocus();
   });
 
+  it("restores the import queue query, selection, raw disclosure, and tab focus", async () => {
+    const user = userEvent.setup();
+    const { rerender, props } = renderPage({
+      qualitySlot: <output aria-label="数据健康内容">数据健康明细内容</output>,
+      marketRefresh: {
+        ...propsForRefresh(),
+        state: {
+          ...EMPTY_GLOBAL_MARKET_REFRESH,
+          total: 3,
+          processed: 3,
+          failed: 3,
+          retryable: 3,
+          failureDetails: ["002610", "600000", "000001"].map(symbol => ({
+            instrumentId: `CN:${symbol}`,
+            symbol,
+            market: "CN",
+            requestedAt: "2026-12-25T09:00:00.000Z",
+            intervals: [{ interval: "1D" as const, status: "error" as const, reason: `${symbol} 原文 ${"长文本".repeat(90)}` }],
+          })),
+        },
+      },
+    });
+
+    await user.click(screen.getByText("查看待重试明细（3 个标的）"));
+    const search = screen.getByRole("searchbox", { name: "按代码查找待重试明细" });
+    await user.type(search, "002610");
+    await user.click(screen.getByRole("option", { name: /^002610/ }));
+    await user.click(screen.getByRole("tab", { name: "数据健康" }));
+    await user.click(screen.getByRole("tab", { name: "导入记录" }));
+
+    expect(screen.getByRole("tab", { name: "导入记录" })).toHaveFocus();
+    expect(screen.getByRole("searchbox", { name: "按代码查找待重试明细" })).toHaveValue("002610");
+    expect(screen.getByRole("option", { name: /^002610/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(/002610 · CN:002610/)).toBeVisible();
+
+    const raw = () => screen.getByText(/002610 · CN:002610/).closest("details")!;
+    await user.click(raw().querySelector("summary")!);
+    await user.click(screen.getByRole("tab", { name: "数据健康" }));
+    await user.click(screen.getByRole("tab", { name: "导入记录" }));
+    expect(raw().open).toBe(false);
+    await user.click(screen.getByRole("button", { name: "清空待重试明细筛选" }));
+    const running = { ...props.marketRefresh, state: { ...props.marketRefresh.state!, running: true } };
+    rerender(<DataManagement {...props} marketRefresh={running} />);
+    rerender(<DataManagement {...props} />);
+    await user.click(screen.getByText("查看待重试明细（3 个标的）"));
+    expect(screen.getByRole("searchbox", { name: "按代码查找待重试明细" })).toHaveValue("");
+  });
+
+  it("restores a matching quality disclosure and issue-list position without reviving a changed row", async () => {
+    const user = userEvent.setup();
+    const qualitySlot = (
+      <section aria-label="数据质量明细" data-quality-panel>
+        <article aria-label="交易盈亏可信度" data-quality-dimension="transaction">
+          <details data-quality-detail="transaction"><summary>交易盈亏可信度详情</summary><p>原因</p></details>
+          <ul data-quality-issue-list data-quality-dimension="transaction">{Array.from({ length: 25 }, (_, index) => <li key={index} data-quality-row-key={`transaction:${index}`}>回合 {index + 1} · {index === 18 ? "588000" : ""}</li>)}</ul>
+        </article>
+        {(["holdings", "historical", "fx"] as const).map(dimension => (
+          <article key={dimension} aria-label={dimension} data-quality-dimension={dimension}>
+            <details data-quality-detail={dimension}><summary>查看原因与受影响对象</summary><p>原因</p></details>
+          </article>
+        ))}
+      </section>
+    );
+    const { rerender, props } = renderPage({ qualitySlot, resumeScopeKey: "same-scope" });
+
+    await user.click(screen.getByRole("tab", { name: "数据健康" }));
+    const details = screen.getByText("交易盈亏可信度详情");
+    await user.click(details);
+    const list = document.querySelector<HTMLElement>("[data-quality-issue-list]")!;
+    list.scrollTop = 148;
+    // A quality card can ask the workspace to switch tabs directly.
+    rerender(<DataManagement {...props} activeTab="import" />);
+    rerender(<DataManagement {...props} activeTab="quality" />);
+
+    expect(screen.getByText("交易盈亏可信度详情").closest("details")).toHaveAttribute("open");
+    expect(screen.getAllByText("查看原因与受影响对象").filter(summary => summary.closest("details")?.open)).toHaveLength(0);
+    expect(document.querySelector<HTMLElement>("[data-quality-issue-list]")?.scrollTop).toBe(148);
+  });
+
   it("unmounts quality drafts when leaving the quality panel", async () => {
     const user = userEvent.setup();
     renderPage({
@@ -251,15 +330,17 @@ describe("SettingsPage", () => {
     });
 
     const cards = [
-      screen.getByRole("region", { name: "TradingView 账户迁移预览" }),
       screen.getByRole("region", { name: "本金与参考收益率配置" }),
       screen.getByRole("region", { name: "汇率" }),
       screen.getByRole("region", { name: "现金基准" }),
+      screen.getByRole("region", { name: "TradingView 账户迁移预览" }),
     ];
     expect(cards[0].compareDocumentPosition(cards[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(cards[1].compareDocumentPosition(cards[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(cards[2].compareDocumentPosition(cards[3]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByLabelText("迁移内容")).toHaveTextContent("只读迁移预览");
+    expect(screen.getByRole("heading", { name: "TradingView 账户迁移预览" })).toBeVisible();
+    expect(screen.getByText("预览和回退预检只读；确认提交才写入归并记录")).toBeVisible();
     expect(screen.getByLabelText("本金内容")).toHaveTextContent("本金表单");
     expect(screen.getByLabelText("汇率内容")).toHaveTextContent("汇率表单");
     expect(screen.getByLabelText("现金内容")).toHaveTextContent("现金表单");

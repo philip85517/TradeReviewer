@@ -1,5 +1,7 @@
 "use client";
 
+import { usePagerFocus } from "./use-pager-focus";
+
 import { Fragment, useEffect, useRef, useState } from "react";
 import { episodePositionLabel } from "./episode-position";
 import { formatLibraryMoney, libraryMoneyClass } from "./library-money";
@@ -36,6 +38,8 @@ type Props = {
   page?: number;
   onPageChange?: (page: number) => void;
   reportCurrency?: "original" | RoomTargetCurrency;
+  selectedIds?: ReadonlySet<string>;
+  onSelectionChange?: (ids: ReadonlySet<string>) => void;
 };
 
 const REVIEW_QUEUE_PAGE_SIZE = 100;
@@ -106,7 +110,7 @@ function isPerformanceSort(sort: ReviewQueueSort) {
   return sort === "net-profit" || sort === "net-loss" || sort === "return-high" || sort === "return-low";
 }
 
-export function ReviewQueue({ entries, rows, sort: activeSort, onSort, onOpen, performanceByEpisode, performanceSortAvailability, page = 1, onPageChange, reportCurrency = "CNY" }: Props) {
+export function ReviewQueue({ entries, rows, sort: activeSort, onSort, onOpen, performanceByEpisode, performanceSortAvailability, page = 1, onPageChange, reportCurrency = "CNY", selectedIds: controlledSelectedIds, onSelectionChange }: Props) {
   const [localPage, setLocalPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [visibleColumns, setVisibleColumns] = useState<Record<OptionalColumn, boolean>>(() => {
@@ -123,11 +127,13 @@ export function ReviewQueue({ entries, rows, sort: activeSort, onSort, onOpen, p
   const pageCount = Math.max(1, Math.ceil(rows.length / REVIEW_QUEUE_PAGE_SIZE));
   const requestedPage = onPageChange ? page : localPage;
   const currentPage = Math.min(Math.max(requestedPage, 1), pageCount);
+  const capturePagerFocus = usePagerFocus(currentPage);
   useEffect(() => {
     if (onPageChange && requestedPage !== currentPage) onPageChange(currentPage);
   }, [currentPage, onPageChange, requestedPage]);
   const pageStart = (currentPage - 1) * REVIEW_QUEUE_PAGE_SIZE;
   const visibleRows = rows.slice(pageStart, pageStart + REVIEW_QUEUE_PAGE_SIZE);
+  const activeSelectedIds = controlledSelectedIds ?? selectedIds;
   const changePage = (nextPage: number) => {
     if (onPageChange) onPageChange(nextPage);
     else setLocalPage(nextPage);
@@ -170,13 +176,17 @@ export function ReviewQueue({ entries, rows, sort: activeSort, onSort, onOpen, p
       <small aria-hidden="true">{sortDirection("return") === "降序" ? "↓" : sortDirection("return") === "升序" ? "↑" : "↕"}</small>
     </button>
   );
-  const selectedRows = rows.filter(row => selectedIds.has(row.item.episode.id));
+  const selectedRows = rows.filter(row => activeSelectedIds.has(row.item.episode.id));
   const firstSelectedRow = useRef<HTMLDivElement>(null);
-  const toggleSelected = (id: string) => setSelectedIds(current => {
-    const next = new Set(current);
+  const updateSelection = (next: Set<string>) => {
+    if (controlledSelectedIds === undefined) setSelectedIds(next);
+    onSelectionChange?.(next);
+  };
+  const toggleSelected = (id: string) => {
+    const next = new Set(activeSelectedIds);
     if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
+    updateSelection(next);
+  };
   const openSelected = () => {
     if (!selectedRows[0]) return;
     // The batch button is disabled when the selection resets on return.
@@ -191,8 +201,11 @@ export function ReviewQueue({ entries, rows, sort: activeSort, onSort, onOpen, p
     <section className="review-queue" aria-label="回合复盘队列">
       <div className="review-queue-batch-toolbar" aria-label="批量复盘操作">
         <span>已选 {selectedRows.length} 个回合</span>
-        <button type="button" data-library-focus="queue-clear-selection" onClick={() => setSelectedIds(new Set())} disabled={selectedIds.size === 0}>取消选择</button>
+        <button type="button" data-library-focus="queue-clear-selection" onClick={() => updateSelection(new Set())} disabled={activeSelectedIds.size === 0}>取消选择</button>
         <button type="button" data-library-focus="queue-open-selected" className="primary-action" onClick={openSelected} disabled={selectedRows.length === 0}>加入本次复盘队列</button>
+        <span className="review-queue-scope">
+          {rows.length ? "“开始复盘”从当前筛选的待复盘回合开始，不受勾选影响。" : "当前筛选无回合，请调整条件后再开始。"}
+        </span>
         {!visibleColumns.return && returnSort}
         <details open={columnsOpen} onToggle={event => setColumnsOpen(event.currentTarget.open)}>
           <summary>列设置</summary>
@@ -272,7 +285,7 @@ export function ReviewQueue({ entries, rows, sort: activeSort, onSort, onOpen, p
               }}
               aria-label={accessibleName}
             >
-              <input type="checkbox" data-library-focus={`queue-select:${item.episode.id}`} aria-label={`选择复盘回合 ${presentation.primaryName} ${formattedOpeningDate}`} checked={selectedIds.has(item.episode.id)} onClick={event => event.stopPropagation()} onChange={() => toggleSelected(item.episode.id)} />
+              <input type="checkbox" data-library-focus={`queue-select:${item.episode.id}`} aria-label={`选择复盘回合 ${presentation.primaryName} ${formattedOpeningDate}`} checked={activeSelectedIds.has(item.episode.id)} onClick={event => event.stopPropagation()} onChange={() => toggleSelected(item.episode.id)} />
               <span className="review-queue-identity"><strong title={presentation.originalName}>{presentation.primaryName}</strong><small>{presentation.secondaryName}{presentation.hasChineseName ? "" : " · 中文名未补全"}</small>{visibleColumns.account && <small data-column="account">账户 · {accountDisplayLabel}</small>}</span>
               <span className="review-queue-window"><strong>{formattedOpeningDate}—{formattedClosingDate ?? positionLabel}</strong><small>{reviewQueueMarketLabel(entry.instrument.market)}{visibleColumns.source && sourceLabel && <> · {sourceLabel}</>} · {item.metrics.buyCount + item.metrics.sellCount} 笔成交{visibleColumns.source && brokerTags.length > 0 && <span className="review-queue-broker-tags" aria-label="来源券商">{brokerTags.map(tag => <span key={tag.id}>{tag.label}</span>)}</span>}</small></span>
               <span className={`review-queue-result ${resultClass}`}>
@@ -303,7 +316,7 @@ export function ReviewQueue({ entries, rows, sort: activeSort, onSort, onOpen, p
           </Fragment>;
         })}
       </div>
-      {pageCount > 1 && <nav className="review-queue-pagination" aria-label="回合列表分页">
+      {pageCount > 1 && <nav className="review-queue-pagination" aria-label="回合列表分页" onClickCapture={capturePagerFocus}>
         <button type="button" aria-label="上一页" disabled={currentPage <= 1} onClick={() => changePage(currentPage - 1)}>上一页</button>
         <span>显示第 {pageStart + 1}–{Math.min(pageStart + REVIEW_QUEUE_PAGE_SIZE, rows.length)} 个，共 {rows.length} 个回合</span>
         <button type="button" aria-label="下一页" disabled={currentPage >= pageCount} onClick={() => changePage(currentPage + 1)}>下一页</button>

@@ -26,14 +26,18 @@ function display(value: string | null, suffix = "") {
     : "—";
 }
 
-function SideSummary({ label, side }: { label: string; side: OutcomeDiagnosticSide }) {
+function returnMeasure(side: "loss" | "profit") {
+  return side === "loss" ? "亏损收益率绝对值" : "盈利收益率";
+}
+
+function SideSummary({ label, side }: { label: "亏损侧" | "盈利侧"; side: OutcomeDiagnosticSide }) {
   return (
     <article style={cardStyle}>
       <h3 style={{ margin: "0 0 8px", fontSize: 13 }}>{label}</h3>
       <dl style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, margin: 0 }}>
-        <div><dt style={{ color: "#8fa5bd", fontSize: 11 }}>样本</dt><dd style={{ margin: "3px 0 0" }}>{side.sampleCount}</dd></div>
+        <div><dt style={{ color: "#8fa5bd", fontSize: 11 }}>同侧有效收益率样本</dt><dd style={{ margin: "3px 0 0" }}>{side.sampleCount}</dd></div>
         <div><dt style={{ color: "#8fa5bd", fontSize: 11 }}>广度</dt><dd style={{ margin: "3px 0 0" }}>{display(side.breadthPercent, "%")}</dd></div>
-        <div><dt style={{ color: "#8fa5bd", fontSize: 11 }}>最差/最佳 20% 尾部集中度</dt><dd style={{ margin: "3px 0 0" }}>{display(side.tailConcentrationPercent, "%")}</dd></div>
+        <div><dt style={{ color: "#8fa5bd", fontSize: 11 }}>{label === "亏损侧" ? "最差" : "最佳"} 20% 集中度</dt><dd style={{ margin: "3px 0 0" }}>{side.tailEpisodeIds.length} / {side.sampleCount} 笔 · {display(side.tailConcentrationPercent, "%")}</dd></div>
         <div><dt style={{ color: "#8fa5bd", fontSize: 11 }}>最大绝对收益率</dt><dd style={{ margin: "3px 0 0" }}>{display(side.maximumAbsolutePercent, "%")}</dd></div>
       </dl>
       {side.status === "insufficient-sample" && <p style={{ margin: "9px 0 0", color: "#f0c674", fontSize: 12 }}>样本不足，不生成正式诊断</p>}
@@ -98,15 +102,19 @@ function DiagnosticCard({
       </header>
       <p style={{ margin: "8px 0", color: "#c9d8e9", fontSize: 12, lineHeight: 1.6 }}>{diagnostic.conclusion}</p>
       <p style={{ margin: "6px 0", color: "#c9d8e9", fontSize: 12 }}>
-        {diagnostic.side === "loss" ? "亏损" : "盈利"}广度 {display(diagnostic.breadthPercent, "%")} · {diagnostic.side === "loss" ? "最差" : "最佳"} 20% 尾部集中度 {display(diagnostic.tailConcentrationPercent, "%")}
+        {diagnostic.side === "loss" ? "亏损" : "盈利"}广度 {display(diagnostic.breadthPercent, "%")} · {diagnostic.sampleCount} × 20% 向上取整为 {diagnostic.evidenceEpisodeIds.length} 笔
+      </p>
+      <p style={{ margin: "6px 0", color: "#c9d8e9", fontSize: 12, lineHeight: 1.6 }}>
+        {diagnostic.side === "loss" ? "最差" : "最佳"} {diagnostic.evidenceEpisodeIds.length} 笔的{returnMeasure(diagnostic.side)}之和，占全部 {diagnostic.sampleCount} 笔{returnMeasure(diagnostic.side)}之和的 <strong>{display(diagnostic.tailConcentrationPercent, "%")}</strong>。
       </p>
       <p style={{ margin: "6px 0", color: "#8fa5bd", fontSize: 11 }}>
         时间范围：{diagnostic.timeRange.start}—{diagnostic.timeRange.end}
       </p>
       <p style={{ margin: "6px 0", color: "#8fa5bd", fontSize: 11 }}>
-        阈值：同侧样本至少 {diagnostic.threshold.minimumSideSampleCount} 笔；尾部占比 {diagnostic.threshold.tailSharePercent}%；亏损广度至少/低于 {diagnostic.threshold.breadthThresholdPercent}% 的边界按规则区分普遍与集中；最大/中位绝对收益率至少 {diagnostic.threshold.maxToMedianRatio} 倍时可独立触发尾部诊断。
+        阈值：同侧样本至少 {diagnostic.threshold.minimumSideSampleCount} 笔，集中度分界 {diagnostic.threshold.tailSharePercent}%，广度分界 {diagnostic.threshold.breadthThresholdPercent}%。
+        {diagnostic.side === "loss" && <>最大亏损率绝对值达到中位数的 {diagnostic.threshold.maxToMedianRatio} 倍时，也会触发大亏诊断。</>}
       </p>
-      <p style={{ margin: "6px 0", color: "#8fa5bd", fontSize: 11 }}>计算 v{diagnostic.calculationVersion} · 口径：费用后收益率 · 尾部方法：最差/最佳 20% 按绝对收益率取整</p>
+      <p style={{ margin: "6px 0", color: "#8fa5bd", fontSize: 11 }}>计算 v{diagnostic.calculationVersion} · 口径：费用后收益率；亏损按收益率绝对值</p>
       <div style={{ display: "grid", gap: 5, marginTop: 10 }}>
         <EpisodeLinks diagnosticId={diagnostic.id} kind="证据" episodeIds={diagnostic.evidenceEpisodeIds} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
         <EpisodeLinks diagnosticId={diagnostic.id} kind="反例" episodeIds={diagnostic.counterexampleEpisodeIds} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
@@ -122,7 +130,7 @@ export function OutcomeDiagnostics({ report, facts, onOpenEpisode }: Props) {
       <header>
         <span style={{ color: "#7cd4c6", fontSize: 11 }}>TAIL DIAGNOSTICS</span>
         <h2 style={{ margin: "3px 0 4px", fontSize: 16 }}>尾部结构诊断</h2>
-        <p style={{ margin: 0, color: "#aebed1", fontSize: 12, lineHeight: 1.6 }}>诊断只描述当前样本的收益分布，不代表因果或交易建议；未知收益率不会按 0 计入。</p>
+        <p style={{ margin: 0, color: "#aebed1", fontSize: 12, lineHeight: 1.6 }}>集中度 = 同侧前 20% 的收益率之和 ÷ 该侧全部收益率之和。按绝对值从大到小排序，笔数向上取整。亏损取绝对值，未知收益率不计入。</p>
       </header>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10, marginTop: 14 }}>
         <SideSummary label="亏损侧" side={report.sides.loss} />

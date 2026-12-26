@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { StrategyDefinition, StrategyDefinitionInput, StrategyRun } from "../../lib/contracts/strategy";
 import { DefinitionEditor } from "./definition-editor";
-import { strategyApi as api } from "./strategy-api";
+import { strategyApi as api, matchesSave, UnconfirmedSave } from "./strategy-api";
 import { RunPanel } from "./run-panel";
 import { LinkedReviews, readReviewPosition } from "./linked-reviews";
 import "./workbench.css";
@@ -18,12 +18,14 @@ export function StrategyWorkbench() {
   const [selected, setSelected] = useState<StrategyDefinition>();
   const [run, setRun] = useState<StrategyRun>();
   const [editor, setEditor] = useState<"new" | "edit">();
+  const [pendingCheck, setPendingCheck] = useState<StrategyDefinitionInput>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [linked, setLinked] = useState(false);
   const [position, setPosition] = useState<ReturnType<typeof readReviewPosition>>();
   const linkedTrigger = useRef<HTMLButtonElement>(null);
+  const editorTrigger = useRef<HTMLButtonElement>(null);
   const inFlight = useRef(false);
 
   useEffect(() => {
@@ -72,12 +74,43 @@ export function StrategyWorkbench() {
     setSelected(definition);
     setRun(active);
   }
+  useEffect(() => {
+    if (editor || busy || !editorTrigger.current) return;
+    if (document.activeElement === document.body) editorTrigger.current.focus({ preventScroll: true });
+    editorTrigger.current = null;
+  }, [editor, busy]);
+
+  const previous = editor === "edit" ? selected : undefined;
+  function saved(next: StrategyDefinition) {
+    setItems([next, ...items.filter(d => d.id !== next.id)]);
+    choose(next);
+    setPendingCheck(undefined);
+    setEditor(undefined);
+  }
   function save(input: StrategyDefinitionInput) {
     void execute(async () => {
-      const next = await api.save(input, editor === "edit" ? selected : undefined);
-      setItems([next, ...items.filter(d => d.id !== next.id)]);
-      choose(next);
-      setEditor(undefined);
+      try {
+        saved(await api.save(input, previous));
+      } catch (e) {
+        if (e instanceof UnconfirmedSave) setPendingCheck(input);
+        throw e;
+      }
+    });
+  }
+  function verifySave() {
+    if (!pendingCheck) return;
+    void execute(async () => {
+      const definitions = await api.list();
+      const candidates = definitions.filter(d => previous ? d.id === previous.id && d.version !== previous.version
+        : d.name === pendingCheck.name && !items.some(old => old.id === d.id));
+      if (candidates.length === 1 && matchesSave(candidates[0], pendingCheck, previous)) {
+        saved(candidates[0]);
+      } else if (candidates.length) {
+        setError("列表中有其他变更。请复制草稿后刷新核对，避免重复提交。");
+      } else {
+        setPendingCheck(undefined);
+        setError("暂未查到本次保存。请确认未写入后再提交。");
+      }
     });
   }
   function remove() {
@@ -90,9 +123,20 @@ export function StrategyWorkbench() {
       if (remaining[0]) setRun(await api.latest(remaining[0]));
     });
   }
-  const open = (action: "new" | "edit") => { setError(""); setEditor(action); };
+  const open = (action: "new" | "edit", trigger: HTMLButtonElement) => {
+    setError("");
+    editorTrigger.current = trigger;
+    setEditor(action);
+  };
+  const closeEditor = () => {
+    setPendingCheck(undefined);
+    setEditor(undefined);
+    setError("");
+  };
   return <main className="st-workbench">
-    <header className="st-heading">
+    <header className="st-heading" onKeyDown={e => {
+      if (e.key === "Enter" && e.repeat && e.target instanceof HTMLButtonElement) e.preventDefault();
+    }}>
       <div><h1>策略工作台</h1><p>日涨幅轮动（演示） · 双标的模拟行情 · 人民币</p></div>
       <div className="st-actions">
         {selected && <>
@@ -104,11 +148,11 @@ export function StrategyWorkbench() {
             {items.map(d => <option key={d.id} value={d.id}>{d.name} · v{d.version}</option>)}
           </select>
           <button ref={linkedTrigger} disabled={busy} aria-haspopup="dialog" onClick={() => setLinked(true)}>关联复盘</button>
-          <button disabled={busy} onClick={() => open("edit")}>编辑</button>
+          <button disabled={busy} onClick={e => open("edit", e.currentTarget)}>编辑</button>
           <button disabled={busy} onClick={remove}>删除</button>
         </>}
         <button className="st-primary" disabled={busy || (!items.length && !!error)}
-          onClick={() => open("new")}>新建策略</button>
+          onClick={e => open("new", e.currentTarget)}>新建策略</button>
       </div>
     </header>
     {linked && selected && <LinkedReviews definition={selected} position={position} close={() => {
@@ -123,7 +167,7 @@ export function StrategyWorkbench() {
       <button disabled={busy} onClick={() => { setBusy(true); setError(""); setAttempt(a => a + 1); }}>重新读取</button>
     </div>}
     {editor && <DefinitionEditor definition={editor === "edit" ? selected : undefined}
-      busy={busy} error={error} save={save} cancel={() => { setEditor(undefined); setError(""); }} />}
+      busy={busy} error={error} verify={pendingCheck ? verifySave : undefined} save={save} cancel={closeEditor} />}
     {selected && run ? <RunPanel key={run.id} definition={selected} run={run}
       busy={busy} suspended={linked || !!editor || !!error}
       advance={() => execute(async () => setRun(await api.advance(run)))}

@@ -5,6 +5,7 @@ import { writeSync } from 'node:fs';
 import path from 'node:path';
 import { trackTestProcess } from './test-resource-process.mjs';
 import { createTestSession, cleanupExpiredSessions } from './test-resources.mjs';
+import { isDiskFailure, scanDisk } from './disk-scan.mjs';
 
 const cwd = process.cwd();
 const args = process.argv.slice(2);
@@ -27,6 +28,7 @@ try {
     }
     if (args.shift() !== '--' || !args.length) throw Error('Usage: run [options] -- command args...');
     const session = createTestSession({ cwd, ...options });
+    let diskFailure = false;
     let child, log, reason, code = 1, cleanupSafe = true, logBytes = 0, truncated = false, tracked, shutdown, processResult, result, finishResult, logWriteFailed = false, outputTail = Buffer.alloc(0);
     const limit = 8 * 1024 * 1024;
     let notifyStop;
@@ -44,13 +46,15 @@ try {
       tracked = trackTestProcess(child);
       if (reason) stop(reason);
       const write = chunk => {
+        // Remember early disk errors even if subsequent logs push them out of the retained tail.
+        diskFailure ||= isDiskFailure(outputTail.subarray(-64).toString() + chunk.toString());
         outputTail = Buffer.concat([outputTail, chunk]).subarray(-4096);
         if (logWriteFailed) return;
         try {
         const remaining = limit - logBytes;
         if (remaining > 0) { const part = chunk.subarray(0, remaining); logBytes += part.length; writeSync(log.fd, part); }
         if (chunk.length > remaining && !truncated) { truncated = true; writeSync(log.fd, Buffer.from('\n[output truncated]\n')); }
-        } catch { logWriteFailed = true; stop('log write failed'); }
+        } catch (error) { diskFailure ||= isDiskFailure(error); logWriteFailed = true; stop('log write failed'); }
       };
       child.stdout.on('data', write); child.stderr.on('data', write);
       child.stdout.on('error', () => stop('log stream failed')); child.stderr.on('error', () => stop('log stream failed'));
@@ -60,20 +64,31 @@ try {
       if (result.error) reason ||= `spawn failed (${result.error.code || 'error'})`;
       else if (result.exit !== 0 || result.signal) reason ||= `child failed (${result.exit ?? result.signal})`;
       code = reason ? 1 : 0;
-    } catch (error) { reason ||= error.message; }
+    } catch (error) {
+      reason ||= error.message;
+      diskFailure ||= isDiskFailure(error);
+    }
     finally {
       clearInterval(interval); clearTimeout(timer);
       if (tracked) {
         try { processResult = await (shutdown || tracked.stop()); cleanupSafe = processResult.safe; }
         catch (error) { cleanupSafe = false; processResult = { safe: false, error: String(error.message).slice(0, 160) }; }
       }
-      if (log) await log.close().catch(() => { cleanupSafe = false; });
+      if (log) await log.close().catch(error => { diskFailure ||= isDiskFailure(error); cleanupSafe = false; });
       try { finishResult = await session.finish({ status: code === 0 && cleanupSafe ? 'PASS' : 'FAIL', summary: JSON.stringify({ reason: reason || 'completed', exit: result?.exit, signal: result?.signal, spawnError: result?.error?.code, process: processResult, outputTail: code === 0 ? undefined : outputTail.toString('utf8') }), cleanupSafe }); }
-      catch (error) { finishResult = { root: session.root, removed: error.resourcesRemoved === true, cleanupError: String(error.message).slice(0, 256) }; code = 1; }
+      catch (error) { diskFailure ||= isDiskFailure(error); finishResult = { root: session.root, removed: error.resourcesRemoved === true, cleanupError: String(error.message).slice(0, 256) }; code = 1; }
       process.off('SIGINT', onInt); process.off('SIGTERM', onTerm);
     }
-    console.log(JSON.stringify({ status: code === 0 && cleanupSafe ? 'PASS' : 'FAIL', reason: reason || undefined, exit: result?.exit, signal: result?.signal, spawnError: result?.error?.code, cleanupSafe, process: processResult, resources: finishResult }));
+    const diskDiagnostic = (code !== 0 || !cleanupSafe) && (diskFailure || isDiskFailure(reason) || isDiskFailure(result?.error))
+      ? scanDisk(cwd) : undefined;
+    console.log(JSON.stringify({ status: code === 0 && cleanupSafe ? 'PASS' : 'FAIL', reason: reason || undefined, exit: result?.exit, signal: result?.signal, spawnError: result?.error?.code, cleanupSafe, process: processResult, resources: finishResult, diskDiagnostic }));
     if (!cleanupSafe) code = 1;
     process.exitCode = code;
   } else throw Error('Usage: run-isolated-test.mjs run|cleanup');
-} catch (error) { console.error(error.message); process.exitCode = 1; }
+} catch (error) {
+  if (mode === 'run' && isDiskFailure(error)) {
+    console.error(JSON.stringify({ diskDiagnostic: scanDisk(cwd) }));
+  }
+  console.error(error.message);
+  process.exitCode = 1;
+}

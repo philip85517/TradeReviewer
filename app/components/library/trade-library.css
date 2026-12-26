@@ -184,6 +184,25 @@
   font-size: 14px;
 }
 
+@media (min-width: 1040px) {
+  .trade-library .library-shared-browse-controls :is(
+    select[aria-label="按市场筛选"],
+    select[aria-label="按复盘状态筛选"]
+  ) {
+    border-color: var(--scope-control-border, #34445b);
+    border-radius: var(--scope-control-radius, 6px);
+    background-color: var(--scope-control-background, #111a2b);
+  }
+
+  .trade-library .library-shared-browse-controls :is(
+    select[aria-label="按市场筛选"],
+    select[aria-label="按复盘状态筛选"]
+  ):focus-visible {
+    outline: 2px solid var(--scope-control-focus, #9ecaff);
+    outline-offset: 1px;
+  }
+}
+
 .library-shared-search {
   position: relative;
   --clear-size: 36px;
@@ -407,6 +426,15 @@
   font-size: 12px;
 }
 
+.trade-library .review-queue-scope { display: none; }
+@media (min-width: 1040px) {
+  .trade-library .review-queue-scope {
+    display: inline;
+    color: var(--muted);
+    font-size: 13px;
+  }
+}
+
 .trade-library .review-queue-batch-toolbar button {
   min-height: 36px;
 }
@@ -427,7 +455,7 @@
 .trade-library .review-queue-batch-toolbar details > div {
   position: absolute;
   right: 0;
-  z-index: 4;
+  z-index: var(--z-toolbar);
   display: grid;
   gap: 7px;
   min-width: 140px;
@@ -633,6 +661,14 @@
 
 .trade-library .review-queue-row { position: relative; padding-left: 46px; }
 .trade-library .review-queue-row > input[type="checkbox"] { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; margin: 0; accent-color: #5c9ef5; }
+@media (min-width: 760px) {
+  .trade-library .review-queue-row:focus,
+  .trade-library .review-queue-row:focus:hover {
+    /* Keep the restored target legible even while the pointer is over another row. */
+    background: var(--blue-soft, rgba(47, 128, 237, 0.12)) !important;
+    box-shadow: inset 4px 0 0 var(--link, #8fbfff), inset 0 0 0 1px rgba(143, 191, 255, 0.42);
+  }
+}
 .trade-library .review-queue-head-columns { padding-left: 46px; }
 .trade-library .review-queue-head { min-height: 40px; }
 .trade-library .review-queue-head-columns button {
@@ -765,6 +801,73 @@
 }
 
 .library-close-range { display: none; }
+
+/* Keep the live library's three labelled scope fields on a compact first row
+   at the middle desktop widths. Search and global tools share the following
+   row so the utility popovers keep a right-side anchor instead of wrapping to
+   the left edge. The run-selector layout is intentionally excluded. */
+@media (min-width: 1040px) and (max-width: 1159px) {
+  .trade-library .library-route-tabs.room-control-bar:not(:has([data-scope-field="run"])) {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) 220px max-content;
+    grid-template-rows: auto auto;
+    column-gap: 8px;
+    row-gap: 4px;
+    align-items: center;
+    height: auto;
+    min-height: 0;
+  }
+
+  .trade-library .library-route-tabs.room-control-bar:not(:has([data-scope-field="run"])) > [role="group"] {
+    grid-column: 1;
+    grid-row: 1;
+    flex-wrap: nowrap;
+    align-self: start;
+  }
+
+  .trade-library .library-route-tabs.room-control-bar:not(:has([data-scope-field="run"])) > .module-tabs {
+    grid-column: 2 / -1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .trade-library .library-route-tabs.room-control-bar:not(:has([data-scope-field="run"])) > .room-search {
+    grid-column: 3;
+    grid-row: 2;
+    width: 220px;
+    min-width: 220px;
+    margin: 0;
+  }
+
+  .trade-library .library-route-tabs.room-control-bar:not(:has([data-scope-field="run"])) > [aria-label="交易室全局工具"] {
+    grid-column: 4;
+    grid-row: 2;
+    margin: 0;
+  }
+
+  .trade-library .library-route-header[data-live-toolbar] .library-route-tools {
+    padding-block: 6px;
+  }
+
+  .trade-library .library-route-header[data-live-toolbar] .library-shared-browse-controls {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+}
+
+/* At 1160–1279 the wide header already hides scope captions.  Let the search
+   yield down to 170px so utilities stay on the same flex row as the search;
+   this also keeps the notification anchor at the right rather than leaving a
+   wrapped utility group at x=0. */
+@media (min-width: 1160px) and (max-width: 1279px) {
+  .trade-library .library-route-tabs.room-control-bar:not(:has([data-scope-field="run"])) > .room-search {
+    flex: 1 1 170px;
+    min-width: 170px;
+    max-width: 220px;
+    margin-left: auto;
+  }
+}
 
 @media (min-width: 1160px) {
   [data-live-toolbar] .library-route-tools { padding-block: 6px 0; gap: 6px; }

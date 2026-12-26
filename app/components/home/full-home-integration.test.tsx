@@ -139,7 +139,7 @@ it("keeps a single selected rail through a real homepage and live library round 
   const { rerender } = render(<AppShell><FullHomepage /></AppShell>);
   await screen.findByRole("region", { name: "持仓明细，可横向滚动" });
   const rail = screen.getByRole("navigation", { name: "主导航" });
-  const item = (name: string) => within(rail).getByRole("button", { name });
+  const item = (name: string) => within(rail).getByRole("link", { name });
   function expectCurrent(name: string) {
     expect(screen.getByRole("navigation", { name: "主导航" })).toBe(rail);
     expect(rail.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
@@ -292,7 +292,8 @@ it("enters a published holding through the live library, opens review, and resto
   await user.click(beginReview);
   await screen.findByRole("region", { name: "导入交易回忆复盘工作区" }, { timeout: 5000 });
   expect(screen.getByRole("heading", { name: "ROOMA ROOMA" })).toBeVisible();
-  expect(screen.getByText(/· 尚未保存/)).toBeVisible();
+  expect(screen.getByText("· 尚未保存")).toBeVisible();
+  expect(screen.getByText("买入前判断 · 已留存 0 份快照 · 尚未保存")).toHaveAttribute("role", "status");
   expect(screen.getByRole("button", { name: "返回交易库" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "返回交易库" }));
   await screen.findByRole("region", { name: "交易库" }, { timeout: 5000 });
@@ -445,4 +446,40 @@ it("directly opens a holding review from the three-month USD calendar and restor
   expect(screen.getByRole("button", { name: "移除原币 USD筛选" })).toBeVisible();
   await expectCalendar();
   expect(sessionStorage.getItem(FULL_CONTEXT_KEY)).toBeNull();
+});
+
+it("keeps repair reachable on failure and respects focus moved during a retry", async () => {
+  setupHome();
+  const user = userEvent.setup();
+  render(<FullHomepage />);
+  const repair = await screen.findByRole("button", { name: "一键修复" });
+  const attempt = Promise.withResolvers<Response>();
+  fixtureFetch.mockClear().mockReturnValueOnce(attempt.promise);
+  repair.focus();
+  await user.keyboard("{Enter}");
+  expect(repair).toHaveAttribute("aria-disabled", "true");
+  expect(repair).toHaveFocus();
+  await user.keyboard("{Enter} ");
+  expect(fixtureFetch).toHaveBeenCalledTimes(1);
+  attempt.resolve(Response.json({ error: "行情稍后再试" }, { status: 503 }));
+  await screen.findByText("行情稍后再试");
+  expect(repair).toHaveFocus();
+  expect(repair).not.toHaveAttribute("aria-disabled", "true");
+
+  const retry = Promise.withResolvers<Response>();
+  fixtureFetch.mockReturnValueOnce(retry.promise);
+  await user.keyboard("{Enter}");
+  await user.tab();
+  const moved = document.activeElement;
+  expect(moved).not.toBe(repair);
+  expect(moved).not.toBe(document.body);
+  retry.resolve(Response.json({ error: "请检查数据源" }, { status: 503 }));
+  await screen.findByText("请检查数据源");
+  expect(moved).toHaveFocus();
+  expect(fixtureFetch).toHaveBeenCalledTimes(2);
+
+  const months = screen.getByRole("button", { name: "近3个自然月" });
+  await user.click(months);
+  await waitFor(() => expect(months).toHaveAttribute("aria-pressed", "true"));
+  expect(screen.queryByText("请检查数据源")).not.toBeInTheDocument();
 });

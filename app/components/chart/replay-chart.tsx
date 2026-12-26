@@ -8,7 +8,6 @@ import {
   type CanonicalCaptureScene,
 } from "./canonical-chart-capture";
 import {
-  buildPreparedReplayChartMarkers as buildPreparedReplayChartMarkersFromFacts,
   executionDisplayTime,
   type ChartTimelineData,
   type ReplayChartMarker,
@@ -20,15 +19,8 @@ import {
 } from "./replay-marker-primitive";
 export { executionDisplayTime, createExecutionMarkerPrimitive };
 export type { ChartTimelineData, ReplayChartMarker, ReplayExecutionMarkerPrimitive };
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type {
-  IChartApi,
-  IPriceLine,
-  ISeriesApi,
-  Logical,
-  Time,
-  TickMarkType,
-} from "lightweight-charts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { IChartApi, IPriceLine, ISeriesApi, Time, TickMarkType } from "lightweight-charts";
 
 import type {
   DrawingTool,
@@ -37,15 +29,9 @@ import type {
 import type { DrawingCommand } from "../../lib/chart/drawing-commands";
 import type { StatementEvent } from "../../lib/import/monthly-statement";
 import type { Candle, Timeframe } from "../../lib/market/types";
-import {
-  formatBeijingDateTime,
-  formatBeijingUnixSeconds,
-} from "../../lib/replay/format-time";
 import type { ChartSettings } from "../../lib/storage/chart-settings";
-import { markerLogicalPosition, markerTimelineTimes } from "../../lib/chart/marker-geometry";
 import { formatPrice } from "../../lib/market/format-price";
 import type { TradeExecution } from "../../lib/trades/types";
-import { mapExecutionsToCandles } from "../../lib/replay/execution-markers";
 import type {
   ReviewChartLocateRequest,
   ReviewChartLocateResult,
@@ -72,6 +58,38 @@ import {
   useReplayChartPlanLineResources,
   type PlanPriceLine,
 } from "./replay-chart-plan-lines";
+import {
+  calculateReplayRevealPlan,
+  priceRangeIncludingValues,
+} from "./replay-chart-reveal";
+import {
+  buildPreparedReplayChartMarkers,
+  chartCandleData,
+  replayChartColors,
+  replayVolumeData,
+  useChartGeneration,
+  useValueSnapshot,
+  validCandles,
+} from "./replay-chart-observation";
+import { CrosshairHud, type CrosshairHudHandle } from "./replay-chart-crosshair";
+import {
+  chartTickLabel,
+  chartTimeLabel,
+  correctedWorkingViewport,
+  logicalRangeForUpdatedCandles,
+  logicalRangeForVisibleTimes,
+  timeframeFromViewportKey,
+  viewportIdentity,
+  type LogicalRange,
+  type VisibleTimeRange,
+} from "./replay-chart-viewport";
+import {
+  useReplayChartCoordinateAdapter,
+  useReplayChartCoordinateProbe,
+} from "./replay-chart-coordinate";
+
+export { buildReplayChartMarkers, createChartObservationSlot } from "./replay-chart-observation";
+export { chartTickLabel } from "./replay-chart-viewport";
 
 export type ChartViewport = {
   version: 1;
@@ -140,582 +158,12 @@ type Props = {
 
 const EMPTY_POSITION_EVENTS: StatementEvent[] = [];
 
-type CrosshairCandle = Pick<
-  Candle,
-  "time" | "open" | "high" | "low" | "close"
->;
-
-type CrosshairHudHandle = {
-  setCrosshair: (value: CrosshairCandle | null) => void;
-};
-
-function sameCrosshair(left: CrosshairCandle | null, right: CrosshairCandle | null) {
-  return left === right || Boolean(left && right &&
-    left.time === right.time && left.open === right.open && left.high === right.high &&
-    left.low === right.low && left.close === right.close);
-}
-
-const CrosshairHud = memo(forwardRef<CrosshairHudHandle, { currentCandle?: Candle }>(function CrosshairHud({ currentCandle }, ref) {
-  const [crosshair, setCrosshair] = useState<CrosshairCandle | null>(null);
-  useImperativeHandle(ref, () => ({
-    setCrosshair: (value) => setCrosshair(previous => sameCrosshair(previous, value) ? previous : value),
-  }), []);
-  const displayCandle = crosshair ?? currentCandle;
-  return (
-    <div className="chart-ohlc">
-      <span>{crosshair ? formatBeijingDateTime(crosshair.time) : "当前 K 线"}</span>
-      {displayCandle && (
-        <>
-          <b>开 {formatPrice(displayCandle.open)}</b>
-          <b>高 {formatPrice(displayCandle.high)}</b>
-          <b>低 {formatPrice(displayCandle.low)}</b>
-          <b className={displayCandle.close >= displayCandle.open ? "positive" : "negative"}>
-            收 {formatPrice(displayCandle.close)}
-          </b>
-        </>
-      )}
-    </div>
-  );
-}));
-
-type ChartCandleData = {
-  time: Time;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-};
-
-
 export type ReplayChartRevealRequest = {
   id: number;
   time: string;
   /** Omit for a replay step. A new period starts at null or restores its own view. */
   timeframeViewport?: ChartViewport | null;
 };
-
-function validCandles(candles: readonly Candle[]): Candle[] {
-  return candles
-    .filter((candle) => {
-      const time = chartTime(candle.time);
-      return time !== null &&
-        [candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite);
-    })
-    .sort((left, right) => Number(chartTime(left.time)) - Number(chartTime(right.time)))
-    .filter((candle, index, sorted) =>
-      index === 0 || chartTime(candle.time) !== chartTime(sorted[index - 1].time),
-    );
-}
-
-function chartCandleData(candles: readonly Candle[], preparedValid = validCandles(candles)): ChartCandleData[] {
-  return preparedValid.flatMap((candle) => {
-    const time = chartTime(candle.time);
-    if (time === null) return [];
-    return [{
-      time,
-      open: candle.open,
-      high: candle.high,
-      low: candle.low,
-      close: candle.close,
-      volume: candle.volume,
-    }];
-  });
-}
-
-type ReplayChartColors = {
-  up: string;
-  down: string;
-  volumeUp: string;
-  volumeDown: string;
-};
-
-function replayChartColors(colorScheme: ChartSettings["colorScheme"]): ReplayChartColors {
-  if (colorScheme === "green-red") {
-    return { up: "#22c55e", down: "#ef4444", volumeUp: "rgba(34, 197, 94, 0.34)", volumeDown: "rgba(239, 68, 68, 0.32)" };
-  }
-  if (colorScheme === "blue-orange") {
-    return { up: "#3b82f6", down: "#f97316", volumeUp: "rgba(59, 130, 246, 0.34)", volumeDown: "rgba(249, 115, 22, 0.32)" };
-  }
-  if (colorScheme === "red-green") {
-    return { up: "#ef5350", down: "#26a69a", volumeUp: "rgba(239, 83, 80, 0.34)", volumeDown: "rgba(38, 166, 154, 0.32)" };
-  }
-  return { up: "#26a69a", down: "#ef5350", volumeUp: "rgba(38, 166, 154, 0.34)", volumeDown: "rgba(239, 83, 80, 0.32)" };
-}
-
-function replayVolumeData(candles: readonly ChartCandleData[], colors: ReplayChartColors) {
-  return candles.map((candle) => ({
-    time: candle.time,
-    value: candle.volume,
-    color: candle.close >= candle.open ? colors.volumeUp : colors.volumeDown,
-  }));
-}
-
-function candleDataSignature(candles: readonly Candle[], data = chartCandleData(candles)) {
-  return data
-    .map((candle) => [
-      candle.time,
-      candle.open,
-      candle.high,
-      candle.low,
-      candle.close,
-      candle.volume,
-    ].join(","))
-    .join("|");
-}
-
-function candleMappingSignature(candles: readonly Candle[]) {
-  return candles
-    .map((candle) => [
-      candle.time,
-      candle.knowledgeAt ?? "",
-      candle.tradingDates?.join(",") ?? "",
-    ].join(","))
-    .join("|");
-}
-
-type VisibleTimeRange = { from: Time; to: Time };
-type LogicalRange = { from: number; to: number };
-function numericChartTime(time: Time) {
-  if (typeof time === "number") return time;
-  if (typeof time === "string") {
-    const parsed = Date.parse(time);
-    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
-  }
-  return Date.UTC(time.year, time.month - 1, time.day) / 1000;
-}
-
-/** Project a known timestamp into the chart's logical timeline, including
- * whitespace after the last revealed candle. No candle is fabricated. */
-function logicalPositionForTime(candles: readonly ChartTimelineData[], target: Time) {
-  const targetSeconds = numericChartTime(target);
-  return targetSeconds === null
-    ? null
-    : markerLogicalPosition(candles.map((candle) => Number(candle.time)), targetSeconds);
-}
-
-function nearestCandleIndex(candles: readonly ChartTimelineData[], target: Time) {
-  const timestamp = numericChartTime(target);
-  if (timestamp === null || candles.length === 0) return null;
-  let nearest = 0;
-  let distance = Math.abs(Number(candles[0].time) - timestamp);
-  for (let index = 1; index < candles.length; index += 1) {
-    const nextDistance = Math.abs(Number(candles[index].time) - timestamp);
-    if (nextDistance < distance) {
-      nearest = index;
-      distance = nextDistance;
-    }
-  }
-  return nearest;
-}
-
-function logicalIndexByTime(
-  candles: readonly ChartTimelineData[],
-  target: ChartTimelineData,
-  fallback: number,
-) {
-  const exact = candles.findIndex((candle) => candle.time === target.time);
-  if (exact >= 0) return exact;
-  return nearestCandleIndex(candles, target.time) ?? fallback;
-}
-
-/** Preserve logical padding/fractional bar offsets while refreshes add or remove bars. */
-function logicalRangeForUpdatedCandles(
-  previousCandles: readonly ChartTimelineData[],
-  nextCandles: readonly ChartTimelineData[],
-  range: { from: number; to: number },
-) {
-  if (previousCandles.length === 0 || nextCandles.length === 0) return null;
-  const previousSpan = Math.max(0, range.to - range.from);
-  const lastPreviousIndex = previousCandles.length - 1;
-  const mapCoordinate = (coordinate: number) => {
-    if (coordinate < 0) {
-      return logicalIndexByTime(nextCandles, previousCandles[0], 0) + coordinate;
-    }
-    if (coordinate > lastPreviousIndex) {
-      return logicalIndexByTime(nextCandles, previousCandles[lastPreviousIndex], nextCandles.length - 1) +
-        (coordinate - lastPreviousIndex);
-    }
-    const lower = Math.floor(coordinate);
-    const upper = Math.ceil(coordinate);
-    const lowerIndex = logicalIndexByTime(nextCandles, previousCandles[lower], lower);
-    if (lower === upper) return lowerIndex;
-    const upperIndex = logicalIndexByTime(nextCandles, previousCandles[upper], upper);
-    return lowerIndex + (upperIndex - lowerIndex) * (coordinate - lower);
-  };
-  const mappedFrom = mapCoordinate(range.from);
-  const mappedTo = mapCoordinate(range.to);
-  const from = Math.min(mappedFrom, mappedTo);
-  const to = Math.max(mappedFrom, mappedTo);
-  if (previousSpan > 0 && to - from < previousSpan) {
-    // When replay rewinds to a shorter known candle set, nearest-time mapping
-    // can map both old endpoints to the same final candle and collapse the
-    // user's spacing to one or two bars. Keep the latest known time anchor
-    // (including its fractional padding) and translate the original span
-    // around it; the reveal request can then move that preserved window to a
-    // newly known target without inventing future candles.
-    return { from: mappedTo - previousSpan, to: mappedTo };
-  }
-  return { from, to };
-}
-
-function logicalRangeForVisibleTimes(
-  candles: readonly ChartTimelineData[],
-  range: VisibleTimeRange,
-) {
-  const from = nearestCandleIndex(candles, range.from);
-  const to = nearestCandleIndex(candles, range.to);
-  return from === null || to === null
-    ? null
-    : { from: Math.min(from, to), to: Math.max(from, to) };
-}
-
-function logicalRangeIncludingIndex(
-  current: { from: number; to: number } | null | undefined,
-  targetIndex: number,
-  candleCount: number,
-) {
-  if (!current || current.to <= current.from) {
-    const padding = Math.max(3, Math.ceil(candleCount * 0.04));
-    return { from: -padding, to: candleCount - 1 + padding };
-  }
-  const span = current.to - current.from;
-  if (targetIndex >= current.from && targetIndex <= current.to) return current;
-  if (current && targetIndex < current.from) {
-    return { from: targetIndex, to: targetIndex + span };
-  }
-  return { from: targetIndex - span, to: targetIndex };
-}
-
-function correctedWorkingViewport(
-  viewport: ChartViewport,
-  appliedCandleData: readonly ChartTimelineData[],
-) {
-  const range = viewport.logicalRange;
-  const validRange = viewport.version === 1 &&
-    range !== null && range !== undefined &&
-    Number.isFinite(range.from) && Number.isFinite(range.to) &&
-    range.from <= range.to &&
-    Number.isFinite(viewport.rightOffset) && viewport.rightOffset >= 0 &&
-    viewport.imageFrame === undefined &&
-    viewport.priceScaleOptions?.autoScale !== false;
-  if (!validRange) return viewport;
-
-  const inferredPreviousEnd = range.to - viewport.rightOffset;
-  const inferredEndInSavedRange = inferredPreviousEnd >= Math.max(0, range.from) &&
-    inferredPreviousEnd <= range.to;
-  if (!inferredEndInSavedRange) return viewport;
-
-  // Keep whitespace between candles in the logical coordinate system, but do
-  // not let trailing execution-only whitespace count as the last bar.
-  let lastRealCandleIndex = -1;
-  for (let index = appliedCandleData.length - 1; index >= 0; index -= 1) {
-    const point = appliedCandleData[index];
-    if ([point.open, point.high, point.low, point.close].every(Number.isFinite)) {
-      lastRealCandleIndex = index;
-      break;
-    }
-  }
-  if (lastRealCandleIndex <= range.to) return viewport;
-
-  const shift = lastRealCandleIndex + viewport.rightOffset - range.to;
-  return {
-    ...viewport,
-    logicalRange: {
-      from: range.from + shift,
-      to: range.to + shift,
-    },
-  };
-}
-
-function priceRangeIncludingValues(
-  current: { from: number; to: number } | null | undefined,
-  values: readonly number[],
-) {
-  const finiteValues = values.filter(Number.isFinite);
-  if (finiteValues.length === 0) return null;
-  const low = Math.min(...finiteValues);
-  const high = Math.max(...finiteValues);
-  if (current && current.to > current.from && [current.from, current.to].every(Number.isFinite)) {
-    if (low >= current.from && high <= current.to) return current;
-    const padding = Math.max((high - low) * 0.1, Math.abs(high) * 0.01, 0.000001);
-    const span = current.to - current.from;
-    if (high - low + padding * 2 >= span) return { from: low - padding, to: high + padding };
-    if (low < current.from) {
-      const from = low - padding;
-      return { from, to: from + span };
-    }
-    const to = high + padding;
-    return { from: to - span, to };
-  }
-  const padding = Math.max((high - low) * 0.1, Math.abs(high) * 0.01, 0.000001);
-  return { from: low - padding, to: high + padding };
-}
-
-/**
- * Build the exact time axis known to the replay. Unmapped timestamped fills
- * are registered as Lightweight Charts whitespace points; they carry no OHLC
- * and therefore cannot reveal a future candle.
- */
-function prepareChartObservation(candles: readonly Candle[], executions: readonly TradeExecution[]) {
-  let valid: Candle[] | undefined;
-  let data: ChartCandleData[] | undefined;
-  let mapped: ReturnType<typeof mapExecutionsToCandles> | undefined;
-  return {
-    valid: () => valid ??= validCandles(candles),
-    data: () => data ??= chartCandleData(candles, valid ??= validCandles(candles)),
-    mapped: () => mapped ??= mapExecutionsToCandles(candles, executions),
-  };
-}
-type ChartObservation = ReturnType<typeof prepareChartObservation>;
-
-function chartTimelineData(
-  candles: readonly Candle[],
-  executions: readonly TradeExecution[],
-  observation = prepareChartObservation(candles, executions),
-): ChartTimelineData[] {
-  const candleData = observation.data();
-  const validCandleTimes = new Set(observation.valid().map((candle) => candle.time));
-  const mappedExecutionIds = new Set(
-    observation.mapped()
-      .filter((marker) => validCandleTimes.has(marker.candleTime))
-      .map((marker) => marker.executionId),
-  );
-  const timeline = new Map<number, ChartTimelineData>(
-    candleData.map((candle) => [Number(candle.time), candle]),
-  );
-  for (const execution of executions) {
-    if (mappedExecutionIds.has(execution.id) || !isTimeAnchoredExecution(execution)) continue;
-    const time = chartTime(execution.executedAt);
-    if (time === null) continue;
-    const seconds = Number(time);
-    if (!timeline.has(seconds)) timeline.set(seconds, { time });
-  }
-  const candleTimes = new Set(candleData.map((candle) => Number(candle.time)));
-  const axisTimes = markerTimelineTimes(
-    candleData.map((candle) => Number(candle.time)),
-    [...timeline.keys()].filter((time) => !candleTimes.has(time)),
-  );
-  return axisTimes.flatMap((time) => {
-    const point = timeline.get(time);
-    return point ? [point] : [];
-  });
-}
-
-type ObservationRow = { ref: object; values: unknown[]; frozen?: boolean };
-type ChartGeneration = {
-  snapshot: { candles: ObservationRow[]; executions: ObservationRow[] } | null;
-  result: {
-    observation: ChartObservation;
-    timeline: ChartTimelineData[];
-    valueToken: object;
-    candleSignature: string;
-    mappingSignature: string;
-  };
-};
-
-// Keep the previous generation immutable. A suspended render may prepare the
-// next episode without publishing it to the currently visible chart.
-function deriveChartGeneration(
-  candles: readonly Candle[], executions: readonly TradeExecution[], previous?: ChartGeneration,
-): ChartGeneration {
-  const sameValues = (left: ObservationRow[], right: ObservationRow[]) => left.length === right.length && left.every((row, i) =>
-    row.values.length === right[i].values.length && row.values.every((value, j) => Object.is(value, right[i].values[j])));
-  const sameRefs = (left: ObservationRow[], right: ObservationRow[]) => left.every((row, i) => row.ref === right[i].ref);
-  const ordinary = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
-  const candleRows: ObservationRow[] = [];
-  const executionRows: ObservationRow[] = [];
-  let eligible = Array.isArray(candles) && Object.getPrototypeOf(candles) === Array.prototype &&
-    Array.isArray(executions) && Object.getPrototypeOf(executions) === Array.prototype &&
-    ![Symbol.iterator, "map", "filter", "sort", "flatMap"].some(key => Object.hasOwn(candles, key) || Object.hasOwn(executions, key));
-  if (eligible) {
-    for (let i = 0; i < candles.length; i++) {
-      if (!Object.hasOwn(candles, i)) { eligible = false; break; }
-      const candle = candles[i];
-      if (!ordinary(candle)) { eligible = false; break; }
-      const dates = candle.tradingDates;
-      if (dates !== undefined && (!Array.isArray(dates) || Object.getPrototypeOf(dates) !== Array.prototype ||
-          Object.hasOwn(dates, Symbol.iterator) || dates.some(date => typeof date !== "string") || Object.keys(dates).length !== dates.length)) { eligible = false; break; }
-      candleRows.push({ ref: candle, values: [candle.time, candle.knowledgeAt, candle.open, candle.high, candle.low, candle.close, candle.volume, dates === undefined ? undefined : dates.length, ...(dates ?? [])] });
-    }
-  }
-  if (eligible) {
-    for (let i = 0; i < executions.length; i++) {
-      if (!Object.hasOwn(executions, i)) { eligible = false; break; }
-      const execution = executions[i];
-      if (!ordinary(execution) || !ordinary(execution.source) || !ordinary(execution.instrument)) { eligible = false; break; }
-      const old = previous?.snapshot?.executions[i];
-      if (old?.frozen && old.ref === execution) { executionRows.push(old); continue; }
-      const source = execution.source;
-      const instrument = execution.instrument;
-      executionRows.push({ ref: execution, frozen: Object.isFrozen(execution) && Object.isFrozen(source) && Object.isFrozen(instrument),
-        values: [execution.id, execution.side, execution.executedAt, execution.quantity, execution.price, execution.accountId,
-          source.tradeNature, source.tradingNature, source.simulationRunId, source.marketCalendarDate, source.tradingDate,
-          source.sourceTimestampText, source.timePrecision, source.sourceTimeKind, source.positionEffect, source.tradingSession,
-          instrument.id, instrument.market] });
-    }
-  }
-  const snapshot = { candles: candleRows, executions: executionRows };
-  let valueToken = {};
-  if (eligible && previous?.snapshot && sameValues(previous.snapshot.candles, candleRows) &&
-      sameValues(previous.snapshot.executions, executionRows)) {
-    if (sameRefs(previous.snapshot.candles, candleRows) && sameRefs(previous.snapshot.executions, executionRows)) return previous;
-    valueToken = previous.result.valueToken;
-  }
-  const observation = prepareChartObservation(candles, executions);
-  const timeline = chartTimelineData(candles, executions, observation);
-  const result = {
-    observation, timeline, valueToken,
-    candleSignature: candleDataSignature(candles, observation.data()),
-    mappingSignature: candleMappingSignature(candles),
-  };
-  return { snapshot: eligible ? snapshot : null, result };
-}
-
-export function createChartObservationSlot() {
-  let previous: ChartGeneration | undefined;
-  return {
-    clear() { previous = undefined; },
-    observe(candles: readonly Candle[], executions: readonly TradeExecution[]) {
-      previous = deriveChartGeneration(candles, executions, previous);
-      return previous.result;
-    },
-  };
-}
-
-function useChartGeneration(episodeId: string, timeframe: Timeframe, candles: Candle[], executions: TradeExecution[]) {
-  const [owner, setOwner] = useState<{ episodeId: string; timeframe: Timeframe; generation: ChartGeneration }>();
-  const previous = owner?.episodeId === episodeId && owner.timeframe === timeframe ? owner.generation : undefined;
-  const next = deriveChartGeneration(candles, executions, previous);
-  if (next.snapshot && next !== previous) setOwner({ episodeId, timeframe, generation: next });
-  else if (!next.snapshot && owner) setOwner(undefined);
-  return next.result;
-}
-
-function useValueSnapshot<T>(values: unknown[], capture: () => T) {
-  const [previous, setPrevious] = useState(() => ({ values, data: capture() }));
-  if (previous.values.length === values.length && values.every((value, i) => Object.is(value, previous.values[i]))) {
-    return previous;
-  }
-  const next = { values, data: capture() };
-  setPrevious(next);
-  return next;
-}
-
-function buildPreparedReplayChartMarkers(
-  executions: readonly TradeExecution[],
-  positionEvents: readonly StatementEvent[],
-  highlightedExecutionId: string | undefined,
-  observation: ChartObservation,
-): ReplayChartMarker[] {
-  return buildPreparedReplayChartMarkersFromFacts(executions, positionEvents, highlightedExecutionId, observation);
-}
-
-export function buildReplayChartMarkers(
-  candles: readonly Candle[],
-  executions: readonly TradeExecution[],
-  positionEvents: readonly StatementEvent[] = [],
-  highlightedExecutionId?: string,
-): ReplayChartMarker[] {
-  return buildPreparedReplayChartMarkers(
-    executions,
-    positionEvents,
-    highlightedExecutionId,
-    prepareChartObservation(candles, executions),
-  );
-}
-
-function chartTimeLabel(time: Time) {
-  if (typeof time === "number") return formatBeijingUnixSeconds(time);
-  if (typeof time === "string") return formatBeijingDateTime(time);
-  return formatBeijingDateTime(
-    `${time.year.toString().padStart(4, "0")}-${time.month
-      .toString()
-      .padStart(2, "0")}-${time.day.toString().padStart(2, "0")}T00:00:00.000Z`,
-  );
-}
-
-export function chartTickLabel(
-  time: Time,
-  unit: "year" | "date" | "time" | "seconds",
-): string;
-export function chartTickLabel(
-  time: Time,
-  tickMarkType?: TickMarkType,
-  timeframe?: string,
-): string;
-export function chartTickLabel(
-  time: Time,
-  unitOrType: "year" | "date" | "time" | "seconds" | TickMarkType = 2 as TickMarkType,
-  timeframe?: string,
-) {
-  if (typeof unitOrType === "string") {
-    const label = chartTimeLabel(time);
-    const parts = /^(\d+)年(\d+)月(\d+)日 (\d+:\d+):(\d+)$/.exec(label);
-    if (!parts) return label;
-    if (unitOrType === "year") return parts[1];
-    if (unitOrType === "date") return `${parts[2]}-${parts[3]}`;
-    return unitOrType === "seconds" ? `${parts[4]}:${parts[5]}` : parts[4];
-  }
-
-  const iso = typeof time === "number"
-    ? new Date(time * 1000).toISOString()
-    : typeof time === "string"
-      ? new Date(time).toISOString()
-      : `${time.year.toString().padStart(4, "0")}-${time.month
-        .toString()
-        .padStart(2, "0")}-${time.day.toString().padStart(2, "0")}T00:00:00.000Z`;
-  const full = formatBeijingDateTime(iso);
-  const match = full.match(/^(\d{4})年(\d{2})月(\d{2})日(?:\s+(.*))?$/);
-  const year = match?.[1] ?? "日期未知";
-  const month = match?.[2] ?? "";
-  const day = match?.[3] ?? "";
-  const clock = match?.[4] ?? "";
-  // Lightweight Charts tells us what kind of tick it is. Keep this axis
-  // label compact; the full exchange timestamp remains in the crosshair.
-  if (unitOrType === 0) return `${year}年`;
-  if (unitOrType === 1) return month ? `${month}月` : "日期未知";
-  if (unitOrType === 2) return month && day ? `${month}/${day}` : "日期未知";
-  if (unitOrType === 4) return clock;
-  if (unitOrType === 3) return clock.slice(0, 5);
-  return timeframe === "1D" || timeframe === "1W"
-    ? month && day ? `${month}/${day}` : "日期未知"
-    : clock.slice(0, 5);
-}
-
-function timeframeFromViewportKey(key: string) {
-  try {
-    const parsed: unknown = JSON.parse(key);
-    if (Array.isArray(parsed) && typeof parsed[2] === "string") return parsed[2];
-  } catch {
-    // Opaque keys remain supported; tick kind supplies the compact format.
-  }
-  const parts = key.split(":");
-  return parts.length >= 2 ? parts[1] : undefined;
-}
-
-/**
- * Older callers include replay/history mode in viewportKey. Mode is a data
- * visibility concern, so fitting is keyed only by instrument/episode/period
- * when the key uses the workspace's JSON tuple shape.
- */
-function viewportIdentity(key: string) {
-  try {
-    const parsed: unknown = JSON.parse(key);
-    if (Array.isArray(parsed) && parsed.length >= 3) {
-      return JSON.stringify(parsed.slice(0, 3));
-    }
-  } catch {
-    // Keep opaque keys backwards compatible.
-  }
-  // The review workspace's legacy key is colon separated and appends the
-  // current candle bounds. Keep the stable episode/timeframe/snapshot prefix
-  // while ignoring those bounds so replay/history transitions preserve view.
-  const parts = key.split(":");
-  if (parts.length >= 4) return parts.slice(0, 3).join(":");
-  return key;
-}
 
 export function ReplayChart({
   candles,
@@ -796,9 +244,6 @@ export function ReplayChart({
     logicalRange?: { from: number; to: number } | null;
     timeRange?: VisibleTimeRange | null;
   } | null>(null);
-  // lightweight-charts applies target logical ranges during its next paint.
-  // ResizeObserver can run in that gap, so keep the latest chart-owned range
-  // as the authority instead of reading the still-old range back from LWC.
   const pendingLogicalRangeRef = useRef<LogicalRange | null>(null);
   const pendingRestoreRef = useRef(false);
   const pendingLogicalRangeVersionRef = useRef(0);
@@ -812,73 +257,13 @@ export function ReplayChart({
   }
   const [hoveredExecutionId, setHoveredExecutionId] = useState<string | null>(null);
   const [coordinateVersion, setCoordinateVersion] = useState(0);
-  const coordinateProbeRef = useRef<string | null>(null);
-  const coordinateProbeFrameRef = useRef<number | null>(null);
-  const coordinateProbeFrameKindRef = useRef<"raf" | "timeout" | null>(null);
-  const coordinateProbePricesRef = useRef<number[]>([]);
-
-  const coordinateProbeSignature = useCallback((chart: IChartApi, series: ISeriesApi<"Candlestick">, sample: Candle) => {
-    const scale = chart.timeScale();
-    const range = scale.getVisibleLogicalRange?.();
-    const sampleTime = chartTime(sample.time);
-    const x = sampleTime !== null && typeof scale.timeToCoordinate === "function"
-      ? scale.timeToCoordinate(sampleTime)
-      : null;
-    const prices = [sample.open, sample.high, sample.low, sample.close,
-      ...appliedValidCandlesRef.current.slice(-2, -1).map(candle => candle.close),
-      ...coordinateProbePricesRef.current];
-    const y = [...new Set(prices.filter(Number.isFinite))]
-      .map(price => series.priceToCoordinate(price))
-      .join(",");
-    return [chartSizeRef.current.width, chartSizeRef.current.height, range?.from, range?.to, x, y].join("|");
-  }, []);
-
-  const scheduleCoordinateProbe = useCallback(() => {
-    if (coordinateProbeFrameRef.current !== null || typeof window === "undefined") return;
-    const run = () => {
-      coordinateProbeFrameRef.current = null;
-      coordinateProbeFrameKindRef.current = null;
-      const chart = chartRef.current;
-      const series = seriesRef.current;
-      const sample = appliedValidCandlesRef.current.at(-1);
-      if (!chart || !series || !sample) return;
-      const signature = coordinateProbeSignature(chart, series, sample);
-      if (coordinateProbeRef.current === null) {
-        coordinateProbeRef.current = signature;
-      } else if (coordinateProbeRef.current !== signature) {
-        coordinateProbeRef.current = signature;
-        setCoordinateVersion(version => version + 1);
-      }
-    };
-    if (typeof window.requestAnimationFrame === "function") {
-      coordinateProbeFrameKindRef.current = "raf";
-      coordinateProbeFrameRef.current = window.requestAnimationFrame(run);
-    } else {
-      coordinateProbeFrameKindRef.current = "timeout";
-      coordinateProbeFrameRef.current = window.setTimeout(run, 16);
-    }
-  }, [coordinateProbeSignature]);
-
-  useLayoutEffect(() => {
-    coordinateProbePricesRef.current = (planPriceLines ?? []).map(line => line.price).filter(Number.isFinite);
-  }, [planPriceLines]);
-
-  useLayoutEffect(() => {
-    const chart = chartRef.current;
-    const series = seriesRef.current;
-    const sample = appliedValidCandlesRef.current.at(-1);
-    if (!chart || !series || !sample) return;
-    coordinateProbeRef.current = coordinateProbeSignature(chart, series, sample);
-  }, [chartReady, coordinateProbeSignature, coordinateVersion]);
-
-  useEffect(() => () => {
-    if (coordinateProbeFrameRef.current !== null && typeof window !== "undefined") {
-      if (coordinateProbeFrameKindRef.current === "raf") window.cancelAnimationFrame(coordinateProbeFrameRef.current);
-      else window.clearTimeout(coordinateProbeFrameRef.current);
-      coordinateProbeFrameRef.current = null;
-      coordinateProbeFrameKindRef.current = null;
-    }
-  }, []);
+  const scheduleCoordinateProbe = useReplayChartCoordinateProbe(
+    { chart: chartRef, series: seriesRef, appliedValidCandles: appliedValidCandlesRef, chartSize: chartSizeRef },
+    planPriceLines,
+    chartReady,
+    coordinateVersion,
+    setCoordinateVersion,
+  );
 
   const requestLogicalRange = useCallback((
     scale: ReturnType<IChartApi["timeScale"]>,
@@ -892,51 +277,7 @@ export function ReplayChart({
     scale.setVisibleLogicalRange(next);
   }, []);
 
-  const coordinateAdapter = useMemo<ChartCoordinateAdapter>(
-    () => ({
-      timeToX: (time) => {
-        const timestamp = chartTime(time);
-        const timeScale = chartRef.current?.timeScale();
-        if (timestamp === null) return null;
-        const projected = timeScale?.timeToCoordinate(timestamp);
-        if (projected !== null && projected !== undefined) return projected;
-        // Lightweight Charts has no timeToLogical helper and may return null
-        // for a timestamp beyond the loaded data. Map that timestamp through
-        // logicalToCoordinate so drawing anchors can occupy blank space while
-        // the series remains limited to the revealed candles.
-        if (candles.length < 2) return null;
-        const first = Date.parse(candles[0].time);
-        const delta = Date.parse(candles[1].time) - first;
-        const target = Date.parse(time);
-        if (!Number.isFinite(first) || !Number.isFinite(delta) || delta <= 0 || !Number.isFinite(target)) return null;
-        const logical = (target - first) / delta;
-        return timeScale?.logicalToCoordinate(logical as Logical) ?? null;
-      },
-      priceToY: (price) =>
-        seriesRef.current?.priceToCoordinate(price) ?? null,
-      xToTime: (x) => {
-        const timeScale = chartRef.current?.timeScale();
-        const time = timeScale?.coordinateToTime(x);
-        return typeof time === "number"
-          ? new Date(time * 1000).toISOString()
-          : (() => {
-              // Lightweight Charts returns null for logical cells beyond the
-              // last loaded bar. Extrapolate the existing candle interval so
-              // blank-space annotations remain editable without revealing
-              // future candles.
-              const logical = timeScale?.coordinateToLogical(x);
-              if (logical === null || logical === undefined || candles.length < 2) return null;
-              const first = Date.parse(candles[0].time);
-              const delta = Date.parse(candles[1].time) - first;
-              if (!Number.isFinite(first) || !Number.isFinite(delta) || delta <= 0) return null;
-              return new Date(first + Number(logical) * delta).toISOString();
-            })();
-      },
-      yToPrice: (y) =>
-        seriesRef.current?.coordinateToPrice(y) ?? null,
-    }),
-    [candles],
-  );
+  const coordinateAdapter = useReplayChartCoordinateAdapter(chartRef, seriesRef, candles);
 
   const [plotBounds, setPlotBounds] = useState<ChartPlotBounds | undefined>();
 
@@ -1071,7 +412,6 @@ export function ReplayChart({
 
   const fitAll = useCallback(() => {
     if (!chartRef.current || appliedCandleDataRef.current.length === 0) return;
-    // Leave room for arrows/text on the first and last bars as well.
     fitChartToCandles(
       chartRef.current,
       appliedCandleDataRef.current.length,
@@ -1152,42 +492,6 @@ export function ReplayChart({
     const scale = chartRef.current?.timeScale();
     if (!chartReady || !scale || !revealRequest || validCandleData.length === 0) return;
     if (revealedRequestRef.current === revealRequest.id) return;
-    const targetTimestamp = chartTime(revealRequest.time);
-    if (targetTimestamp === null) return;
-    const targetSeconds = numericChartTime(targetTimestamp);
-    if (targetSeconds === null) return;
-    let targetIndex = -1;
-    for (let index = 0; index < validCandleData.length; index += 1) {
-      if (Number(validCandleData[index].time) <= targetSeconds) targetIndex = index;
-      else break;
-    }
-    // Do not navigate to a future candle when a request arrives before its data.
-    if (targetIndex < 0) return;
-    const targetCandle = validCandleData[targetIndex];
-    // The replay cursor is a knowledge cutoff (usually the candle close),
-    // while the chart axis registers a candle at its opening time. A cutoff
-    // after the last revealed candle therefore falls outside the axis. Keep
-    // the real candle time as the navigation anchor and only use the request
-    // time itself when it is an explicitly registered whitespace point (for
-    // example an execution whose candle is still withheld).
-    const targetCandleLogical = logicalPositionForTime(timelineData, targetCandle.time);
-    const requestedLogical = timelineData.some((point) => numericChartTime(point.time) === targetSeconds)
-      ? logicalPositionForTime(timelineData, targetTimestamp)
-      : null;
-    const latestKnownExecutionTime = markerData
-      .flatMap((marker) => {
-        if (!marker.executionIds?.length) return [];
-        const markerSeconds = numericChartTime(marker.time);
-        return markerSeconds !== null && markerSeconds <= targetSeconds ? [markerSeconds] : [];
-      })
-      .reduce((latest, time) => Math.max(latest, time), Number.NEGATIVE_INFINITY);
-    const latestKnownExecutionLogical = Number.isFinite(latestKnownExecutionTime)
-      ? logicalPositionForTime(timelineData, latestKnownExecutionTime as Time)
-      : null;
-    const targetLogicals = [targetCandleLogical, requestedLogical, latestKnownExecutionLogical]
-      .filter((logical): logical is number => logical !== null && Number.isFinite(logical));
-    const targetLogical = targetLogicals.length > 0 ? Math.max(...targetLogicals) : null;
-    if (targetLogical === null) return;
     // setData can synchronously shift LWC's getter while the preceding data
     // effect has already queued a preservation range for the next paint. The
     // queued range is authoritative for this reveal transaction; reading the
@@ -1198,47 +502,31 @@ export function ReplayChart({
     const current = timeframeViewport === undefined
       ? pendingLogicalRangeRef.current ?? scale.getVisibleLogicalRange?.()
       : timeframeViewport?.logicalRange;
-    // On the first commit lightweight-charts may report an empty range before
-    // its first layout. Seed that one request from the caller's revealed
-    // episode window so the initial navigation does not collapse to a single
-    // bar or let the later generic fit effect overwrite the requested focus.
-    const seedRange = current && current.to > current.from
-      ? current
-      : focusRange
-        ? episodeViewport(validChartCandles, focusRange)
-        : current;
+    const revealPlan = calculateReplayRevealPlan({
+      request: revealRequest,
+      validCandleData,
+      timelineData,
+      markerData,
+      currentLogicalRange: current,
+      focusRange,
+      validChartCandles,
+    });
+    if (!revealPlan) return;
     const priceScale = seriesRef.current?.priceScale();
     // Returning to the same observation is not a replay step. A user may
     // have deliberately panned or scaled the newest bar out of the view.
-    if (timeframeViewport?.logicalRange) {
+    if (revealPlan.restoreViewport && timeframeViewport?.logicalRange) {
       restoreViewportRef.current(timeframeViewport);
     } else {
-      const next = logicalRangeIncludingIndex(seedRange, targetLogical, timelineData.length);
-      if (next !== current) requestLogicalRange(scale, next, timeframeViewport === null);
-      if (timeframeViewport === null) priceScale?.setAutoScale(true);
+      if (revealPlan.nextLogicalRange !== revealPlan.currentLogicalRange && revealPlan.nextLogicalRange) {
+        requestLogicalRange(scale, revealPlan.nextLogicalRange, timeframeViewport === null);
+      }
+      if (revealPlan.restoreAutoScale) priceScale?.setAutoScale(true);
     }
     const priceScaleOptions = (priceScale as unknown as { options?: () => { autoScale?: boolean } } | undefined)?.options?.();
-    // The replay request is a knowledge cutoff, not necessarily the execution
-    // timestamp. Use the latest revealed execution at or before that cutoff,
-    // while leaving ordinary refreshes outside this one-shot effect.
-    const targetExecutionPrices = markerData
-      .flatMap((marker) => {
-        if (!marker.executionIds?.length || !Number.isFinite(marker.price)) return [];
-        const markerSeconds = numericChartTime(marker.time);
-        return markerSeconds !== null && markerSeconds <= targetSeconds
-          ? [{ time: markerSeconds, price: marker.price }]
-          : [];
-      });
-    const latestExecutionTime = Math.max(...targetExecutionPrices.map((item) => item.time), Number.NEGATIVE_INFINITY);
-    const latestExecutionPrices = targetExecutionPrices
-      .filter((item) => item.time === latestExecutionTime)
-      .map((item) => item.price);
-    const targetPriceValues = targetCandle
-      ? [targetCandle.low, targetCandle.high, ...latestExecutionPrices]
-      : latestExecutionPrices;
-    if (!timeframeViewport?.logicalRange && targetPriceValues.length > 0 && priceScaleOptions?.autoScale === false) {
+    if (!revealPlan.restoreViewport && revealPlan.targetPriceValues.length > 0 && priceScaleOptions?.autoScale === false) {
       const currentPriceRange = priceScale?.getVisibleRange?.();
-      const nextPriceRange = priceRangeIncludingValues(currentPriceRange, targetPriceValues);
+      const nextPriceRange = priceRangeIncludingValues(currentPriceRange, revealPlan.targetPriceValues);
       if (nextPriceRange && nextPriceRange !== currentPriceRange) priceScale?.setVisibleRange(nextPriceRange);
     }
     revealedRequestRef.current = revealRequest.id;
@@ -1284,7 +572,6 @@ export function ReplayChart({
     if (!chartReady || !scale || timelineData.length === 0 || validCandleData.length === 0) return;
     if (fittedRef.current === viewportIdentity(viewportKey)) return;
     scale.fitContent();
-    // Leave room for arrows/text on the first and last bars as well.
     const padding = Math.max(3, Math.ceil(timelineData.length * 0.04));
     requestLogicalRange(scale,
       focusRange

@@ -100,7 +100,7 @@
 .row:focus-visible [data-full-price]::after {
   content: attr(data-full-price) / "";
   position: absolute;
-  z-index: 1;
+  z-index: var(--z-content);
   right: 0;
   /* Fit the full value between rows without covering the quantity. */
   bottom: calc(100% + 2px);
@@ -127,4 +127,15 @@
 @media (max-width: 1330px) {
   .head, .row { grid-template-columns: 234fr 177fr 166fr 83fr 120fr 144fr 116fr 82fr; }
   .head > *, .row > span { margin-inline: 6px; }
+}
+
+/* Keep the date controls and pager on one toolbar row at the narrow desktop
+   edge. Inputs retain their 150px width and 36px height; only the surrounding
+   gaps/button padding give back the small amount of space needed at 1040px.
+   The normal desktop spacing resumes at 1080px, and flex-wrap remains the
+   fallback for longer labels or user-agent-specific intrinsic widths. */
+@media (min-width: 1040px) and (max-width: 1079px) {
+  .toolbar { gap: 6px; }
+  .pagination { gap: 8px; }
+  .toolbar button { padding-inline: 7px; }
 }

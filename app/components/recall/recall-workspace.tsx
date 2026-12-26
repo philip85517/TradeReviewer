@@ -56,6 +56,8 @@ import { DrawingToolbar } from "../chart/drawing-toolbar";
 import { ReplayChart } from "../chart/replay-chart";
 import { useFullscreen } from "../chart/use-fullscreen";
 import { RecallExportDialog } from "../recall-export";
+import { RecallIsolatedCapture, type RecallIsolatedCaptureHandle } from "./recall-isolated-capture";
+import type { WorkingGraph } from "./recall-working-graph";
 
 import { useEvidenceSummary } from "./use-evidence-summary";
 import { useModalFocus } from "../import/use-modal-focus";
@@ -105,6 +107,7 @@ export function RecallWorkspace({
   marketReadIssues,
   onRetryMarketRead,
   settings,
+  chartSettingsError,
   initialDrawings = EMPTY_DRAWINGS,
   dataDetails = EMPTY_DATA_DETAILS,
   repository = defaultRecallRepository,
@@ -119,6 +122,8 @@ export function RecallWorkspace({
   onSaved,
   onFormalCompletion,
   focused,
+  fullscreenTarget,
+  onTradeSummaryEpisodeChange,
   onFocusedChange,
   onExport,
   showHoldingAccount,
@@ -131,6 +136,32 @@ export function RecallWorkspace({
     chartHandleRef, chartActionReady, handleChartReady, requestReveal, revealRequest,
     globalWorkingContextRef, stageWorkingContextsRef, activeContextModeRef, pendingViewportRestoreRef,
   } = viewport;
+  const isolatedCaptureRef = useRef<RecallIsolatedCaptureHandle | null>(null);
+  const captureGlobal = useCallback((graph: WorkingGraph) => {
+    const capture = isolatedCaptureRef.current?.capture;
+    return capture
+      ? capture(graph)
+      : Promise.reject(new Error("图表尚未就绪，无法生成独立截图"));
+  }, []);
+  const getVisibleChartSize = useCallback(() => {
+    try {
+      const viewport = chartHandleRef.current?.getViewport();
+      if (viewport && viewport.width > 0 && viewport.height > 0) {
+        return { width: viewport.width, height: viewport.height };
+      }
+    } catch {
+      // A mock or a late teardown may not expose a viewport yet. The isolated
+      // chart keeps its production desktop fallback and fails safely later.
+    }
+    return undefined;
+  }, [chartHandleRef]);
+  const handleChartReadyWithGlobal = useCallback((handle: RecallChartHandle | null) => {
+    if (!handle || handle.captureGlobal) {
+      handleChartReady(handle);
+      return;
+    }
+    handleChartReady({ ...handle, captureGlobal });
+  }, [captureGlobal, handleChartReady]);
   const episodeRef = useRef(episode);
   const revealLoadRef = useRef<object | null>(null);
   const revealEpisodeRef = useRef(episode.id);
@@ -209,7 +240,7 @@ export function RecallWorkspace({
   const [planEdits, setPlanEdits] = useState<Record<string, { input: RecallPlanInput; error: string | null }>>({});
   const planToggleRef = useRef<HTMLButtonElement>(null);
   const workspaceElementRef = useRef<HTMLElement>(null);
-  const fullscreen = useFullscreen(workspaceElementRef);
+  const fullscreen = useFullscreen(fullscreenTarget ?? workspaceElementRef);
   const planHasError = Object.values(planEdits).some(edit => edit.error);
   const structuredInputError = revisionInputError || evaluationInputError || manualEvaluationInputError
     || (!manualEvaluationValid ? "人工标签尚未通过校验" : null);
@@ -398,13 +429,19 @@ export function RecallWorkspace({
     });
   }, [openConfirm, setSplitDrafts]);
 
-  useRecallSession({
+  const markFullDataSeen = useRecallSession({
     onPendingSplitLeave: splitChanged ? promptSplit : undefined,
     episode, repository, episodeRef, revealEpisodeRef, revealLoadRef, loadEpisode, reviewStateSave,
     onLeaveGuardChange, onFullDataRevealHandlerChange, persistence, confirmRoomLeave, hasLocalEdits: Boolean(localEditIssue),
   });
 
   const episodeUnavailable = loading || document?.episodeId !== episode.id;
+  useLayoutEffect(() => {
+    const workspace = workspaceElementRef.current;
+    if (!fullscreenTarget || episodeUnavailable || !workspace) return;
+    const owner = workspace.ownerDocument;
+    if (owner.activeElement === owner.body) workspace.focus({ preventScroll: true });
+  }, [episode.id, episodeUnavailable, fullscreenTarget]);
   const workingOptions = {
     ...graphOptions, document, phase, historyMode, drawingHistory, selectedDecisionId, setPlaying,
   };
@@ -553,7 +590,7 @@ export function RecallWorkspace({
     }
   }, [setDocument, document, markDirty, reconciliationOrphans, restoreWorkingFromDocument]);
 
-  const { complete } = useRecallCompletion({
+  const { complete, completionStatus } = useRecallCompletion({
     persistence, repository, episode, episodeRef, chartHandleRef, drawingHistoryRef,
     globalWorkingContextRef, stageWorkingContextsRef, activeContextModeRef,
     pendingViewportRestoreRef, initialPlanFreezeEpisodeRef, setInitialPlanFreezeEpisode,
@@ -562,6 +599,18 @@ export function RecallWorkspace({
     selectedDecisionId, timeframe, currentExecutions, importedTimelineCandles,
     candlesByTimeframe, onSaved, onFormalCompletion,
   });
+
+  // Outcome labels are only knowable in explicit full-history/post-review
+  // views. Holding may expose a first fill while later exits remain hidden.
+  const sidebarPhase: RecallPhase = editingSnapshotId
+    ? viewedBundle?.captureContext.phase ?? viewedSnapshot?.phase ?? "holding"
+    : phase;
+  const blindEpisodeSelection = (Boolean(editingSnapshotId) || !historyMode) && sidebarPhase !== "post-review";
+  useLayoutEffect(() => {
+    if (!onTradeSummaryEpisodeChange) return;
+    onTradeSummaryEpisodeChange(!episodeUnavailable && !blindEpisodeSelection ? episode.id : null);
+    return () => onTradeSummaryEpisodeChange(null);
+  }, [blindEpisodeSelection, episode.id, episodeUnavailable, onTradeSummaryEpisodeChange]);
 
   if (loading) {
     return <section className="recall-workspace recall-loading" aria-busy="true"><ClipboardPenLine size={20} /><strong>正在读取复盘草稿…</strong></section>;
@@ -575,7 +624,10 @@ export function RecallWorkspace({
   }
 
   const reviewFailure = !reviewStateSave?.pending && reviewStateSave?.error;
-  const saveStatus = conflict ? "版本冲突" : draftFailure || reviewFailure ? "保存失败"
+  const saveStatus = conflict ? "版本冲突"
+    : completionStatus === "checking" ? "核对中…"
+    : completionStatus === "unconfirmed" || completionStatus === "retryable" ? "完成待核对"
+    : draftFailure || reviewFailure ? "保存失败"
     : localEditIssue ? "未提交"
     : saving || dirty || reviewStateSave?.pending ? "保存中…" : document.revision > 0 ? "已保存" : "尚未保存";
   const decisionSnapshots = document.snapshots.filter((snapshot) => snapshot.decisionId !== "global");
@@ -591,15 +643,9 @@ export function RecallWorkspace({
   const decisionNumber = selectedDecisionId && selectedDecisionId !== "global"
     ? document.decisions.findIndex((decision) => decision.id === selectedDecisionId) + 1
     : 0;
-  // Outcome labels are only knowable in explicit full-history/post-review
-  // views. Holding may expose a first fill while later exits remain hidden.
-  const sidebarPhase: RecallPhase = editingSnapshotId
-    ? viewedBundle?.captureContext.phase ?? viewedSnapshot?.phase ?? "holding"
-    : phase;
   const exitAtCursor = desktopPanels && !editingSnapshotId && !historyMode && !directionUncertain && sidebarPhase === "holding"
     ? chartExecutions.find(fill => fill.id === replay.executionCursor && fill.side !== openingSide)
     : undefined;
-  const blindEpisodeSelection = (Boolean(editingSnapshotId) || !historyMode) && sidebarPhase !== "post-review";
   const roundNumber = (item: TradeEpisode, index: number) => episodeNumbers?.get(item.id) ?? episodes.length - index;
   const firstDecision = phase === "pre-entry" ? firstDecisionInExecutionOrder(document, currentExecutions, frozenExecutionOrder) : undefined;
   const hasNextDecision = phase === "pre-entry"
@@ -695,8 +741,22 @@ export function RecallWorkspace({
         onEpisodeChange={onEpisodeChange}
         onToggleNavigation={toggleNavigation}
         onToggleStats={() => setStatsOpen((open) => !open)}
-        onExport={onExport}
-        onOpenExport={() => setExportOpen(true)}
+        onOpenExport={() => {
+          setPlaying(false);
+          const openExport = () => {
+            if (onExport) onExport(draftRef.current ?? document);
+            else setExportOpen(true);
+          };
+          if (!blindEpisodeSelection) return openExport();
+          openConfirm({
+            title: "查看完整复盘内容？",
+            message: "导出预览和文件可能包含尚未揭示的成交和快照。继续将标记为已看后续，当前回放位置不变。",
+            confirmLabel: "继续导出",
+            onConfirm: () => {
+              if (markFullDataSeen(episode.id)) openExport();
+            },
+          });
+        }}
         onCloseShortcuts={closeShortcuts}
         navToggleRef={navToggleRef}
         shortcutCloseRef={shortcutCloseRef}
@@ -812,6 +872,9 @@ export function RecallWorkspace({
           <div className="recall-phase-provenance recall-observation" role="status">
             {desktopPanels && <>{replayCutoff}<span>记录 · {recordLabel}</span></>}
             <span>{observation}{document.working.hasSeenFuture && " · 已看后续补记"}</span>
+            {chartSettingsError && <div className="recall-chart-settings-error" role="alert">
+              <CircleAlert size={14} aria-hidden="true" /><span>{chartSettingsError}</span>
+            </div>}
           </div>
           {showingFullHistory && <div className="recall-history-banner"><History size={15} />完整历史：当前回合成交全部显示；返回后恢复原回放边界。<button type="button" onClick={toggleHistory}>返回回放</button></div>}
 
@@ -858,7 +921,7 @@ export function RecallWorkspace({
                 currency={instrument.currency}
                 onSelectDrawing={setSelectedDrawingId}
                 onCommand={applyCommand}
-                onReady={handleChartReady}
+                onReady={handleChartReadyWithGlobal}
               />
               {showMarketNotice && <MarketReadNotice
                 key={JSON.stringify([episode.id, timeframe])}
@@ -952,6 +1015,7 @@ export function RecallWorkspace({
               decisionSnapshotCount: decisionSnapshots.length, hasGlobalSnapshot: Boolean(globalSnapshot),
               storyboardDisabled: saving || conflict || Boolean(draftFailure) || Boolean(editingSnapshotId),
               completionDisabled: document.status === "completed" && !dirty && !hasFormalDraft,
+              completionStatus,
               onChangeDocument: next => { setDocument(touchRecallDraft(next)); markDirty(); },
               retain, updateSnapshot, leaveSnapshotEdit, editSnapshot, removeSnapshot,
               undoDeleteSnapshot, onSnapshotDrop, complete,
@@ -973,6 +1037,16 @@ export function RecallWorkspace({
       )}
       {confirmation}
     </section>
+    <RecallIsolatedCapture
+      ref={isolatedCaptureRef}
+      episodeId={episode.id}
+      settings={pnlAvailable ? settings : { ...settings, showAverageCost: false }}
+      averageCost={pnlAvailable ? Number(position.averageCost) : 0}
+      currency={instrument.currency}
+      planPriceLines={planPriceLines}
+      focusRange={{ start: displayEpisode.startedAt, end: editingSnapshotId ? replay.cursor : episode.endedAt ?? replay.cursor }}
+      getVisibleChartSize={getVisibleChartSize}
+    />
     </>
   );
 }

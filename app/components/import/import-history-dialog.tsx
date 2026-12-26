@@ -69,7 +69,16 @@ export function ImportHistoryDialog({ entries, onClose }: Props) {
           <div className="history-content">
             <label className="history-filter">筛选导入记录<input value={query} onChange={event => setQuery(event.target.value)} placeholder="文件名、来源或交易性质" /></label>
             <div className="history-table-wrap">
-            <table className="history-table"><caption className="sr-only">导入批次历史</caption><thead><tr><th><button type="button" onClick={()=>changeSort("importedAt")}>导入时间 {sort === "importedAt" ? (descending ? "↓" : "↑") : ""}</button></th><th>来源</th><th>覆盖期间</th><th><button type="button" onClick={()=>changeSort("tradeCount")}>成交数 {sort === "tradeCount" ? (descending ? "↓" : "↑") : ""}</button></th><th>重复 / 排除</th><th>状态</th></tr></thead><tbody>
+            <table className="history-table"><caption className="sr-only">导入批次历史</caption>
+              <colgroup>
+                <col />
+                <col className="history-col-source" />
+                <col className="history-col-period" />
+                <col className="history-col-count" />
+                <col className="history-col-audit" />
+                <col className="history-col-status" />
+              </colgroup>
+              <thead><tr><th><button type="button" onClick={()=>changeSort("importedAt")}>导入时间 {sort === "importedAt" ? (descending ? "↓" : "↑") : ""}</button></th><th>来源</th><th>覆盖期间</th><th><button type="button" onClick={()=>changeSort("tradeCount")}>成交数 {sort === "tradeCount" ? (descending ? "↓" : "↑") : ""}</button></th><th>重复 / 排除</th><th>状态</th></tr></thead><tbody>
             {filtered.map((entry) => (
               <tr key={entry.id} tabIndex={0} aria-selected={selected?.id === entry.id} onClick={() => setSelectedId(entry.id)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(entry.id); } }}>
                 <td><strong>{date(entry.importedAt)}</strong><small>{maskSensitive(entry.fileName)}</small></td>
@@ -82,8 +91,8 @@ export function ImportHistoryDialog({ entries, onClose }: Props) {
             </tbody></table>
             {filtered.length === 0 && <p className="history-empty">没有匹配的导入记录。</p>}
             </div>
-            {selected && <aside className="history-evidence" aria-label="选中导入证据详情"><strong>选中批次证据</strong><p>{maskSensitive(selected.fileName)} · {date(selected.importedAt)}</p><details><summary>查看原文件名（本地核对）</summary><p>{selected.fileName}</p></details><p>排除 {auditCount(selected.excludedRecordCount)} 笔记录 / {auditCount(selected.excludedInstrumentCount)} 个标的。</p>{selected.sourceKind === "screenshot" && <div className="history-screenshot-meta"><span>{auditCount(selected.captureCount)} 张截图</span><span>已处理 {auditCount(selected.conflictTradeCount)} 笔冲突</span></div>}<p>交易区间：{date(selected.firstTradeAt)} — {date(selected.lastTradeAt)}；重复 {auditCount(selected.duplicateTradeCount)} 笔；未识别标的 {auditCount(selected.unresolvedInstrumentCount)} 个。</p>
-                  {selected.monthly && <details><summary>{selected.monthly.month} 月结单证据</summary><p>{selected.monthly.templateIds.join(" / ")}</p><p>{selected.monthly.timePolicy}</p><p>持仓快照 {selected.monthly.positions.length} · 辅助流水 {selected.monthly.events.length}</p><ul>{selected.monthly.events.map(event => <li key={event.id}>{event.date} {event.symbol} {event.description}（第 {event.source.map(s => s.page).join(", ")} 页）</li>)}</ul></details>}
+            {selected && <aside key={selected.id} className="history-evidence" aria-label="选中导入证据详情"><strong>选中批次证据</strong><p>{maskSensitive(selected.fileName)} · {date(selected.importedAt)}</p><details><summary tabIndex={0}>查看原文件名（本地核对）</summary><p>{selected.fileName}</p></details><p>排除 {auditCount(selected.excludedRecordCount)} 笔记录 / {auditCount(selected.excludedInstrumentCount)} 个标的。</p>{selected.sourceKind === "screenshot" && <div className="history-screenshot-meta"><span>{auditCount(selected.captureCount)} 张截图</span><span>已处理 {auditCount(selected.conflictTradeCount)} 笔冲突</span></div>}<p>交易区间：{date(selected.firstTradeAt)} — {date(selected.lastTradeAt)}；重复 {auditCount(selected.duplicateTradeCount)} 笔；未识别标的 {auditCount(selected.unresolvedInstrumentCount)} 个。</p>
+                  {selected.monthly && <details><summary tabIndex={0}>{selected.monthly.month} 月结单证据</summary><p>{selected.monthly.templateIds.join(" / ")}</p><p>{selected.monthly.timePolicy}</p><p>持仓快照 {selected.monthly.positions.length} · 辅助流水 {selected.monthly.events.length}</p><ul>{selected.monthly.events.map(event => <li key={event.id}>{event.date} {event.symbol} {event.description}（第 {event.source.map(s => s.page).join(", ")} 页）</li>)}</ul></details>}
             </aside>}
 
           </div>

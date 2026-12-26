@@ -12,8 +12,8 @@ type MetricCardsStatus = Readonly<{ kind: "ready" }> | Readonly<{ kind: "pending
 export type MetricCardsView = HomeView;
 /** Host supplies one committed view, including during pending/error. No local data cache. */
 export type MetricCardsProps = Readonly<
-  | { view: MetricCardsView; status: MetricCardsStatus }
-  | { view: null; placeholderCurrency: string; status: Exclude<MetricCardsStatus, { kind: "ready" }> }
+  | { view: MetricCardsView; status: MetricCardsStatus; onLocateRepair?: () => void }
+  | { view: null; placeholderCurrency: string; status: Exclude<MetricCardsStatus, { kind: "ready" }>; onLocateRepair?: () => void }
 >;
 
 const CARDS = [
@@ -74,7 +74,7 @@ function MetricEvidence({ read, currency, accounts }: { read: Readout; currency:
 }
 
 export function MetricCards(props: MetricCardsProps) {
-  const { view, status } = props;
+  const { view, status, onLocateRepair } = props;
   const reportCurrency = props.view === null ? props.placeholderCurrency : props.view.stamp.reportCurrency;
 
   const context = viewIdentity(view, reportCurrency);
@@ -173,7 +173,7 @@ export function MetricCards(props: MetricCardsProps) {
             </p>}
           {status.kind === "pending" && view && <span className="hp-metric-cards__loading" aria-hidden="true">更新中</span>}
           <button className="hp-metric-cards__trigger" type="button" ref={node => { triggers.current[card.key] = node; }}
-            aria-label={`${card.label}，${status.kind === "error" ? "查看原因" : "口径详情"}，${amount.raw === null ? "金额未知" : `完整金额 ${formatEvidenceAmount(amount.raw)} ${reportCurrency}`}${amount.metric?.valuationNotes?.length ? `；含拆股推算：${amount.metric.valuationNotes.join("；")}` : ""}${partial?`；${partialText} ${reportCurrency}，已导入范围 ${coverageText}`:""}${splitHint ? `，${splitHint}` : ""}`} aria-haspopup="dialog"
+            aria-label={`${card.label}，${status.kind === "error" ? "查看原因" : "口径详情"}，${amount.raw === null ? "金额未知" : `完整金额 ${formatEvidenceAmount(amount.raw)} ${reportCurrency}`}${amount.metric?.valuationNotes?.length ? `；估值依据：${amount.metric.valuationNotes.join("；")}` : ""}${partial?`；${partialText} ${reportCurrency}，已导入范围 ${coverageText}`:""}${splitHint ? `，${splitHint}` : ""}`} aria-haspopup="dialog"
             aria-expanded={active === card.key} aria-controls={active === card.key ? `${id}-detail` : undefined}
             onClick={() => active === card.key ? closeDetail() : setSelection({ key: card.key, context })}>
             <span className={`hp-metric-cards__affordance${status.kind === "error" ? " hp-metric-cards__affordance--error" : ""}`}>
@@ -185,12 +185,27 @@ export function MetricCards(props: MetricCardsProps) {
     </div>
     {status.kind !== "ready" && <p className={`hp-metric-cards__status hp-metric-cards__status--${status.kind}`} role="status">{status.reason}</p>}
     {presented && definition && createPortal(<div id={`${id}-detail`} ref={dialog} role="dialog" aria-modal="false"
+      onKeyDown={event => {
+        if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+        // This non-modal portal sits after the page. Leave through its trigger
+        // instead of jumping between the detail and the last page control.
+        const panel = event.currentTarget;
+        const items = panel.querySelectorAll("button:enabled, summary, a[href], [tabindex='0']");
+        const atBoundary = event.shiftKey
+          ? event.target === panel || event.target === items[0]
+          : event.target === items[items.length - 1];
+        if (atBoundary) {
+          event.preventDefault();
+          closeDetail();
+        }
+      }}
       aria-hidden={selection?.closing || undefined} inert={selection?.closing || undefined}
       aria-labelledby={`${id}-detail-title`} tabIndex={-1} className={`hp-metric-cards__detail${selection?.closing ? " hp-metric-cards__detail--closing" : ""}`} style={position}>
       <div className="hp-metric-cards__detail-header"><h4 id={`${id}-detail-title`}>{definition.label} · 口径详情</h4>
         <button type="button" aria-label="关闭详情" onClick={closeDetail}>×</button></div>
       <p>{definition.definition}</p>
       <p className="hp-metric-cards__context">{presented === "currentMarketValue" ? `当前时点 ${view?.stamp.asOf ?? "未知"}` : periodContext}</p>
+      {onLocateRepair && <button type="button" className="hp-metric-cards__repair-locator" onClick={() => { closeDetail(); onLocateRepair(); }}>定位一键修复</button>}
       {status.kind !== "ready" && <p className="hp-metric-cards__notice">{status.reason}</p>}
       <MetricEvidence read={read(presented)} currency={reportCurrency} accounts={view?.accounts}/>
       {contextReasons.length > 0 && <ul className="hp-metric-cards__reasons">{unique(contextReasons).map(reason => <li key={reason}>{reason}</li>)}</ul>}

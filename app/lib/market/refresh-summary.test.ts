@@ -252,4 +252,77 @@ describe("global market refresh summary", () => {
       unfinished: 0,
     });
   });
+
+  it("keeps unsaved cancellations and terminal writes separate from provider retries", () => {
+    const jobs = (["not-requested", "syncing", "source-unavailable"] as const).map((status, index) => ({
+      instrumentId: "US:" + index, symbol: String(index), market: "US",
+      requestedAt: "2026-12-24T00:00:00Z", status,
+      error: { code: index === 2 ? "source-unavailable" : "storage-error", message: "未保存" },
+      intervals: [{ interval: "1D" as const, status }],
+    }));
+    const result = summarizePersistedMarketDataJobs(jobs, jobs.map(job => job.instrumentId));
+    expect(result.retryableInstrumentIds).toEqual(["US:2"]);
+    expect(result.unfinishedDetails).toMatchObject([
+      { instrumentId: "US:0", cancellationNotSaved: true },
+      { instrumentId: "US:1", attemptedWithoutSave: true },
+    ]);
+  });
+
+  it("returns identity sets without inferring overlap from equal counts", () => {
+    const job = (instrumentId: string, status: "partial" | "source-unavailable"): MarketDataJob => ({
+      instrumentId,
+      symbol: instrumentId.split(":")[1],
+      market: "US",
+      requestedAt: "2026-12-24T00:00:00.000Z",
+      status,
+      intervals: [{
+        interval: "1D",
+        status: status === "partial" ? "source-unavailable" : status,
+      }],
+    });
+    const first = summarizePersistedMarketDataJobs([
+      job("US:PARTIAL-A", "partial"),
+      job("US:FAILED-A", "source-unavailable"),
+    ]);
+    const second = summarizePersistedMarketDataJobs([
+      job("US:PARTIAL-B", "partial"),
+      job("US:FAILED-B", "source-unavailable"),
+    ]);
+
+    expect(first).toMatchObject({
+      total: 2,
+      processed: 2,
+      partial: 1,
+      failed: 1,
+      retryable: 2,
+      partialInstrumentIds: ["US:PARTIAL-A"],
+      retryableInstrumentIds: ["US:PARTIAL-A", "US:FAILED-A"],
+    });
+    expect(second).toMatchObject({
+      total: 2,
+      processed: 2,
+      partial: 1,
+      failed: 1,
+      retryable: 2,
+      partialInstrumentIds: ["US:PARTIAL-B"],
+      retryableInstrumentIds: ["US:PARTIAL-B", "US:FAILED-B"],
+    });
+    expect(first.partialInstrumentIds).not.toEqual(second.partialInstrumentIds);
+    expect(
+      first.retryableInstrumentIds.filter((id) => first.partialInstrumentIds.includes(id)),
+    ).toEqual(["US:PARTIAL-A"]);
+  });
+
+  it("does not derive identity lists from count-only live summaries", () => {
+    const summary = summarizeGlobalMarketRefresh({
+      total: 2,
+      completed: 0,
+      partial: 1,
+      failed: 1,
+      retryable: 2,
+      processed: 2,
+    });
+    expect(summary.partialInstrumentIds).toEqual([]);
+    expect(summary.retryableInstrumentIds).toEqual([]);
+  });
 });

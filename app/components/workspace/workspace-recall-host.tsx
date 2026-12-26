@@ -56,6 +56,7 @@ export type WorkspaceRecallHostProps = {
   enqueueImportedTimeframeState: (timeframe: Timeframe) => void;
   setSettings: (settings: ChartSettings) => void;
   setImportError: (message: string) => void;
+  setChartSettingsError?: (message: string | null) => void;
   startMarketDataUpdate: ReturnType<typeof useMarketRefreshController>["startMarketDataUpdate"];
   openDataCheck: ReturnType<typeof createWorkspaceDataChecks>["openDataCheck"];
   returnFromReview: () => void;
@@ -77,6 +78,7 @@ export function WorkspaceRecallHost({
   enqueueImportedTimeframeState,
   setSettings,
   setImportError,
+  setChartSettingsError,
   startMarketDataUpdate,
   openDataCheck,
   returnFromReview,
@@ -109,7 +111,7 @@ export function WorkspaceRecallHost({
             enqueueImportedTimeframeState(nextTimeframe);
           }}
           onSettingsChange={next => {
-            persistChartSettings({ next, setSettings, storageClient, setImportError });
+            persistChartSettings({ next, setSettings, storageClient, setImportError, setChartSettingsError });
           }}
           onRefreshMarketData={() => {
             void startMarketDataUpdate([workspace.instrument.id], {

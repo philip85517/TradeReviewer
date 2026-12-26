@@ -111,6 +111,7 @@ describe("buildPatternInsightReport", () => {
       sampleCount: 3,
       baselineCount: 5,
       medianTagged: "2",
+      conclusion: expect.stringContaining("2R，与基准组相差 -4R"),
       medianBaseline: "6",
       medianDifference: "-4",
       evidenceEpisodeIds: [
@@ -159,6 +160,7 @@ describe("buildPatternInsightReport", () => {
       sampleCount: 5,
       baselineCount: 5,
       medianTagged: "3",
+      conclusion: expect.stringContaining("3%，与基准组相差 -5个百分点"),
       medianBaseline: "8",
       medianDifference: "-5",
       winRate: "100",

@@ -1,5 +1,5 @@
-.metrics strong[data-tone="positive"] { color: #53d7a0; }
-.metrics strong[data-tone="negative"] { color: #ff8592; }
+.metrics strong[data-tone="positive"] { color: var(--market-up, #26a69a); }
+.metrics strong[data-tone="negative"] { color: var(--market-down, #ef5350); }
 .metrics strong[data-tone="unknown"] { color: var(--muted); }
 
 @media (min-width: 1160px) {
@@ -66,6 +66,10 @@
   font: inherit;
 }
 .notes label { align-content: start; }
+
+.feedback[data-feedback="success"] { color: #65d9bb; }
+.feedback[data-feedback="error"] { color: #ff8592; }
+
 @media (max-width: 620px) {
   .notes input { min-height: 44px; }
 }

@@ -3,7 +3,7 @@
 /* Retained data-URL captures must be displayed verbatim, without image optimization. */
 /* eslint-disable @next/next/no-img-element */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { getRecallStoryboard, selectRecallStageSnapshot, STORYBOARD_PHASE_LABELS, STORYBOARD_REASON_LABELS } from "../../lib/recall/storyboard";
 import type { RecallDocument } from "../../lib/recall/types";
 import "./recall-storyboard.css";
@@ -20,23 +20,54 @@ function snapshotDate(value: string): string {
   return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date) : "留存时间未知";
 }
 
+function decisionLabel(document: RecallDocument, decisionId: string) {
+  if (decisionId === "global") return "全局总结";
+  if (decisionId === "unassigned") return "待分配快照";
+  const index = document.decisions.findIndex((decision) => decision.id === decisionId);
+  return index >= 0 ? `决策 ${index + 1}` : "归属待确认";
+}
+
 export function RecallStoryboard({ document, onChangeDocument, disabled = false }: RecallStoryboardProps) {
   const [source, setSource] = useState<"draft" | "formal">("draft");
+  const storyboardRef = useRef<HTMLElement | null>(null);
   const formal = source === "formal" && !!document.lastCompleted;
   const previewDocument = formal ? document.lastCompleted! : document;
   const stages = getRecallStoryboard(previewDocument);
   const legacyCount = previewDocument.snapshots.filter((snapshot) => !snapshot.phase).length;
+  const sourceLabel = formal ? "正式版本" : "当前草稿";
+  const hasWorkingContent = document.working.drawings.length > 0
+    || (document.working.editingContext?.drawings.length ?? 0) > 0
+    || (document.working.decisionDrafts ?? []).some((draft) => draft.drawings.length > 0);
+  const scrollStoryboardIntoView = () => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function" || window.matchMedia("(max-width: 900px)").matches) return;
+    const storyboard = storyboardRef.current;
+    const heading = storyboard?.querySelector<HTMLElement>(".recall-storyboard-heading");
+    const scroller = storyboard?.closest<HTMLElement>(".recall-replay-more__body");
+    if (!heading || !scroller || scroller.scrollHeight <= scroller.clientHeight) return;
+    const alignHeading = () => {
+      const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const desiredScrollTop = scroller.scrollTop + heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
+      scroller.scrollTop = Math.max(0, Math.min(maxScrollTop, desiredScrollTop));
+    };
+    window.requestAnimationFrame(alignHeading);
+  };
+  const changeSource = (next: "draft" | "formal") => {
+    if (next === source) return;
+    setSource(next);
+    scrollStoryboardIntoView();
+  };
 
-  return <section className="recall-storyboard" aria-label="三阶段导出画板">
+  return <section ref={storyboardRef} className="recall-storyboard" aria-label="三阶段导出画板">
     <header className="recall-storyboard-heading">
       <div><h2>三阶段导出画板</h2><p>选择已留存原图，按判断、持仓、复盘讲述这次交易。</p></div>
-      <div className="recall-storyboard-source" role="group" aria-label="画板版本来源">
-        <button type="button" aria-pressed={!formal} onClick={() => setSource("draft")}>当前草稿</button>
-        <button type="button" disabled={!document.lastCompleted} aria-pressed={formal} onClick={() => setSource("formal")}>正式版本</button>
+      <div className="recall-storyboard-version-switch" role="group" aria-label="画板版本来源">
+        <button type="button" aria-pressed={!formal} onClick={() => changeSource("draft")}>当前草稿</button>
+        <button type="button" disabled={!document.lastCompleted} aria-pressed={formal} onClick={() => changeSource("formal")}>正式版本</button>
       </div>
     </header>
     <p className="recall-storyboard-notice">导出不含当前未留存编辑</p>
     <p className="recall-storyboard-meta">{formal ? "正式留存版本 · 只读预览" : "草稿画板 · 选择随复盘保存，不会自动完成回合"}。保留原构图，不按后续行情重算早期价格轴。</p>
+    {!formal && hasWorkingContent && <p className="recall-storyboard-notice">当前工作图存在编辑状态；下方缩略图仅来自已留存原图，不以工作图推断图源。</p>}
     {legacyCount > 0 && <p className="recall-storyboard-notice">{legacyCount} 张旧快照未记录阶段，未自动归入入场前判断。</p>}
     <div className="recall-storyboard-grid">
       {stages.map((stage, index) => {
@@ -44,8 +75,8 @@ export function RecallStoryboard({ document, onChangeDocument, disabled = false 
         const candidates = previewDocument.snapshots.filter((snapshot) => snapshot.phase === stage.phase);
         const explicit = previewDocument.storyboard?.[stage.phase]?.snapshotId;
         const invalid = explicit && !candidates.some((snapshot) => snapshot.id === explicit);
-        return <article className="recall-storyboard-card" key={stage.phase}>
-          <h3><span>{String(index + 1).padStart(2, "0")}</span>{label}</h3>
+        return <article className="recall-storyboard-card" key={stage.phase} aria-label={`${label} · ${sourceLabel}`}>
+          <h3><span>{String(index + 1).padStart(2, "0")}</span>{label}<small>{sourceLabel} · {stage.snapshot ? (stage.selection === "default" ? "自动推荐" : "已选代表图") : "缺少已留存原图"}</small></h3>
           <label className="recall-storyboard-label">代表快照
             <select aria-label={`${label}代表快照`} value={explicit ?? ""} disabled={disabled || formal} onChange={(event) => onChangeDocument(selectRecallStageSnapshot(document, stage.phase, event.target.value || null))}>
               <option value="">自动推荐（仅已知阶段）</option>
@@ -54,9 +85,16 @@ export function RecallStoryboard({ document, onChangeDocument, disabled = false 
             </select>
           </label>
           <div className="recall-storyboard-frame">
-            {stage.snapshot ? <img src={stage.snapshot.imageDataUrl} alt={`${label}已留存原图`} /> : <p>暂无可预览的阶段图</p>}
+            {stage.snapshot ? <img src={stage.snapshot.imageDataUrl} alt={`${label}已留存原图`} /> : <p>缺少已留存原图，未生成快照预览</p>}
           </div>
-          {stage.snapshot && <p className="recall-storyboard-meta">{stage.selection === "default" ? "自动推荐" : "已选代表图"} · {stage.snapshot.timeframe}<br />观察截止 {snapshotDate(stage.snapshot.cursor)}{stage.snapshot.hasSeenFuture && <><br />已看过后续行情 · 复盘补记</>}</p>}
+          {stage.snapshot && <dl className="recall-storyboard-snapshot-source">
+            <div><dt>图源</dt><dd>{stage.selection === "default" ? "自动推荐" : "已选代表图"} · {decisionLabel(previewDocument, stage.snapshot.decisionId)} · {stage.snapshot.id}</dd></div>
+            <div><dt>周期</dt><dd>{stage.snapshot.timeframe}</dd></div>
+            <div><dt>行情截止</dt><dd>{snapshotDate(stage.snapshot.cursor)}</dd></div>
+            <div><dt>成交截止</dt><dd>{stage.snapshot.executionCursor || "未记录成交截止"}</dd></div>
+            <div><dt>留存时间</dt><dd>{snapshotDate(stage.snapshot.createdAt)}</dd></div>
+            {stage.snapshot.hasSeenFuture && <div><dt>边界</dt><dd>已看过后续行情 · 复盘补记</dd></div>}
+          </dl>}
           {stage.reasons.length > 0 && <ul className="recall-storyboard-reasons">{stage.reasons.map((reason) => <li key={reason}>{STORYBOARD_REASON_LABELS[reason]}</li>)}</ul>}
         </article>;
       })}

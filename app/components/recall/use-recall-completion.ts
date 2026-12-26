@@ -1,14 +1,15 @@
-import { useCallback, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { createDrawingHistory, type DrawingHistory } from "../../lib/chart/drawing-commands";
 import type { Candle, Timeframe } from "../../lib/market/types";
+import { RecallRepositoryError } from "../../lib/recall/repository";
+import { reconcileCompletion } from "./recall-completion-reconcile";
 import { isConflict } from "./recall-draft";
 import {
   completeCapturedDocument,
   completionGraph,
   freezesInitialPlan,
   initialPlanChanged,
-  postReviewDocument,
 } from "./recall-completion";
 import type { RecallDocument, RecallPhase, RecallWorkingContext } from "../../lib/recall/types";
 import type { RecallReplayCursor } from "../../lib/replay/recall-replay";
@@ -35,7 +36,8 @@ type CompletionPersistence = Pick<RecallPersistence,
   | "saveQueueRef"
   | "acceptedQueuedSavesRef"
   | "saveBlockedRef"
-  | "setDocument"
+  | "installationRef"
+  | "installationId"
   | "setFormalBaseline"
   | "setSaving"
   | "setConflict"
@@ -44,6 +46,26 @@ type CompletionPersistence = Pick<RecallPersistence,
 >;
 
 type CompletionSetError = Dispatch<SetStateAction<string | typeof missingSnapshots | null>>;
+
+export type RecallCompletionStatus = "idle" | "preparing" | "saving" | "failed" | "conflict"
+  | "checking" | "unconfirmed" | "retryable" | "edited";
+
+type CompletionCandidate = {
+  completed: RecallDocument;
+  generation: number;
+  installation: number;
+  graph: WorkingGraph;
+  fit: boolean;
+  freezePlan: boolean;
+};
+
+export type CompletionAction = "check" | "retry";
+
+type RecallCompletionState = {
+  episodeId: string;
+  status: RecallCompletionStatus;
+  installationId: number;
+};
 
 export type RecallCompletionOptions = {
   persistence: CompletionPersistence;
@@ -119,196 +141,264 @@ export function useRecallCompletion({
     saveQueueRef,
     acceptedQueuedSavesRef,
     saveBlockedRef,
-    setDocument,
+    installationRef,
+    installationId,
     setFormalBaseline,
     setSaving,
     setConflict,
     completionBase,
     acknowledgeSave,
   } = persistence;
+  // Keep the round identity alongside the status. On a round change, render
+  // immediately derives idle for the new round without an effect that briefly
+  // exposes the prior round's progress.
+  const [completionState, setCompletionState] = useState<RecallCompletionState>({
+    episodeId: episode.id,
+    status: "idle",
+    installationId,
+  });
+  const completionStatus = completionState.episodeId !== episode.id
+    || completionState.installationId !== installationId
+    ? "idle"
+    : completionState.status;
+  const setCompletionStatus = useCallback((status: RecallCompletionStatus) => {
+    setCompletionState({
+      episodeId: episode.id,
+      status,
+      installationId,
+    });
+  }, [installationId, episode.id]);
+  const clearInFlightCompletionStatus = useCallback((episodeId: string) => {
+    setCompletionState(previous => previous.episodeId === episodeId
+      && (previous.status === "preparing" || previous.status === "saving" || previous.status === "checking")
+      ? { ...previous, status: "idle" }
+      : previous);
+  }, []);
+  // Completion is a business command, so disabling the button after the
+  // render is too late. Reserve each round synchronously before entering the
+  // shared save queue; a failed task removes its own reservation and can be
+  // retried without affecting another round.
+  const completionReservationsRef = useRef(new Map<string, object>());
+  const pendingRef = useRef<CompletionCandidate | null>(null);
+  const complete = useCallback(async (action?: CompletionAction) => {
+    if (!document || !replay || completionReservationsRef.current.has(episode.id)) return;
+    const installation = installationRef.current;
+    if (installation !== installationId) return;
+    const pending = pendingRef.current?.installation === installation
+      && pendingRef.current.completed.episodeId === episode.id ? pendingRef.current : null;
+    if (action) {
+      if (!pending || (action === "retry" && completionStatus !== "retryable")) return;
+    } else {
+      if (pending) return;
+      if (historyMode) {
+        setError("请先返回逐步回放，再保存并完成回合复盘；完整历史仅用于事后查看。");
+        return;
+      }
+      if (editingSnapshotId) {
+        setError("请先返回工作图，再捕获全局总结。");
+        return;
+      }
+      if (episode.status !== "closed") {
+        setError("交易回合尚未清仓，暂不能保存并完成。");
+        return;
+      }
+      if (document.reconciliation?.stale || (document.reconciliation?.removedExecutionIds.length ?? 0) > 0) {
+        setError("请先处理上方行情变更，再完成回合复盘。");
+        return;
+      }
+      if (missing.length > 0) {
+        setError(missingSnapshots);
+        return;
+      }
+      if (document.snapshots.some((snapshot) => snapshot.decisionId === "unassigned")) {
+        setError("拆分后的快照仍有未归属项，请先选择所属决策。");
+        return;
+      }
+      if (saveBlockedRef.current) {
+        setConflict(true);
+        setCompletionStatus("conflict");
+        setError("当前复盘写入已阻断，请先重新载入或重试保存后再完成。");
+        return;
+      }
+    }
 
-  const complete = useCallback(async () => {
-    if (!document || !replay) return;
-    if (historyMode) {
-      setError("请先返回逐步回放，再保存并完成回合复盘；完整历史仅用于事后查看。");
-      return;
-    }
-    if (editingSnapshotId) {
-      setError("请先返回工作图，再捕获全局总结。");
-      return;
-    }
-    if (episode.status !== "closed") {
-      setError("交易回合尚未清仓，暂不能保存并完成。");
-      return;
-    }
-    if (document.reconciliation?.stale || (document.reconciliation?.removedExecutionIds.length ?? 0) > 0) {
-      setError("请先处理上方行情变更，再完成回合复盘。");
-      return;
-    }
-    if (missing.length > 0) {
-      setError(missingSnapshots);
-      return;
-    }
-    if (document.snapshots.some((snapshot) => snapshot.decisionId === "unassigned")) {
-      setError("拆分后的快照仍有未归属项，请先选择所属决策。");
-      return;
-    }
-    const isCurrentEpisode = () => episodeRef.current.id === episode.id;
+    const reservation = {};
+    const queuedEpisodeId = episode.id;
+    const queuedGeneration = draftGenerationRef.current;
+    completionReservationsRef.current.set(queuedEpisodeId, reservation);
+    setCompletionStatus(action === "check" ? "checking" : action ? "saving" : "preparing");
+    const isCurrentEpisode = () => episodeRef.current.id === episode.id && installationRef.current === installation;
+    let completionTask: Promise<void>;
     try {
       // Reserve the queue before capture: a debounce can fire while the chart
       // flushes its editor or renders, and must not race finalization's CAS.
-      const completionTask = saveQueueRef.current.then(async () => {
+      completionTask = saveQueueRef.current.then(async () => {
         if (!isCurrentEpisode()) return;
-        const generationAtStart = draftGenerationRef.current;
-        const baseDocument = completionBase(episode.id, document);
-        // A focused Text editor can still belong to the selected decision
-        // overlay. Commit it once in that context, then switch the chart to the
-        // preserved global graph before taking the actual global image. The
-        // first image is deliberately discarded and can never be mislabeled as
-        // the global snapshot.
-        const completionDecisionId = activeContextModeRef.current === "decision"
-          && selectedDecisionId
-          && selectedDecisionId !== "global"
-          ? selectedDecisionId
-          : null;
-        let completionDocument = baseDocument;
-        // The global graph is the owner of the final summary. It is normally
-        // initialized during restore, but keep completion safe if a load or
-        // context switch has not populated the ref yet: derive a global graph
-        // from the current draft and rebuild its replay boundary below.
-        const savedGlobalGraph = globalWorkingContextRef.current ?? {
-          drawings: cloneDrawings(baseDocument.working.drawings),
-          replay,
-          timeframe: baseDocument.working.timeframe,
-        };
-        // A decision capture may commit its focused Text synchronously. The
-        // generation after that capture is the completion barrier; edits made
-        // while switching to the global chart must reject the formal save so
-        // the image and structured evidence cannot come from different drafts.
-        let completionGeneration = draftGenerationRef.current;
-        if (completionDecisionId) {
+        if (!pending && saveBlockedRef.current) {
+          setCompletionStatus("idle");
+          return;
+        }
+        const prepare = async (): Promise<CompletionCandidate | null> => {
+          const checkGeneration = (generation: number) => {
+            if (draftGenerationRef.current !== generation) {
+              throw new Error("截图期间内容已修改，未留存或完成，请重试。");
+            }
+          };
+          checkGeneration(queuedGeneration);
+          const base = completionBase(episode.id, document);
+          const decision = activeContextModeRef.current === "decision"
+            && selectedDecisionId && selectedDecisionId !== "global" ? selectedDecisionId : null;
+          // Commit any focused chart Text in its original owner and validate the
+          // current inputs. Its visible image must never become the global PNG.
           await capture();
-          if (!isCurrentEpisode()) return;
-          completionGeneration = draftGenerationRef.current;
-          const stageGraph: WorkingGraph = {
-            drawings: cloneDrawings(drawingHistoryRef.current.present),
-            replay,
-            timeframe,
+          if (!isCurrentEpisode()) return null;
+          const generation = draftGenerationRef.current;
+          const drawings = cloneDrawings(drawingHistoryRef.current.present);
+          let source = base;
+          if (decision) {
+            const stage = { drawings, replay, timeframe };
+            const editingContext = persistedEditingContext("decision", decision, stage);
+            source = { ...base, working: {
+              ...base.working, selectedDecisionId: decision, editingContext,
+              decisionDrafts: upsertDecisionDraft(base.working.decisionDrafts, editingContext),
+            } };
+            stageWorkingContextsRef.current.set(decision, stage);
+          }
+          const global = globalWorkingContextRef.current ?? {
+            drawings: base.working.drawings, replay, timeframe: base.working.timeframe,
           };
-          const stageContext = persistedEditingContext("decision", completionDecisionId, stageGraph);
-          completionDocument = {
-            ...baseDocument,
-            working: {
-              ...baseDocument.working,
-              selectedDecisionId: completionDecisionId,
-              editingContext: stageContext,
-              decisionDrafts: upsertDecisionDraft(baseDocument.working.decisionDrafts, stageContext),
-            },
-          };
-          stageWorkingContextsRef.current.set(completionDecisionId, stageGraph);
-        }
-        // Completion always reveals full history on the global timeframe.
-        const globalCandles = timeframeCandles(savedGlobalGraph.timeframe, { importedTimelineCandles, candlesByTimeframe });
-        const currentViewport = timeframe === savedGlobalGraph.timeframe ? chartHandleRef.current?.getViewport() : undefined;
-        const globalGraph = completionGraph(savedGlobalGraph, globalCandles, currentExecutions, currentViewport);
-        globalWorkingContextRef.current = globalGraph;
-        activeContextModeRef.current = "global";
-        const globalHistory = createDrawingHistory(globalGraph.drawings);
-        drawingHistoryRef.current = globalHistory;
-        completionDocument = postReviewDocument(completionDocument, globalGraph, cloneDrawings(globalGraph.drawings));
-        // Sidebar edits made during capture belong to the live draft only.
-        const currentDraft = draftRef.current;
-        const liveGlobalDocument = generationAtStart !== draftGenerationRef.current && currentDraft?.episodeId === episode.id
-          ? postReviewDocument(currentDraft, globalGraph, completionDocument.working.drawings)
-          : completionDocument;
-        draftRef.current = liveGlobalDocument;
-        flushSync(() => {
-          setDrawingHistory(globalHistory);
-          setSelectedDecisionId("global");
-          setTimeframe(globalGraph.timeframe);
-          setReplay(globalGraph.replay);
-          setDocument(liveGlobalDocument);
-        });
-        if (globalGraph.viewport) {
-          pendingViewportRestoreRef.current = globalGraph.viewport;
-          chartHandleRef.current?.restoreViewport(globalGraph.viewport);
-        } else {
-          // A different period has no safe logical-range mapping. Clear any
-          // older pending restore before fitting the newly revealed data.
-          pendingViewportRestoreRef.current = null;
-        }
-        await chartHandleRef.current?.flush();
-        if (!globalGraph.viewport) {
-          chartHandleRef.current?.fitAll();
-        }
-        if (!isCurrentEpisode()) return;
-        const captureContext = globalWorkingContextRef.current ?? globalGraph;
-        if (draftGenerationRef.current !== completionGeneration) {
-          throw new Error("截图期间内容已修改，未留存或完成，请重试。");
-        }
-        const captureResult = await capture();
-        if (!isCurrentEpisode()) return;
-        if (!await confirmCaptureWarnings(captureResult.warnings)) {
-          setError("截图文字可能被裁切；已取消完成，请调整视野后重试。");
-          return;
-        }
-        // ReplayChart may commit a focused Text editor while capture is in
-        // flight. Read the synchronously updated drawing ref and carry that
-        // same working graph into both the global snapshot and final payload.
-        const capturedGraph: WorkingGraph = {
-          drawings: cloneDrawings(drawingHistoryRef.current.present),
-          replay: captureContext.replay,
-          timeframe: captureContext.timeframe,
-          // The chart capture is the authoritative post-flush viewport. This
-          // keeps retained metadata aligned with the pixels after fitAll and
-          // avoids carrying a logical range across timeframe changes.
-          viewport: captureResult.viewport,
+          const chart = chartHandleRef.current;
+          if (!chart?.captureGlobal) throw new Error("独立复盘图尚未就绪，请稍后重试。");
+          await chart.flush();
+          if (!isCurrentEpisode()) return null;
+          checkGeneration(generation);
+          const graph = completionGraph(
+            { ...global, drawings: decision ? cloneDrawings(global.drawings) : drawings },
+            timeframeCandles(global.timeframe, { importedTimelineCandles, candlesByTimeframe }),
+            currentExecutions, timeframe === global.timeframe ? chart.getViewport() : undefined,
+          );
+          const image = await chart.captureGlobal(graph);
+          if (!isCurrentEpisode()) return null;
+          checkGeneration(generation);
+          if (!image.imageDataUrl.startsWith("data:image/")) throw new Error("图表截图无效，未创建快照");
+          if (!await confirmCaptureWarnings(image.warnings)) {
+            throw new Error("截图文字可能被裁切；已取消完成，请调整视野后重试。");
+          }
+          if (!isCurrentEpisode()) return null;
+          checkGeneration(generation);
+          const captured = { ...graph, viewport: image.viewport };
+          const completed = completeCapturedDocument(source, captured, image, episode);
+          if (initialPlanChanged(draftRef.current, base, completed)) {
+            throw new Error("截图期间计划已修改，未完成保存，请重试。");
+          }
+          return { completed, graph: captured, generation, installation, fit: !graph.viewport,
+            freezePlan: Boolean(freezesInitialPlan(base, completed)) };
         };
-        globalWorkingContextRef.current = capturedGraph;
-        const completed = completeCapturedDocument(
-          completionDocument, capturedGraph, captureResult, episode,
-        );
-        if (initialPlanChanged(draftRef.current, baseDocument, completed)) {
-          setError("截图期间计划已修改，未完成保存，请重试。");
-          return;
-        }
+
+        const candidate = pending ?? await prepare();
+        if (!candidate || !isCurrentEpisode()) return;
+        const { completed, graph, generation, freezePlan } = candidate;
+        setError(null);
         setSaving(true);
-        const freezingInitialPlan = freezesInitialPlan(baseDocument, completed);
-        if (freezingInitialPlan) {
-          initialPlanFreezeEpisodeRef.current = episode.id;
-          setInitialPlanFreezeEpisode(episode.id);
-        }
-        let saved: RecallDocument;
-        try {
-          saved = await repository.save(completed, { expectedRevision: completionDocument.revision, finalize: true });
-        } finally {
-          if (freezingInitialPlan && initialPlanFreezeEpisodeRef.current === episode.id) {
-            initialPlanFreezeEpisodeRef.current = null;
-            setInitialPlanFreezeEpisode(null);
+        let saved: RecallDocument | undefined;
+        if (action !== "check") {
+          setCompletionStatus("saving");
+          if (freezePlan) {
+            initialPlanFreezeEpisodeRef.current = episode.id;
+            setInitialPlanFreezeEpisode(episode.id);
+          }
+          try {
+            saved = await repository.save(completed, { expectedRevision: completed.revision, finalize: true });
+          } catch (error) {
+            // A definitive client rejection cannot have committed. A retry can
+            // conflict with the original request, so verify that case by GET.
+            if (error instanceof RecallRepositoryError && error.status >= 400 && error.status < 500
+              && error.status !== 408 && !(pending && isConflict(error))) throw error;
+          } finally {
+            if (freezePlan && initialPlanFreezeEpisodeRef.current === episode.id) {
+              initialPlanFreezeEpisodeRef.current = null;
+              setInitialPlanFreezeEpisode(null);
+            }
           }
         }
-        acceptedQueuedSavesRef.current.set(saved.episodeId, { document: saved, generation: generationAtStart });
+        if (!isCurrentEpisode()) return;
+        if (!saved) {
+          // Block debounced and leave-triggered writes before releasing the queue.
+          // Even a stale read is not proof that the original PUT was rejected.
+          pendingRef.current = candidate;
+          saveBlockedRef.current = true;
+          setCompletionStatus("checking");
+          const result = await reconcileCompletion(repository, completed, completed.revision);
+          if (!isCurrentEpisode()) return;
+          if (result.kind !== "confirmed") {
+            if (result.kind === "conflict") {
+              pendingRef.current = null;
+              setConflict(true);
+              setCompletionStatus("conflict");
+            } else {
+              setCompletionStatus(result.kind === "unchanged" ? "retryable" : "unconfirmed");
+            }
+            return;
+          }
+          saved = result.document;
+        }
+        pendingRef.current = null;
+        saveBlockedRef.current = false;
+        acceptedQueuedSavesRef.current.set(saved.episodeId, { document: saved, generation });
+        const edited = generation !== draftGenerationRef.current;
+        // Commit the disclosure boundary, cursors and graph in one render. A
+        // newer draft instead keeps its own graph and receives only save stamps.
+        flushSync(() => {
+          if (!edited) {
+            globalWorkingContextRef.current = graph;
+            activeContextModeRef.current = "global";
+            const history = createDrawingHistory(graph.drawings);
+            drawingHistoryRef.current = history;
+            pendingViewportRestoreRef.current = graph.viewport ?? null;
+            setDrawingHistory(history);
+            setSelectedDecisionId("global");
+            setTimeframe(graph.timeframe);
+            setReplay(graph.replay);
+            setPhase(saved.working.phase ?? "post-review");
+          }
+          setFormalBaseline(saved.lastCompleted ?? saved);
+          acknowledgeSave(saved, generation);
+          setConflict(false);
+          setError(null);
+          setCompletionStatus(edited ? "edited" : "idle");
+        });
+        if (!edited) {
+          if (candidate.fit) chartHandleRef.current?.fitAll();
+          else if (graph.viewport) chartHandleRef.current?.restoreViewport(graph.viewport);
+        }
         onSaved?.(saved);
         onFormalCompletion?.(saved);
-        if (!isCurrentEpisode()) return;
-        // Keep the in-flight editor usable while capture/finalization is
-        // pending. Once the server accepts the formal candidate, the local
-        // phase follows the persisted post-review working state as well.
-        setPhase(saved.working.phase ?? "post-review");
-        setFormalBaseline(saved.lastCompleted ?? saved);
-        acknowledgeSave(saved, generationAtStart);
-        setConflict(false);
-        setError(null);
       });
       saveQueueRef.current = completionTask.then(() => undefined, () => undefined);
       await completionTask;
     } catch (completeError) {
       if (!isCurrentEpisode()) return;
       if (isConflict(completeError)) {
+        pendingRef.current = null;
         saveBlockedRef.current = true;
         setConflict(true);
-      } else setError(completeError instanceof Error ? completeError.message : "完成回合保存失败");
+        setError(null);
+        setCompletionStatus("conflict");
+      } else {
+        if (pending) {
+          pendingRef.current = null;
+          saveBlockedRef.current = false;
+        }
+        setError(completeError instanceof Error ? completeError.message : "完成回合保存失败");
+      }
+      if (!isConflict(completeError)) setCompletionStatus("failed");
     } finally {
+      if (completionReservationsRef.current.get(queuedEpisodeId) === reservation) {
+        completionReservationsRef.current.delete(queuedEpisodeId);
+      }
+      // If the user switched away while this task was pending, clear only the
+      // stale round's in-flight label. Never overwrite a newer round's state.
+      clearInFlightCompletionStatus(queuedEpisodeId);
       if (isCurrentEpisode()) setSaving(false);
     }
   }, [
@@ -318,11 +408,11 @@ export function useRecallCompletion({
     drawingHistoryRef, editingSnapshotId, episode, episodeRef, globalWorkingContextRef,
     historyMode, importedTimelineCandles, initialPlanFreezeEpisodeRef, missing,
     onFormalCompletion, onSaved, pendingViewportRestoreRef, replay, repository,
-    saveBlockedRef, saveQueueRef, selectedDecisionId, setConflict, setDocument,
+    saveBlockedRef, saveQueueRef, selectedDecisionId, setCompletionStatus, setConflict, installationRef, installationId, completionStatus,
     setDrawingHistory, setError, setFormalBaseline, setInitialPlanFreezeEpisode,
     setPhase, setReplay, setSaving, setSelectedDecisionId, setTimeframe,
-    stageWorkingContextsRef, timeframe,
+    stageWorkingContextsRef, timeframe, clearInFlightCompletionStatus,
   ]);
 
-  return { complete };
+  return { complete, completionStatus };
 }

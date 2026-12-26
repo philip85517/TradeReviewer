@@ -52,7 +52,11 @@ describe("OutcomeDiagnostics", () => {
     expect(screen.getByRole("region", { name: "尾部结构诊断" })).toBeInTheDocument();
     expect(screen.getByText("少数大亏拉动")).toBeInTheDocument();
     expect(screen.getByText(/亏损广度 50%/)).toBeInTheDocument();
-    expect(screen.getByText(/最差 20% 尾部集中度/)).toBeInTheDocument();
+    expect(screen.getByText("最差 20% 集中度")).toBeInTheDocument();
+    expect(screen.getByText("最佳 20% 集中度")).toBeInTheDocument();
+    expect(screen.getAllByText(/5 × 20% 向上取整为 1 笔/)).toHaveLength(2);
+    expect(screen.getByText(/同侧前 20% 的收益率之和 ÷ 该侧全部收益率之和/)).toBeInTheDocument();
+    expect(screen.queryByText(/收益总额/)).not.toBeInTheDocument();
     expect(screen.getAllByText(/计算 v1/)).toHaveLength(2);
     expect(screen.getAllByText(/阈值：同侧样本至少 5 笔/)).toHaveLength(2);
 

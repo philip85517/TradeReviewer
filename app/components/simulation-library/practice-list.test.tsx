@@ -77,6 +77,24 @@ describe('practice list controls', () => {
     expect(screen.getAllByText(new RegExp(page.rows[0].instrument.name)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /重试/ })); expect(retry).toHaveBeenCalledOnce();
   });
+
+  it('keeps confirmed import visible when the following list read fails', async () => {
+    const page = await load(); const retry = vi.fn();
+    render(<PracticeList page={page} error="暂时无法读取" onRefresh={() => {}} onRetry={retry} confirmedImportReadFailure />);
+    expect(screen.getByText('仍显示上次结果')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('导入已确认，列表读取失败：暂时无法读取');
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it('retains ordinary read failure wording without the import confirmation', async () => {
+    const page = await load();
+    render(<PracticeList page={page} error="暂时无法读取" onRefresh={() => {}} onRetry={() => {}} />);
+    expect(screen.getByText('上次结果 · 更新未生效')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('暂时无法读取');
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试读取' })).toBeNull();
+  });
 });
 
 it('shows the scope total and stale state', async () => {

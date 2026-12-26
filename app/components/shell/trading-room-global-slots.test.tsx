@@ -21,6 +21,21 @@ function entries() {
   return buildTradeLibraryEntries(buildInstrumentTradeSummaries([execution]), {}, {});
 }
 
+function keyboardEntries() {
+  const instruments: Instrument[] = [
+    instrument,
+    { id: "HK:0700", symbol: "0700", name: "腾讯控股", market: "HK", currency: "HKD" },
+    { id: "HK:1299", symbol: "1299", name: "友邦保险", market: "HK", currency: "HKD" },
+  ];
+  const executions: TradeExecution[] = instruments.map((current, index) => ({
+    id: `slot-keyboard:${index}`,
+    accountId: "account-1", accountLabel: "主账户", instrument: current,
+    side: "buy", executedAt: `2026-01-0${index + 4}T00:00:00.000Z`, quantity: "1", price: "10", fee: "0",
+    source: { platform: "fixture", row: index + 1, tradeNature: "live" },
+  }));
+  return buildTradeLibraryEntries(buildInstrumentTradeSummaries(executions), {}, {});
+}
+
 describe("split global header slots", () => {
   it("lets Tab reach results and dismisses them when focus leaves without stealing focus", async () => {
     const user = userEvent.setup();
@@ -54,6 +69,15 @@ describe("split global header slots", () => {
     view.unmount();
   });
 
+  it("does not dismiss the search while Escape is composing", () => {
+    render(<TradingRoomGlobalSearch entries={entries()} scope={scope} onOpenSearchResult={vi.fn()} />);
+    const input = screen.getByRole("searchbox", { name: "搜索已导入标的" });
+    fireEvent.change(input, { target: { value: "汇丰" } });
+    fireEvent.keyDown(document, { key: "Escape", isComposing: true, keyCode: 229 });
+    expect(screen.getByRole("listbox", { name: "标的搜索结果" })).toBeInTheDocument();
+    expect(input).toHaveValue("汇丰");
+  });
+
   it("keeps a stale result notice when the input receives focus", () => {
     const source = entries();
     const view = render(<TradingRoomGlobalSearch entries={source} scope={scope} onOpenSearchResult={vi.fn()} />);
@@ -75,6 +99,33 @@ describe("split global header slots", () => {
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("listbox", { name: "标的搜索结果" })).not.toBeInTheDocument();
     expect(document.activeElement).toBe(input);
+  });
+
+  it("keeps one Tab stop for results and supports roving keyboard traversal", async () => {
+    const user = userEvent.setup();
+    render(<><TradingRoomGlobalSearch entries={keyboardEntries()} scope={scope} onOpenSearchResult={vi.fn()} /><button>下一个控件</button></>);
+    const input = screen.getByRole("searchbox");
+    input.focus();
+    fireEvent.focus(input);
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(3);
+    expect(options.filter(option => option.getAttribute("tabindex") === "0")).toHaveLength(1);
+
+    await user.tab();
+    expect(options[0]).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(options[1]).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(options[2]).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(options[0]).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(input).toHaveFocus();
+
+    await user.tab();
+    await user.keyboard("{End}");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "下一个控件" })).toHaveFocus();
   });
 
   it("shows loading state without a misleading zero notification count", () => {

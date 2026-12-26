@@ -61,22 +61,23 @@ export function useRecallSession({
     return episodeRef.current.id === episodeId && !dirtyRef.current && !saveBlockedRef.current;
   }, [confirmRoomLeave, dirtyRef, episodeRef, hasLocalEdits, onPendingSplitLeave, reviewFailed, reviewPending, saveBlockedRef, saveNow, saveQueueRef, waitForReviewState]);
 
+  const markFullDataSeen = useCallback((episodeId: string) => {
+    const draft = draftRef.current;
+    if (revealLoadRef.current || revealEpisodeRef.current !== episodeId || episodeRef.current.id !== episodeId || draft?.episodeId !== episodeId) return false;
+    if (draft.working.hasSeenFuture) return true;
+    const next = touchRecallDraft({ ...draft, working: { ...draft.working, hasSeenFuture: true } });
+    draftRef.current = next;
+    setDocument(next);
+    markDirty();
+    return true;
+  }, [draftRef, episodeRef, markDirty, revealEpisodeRef, revealLoadRef, setDocument]);
+
   useEffect(() => {
     if (!onFullDataRevealHandlerChange) return;
     let alive = true;
-    const handler = (episodeId: string) => {
-      const draft = draftRef.current;
-      if (!alive || revealLoadRef.current || revealEpisodeRef.current !== episodeId || episodeRef.current.id !== episodeId || draft?.episodeId !== episodeId) return false;
-      if (draft.working.hasSeenFuture) return true;
-      const next = touchRecallDraft({ ...draft, working: { ...draft.working, hasSeenFuture: true } });
-      draftRef.current = next;
-      setDocument(next);
-      markDirty();
-      return true;
-    };
-    const unregister = onFullDataRevealHandlerChange(handler);
+    const unregister = onFullDataRevealHandlerChange(id => alive && markFullDataSeen(id));
     return () => { alive = false; unregister(); };
-  }, [draftRef, episodeRef, markDirty, onFullDataRevealHandlerChange, revealEpisodeRef, revealLoadRef, setDocument]);
+  }, [markFullDataSeen, onFullDataRevealHandlerChange]);
 
   useEffect(() => {
     onLeaveGuardChange?.(leaveGuard);
@@ -120,4 +121,6 @@ export function useRecallSession({
     window.addEventListener("beforeunload", guardExternalLeave);
     return () => window.removeEventListener("beforeunload", guardExternalLeave);
   }, [dirtyRef, hasLocalEdits, reviewStateSave?.pending, reviewStateSave?.error, saveBlockedRef]);
+
+  return markFullDataSeen;
 }

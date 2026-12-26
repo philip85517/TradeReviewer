@@ -16,6 +16,7 @@ import { EastmoneyMetadataProvider } from "./eastmoney-metadata";
 import { HkexDirectoryProvider } from "./hkex-directory";
 import {
   InstrumentMetadataProviderError,
+  validateProviderMetadataResult,
   type InstrumentMetadataProvider,
   type InstrumentMetadataProviderErrorCode,
 } from "./metadata-errors";
@@ -140,6 +141,13 @@ function hkProviderTimeoutMs(
   return isLast ? remainingMs : Math.floor(remainingMs / 2);
 }
 
+class HkexProviderDeadlineError extends InstrumentMetadataProviderError {
+  constructor() {
+    super("source-timeout", "港股证券元数据请求超时");
+    this.name = "HkexProviderDeadlineError";
+  }
+}
+
 async function resolveHongKongProvider(
   provider: InstrumentMetadataProvider,
   lookup: InstrumentLookup,
@@ -159,7 +167,7 @@ async function resolveHongKongProvider(
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) onAbort();
     timeout = setTimeout(() => {
-      const error = new InstrumentMetadataProviderError("source-timeout", "港股证券元数据请求超时");
+      const error = new HkexProviderDeadlineError();
       reject(error);
       controller.abort(error);
     }, timeoutMs);
@@ -169,7 +177,28 @@ async function resolveHongKongProvider(
     signal: composeAbortSignals(controller.signal, init?.signal),
   });
   try {
-    return await Promise.race([provider.resolve(lookup, boundedFetch), interruption]);
+    const resolve = provider instanceof HkexDirectoryProvider
+      ? provider.resolve(lookup, boundedFetch, controller.signal)
+      : provider.resolve(lookup, boundedFetch);
+    try {
+      return await Promise.race([resolve, interruption]);
+    } catch (error) {
+      if (
+        error instanceof HkexProviderDeadlineError &&
+        provider instanceof HkexDirectoryProvider &&
+        !signal?.aborted
+      ) {
+        const readyEtp = provider.getReadyEtp(lookup);
+        if (readyEtp) {
+          return validateProviderMetadataResult(
+            readyEtp,
+            lookup,
+            "港交所 ETP 目录",
+          );
+        }
+      }
+      throw error;
+    }
   } finally {
     if (timeout) clearTimeout(timeout);
     if (onAbort) signal?.removeEventListener("abort", onAbort);

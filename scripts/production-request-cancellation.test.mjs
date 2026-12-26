@@ -5,7 +5,7 @@ import {resolve, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {request} from 'node:http';
 import {tmpdir} from 'node:os';
-import {startAbortableProductionServer} from './production-request-cancellation.mjs';
+import {sanitizeAssetAcceptEncoding,startAbortableProductionServer} from './production-request-cancellation.mjs';
 import {startProdServer} from 'vinext/server/prod-server';
 
 let dir, server;
@@ -25,6 +25,37 @@ async function fixture(custom, options={}) {
   server=result.server;
   return {port:result.port,ready,getSignal:()=>signal};
 }
+
+test('asset accept-encoding keeps only exact positive variants',()=>{
+  expect(sanitizeAssetAcceptEncoding('/assets/app.js','br;q=0, gzip;q=0.5, notbr')).toBe('gzip');
+  expect(sanitizeAssetAcceptEncoding('/assets/app.js','notbr')).toBeUndefined();
+  expect(sanitizeAssetAcceptEncoding('/assets/app.js','br;q=0')).toBeUndefined();
+  expect(sanitizeAssetAcceptEncoding('/assets/app.js','identity')).toBe('identity');
+  expect(sanitizeAssetAcceptEncoding('/assets/app.js',undefined)).toBeUndefined();
+  expect(sanitizeAssetAcceptEncoding('/api/data','br;q=0, gzip')).toBe('br;q=0, gzip');
+});
+
+test('request bridge rewrites only static asset accept-encoding',async()=>{
+  const {createServer}=await import('node:http');
+  const seen=[];
+  const s=createServer((req,res)=>{seen.push({url:req.url,encoding:req.headers['accept-encoding']});res.end('ok');});
+  await new Promise(resolve=>s.listen(0,'127.0.0.1',resolve));
+  server=s;
+  await startAbortableProductionServer({fetch(){return new Response('unused');}},async()=>({server:s,port:s.address().port}));
+  const get=(path,acceptEncoding)=>new Promise((resolve,reject)=>{
+    const req=request({host:'127.0.0.1',port:s.address().port,path,headers:{'accept-encoding':acceptEncoding}},res=>{res.resume();res.on('end',resolve);});
+    req.on('error',reject);req.end();
+  });
+  await get('/assets/app.js','notbr');
+  await get('/assets/app.js','br;q=0, gzip');
+  await get('/api/data','notbr');
+  expect(seen).toEqual([
+    {url:'/assets/app.js',encoding:undefined},
+    {url:'/assets/app.js',encoding:'gzip'},
+    {url:'/api/data',encoding:'notbr'}
+  ]);
+});
+
 test('socket disconnect aborts the real vinext handler signal',async()=>{
   let completed=false;
   const f=await fixture(req=>new Promise(resolve=>{const timer=setTimeout(()=>{completed=true; resolve(new Response('late'));},300); req.signal.addEventListener('abort',()=>{clearTimeout(timer); resolve(new Response('cancelled'));},{once:true});}));

@@ -20,7 +20,15 @@ function setup(scopeRead = vi.fn(async()=>scoped), from: string | null = null) {
   render(<TradeReviewWorkspace initialFrame={frame} showDemo={false} storageClient={client} legacyStateExporter={async()=>null} activeAliasLoader={alias} homeLibraryEntry={{market:"all",accounts:["acct"],from,to:null,instrumentId:"US:A",returnTo:"/home",notice:""}} />);
   return {client,full,alias};
 }
-beforeEach(()=>{window.localStorage.clear();vi.stubGlobal("fetch",vi.fn(async()=>Response.json({})));});
+beforeEach(() => {
+  window.localStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/strategy/attribution" && (init?.method ?? "GET") === "GET" && init?.cache === "no-store") {
+      return Response.json({ version: 1, generatedAt: "2026-12-22T00:00:00Z", episodes: [], groups: [], exclusions: [] });
+    }
+    return Response.json({});
+  }));
+});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe("real workspace scoped library lifecycle",()=>{
   it("keeps each typed stock-search character while scoped full read is pending", async () => {
@@ -144,6 +152,9 @@ describe("real workspace scoped library lifecycle",()=>{
     await user.click(screen.getByRole("button", { name: "交易库" }));
     const restored = document.querySelector<HTMLInputElement>(`[data-library-focus="${identity}"]`)!;
     expect(restored).toHaveFocus();
+    expect(restored).toBeChecked();
+    await user.keyboard(" ");
+    expect(restored).not.toBeChecked();
     await user.keyboard(" ");
     expect(restored).toBeChecked();
     expect(document.querySelector(".review-queue-row")).not.toBeNull();

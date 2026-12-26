@@ -85,6 +85,7 @@ export function LibraryFilterDrawer({
   );
   const [draft, setDraft] = useState<DrawerDraft>(() => draftFrom(value));
   const drawerRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   // A refresh can create equivalent array instances. Search, sorting and quotes
   // do not change the scope that owns this local edit.
@@ -129,6 +130,10 @@ export function LibraryFilterDrawer({
         : next);
     };
     updatePosition();
+    // Other toolbar buttons precede this non-modal panel in the tab order.
+    if (document.activeElement === triggerRef?.current) {
+      closeRef.current?.focus({ preventScroll: true });
+    }
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
     return () => {
@@ -233,7 +238,7 @@ export function LibraryFilterDrawer({
           <h2 id="library-filter-drawer-title">高级筛选</h2>
           <p>关闭保留草稿，取消放弃修改。</p>
         </div>
-        <button type="button" className={styles.closeButton} aria-label="关闭高级筛选" onClick={closePreservingDraft}>×</button>
+        <button ref={closeRef} type="button" className={styles.closeButton} aria-label="关闭高级筛选" onClick={closePreservingDraft}>×</button>
       </header>
 
       <div className={styles.content}>

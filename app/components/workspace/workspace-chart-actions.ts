@@ -21,6 +21,7 @@ type WorkspaceChartActionsOptions = {
   setActiveTool: Dispatch<SetStateAction<DrawingTool>>;
   setDrawingHistory: Dispatch<SetStateAction<DrawingHistory>>;
   setImportError: Dispatch<SetStateAction<string | null>>;
+  setChartSettingsError?: Dispatch<SetStateAction<string | null>>;
   setLayersOpen: Dispatch<SetStateAction<boolean>>;
   setSettings: Dispatch<SetStateAction<ChartSettings>>;
   setSelectedDrawingId: Dispatch<SetStateAction<string | null>>;
@@ -33,6 +34,7 @@ export function createWorkspaceChartActions({
   setActiveTool,
   setDrawingHistory,
   setImportError,
+  setChartSettingsError,
   setLayersOpen,
   setSettings,
   setSelectedDrawingId,
@@ -47,7 +49,7 @@ export function createWorkspaceChartActions({
   return {
     onToggleLayers: () => setLayersOpen((open) => !open),
     onSettingsChange: (next: ChartSettings) => {
-      persistChartSettings({ next, setSettings, storageClient, setImportError });
+      persistChartSettings({ next, setSettings, storageClient, setImportError, setChartSettingsError });
     },
     onToolChange: setActiveTool,
     onDrawingCommand: applyCommand,

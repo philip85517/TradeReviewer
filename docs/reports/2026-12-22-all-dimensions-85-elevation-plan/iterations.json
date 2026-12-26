@@ -1,0 +1,1835 @@
+{
+  "tracks": {
+    "交易库首行Y": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "Chrome 1080×800，默认实盘全部账户 CNY，初始稳定态",
+      "threshold": 40,
+      "protected": false,
+      "closed_at": 26
+    },
+    "设置首卡Y": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "Chrome 1080×800，默认实盘全部账户 CNY，初始稳定态",
+      "threshold": 56,
+      "protected": false,
+      "closed_at": 26
+    },
+    "数据首卡Y": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "Chrome 1080×800，默认实盘全部账户 CNY，初始稳定态",
+      "threshold": 56,
+      "protected": false,
+      "closed_at": 26
+    },
+    "交易库通知锚点异常宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "个",
+      "sample": "Chrome 实盘，1040–1280 逐 CSS px，241 个宽度",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 26
+    },
+    "四套配色首帧方向错误数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280×800 默认 CNY 首页已实现正值首帧，四方案 × 有效、过期、非法、该键禁读写、无提示。计与保存配色不符，含同方向异色",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 27
+    },
+    "跨标签未同步页面数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "页",
+      "sample": "1440×900 同源复盘保存红涨，1050ms 后首页和另一已打开复盘，2 页",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 27
+    },
+    "非主动加载位移": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "在同一桌面宽度、同旅程和同一加载条件下按锚点单独登记。隐藏与位移分别计，用户主动展开不计入。",
+      "threshold": 8,
+      "protected": false,
+      "closed_at": 43
+    },
+    "数据健康切换隐藏帧数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "帧",
+      "sample": "1280×800 新上下文，首次从导入记录切到数据健康，quality-details JS 延迟 650 ms，五个锚点同时不可见的帧数，另验无延迟组",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 28
+    },
+    "图表设置错误色不符": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "R27 第三版与第四版，同样 4 方案 × 3 档桌面宽度，共 12 次保存失败截图，按固定警示红校验",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 27
+    },
+    "成功后设置告警残留": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "R27 第三版与第四版，4 方案各一次失败后在 1440 下成功保存其他方案",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 27
+    },
+    "数据健康报告填入时问题卡纵向位移": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "Chrome 1080×800 全部实盘账户 CNY，首次从导入记录按右方向键进入数据健康，明细脚本延迟 650ms。正常等待至填充，待检查问题卡顶边最大 y 差。",
+      "threshold": 8,
+      "protected": false,
+      "closed_at": 29
+    },
+    "复盘十字线切换时首价横移": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "Chrome 1280×800 全部实盘 CNY，键盘进入 Meta 第一回合日线，指针从图外移至首个画布横向 55%、纵向 48% 再移出，开盘价左沿最大净变化。1080 与 1440 复核。",
+      "threshold": 8,
+      "protected": false,
+      "closed_at": 30
+    },
+    "设置和数据直达正文空档": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "条",
+      "sample": "Chrome DPR1，1080×800、1280×800、1440×900，设置和数据直达，各含自然和目标模块延后650ms。在连接文字出现到首卡可见之间，有左轨但无正文文字的旅程数。",
+      "threshold": 2,
+      "protected": false,
+      "closed_at": 31
+    },
+    "交易库同栏选择框样式分歧": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "个",
+      "sample": "1280×800 实盘 CNY，五个选择框逐个核对共享表面、边框和圆角，按不符合的控件数计。",
+      "threshold": 2,
+      "protected": false,
+      "closed_at": 32
+    },
+    "图表设置保存失败主图位移": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "1440×900 第一回合，红涨切蓝涨，设置保存 503 前后主图 y 绝对差。三档四套配色另验。",
+      "threshold": 8,
+      "protected": false,
+      "closed_at": 33
+    },
+    "数据健康重试后焦点丢失": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "条",
+      "sample": "W 三档键盘重试，1280 指针重试和 1080 连续失败共五路径。另两条主动移焦不得抢焦。",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 34
+    },
+    "设置直达同义别名重复读取": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "次",
+      "sample": "1280×800 两次新上下文，networkidle 后 1900ms，分别核对输入、正文、使用时点与语义后计多余读取总数。",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 31
+    },
+    "设置表单选择框样式分歧": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "个",
+      "sample": "1280×800 实盘 CNY，参考资本及现金基准表单的四个选择框，按表面、边框、6px 圆角或 14px 字号不符的控件数计。",
+      "threshold": 2,
+      "protected": false,
+      "closed_at": 32
+    },
+    "设置动作外观分歧": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "个",
+      "sample": "1280×800 实盘 CNY，预览、回退预检、刷新和两处保存，按 6px 圆角、13px/600 或最小 36px 高度不符的按钮数计。",
+      "threshold": 2,
+      "protected": false,
+      "closed_at": 32
+    },
+    "首页负值首帧方向错误": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "组",
+      "sample": "Chrome DPR1 三档桌面 × 四种配色，美股摘要、日历和全部市场贡献的第一可见帧及稳定态，任一错误计一组。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 35
+    },
+    "参考资本账户尾号裁切": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome DPR1 实盘全部账户 CNY 折叠导航，设置直达参考资本首选账户，1080、1280、1440 三宽。另查 1039、1040、1100、1101 及同券商不同尾号。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 36
+    },
+    "策略空态说明纵移": {
+      "priority": 0,
+      "protected": false,
+      "direction": "lower",
+      "unit": "CSS px",
+      "threshold": 8,
+      "sample": "三档桌面策略直达空库，读取至空态，EMA20 说明最大纵移",
+      "closed_at": 37
+    },
+    "模拟盘范围说明横移": {
+      "priority": 0,
+      "protected": false,
+      "direction": "lower",
+      "unit": "CSS px",
+      "threshold": 8,
+      "sample": "三档桌面模拟盘直达，加载至四条练习 CNY，范围口径最大横移",
+      "closed_at": 37
+    },
+    "回合列表金额与配色不一致": {
+      "priority": 0,
+      "protected": true,
+      "direction": "lower",
+      "unit": "格",
+      "threshold": 1,
+      "sample": "Chrome 四方案三档桌面，CNY 按回合浏览每组首 100 行，计正负金额的实际色与方案不一致，未定和零另核",
+      "closed_at": 38
+    },
+    "通知角标对比不足": {
+      "priority": 1,
+      "protected": false,
+      "direction": "lower",
+      "unit": "档",
+      "threshold": 1,
+      "sample": "Chrome 三宽桌面，交易库 99+ 角标原态对比低于 4.5",
+      "closed_at": 39
+    },
+    "复盘入口对比不足": {
+      "priority": 1,
+      "protected": false,
+      "direction": "lower",
+      "unit": "项",
+      "threshold": 1,
+      "sample": "Chrome 三宽桌面，交易库开始复盘和队列加入 enabled 原态对比低于 4.5",
+      "closed_at": 39
+    },
+    "首页持仓标的与账户裁切": {
+      "priority": 0,
+      "protected": true,
+      "direction": "lower",
+      "unit": "行",
+      "threshold": 1,
+      "sample": "Chrome DPR1 交易室首页持仓全部实盘 CNY，三宽 6 条实际持仓，第二行溢出格合计",
+      "closed_at": 40
+    },
+    "首页持仓复盘悬停对比不足": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 DPR1，实盘全部账户 CNY，1040 及以上桌面，1080、1280、1440 三宽持仓首行已启用复盘，悬停文字对比度低于 4.5 的档数。",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 41
+    },
+    "首页持仓操作横滚": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 1040–1079 逐宽实盘六行，悬停复盘",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 42
+    },
+    "贡献标签对比不足": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "Chrome 三宽初始五标签，实盘 CNY",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 42
+    },
+    "交易库首屏占位误差": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "Chrome 159 实盘默认，W 和 1040/1065/1066/1159/1160/1279，表卡左沿与第一行 Y 的最大绝对偏差",
+      "threshold": 8,
+      "protected": false,
+      "closed_at": 44
+    },
+    "现金冲突标题对比不足": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 两窗口提交真实 409，W 三档 4.5 以下",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 45
+    },
+    "日历金额状态对比不足": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "三宽四方案美股三月悬停和三日选中",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 46
+    },
+    "回合金额对比不足": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "三宽四方案首笔 Meta 汇总、回合悬停与焦点，低于 4.5",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 47
+    },
+    "绩效金额对比不足": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1080 四方案按标的前三个带符号绩效，低于 4.5",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 47
+    },
+    "回合辅助字过小": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1080 默认方案首笔 Meta 汇总辅助文字小于 12px",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 47
+    },
+    "首笔回合加载位移": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Meta 单回合读取前后第二行位移超过 1px，1040–1280 与 1366/1440/1600/1920",
+      "threshold": 20,
+      "protected": false,
+      "closed_at": 48
+    },
+    "成交分页意外换行": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "1040–1080 逐像素实盘默认首页日期及分页分行",
+      "threshold": 4,
+      "protected": false,
+      "closed_at": 48
+    },
+    "原名展开复盘命中失败": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "首笔 Meta 原名展开后三个动作区采点及原名摘要中心，266 档",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 49
+    },
+    "原名展开复盘按钮溢出": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "首笔 Meta 原名展开后复盘按钮 scrollWidth 大于 clientWidth，266 档",
+      "threshold": 15,
+      "protected": false,
+      "closed_at": 49
+    },
+    "长收益率加载位移": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "首屏第四笔 BABA 读取完成高度差超过 1px，1040–1300",
+      "threshold": 5,
+      "protected": false,
+      "closed_at": 49
+    },
+    "日历小号辅助文字": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "组",
+      "sample": "W 美股月格、三月日格、3 日明细证券代码各作为一组，字号低于 12px",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 50
+    },
+    "复盘底栏空余": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "1080×800 Meta 首回合，计划开、列表收、更多关，底栏下余量",
+      "threshold": 40,
+      "protected": false,
+      "closed_at": 51
+    },
+    "设置重复别名请求": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "次",
+      "threshold": 1,
+      "protected": false,
+      "sample": "设置直达稳定后 aliases 无参读次数，现金至多一次，保留失败重试和写后刷新",
+      "closed_at": 52
+    },
+    "交易库冷访脚本传输量": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "B",
+      "threshold": 150000,
+      "protected": false,
+      "sample": "Chrome 1280×800 空缓存交易库首批 JS transferSize 从 1452575 B 至少减 150000，设置和复盘无回归，保留原文件与无压缩响应，解码后字节一致",
+      "closed_at": 53
+    },
+    "归因路由直接 SQL 调用": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "处",
+      "threshold": 2,
+      "protected": false,
+      "sample": "归因 GET 路由 database.prepare 与 database.exec 共 4 处归零，保持成功和失败契约",
+      "closed_at": 54
+    },
+    "存储路由重复来源与读取组合": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "处",
+      "threshold": 2,
+      "protected": false,
+      "sample": "library-market、settings、reviews、recall-evidence、market-data 同源优先加默认上限读取重复组合 5→0。逐路保留成功、读取前拒绝跨域、非法与超限错误，不改外部行为",
+      "closed_at": 55
+    },
+    "全屏选股不可达视口": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 1080×800、1280×800、1440×900，FB 首回合原生全屏打开股票列表，460 ms 和再等 2200 ms 核对命中",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 56
+    },
+    "首页切年失焦": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "同机 Chrome 1280×800，近三月切日历后主动年，鼠标和键盘各一次",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 57
+    },
+    "港股尾卡单位遗漏": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "同机 Chrome 1280×800，港股尾卡同一范围，正文收益率和净盈亏两处",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 57
+    },
+    "通知详情退出失焦": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "同机 Chrome 1080、1280、1440 桌面，从 892 项中进入 603087 行情详情后 Esc 返回",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 58
+    },
+    "行情双明细操作越界": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "同机 Chrome 1080×800、1280×800、1440×900，未完成和待重试各两项，依次展开两组明细，滚动位置为零，两个操作下沿是否超出视口。RC3 至 RC10",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 59
+    },
+    "日历翻年失焦宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900，实盘 CNY 红绿。近三月切日历后选年，键盘翻上一年，成功后焦点落到 BODY。R59 RC10 到 R60 RC2",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 60
+    },
+    "策略下一日二次按键未推进宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900。CNY 演示净值从 6/14 首击到 6/17，松键后 Enter 未至 6/18 的档数。R60 RC2 到 R61 RC4",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 61
+    },
+    "导入历史反向键盘跳过详情宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900。224 批导入历史选中首批，从关闭按钮 Shift+Tab 跳过原文件名摘要的档数，R61 RC4 到 R62 RC2",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 62
+    },
+    "首页全部年份下钻后焦点落到 BODY 的宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900。全部实盘 CNY，近三月切日历后主动年、全部年份、Enter 下钻 2025，比较 downYear。R62 RC2 与 R63 RC4，RC6 未改日历",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 63
+    },
+    "分析阶段总结保存成功后失焦到 BODY 的宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900。实盘 CNY 默认阶段总结，选同名回合，Enter 提交失败后再次 Enter，比较 saved。R63 RC6 与 R64 RC4，1280 用分析代码一致的 RC2",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 64
+    },
+    "持仓排序后图标仍不能区分升降序的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900。R64 RC4 与 R65 RC3，同一补价测试库实盘 CNY，点击市值，再键盘浮盈降序与升序。图形与 aria-sort 不符或三种状态图形等同均记为失败。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 65
+    },
+    "共享单户现金默认提交到另一账户的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900，R65 RC3 和 R66 桌面默认主题。现金实盘 CNY，共享 Tiger 下以默认账户新增，比较请求、实际落账和回读。RC3 额外事先写入另一户，用于检查隔离。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 66
+    },
+    "复盘同回合完成在等待中重复触发导致二次修订的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900，R65 RC3 和 R66 桌面默认主题。同回合两次决策留存后延迟确认，等待期间再次触发。原样本为点击，新样本加入双击和键盘。按同一未决期间是否多写判定，不推算各输入方式发生率。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 66
+    },
+    "行情取消后恢复按钮中心被通知遮挡的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900，R65 RC3 和 R66 桌面默认主题。相同 238 标的场景，重复提交并取消，展开两队列，检查同时存在通知与警告时按钮中心的命中对象。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 66
+    },
+    "行情终态保存失败后明细误报尚未开始的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，1080×800、1280×800、1440×900，R65 RC3 和 R66 桌面默认主题。真实任务接口对 002602 完成写入注入 503，601689 成功，同轮展开读取，重载后另验。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 66
+    },
+    "复盘保存未确认提前显示后续行情的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R66 RC4 和 R67 RC6 桌面默认主题。三档，603087 第二笔决策完成后延迟 PUT，持仓日 1 月 13 日，观察可见 K 与阶段。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "完成落库丢响应后无法自动确认原版本的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R66 RC4 和 R67 RC6 桌面默认主题。三档，同回合 SQLite 正式版落库后断开 PUT 返回，检查是否无须补写就确认。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "行情取消写入失败后两组与重读不一致的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R66 RC4 和 R67 RC6 桌面默认主题。仅 1280×800 对照，002602 取消时注入 503，核对 601689 与另外两个重试标的。另两档仅候选验证。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "更多绘图收起后入口未标识垂直线的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R67 RC3 和 R67 RC6 桌面默认主题。三档实选垂直线后收起，检查入口图标与可访问名称。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "复盘留存成功通知遮挡量能的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R67 RC3 和 R67 RC6 桌面默认主题。三档 603087 首次留存，同态实图对照左下量能。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "迁移确认未明示核对82实际改户0的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R67 RC3 和 R67 RC6 桌面默认主题。三档同一隔离样本，守卫显示与预览一致。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "行情取消失败同时展开两组各两条仍需滚动的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R67 RC3 和 R67 RC6 桌面默认主题。三档实际取消写入失败，非 119 条长队列。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "工具菜单焦点右方向键误推进成交的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R67 RC5 和 R67 RC6 桌面默认主题。三档 FB 菜单焦点垂直线按右，另验证退出再点图按右能推进。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "迁移零业务行回执未区分操作记录与别名的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R67 RC5 和 R67 RC6 桌面默认主题。三档核对 82 成交、实际改户 0，查回执与数据库操作、别名及依赖。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "119条重试队列不能按代码定位末项的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R67 RC5 和 R67 RC6 桌面默认主题。三档键盘进入代码框，检索末项、检查重试范围，清空恢复全部。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "行情检索空匹配时输入框或下方索引位移的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R67 RC6 和 R67 RC7 桌面默认主题。三档检索聚焦、空结果、命中、清空，比较输入框与索引位置。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 67
+    },
+    "回退预检受阻未区分复盘引用新增与变化的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 三档默认主题。R67 RC7 与 R68 RC1。同样三处依赖冲突，检查主文案而非技术原文。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 68
+    },
+    "119项队列初看直接铺开整段诊断的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 三档默认主题。R67 RC7 与 R68 RC1。相同119+5，另验代码命中展开原文。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 68
+    },
+    "绘图更多菜单单档占用面积": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "px²",
+      "sample": "Chrome 159 三档默认主题。R67 RC7 与 R68 RC1。FB 买前全屏，菜单 292×200 至 268×184。三档数值一致，主图与点击区不变。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 68
+    },
+    "复盘第二次留存未分列本笔和总份数的宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 三档默认主题。R67 RC7 与 R68 RC1。603087 各留存一份。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 68
+    },
+    "展开全部记录首条编辑需额外滚动的宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 三档默认主题。R68 RC1 与 RC5。两条决策，实际首条编辑命中。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 68
+    },
+    "快照标题持有键盘焦点滚轮后不可见的宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 三档默认主题。R68 RC3 与 RC5。Shift+Tab 回标题，向下滚动 185，检查可见和命中。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 68
+    },
+    "两次归并首层缺少对象摘要的历史记录数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "条",
+      "sample": "Chrome 159 默认主题 R68 RC5 与 R69 RC2。1280，82 笔原成交加同一模拟来源的 2 笔，已提交操作两笔。检查无须展开编号即可识别的来源与回合摘要。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 69
+    },
+    "长队列无法从摘要直接选读原文的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 默认主题 R68 RC5 与 R69 RC2。119+5，原版仅能用代码筛选，候选逐行点选及键盘选读 ZM、USO。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 69
+    },
+    "完成前未预告全局图和总数变化的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159 默认主题 R68 RC5 与 R69 RC2。603087 两笔各留存一次，同一时点打开更多，确认前检查从 2 张到 3 张。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 69
+    },
+    "复盘当前草稿和已完成并列主提示状态数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "态",
+      "sample": "Chrome 159，默认主题 R69 RC2 与 R70 RC4。1280，603087，画线后未再留存、再次留存后刷新。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 70
+    },
+    "单条搜索结果至完整行情原文间距": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "px",
+      "sample": "Chrome 159，默认主题 R69 RC2 与 R70 RC4。119+5，搜索 ZM，三档相同，非页面总高度。",
+      "threshold": 32,
+      "protected": false,
+      "closed_at": 70
+    },
+    "本次迁移预览与确认间历史区块数量": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "块",
+      "sample": "Chrome 159，默认主题 R69 RC2 与 R70 RC4。1280，模拟账户迁移，按顺序检查预览和确认之间的历史区。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 70
+    },
+    "FB 普通菜单四张历史文字卡片相交对数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "对",
+      "sample": "Chrome 159，默认主题 R69 RC2 与 R70 RC4。1280，真图四张卡片六对，只核文字框相交。撤销后选中锚点遮挡另列。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 70
+    },
+    "新建现金草稿越户或静默丢失的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R70 RC4 与 R71 RC6。表单换到 Tiger 后不得带入 123.45，共享范围切换往返仍有 678.91。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 71
+    },
+    "选中有效模拟文件立即发起写入的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R70 RC4 与 R71 RC6。600330 两笔文件，选择后、确认前核对 POST 增量，非法样本请求另列。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 71
+    },
+    "集中度将收益率占比误述为金额的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R70 RC4 与 R71 RC6。15 条样本盈利 8 条，最佳 2 条收益率占比 83.4%，非金额占比 48.76%。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 71
+    },
+    "桌面主导航无原生地址且修饰点击替换当前页的宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R71 RC6 与 R72 RC2。六个入口、Meta 设置、原页和新页地址。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 72
+    },
+    "归并确认仍笼统承诺只读的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R71 RC6 与 R72 RC2。82 笔实际改户 0，确认仍写入记录。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 72
+    },
+    "已收日线回执但终态失败时未分清保存对象的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R71 RC6 与 R72 RC2。002602 日线成功、终态 503 的恢复样本。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 72
+    },
+    "复盘导出前所选版本无留存原图预览的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R72 RC2 与 R73 RC3。603087 等张数、全局图画线不同，核对所选版三张图及 ZIP。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 73
+    },
+    "交易库回主图再返回后刷新丢失原成交展开和焦点的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R72 RC2 与 R73 RC3。FB 第 26 条匹配成交，原成交 ID、回合、焦点。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 73
+    },
+    "行情相同数量不能直接核对双方独有标的的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R72 RC2 与 R73 RC3。119 与 119 交集 116，差集各 3，检查各自完整标识。",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 73
+    },
+    "设置触底展开后看不全历史首条原文的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R73 RC3 与 R74 RC3。两笔历史，键盘和鼠标分别展开，标题、触发器和首行完整可见。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 74
+    },
+    "复盘画板切换后同屏无法判断三阶段版本和来源的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R73 RC3 与 R74 RC3。603087 连续 Tab 到版本和鼠标切换。首帧不另滚动，核三张卡的阶段、来源与版本。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 74
+    },
+    "复盘滚到 ZIP 时版本和关闭键滚出视口的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R73 RC3 与 R74 RC3。草稿与正式两套内容，键盘下载前核对当前版本，图源与 ZIP 逐张匹配。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 74
+    },
+    "交易库按标的行没有直接展开文案的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，默认配色 1080、1280、1440，R73 RC3 与 R74 RC3。对照 FB 命中两个标的，核展开、收起、返回及刷新后的末列和金额。",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 74
+    },
+    "复盘滚到下载处无法识别最近完成替换限制的桌面宽度数": {
+      "priority": 0,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R74 RC3 与 R75 RC6 默认色。1080、1280、1440。603087 修改留存及重完成，下载区域滚到末尾，明确来源、替换和历史边界。",
+      "threshold": 3,
+      "protected": true,
+      "closed_at": 75
+    },
+    "交易库单项返回时丢失另一个回合勾选的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R74 RC3 与 R75 RC6 默认色。1080、1280、1440。FB 19 项，保留第 12 项，进入第 13 项再返回，核对对象和焦点。",
+      "threshold": 3,
+      "protected": true,
+      "closed_at": 75
+    },
+    "键盘确认归并后回执未接住焦点的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R74 RC3 与 R75 RC6 默认色。1080、1280、1440。84 条中改户 2，Enter 后未主动移动焦点，取回执原始帧。",
+      "threshold": 3,
+      "protected": true,
+      "closed_at": 75
+    },
+    "关联复盘重试到空集时焦点逸出弹窗的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R74 RC3 与 R75 RC6 默认色。1080、1280、1440。新策略 503 后延迟重试到空态，正反 Tab 和 Esc。",
+      "threshold": 3,
+      "protected": true,
+      "closed_at": 75
+    },
+    "导入与健康切换后无法接续两条明细的桌面宽度数": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "Chrome 159，R74 RC3 与 R75 RC6 默认色。1080、1280、1440。导入记录打开 002610，健康第 19 项 588000，切签返回时筛选、原文和目标位置分别可辨。",
+      "threshold": 3,
+      "protected": true,
+      "closed_at": 75
+    },
+    "行情单条长原文框底部超出桌面高度": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "CSS px",
+      "sample": "Chrome 159，R74 RC3 与 R75 RC6 默认色。1440×900，左右明细均展开，筛选 ZM 后打开原文。取原文框底边超过视口的非负部分。",
+      "threshold": 48,
+      "protected": false,
+      "closed_at": 75
+    }
+  },
+  "rounds": [
+    {
+      "round": 26,
+      "acceptance": "accepted/R26.md",
+      "metrics": {
+        "交易库首行Y": {
+          "before": 421,
+          "after": 377,
+          "status": "comparable"
+        },
+        "设置首卡Y": {
+          "before": 239,
+          "after": 171,
+          "status": "comparable"
+        },
+        "数据首卡Y": {
+          "before": 239,
+          "after": 171,
+          "status": "comparable"
+        },
+        "交易库通知锚点异常宽度数": {
+          "before": 96,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "两份 CSS、两版集成检查。主样本达标，停止进一步压缩。数据健康切换瞬时隐藏待量测。"
+    },
+    {
+      "round": 27,
+      "acceptance": "accepted/R27.md",
+      "metrics": {
+        "四套配色首帧方向错误数": {
+          "before": 13,
+          "after": 0,
+          "status": "comparable"
+        },
+        "跨标签未同步页面数": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "图表设置错误色不符": {
+          "before": 12,
+          "after": 0,
+          "status": "comparable"
+        },
+        "成功后设置告警残留": {
+          "before": 4,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "CNY 正值首帧 20 项和另两档过期 8 项全对，跨标签 2 页同步。失败提示仍下移 41px，跟踪加载稳定与设置请求。"
+    },
+    {
+      "round": 28,
+      "acceptance": "accepted/R28.md",
+      "metrics": {
+        "数据健康切换隐藏帧数": {
+          "before": 45,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "局部等待期间五锚点不再同时消失，焦点保留，中途可返回。1080 的待检查问题卡在报告填入时仍下移 351.1875px。"
+    },
+    {
+      "round": 29,
+      "acceptance": "accepted/R29.md",
+      "metrics": {
+        "数据健康报告填入时问题卡纵向位移": {
+          "before": 351.1875,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "正常等待和填充位置稳定。首版留白过多，复改后按明细结构占位并保留失败态下方卡片。重试焦点仍跟踪。"
+    },
+    {
+      "round": 30,
+      "acceptance": "accepted/R30.md",
+      "metrics": {
+        "复盘十字线切换时首价横移": {
+          "before": 100.796875,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "三档四价移入和移出均不再横移，短标题在固定最小时间槽内靠右，保留旧版无行情和窄屏。"
+    },
+    {
+      "round": 31,
+      "acceptance": "accepted/R31.md",
+      "metrics": {
+        "设置和数据直达正文空档": {
+          "before": 12,
+          "after": 0,
+          "status": "comparable"
+        },
+        "设置直达同义别名重复读取": {
+          "status": "not_applicable",
+          "reason": "两路读取用于恢复工作区和迁移，两者时点与职责不同。终止合并假设，未计优化收益。"
+        }
+      },
+      "outcome": "设置和数据初始连接与模块等待共用同一位置。撤回两版，第三版消除等待空档及卡片跳动。已核查两路别名读取和返回滚动。"
+    },
+    {
+      "round": 32,
+      "acceptance": "accepted/R32.md",
+      "metrics": {
+        "交易库同栏选择框样式分歧": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "设置表单选择框样式分歧": {
+          "before": 4,
+          "after": 0,
+          "status": "comparable"
+        },
+        "设置动作外观分歧": {
+          "before": 5,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "同类选择框及设置动作对齐，保留保存焦点间距和原字段宽度。刷新增高 2px，现金行静态下移 2px。图表失败提示仅定位。"
+    },
+    {
+      "round": 33,
+      "acceptance": "accepted/R33.md",
+      "metrics": {
+        "图表设置保存失败主图位移": {
+          "before": 41,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "三档桌面及 1040px 主图位移归零。初版展开导航文字遮挡已修正。1039px 保留原状。数据健康重试焦点只完成定位。"
+    },
+    {
+      "round": 34,
+      "acceptance": "accepted/R34.md",
+      "metrics": {
+        "数据健康重试后焦点丢失": {
+          "before": 5,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "重试成功聚焦明细标题，再失败回到按钮。等待期间主动移焦、切页和切账户不抢焦。"
+    },
+    {
+      "round": 35,
+      "acceptance": "accepted/R35.md",
+      "metrics": {
+        "首页负值首帧方向错误": {
+          "status": "not_applicable",
+          "reason": "新建负值方向验收，原样本只测正值，当前 0/12。无业务修复，不计算降幅。"
+        }
+      },
+      "outcome": "交付可复验的真实负值首帧脚本与矩阵，额外覆盖非法或不可用偏好及 503。未改产品。"
+    },
+    {
+      "round": 36,
+      "acceptance": "accepted/R36.md",
+      "metrics": {
+        "参考资本账户尾号裁切": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "设置页参考资本首选账户在三档桌面全部可辨，附测 1040–1101，保存与重载验证通过。1039 原样保留。"
+    },
+    {
+      "round": 37,
+      "acceptance": "accepted/R37.md",
+      "metrics": {
+        "策略空态说明纵移": {
+          "before": 28,
+          "after": 0,
+          "status": "comparable"
+        },
+        "模拟盘范围说明横移": {
+          "before": 138.078125,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "策略空态说明与模拟盘范围提示位置稳定，保留旧折行边界。"
+    },
+    {
+      "round": 38,
+      "acceptance": "accepted/R38.md",
+      "metrics": {
+        "回合列表金额与配色不一致": {
+          "before": 1080,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "回合净盈亏随四方案着色，未定保持中性"
+    },
+    {
+      "round": 39,
+      "acceptance": "accepted/R39.md",
+      "metrics": {
+        "通知角标对比不足": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "复盘入口对比不足": {
+          "before": 6,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "桌面通知角标与两处复盘主操作的白字对比度达标"
+    },
+    {
+      "round": 40,
+      "acceptance": "accepted/R40.md",
+      "metrics": {
+        "首页持仓标的与账户裁切": {
+          "before": 10,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "首页持仓的交易所、代码、券商和尾号完整可辨，末列操作组无溢出"
+    },
+    {
+      "round": 41,
+      "acceptance": "accepted/R41.md",
+      "metrics": {
+        "首页持仓复盘悬停对比不足": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "首页持仓复盘文字悬停和按下达标"
+    },
+    {
+      "round": 42,
+      "acceptance": "accepted/R42.md",
+      "metrics": {
+        "首页持仓操作横滚": {
+          "before": 40,
+          "after": 0,
+          "status": "comparable"
+        },
+        "贡献标签对比不足": {
+          "before": 15,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "持仓同屏和贡献标签通过"
+    },
+    {
+      "round": 43,
+      "acceptance": "accepted/R43.md",
+      "metrics": {
+        "非主动加载位移": {
+          "before": 6.28125,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "三个入口连接文案消除字体横移"
+    },
+    {
+      "round": 44,
+      "acceptance": "accepted/R44.md",
+      "metrics": {
+        "交易库首屏占位误差": {
+          "before": 119,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "消除重复栏并对齐交易库真实分页和首行"
+    },
+    {
+      "round": 45,
+      "acceptance": "accepted/R45.md",
+      "metrics": {
+        "现金冲突标题对比不足": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "现金基准冲突标题改用共享警示色"
+    },
+    {
+      "round": 46,
+      "acceptance": "accepted/R46.md",
+      "metrics": {
+        "日历金额状态对比不足": {
+          "before": 18,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "桌面日历与日期明细复用深色表面，保留四套方向色"
+    },
+    {
+      "round": 47,
+      "acceptance": "accepted/R47.md",
+      "metrics": {
+        "回合金额对比不足": {
+          "before": 18,
+          "after": 0,
+          "status": "comparable"
+        },
+        "绩效金额对比不足": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "回合辅助字过小": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "改善桌面交易库回合与绩效可读性，保留方向和位置"
+    },
+    {
+      "round": 48,
+      "acceptance": "accepted/R48.md",
+      "metrics": {
+        "首笔回合加载位移": {
+          "before": 163,
+          "after": 0,
+          "status": "comparable"
+        },
+        "成交分页意外换行": {
+          "before": 26,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "稳定交易库首笔回合加载和分页，维持日期与分页契约"
+    },
+    {
+      "round": 49,
+      "acceptance": "accepted/R49.md",
+      "metrics": {
+        "原名展开复盘命中失败": {
+          "before": 179,
+          "after": 0,
+          "status": "comparable"
+        },
+        "原名展开复盘按钮溢出": {
+          "before": 201,
+          "after": 0,
+          "status": "comparable"
+        },
+        "长收益率加载位移": {
+          "before": 11,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "解决原名遮挡复盘和金额，长收益率不推移下游"
+    },
+    {
+      "round": 50,
+      "acceptance": "accepted/R50.md",
+      "metrics": {
+        "日历小号辅助文字": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "日历三组说明统一为 12px，复核四套方向和首次可见位置"
+    },
+    {
+      "round": 51,
+      "acceptance": "accepted/R51.md",
+      "metrics": {
+        "复盘底栏空余": {
+          "before": 85.703125,
+          "after": 6,
+          "status": "comparable"
+        }
+      },
+      "outcome": "复盘底部留白下降 93.0%，1080 主图增加 77.703px，计划 240px，视觉单维复估 8.800。"
+    },
+    {
+      "round": 52,
+      "acceptance": "accepted/R52.md",
+      "metrics": {
+        "设置重复别名请求": {
+          "before": 2,
+          "after": 1,
+          "status": "comparable"
+        }
+      },
+      "outcome": "设置直达别名去重"
+    },
+    {
+      "round": 53,
+      "acceptance": "accepted/R53.md",
+      "metrics": {
+        "交易库冷访脚本传输量": {
+          "before": 1452575,
+          "after": 465655,
+          "status": "comparable"
+        }
+      },
+      "outcome": "静态资源预压缩与客户端兼容"
+    },
+    {
+      "round": 54,
+      "acceptance": "accepted/R54.md",
+      "metrics": {
+        "归因路由直接 SQL 调用": {
+          "before": 4,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "策略归因独立只读服务"
+    },
+    {
+      "round": 55,
+      "acceptance": "accepted/R55.md",
+      "metrics": {
+        "存储路由重复来源与读取组合": {
+          "before": 5,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "存储 JSON 请求边界"
+    },
+    {
+      "round": 56,
+      "acceptance": "accepted/R56.md",
+      "metrics": {
+        "全屏选股不可达视口": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "全屏选股、买前边界和交易库候选"
+    },
+    {
+      "round": 57,
+      "acceptance": "accepted/R57.md",
+      "metrics": {
+        "首页切年失焦": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "港股尾卡单位遗漏": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "日历与页签焦点、分析单位及追溯返回"
+    },
+    {
+      "round": 58,
+      "acceptance": "accepted/R58.md",
+      "metrics": {
+        "通知详情退出失焦": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "通知检索、定位与数据检查回焦"
+    },
+    {
+      "round": 59,
+      "acceptance": "accepted/R59.md",
+      "metrics": {
+        "行情双明细操作越界": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "快捷期间截止、金额修复焦点、两队列恢复和操作可见性"
+    },
+    {
+      "round": 60,
+      "acceptance": "accepted/R60.md",
+      "metrics": {
+        "日历翻年失焦宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "日历翻页、端点长按、重试焦点及当前期间辨识"
+    },
+    {
+      "round": 61,
+      "acceptance": "accepted/R61.md",
+      "metrics": {
+        "策略下一日二次按键未推进宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "模拟导入与旧结果、策略保存核对、键盘逐日推进"
+    },
+    {
+      "round": 62,
+      "acceptance": "accepted/R62.md",
+      "metrics": {
+        "导入历史反向键盘跳过详情宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "导入历史、模式分析和汇率重试"
+    },
+    {
+      "round": 63,
+      "acceptance": "accepted/R63.md",
+      "metrics": {
+        "首页全部年份下钻后焦点落到 BODY 的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "首页日历下钻与重试、图表浮层和金额修复定位"
+    },
+    {
+      "round": 64,
+      "acceptance": "accepted/R64.md",
+      "metrics": {
+        "分析阶段总结保存成功后失焦到 BODY 的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "首页缺口焦点、分析保存重试与行情双队列恢复"
+    },
+    {
+      "round": 65,
+      "acceptance": "accepted/R65.md",
+      "metrics": {
+        "持仓排序后图标仍不能区分升降序的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "持仓排序与提示、汇率失败稳定性和数据页早按诊断"
+    },
+    {
+      "round": 66,
+      "acceptance": "accepted/R66.md",
+      "metrics": {
+        "共享单户现金默认提交到另一账户的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "复盘同回合完成在等待中重复触发导致二次修订的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "行情取消后恢复按钮中心被通知遮挡的桌面宽度数": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "行情终态保存失败后明细误报尚未开始的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "现金单户和冲突修订、复盘完成防重与未确认反馈、行情恢复入口与未保存明细"
+    },
+    {
+      "round": 67,
+      "acceptance": "accepted/R67.md",
+      "metrics": {
+        "复盘保存未确认提前显示后续行情的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "完成落库丢响应后无法自动确认原版本的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "行情取消写入失败后两组与重读不一致的宽度数": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "更多绘图收起后入口未标识垂直线的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "复盘留存成功通知遮挡量能的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "迁移确认未明示核对82实际改户0的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "行情取消失败同时展开两组各两条仍需滚动的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "工具菜单焦点右方向键误推进成交的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "迁移零业务行回执未区分操作记录与别名的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "119条重试队列不能按代码定位末项的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "行情检索空匹配时输入框或下方索引位移的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "复盘未来行情边界、完成对账、行情取消恢复与三页限定交互"
+    },
+    {
+      "round": 68,
+      "acceptance": "accepted/R68.md",
+      "metrics": {
+        "回退预检受阻未区分复盘引用新增与变化的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "119项队列初看直接铺开整段诊断的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "绘图更多菜单单档占用面积": {
+          "before": 58400,
+          "after": 49312,
+          "status": "comparable"
+        },
+        "复盘第二次留存未分列本笔和总份数的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "展开全部记录首条编辑需额外滚动的宽度数": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "快照标题持有键盘焦点滚轮后不可见的宽度数": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "账户只读检查、行情长队列、工具菜单、留存数量和键盘焦点，产品体验仍未过线"
+    },
+    {
+      "round": 69,
+      "acceptance": "accepted/R69.md",
+      "metrics": {
+        "两次归并首层缺少对象摘要的历史记录数": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "长队列无法从摘要直接选读原文的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "完成前未预告全局图和总数变化的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "迁移对象、行情长队列直读、复盘完成预告与导出验收。绘图重叠仍需处理，产品体验未达标"
+    },
+    {
+      "round": 70,
+      "acceptance": "accepted/R70.md",
+      "metrics": {
+        "复盘当前草稿和已完成并列主提示状态数": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "单条搜索结果至完整行情原文间距": {
+          "before": 171,
+          "after": 14,
+          "status": "comparable"
+        },
+        "本次迁移预览与确认间历史区块数量": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "FB 普通菜单四张历史文字卡片相交对数": {
+          "before": 5,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "复盘版本、行情集合与原文间距、迁移预检链路验收。历史文字卡片相交消除，样本中撤销选中点遮字已消除，产品目标未达"
+    },
+    {
+      "round": 71,
+      "acceptance": "accepted/R71.md",
+      "metrics": {
+        "新建现金草稿越户或静默丢失的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "选中有效模拟文件立即发起写入的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "集中度将收益率占比误述为金额的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "现金新建草稿按户保护、模拟导入确认与重读、诊断集中度口径核验。局部产品体验仍未达标"
+    },
+    {
+      "round": 72,
+      "acceptance": "accepted/R72.md",
+      "metrics": {
+        "桌面主导航无原生地址且修饰点击替换当前页的宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "归并确认仍笼统承诺只读的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "已收日线回执但终态失败时未分清保存对象的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "原生主导航、账户归并分阶段说明与真实写入、行情双队列范围和终态异常恢复。局部产品体验仍未达标"
+    },
+    {
+      "round": 73,
+      "acceptance": "accepted/R73.md",
+      "metrics": {
+        "复盘导出前所选版本无留存原图预览的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "交易库回主图再返回后刷新丢失原成交展开和焦点的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "行情相同数量不能直接核对双方独有标的的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "复盘导出图源、交易库展开和焦点、行情差集长文与批量边界。局部产品体验仍未达标"
+    },
+    {
+      "round": 74,
+      "acceptance": "accepted/R74.md",
+      "metrics": {
+        "设置触底展开后看不全历史首条原文的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "复盘画板切换后同屏无法判断三阶段版本和来源的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "复盘滚到 ZIP 时版本和关闭键滚出视口的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "交易库按标的行没有直接展开文案的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "设置迁移摘要和历史、复盘版本核对与序号、交易库展开提示与队列返回。产品评分另列"
+    },
+    {
+      "round": 75,
+      "acceptance": "accepted/R75.md",
+      "metrics": {
+        "复盘滚到下载处无法识别最近完成替换限制的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "交易库单项返回时丢失另一个回合勾选的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "键盘确认归并后回执未接住焦点的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "关联复盘重试到空集时焦点逸出弹窗的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "导入与健康切换后无法接续两条明细的桌面宽度数": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "行情单条长原文框底部超出桌面高度": {
+          "before": 48,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "复盘版本提示、队列临时选择、设置和策略键盘焦点、数据页切签及行情原文。产品体验和性能预算独立记录。"
+    }
+  ],
+  "reviews": {
+    "30": "REVIEW-R26-R30.md",
+    "35": "REVIEW-R31-R35.md",
+    "40": "REVIEW-R36-R40.md",
+    "45": "REVIEW-R41-R45.md",
+    "50": "REVIEW-R46-R50.md",
+    "55": "REVIEW-R51-R55.md",
+    "60": "REVIEW-R56-R60.md",
+    "65": "REVIEW-R61-R65.md",
+    "70": "REVIEW-R66-R70.md"
+  }
+}

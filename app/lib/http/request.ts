@@ -26,6 +26,12 @@ export async function readBoundedJson<T = unknown>(request: Request, maxBytes = 
   return readBody(request, maxBytes, true) as Promise<T>;
 }
 
+/** Validate a mutation's origin before consuming its bounded JSON body. */
+export async function readSameOriginJson<T = unknown>(request: Request): Promise<T> {
+  assertSameOriginMutation(request);
+  return readBoundedJson<T>(request);
+}
+
 /** Bound even ignored payloads on operations that accept an empty POST. */
 export async function drainMutationBody(request: Request): Promise<void> {
   await readBody(request, DEFAULT_JSON_BODY_LIMIT, false);

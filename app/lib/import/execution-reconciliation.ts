@@ -1,6 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import Decimal from "decimal.js";
 
+import { isIsoDate } from "../iso-date";
 import { canonicalInstrumentId } from "../instruments/display-name";
 import { tradeNatureOf, tradeScopeKey, type TradeExecution } from "../trades/types";
 
@@ -142,14 +143,9 @@ export function executionSourceInstanceId(execution: TradeExecution) {
   return executionSourceIdentity(execution).id;
 }
 
-function isCalendarDate(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  try { Temporal.PlainDate.from(value); return true; } catch { return false; }
-}
-
 type SortEntry = { execution: TradeExecution; calendarDate: boolean; key?: ReturnType<typeof executionOrderKey> };
 function sortEntry(execution: TradeExecution): SortEntry {
-  return { execution, calendarDate: isCalendarDate(execution.executedAt) };
+  return { execution, calendarDate: isIsoDate(execution.executedAt) };
 }
 
 export function compareExecutions(left: TradeExecution, right: TradeExecution) {

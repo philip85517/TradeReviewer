@@ -1,5 +1,7 @@
 "use client";
 
+import { useRef } from "react";
+
 import type { FxState } from "../../lib/fx/room-contracts";
 
 export type FxPanelProps = {
@@ -30,10 +32,21 @@ function formatTime(value: string | null | undefined): string | null {
 }
 
 export function FxPanel({ state, loading, refreshing, error, onRefresh }: FxPanelProps) {
+  const refreshLockRef = useRef(false);
   const sourceTime = state?.publishedAt ? formatTime(state.publishedAt) : null;
   const fetchedTime = state?.fetchedAt ? formatTime(state.fetchedAt) : null;
   const unavailable = !state || state.status === "missing";
   const staleError = state?.error;
+
+  async function handleRefresh() {
+    if (loading || refreshing || refreshLockRef.current) return;
+    refreshLockRef.current = true;
+    try {
+      await onRefresh();
+    } finally {
+      refreshLockRef.current = false;
+    }
+  }
 
   return (
     <div className="data-management-fx" aria-label="当前估值参考汇率（中行）">
@@ -71,24 +84,33 @@ export function FxPanel({ state, loading, refreshing, error, onRefresh }: FxPane
         </div>
       )}
 
-      {unavailable && !loading && (
-        <p className="data-management-fx-status">暂无可用汇率，原币金额会继续保留。</p>
-      )}
-      {state?.status === "partial" && (
-        <p className="data-management-fx-status">当前缺少部分币种，未能完整汇总；原币金额会继续保留。</p>
-      )}
-      {staleError?.startsWith("更新失败：") && fetchedTime && (
-        <p className="data-management-fx-status">本次更新失败，沿用{fetchedTime}汇率。</p>
-      )}
-      {staleError && <p className="data-management-fx-error" role="alert">{staleError}</p>}
-      {error && <p className="data-management-fx-error" role="alert">{error}</p>}
-      {fetchedTime && <p className="data-management-fx-fetched">最近获取：{fetchedTime}</p>}
+      <div className="data-management-fx-feedback">
+        {unavailable && !loading && (
+          <p className="data-management-fx-status">暂无可用汇率，原币金额会继续保留。</p>
+        )}
+        {state?.status === "partial" && (
+          <p className="data-management-fx-status">当前缺少部分币种，未能完整汇总；原币金额会继续保留。</p>
+        )}
+        {staleError?.startsWith("更新失败：") && fetchedTime && (
+          <p className="data-management-fx-status">本次更新失败，沿用{fetchedTime}汇率。</p>
+        )}
+        {staleError && <p className="data-management-fx-error" role="alert">{staleError}</p>}
+        {error && <p className="data-management-fx-error" role="alert">{error}</p>}
+        {fetchedTime && <p className="data-management-fx-fetched">最近获取：{fetchedTime}</p>}
+      </div>
 
       <button
         type="button"
         className="data-management-fx-refresh"
-        onClick={() => void onRefresh()}
-        disabled={loading || refreshing}
+        aria-disabled={loading || refreshing || undefined}
+        aria-busy={refreshing || undefined}
+        onKeyDown={event => {
+          if ((event.key === "Enter" || event.key === " ") && (loading || refreshing || event.repeat)) {
+            event.preventDefault();
+          }
+        }}
+        onClick={handleRefresh}
+        disabled={loading}
       >
         {refreshing ? "刷新中…" : "刷新汇率"}
       </button>

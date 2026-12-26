@@ -418,6 +418,22 @@ describe("LibraryStockRounds", () => {
     expect(within(container).getByRole("button", { name: "收起星河ETF交易回合（沪市，990141）" })).toBeInTheDocument();
   });
 
+  it("gives the desktop stock toggle an explicit state cue without changing its accessible name", async () => {
+    const episode = item("stock-toggle-cue", "2026-06-01T06:00:00Z");
+    const stock = entry([episode]);
+    const { container } = renderGroups([row(stock, episode)]);
+    const user = userEvent.setup();
+    const collapsed = within(container).getByRole("button", { name: "展开Alpha Beta交易回合（美股，ABC）" });
+
+    expect(within(collapsed).getByText("展开", { exact: true })).toBeInTheDocument();
+    expect(collapsed).toHaveAccessibleName("展开Alpha Beta交易回合（美股，ABC）");
+    await user.click(collapsed);
+
+    const expanded = within(container).getByRole("button", { name: "收起Alpha Beta交易回合（美股，ABC）" });
+    expect(within(expanded).getByText("收起", { exact: true })).toBeInTheDocument();
+    expect(expanded).toHaveAccessibleName("收起Alpha Beta交易回合（美股，ABC）");
+  });
+
   it("uses source trading dates for stock and round date windows", async () => {
     const sourceEpisode = sourceDateEpisode();
     const stock = entry([sourceEpisode]);

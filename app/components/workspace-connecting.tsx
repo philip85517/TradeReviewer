@@ -14,6 +14,17 @@ const message = "正在从 SQLite 读取交易记录…";
 const statusClass = "review-workspace review-workspace-loading";
 const statusLabel = "SQLite 存储状态";
 
+export function WorkspaceModuleLoading({ title, message }: { title: string; message: string }) {
+  return (
+    <section className={styles.moduleLoading} aria-busy="true" aria-live="polite">
+      <div className={styles.moduleLoadingCopy}>
+        <strong>{title}</strong>
+        <span>{message}</span>
+      </div>
+    </section>
+  );
+}
+
 export function createLibraryLoadingScreen() {
   const screen = document.createElement("div");
   screen.className = `trade-review-app ${styles.frame}`;
@@ -42,16 +53,23 @@ export function createLibraryLoadingScreen() {
   return screen;
 }
 
+export function renderInitialConnecting(library: boolean, view?: string) {
+  return renderWorkspaceConnecting(library, undefined, undefined, view === "settings" || view === "data");
+}
+
 // Return host elements so migration and error transitions keep the live region.
-export function renderWorkspaceConnecting(library = false, content?: ReactNode, labelledBy?: string) {
+export function renderWorkspaceConnecting(library = false, content?: ReactNode, labelledBy?: string, compact = false) {
   const status = content ?? (
     <section className={statusClass} aria-busy={true} aria-label={statusLabel}>
       <strong>{title}</strong>
       <span>{message}</span>
     </section>
   );
+  const rootClassName = library
+    ? `trade-review-app ${styles.frame}`
+    : `trade-review-app${compact && !content ? ` ${styles.initialConnecting}` : ""}`;
   return (
-    <main className={library ? `trade-review-app ${styles.frame}` : "trade-review-app"} aria-live="polite" aria-labelledby={labelledBy}>
+    <main className={rootClassName} aria-live="polite" aria-labelledby={labelledBy}>
       {library ? <>
         {slots.map(([className, count], index) => (
           <div key={index} className={className} aria-hidden="true">
@@ -70,5 +88,5 @@ export function TradeReviewWorkspace({ formalSimulationEntry, showDemo, initialV
   showDemo?: boolean;
   initialView?: string;
 }) {
-  return renderWorkspaceConnecting(formalSimulationEntry && !showDemo && !initialView);
+  return renderInitialConnecting(Boolean(formalSimulationEntry && !showDemo && !initialView), initialView);
 }

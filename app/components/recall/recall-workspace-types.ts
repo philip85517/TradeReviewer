@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactNode, RefObject } from "react";
 import type { NormalizedDrawing } from "../../lib/chart/drawings";
 import type { TimeframeAvailability } from "../../lib/market/availability";
 import type { Candle, Timeframe } from "../../lib/market/types";
@@ -11,9 +11,12 @@ import type { Instrument, TradeEpisode } from "../../lib/trades/types";
 import type { ChartToolbar } from "../chart/chart-toolbar";
 import type { SearchableInstrument } from "../chart/instrument-search-popover";
 import type { ChartViewport } from "./recall-snapshot";
+import type { WorkingGraph } from "./recall-working-graph";
 
 export type RecallChartHandle = {
   capture: () => Promise<{ imageDataUrl: string; viewport: ChartViewport; warnings?: string[] }>;
+  /** Capture a replay graph in an isolated chart without changing the live chart. */
+  captureGlobal?: (graph: WorkingGraph) => ReturnType<RecallChartHandle["capture"]>;
   flush: () => Promise<void>;
   getViewport: () => ChartViewport;
   restoreViewport: (viewport: ChartViewport) => void;
@@ -45,6 +48,8 @@ export type RecallWorkspaceProps = {
   marketReadIssues?: Partial<Record<"daily" | "intraday", "denied" | "failed">>;
   onRetryMarketRead?: (timeframe: Timeframe) => Promise<void>;
   settings: ChartSettings;
+  /** Parent-owned persistence failure for chart preferences. */
+  chartSettingsError?: string | null;
   initialDrawings?: NormalizedDrawing[];
   dataDetails?: ComponentProps<typeof ChartToolbar>["dataDetails"];
   repository?: RecallRepository;
@@ -68,6 +73,9 @@ export type RecallWorkspaceProps = {
   onFormalCompletion?: (document: RecallDocument) => void;
   /** Optional parent-owned focus layout state. */
   focused?: boolean;
+  /** Keep the picker outside the inert chart and mounted across instrument loads. */
+  onTradeSummaryEpisodeChange?: (episodeId: string | null) => void;
+  fullscreenTarget?: RefObject<HTMLElement | null>;
   onFocusedChange?: (focused: boolean) => void;
   /** Export is intentionally an adapter. The export worker owns its dialog and format. */
   onExport?: (document: RecallDocument) => void;

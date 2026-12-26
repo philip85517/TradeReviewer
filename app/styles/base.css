@@ -1,23 +1,4 @@
 /* Preserved cascade slice from app/globals.css. */
-:root {
-  --z-content: 1;
-  --z-chart: 2;
-  --z-chart-overlay: 3;
-  --z-toolbar: 4;
-  --z-drawing: 5;
-  --z-panel: 8;
-  --z-floating: 30;
-  --z-menu: 35;
-  --z-drawing-menu: 45;
-  --z-drawer-backdrop: 65;
-  --z-drawer: 66;
-  --z-navigation-backdrop: 70;
-  --z-navigation: 71;
-  --z-navigation-menu: 72;
-  --z-navigation-overlay: 73;
-  --z-navigation-drawer: 74;
-}
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -56,8 +37,7 @@ body {
 }
 
 body {
-  font-family: var(--font-geist-sans), "PingFang SC", "Microsoft YaHei",
-    sans-serif;
+  font-family: var(--font-ui);
 }
 
 button,

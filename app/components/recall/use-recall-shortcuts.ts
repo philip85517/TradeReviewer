@@ -67,7 +67,8 @@ export function useRecallShortcuts(actions: RecallShortcuts) {
       actions.selectText();
       return;
     }
-    if (actions.navigationLocked) return;
+    // Keep help and drawing shortcuts available without advancing replay from the tool menu.
+    if (actions.navigationLocked || target.closest(".drawing-toolbar")) return;
     if (key === " " && (!actions.canPlay || target.closest("button, summary, [role=button]"))) return;
     const command = key === "arrowright" ? actions.nextBar
       : key === "arrowleft" ? actions.previousBar

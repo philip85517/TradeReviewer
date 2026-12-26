@@ -22,7 +22,6 @@ type CancelledSnapshotArgs = {
 
 export function createCancelledSnapshotRestorer(args: CancelledSnapshotArgs) {
   const cancelledRestoreWrites: Promise<void>[] = [];
-  const cancelledRestoreStorageFailures = new Set<string>();
   const {
     refreshSnapshots,
     marketDataRequestSequences,
@@ -124,17 +123,15 @@ export function createCancelledSnapshotRestorer(args: CancelledSnapshotArgs) {
         if (marketDataRequestSequences.current[instrumentId] !== snapshot.sequence) {
           return;
         }
-        const message = "行情缓存已保留，但取消后的同步状态未能保存；请重试该标的。";
-        cancelledRestoreStorageFailures.add(instrumentId);
+        const message = "取消状态未保存，原有行情缓存已保留。请点击“恢复未完成”。";
+        // The last acknowledged job is still in progress. Project the failed
+        // cancellation locally without putting this item into provider retry.
         const failedJob: MarketDataJob = {
           ...job,
-          status: "storage-error",
+          status: "not-requested",
+          error: { code: "storage-error", message },
           message,
-          intervals: job.intervals.map((interval) => ({
-            ...interval,
-            status: "storage-error",
-            message,
-          })),
+          intervals: job.intervals.map(({ interval }) => ({ interval, status: "not-requested" })),
         };
         marketDataJobsRef.current[instrumentId] = failedJob;
         setMarketDataJobs((current) => ({
@@ -161,5 +158,5 @@ export function createCancelledSnapshotRestorer(args: CancelledSnapshotArgs) {
     cancelledRestoreWrites.push(persistRestore());
   };
 
-  return { restoreCancelledSnapshot, cancelledRestoreWrites, cancelledRestoreStorageFailures };
+  return { restoreCancelledSnapshot, cancelledRestoreWrites };
 }

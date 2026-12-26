@@ -172,7 +172,7 @@ const commitResult: TradingViewMigrationCommitResult = {
   status: "committed",
   idempotent: false,
   afterSnapshotDigest: "sha256:after",
-  affectedRows: 91,
+  affectedRows: 3,
   executionCount: 82,
   quantity: "516000",
   fee: "9.6",
@@ -253,9 +253,9 @@ describe("TradingViewAccountMigrationPanel", () => {
     expect(screen.getByText("CNY 100000")).toBeVisible();
     expect(screen.getByText("日期未提供")).toBeVisible();
     expect(screen.getByText("现金基准缺失，尚未完成对账")).toBeVisible();
-    expect(screen.getByText("只读预览不会修改账户或交易数据")).toBeVisible();
+    expect(screen.getByText("预览和回退预检只读；确认提交前不会写入")).toBeVisible();
     expect(screen.getByRole("heading", { name: "4 个来源账户归并到 TradingView · 模拟盘" })).toBeVisible();
-    expect(screen.getByText("本次预览涵盖 4 个来源账户、82 条成交和 4 条复盘引用；成交、来源报告/批次与复盘引用会保留。确认提交后才写入账户与交易数据。")).toBeVisible();
+    expect(screen.getByText("本次只读预览涵盖 4 个来源账户、82 条成交和 4 条复盘引用。原始成交和来源信息会保留。")).toBeVisible();
   });
 
   it("retains the same operation id for a stable retry after a failed preview", async () => {
@@ -299,6 +299,20 @@ describe("TradingViewAccountMigrationPanel", () => {
     expect(screen.queryByRole("button", { name: /提交迁移|回退/ })).not.toBeInTheDocument();
     expect(migrationClient.commit).not.toHaveBeenCalled();
     expect(migrationClient.rollback).not.toHaveBeenCalled();
+  });
+
+  it("explains a blocked preflight in user terms and keeps technical details expandable", async () => {
+    const user = userEvent.setup();
+    const migrationClient = client({ preview: vi.fn().mockResolvedValue(blockedPreview()) });
+    renderPanel({ client: migrationClient });
+
+    await user.click(screen.getByRole("button", { name: "读取只读预览" }));
+
+    expect(await screen.findByText("回合无法唯一对应")).toBeVisible();
+    expect(screen.getByText(/风险：复盘和成交可能被连接到错误的回合/)).toBeVisible();
+    expect(screen.getByText(/下一步：核对回合与成交的对应关系后重新读取预检/)).toBeVisible();
+    expect(screen.getByText("查看技术详情")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("ambiguous-episode：旧回合无法唯一映射到目标回合");
   });
 
   it("keeps the commit guard hidden while adapter blockers remain", async () => {
@@ -361,6 +375,81 @@ describe("TradingViewAccountMigrationPanel", () => {
     expect(screen.getByText("review-1")).toBeVisible();
   });
 
+  it("separates target-owned executions from actual account changes", async () => {
+    const user = userEvent.setup();
+    const base = previewFixture();
+    const targetRow = {
+      ...base.executionPlan[0],
+      executionId: "target-execution",
+      beforeAccountId: base.canonicalAccountId,
+      beforeAccountLabel: base.canonicalAccountLabel,
+    };
+    const migrationClient = client({
+      preview: vi.fn().mockResolvedValue(previewFixture({
+        counts: { ...base.counts, oldAccounts: 0 },
+        executionPlan: Array.from({ length: 82 }, (_, index) => ({ ...targetRow, executionId: `target-execution-${index}` })),
+      })),
+    });
+    renderPanel({ client: migrationClient });
+
+    await user.click(screen.getByRole("button", { name: "读取只读预览" }));
+    await screen.findByText(/本次核对 82 条成交：目标已有 82 条，实际改户 0 条。/);
+
+    expect(screen.getByText(/本次核对 82 条成交：目标已有 82 条，实际改户 0 条。/)).toBeVisible();
+    expect(screen.getByText(/没有成交需要转入目标账户/)).toBeVisible();
+    expect(screen.getByText(/实际改户 0 条；没有来源账户需要转到 TradingView · 模拟盘/)).toBeVisible();
+    await user.click(screen.getByText("来源账户 → 目标账户"));
+    expect(screen.getByText(/没有外部来源账户；目标账户已有 82 条成交，本次实际改户 0 条/)).toBeVisible();
+  });
+
+  it("states the write boundary for a mixed 84-trade preview", async () => {
+    const user = userEvent.setup();
+    const base = previewFixture();
+    const sourceRow = base.executionPlan[0];
+    const targetRow = {
+      ...sourceRow,
+      beforeAccountId: base.canonicalAccountId,
+      beforeAccountLabel: base.canonicalAccountLabel,
+    };
+    const migrationClient = client({
+      preview: vi.fn().mockResolvedValue(previewFixture({
+        counts: { ...base.counts, executions: 84 },
+        executionPlan: [
+          { ...sourceRow, executionId: "changed-1" },
+          { ...sourceRow, executionId: "changed-2" },
+          ...Array.from({ length: 82 }, (_, index) => ({ ...targetRow, executionId: `target-${index + 1}` })),
+        ],
+      })),
+    });
+    renderPanel({ client: migrationClient });
+
+    await user.click(screen.getByRole("button", { name: "读取只读预览" }));
+    await screen.findByText("84 条成交");
+    expect(screen.getByText(/本次核对 84 条成交：目标已有 82 条，实际改户 2 条/)).toBeVisible();
+    expect(screen.getByText(/来源标识 tradingview:source-1:CN-SH:600330 → 目标账户 TradingView · 模拟盘；实际改户 2 条/)).toBeVisible();
+    expect(screen.getByText(/仅将实际改户的成交从 1 个来源账户转到 TradingView · 模拟盘/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "查看提交守卫" }));
+    expect(screen.getByText("第 2 步 · 确认写入")).toBeVisible();
+    expect(screen.getAllByText(/来源标识 tradingview:source-1:CN-SH:600330 → 目标账户 TradingView · 模拟盘；实际改户 2 条/)).toHaveLength(2);
+    expect(screen.getByText(/确认提交会写入归并记录；只有实际改户的成交会转到目标账户，改户为 0 时也会留下记录/)).toBeVisible();
+  });
+
+  it("focuses the guard explanation and returns focus to its safe entry", async () => {
+    const user = userEvent.setup();
+    const migrationClient = client({ preview: vi.fn().mockResolvedValue(previewFixture()) });
+    renderPanel({ client: migrationClient });
+
+    await user.click(screen.getByRole("button", { name: "读取只读预览" }));
+    await screen.findByText("82 条成交");
+    const entry = screen.getByRole("button", { name: "查看提交守卫" });
+    await user.click(entry);
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "确认本次账户与成交归并" })).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "返回预览" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "查看提交守卫" })).toHaveFocus());
+  });
+
   it("submits one fixed guarded request and retries the same operation after a network failure", async () => {
     const user = userEvent.setup();
     const migrationClient = client({
@@ -375,7 +464,9 @@ describe("TradingViewAccountMigrationPanel", () => {
     await screen.findByText("82 条成交");
     await user.click(screen.getByRole("button", { name: "查看提交守卫" }));
     expect(screen.getByText("确认本次账户与成交归并")).toBeVisible();
-    expect(screen.getByText("本次预览将 4 个来源账户的 82 条成交归并到 TradingView · 模拟盘；4 条复盘引用与来源信息会保留。网络重试会复用同一提交请求。")).toBeVisible();
+    const guard = screen.getByRole("region", { name: "提交守卫" });
+    expect(within(guard).getByText(/本次核对 82 条成交：目标已有 0 条，实际改户 1 条。/)).toBeVisible();
+    expect(within(guard).getByText(/成交数量 516000、费用 9.6 是全部核对对象的总额/)).toBeVisible();
     expect(screen.queryByText(/operationId、plan digest 和 base snapshot digest/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "确认提交归并" }));
 
@@ -391,10 +482,59 @@ describe("TradingViewAccountMigrationPanel", () => {
 
     expect(migrationClient.retryCommit).toHaveBeenCalledWith(operationId);
     expect(await screen.findByText(/归并已提交/)).toBeVisible();
-    expect(screen.getByText("提交数量：516000")).toBeVisible();
-    expect(screen.getByText("提交费用：9.6")).toBeVisible();
-    expect(screen.getByText("提交影响 91 行")).toBeVisible();
+    expect(screen.getByText("第 3 步 · 写入回执")).toBeVisible();
+    expect(screen.getByText("核对数量：516000")).toBeVisible();
+    expect(screen.getByText("核对费用：9.6")).toBeVisible();
+    expect(screen.getByText("3 行")).toBeVisible();
+    expect(screen.getByText("仅含回执快照中的成交、引用和暂定本金")).toBeVisible();
+    expect(screen.getByText("操作记录").closest("div")).toHaveTextContent("已记录");
+    expect(screen.getByText("别名与依赖").closest("div")).toHaveTextContent("计划 33 条别名；依赖快照已写入（可为空）");
     expect(onCommitted).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves Enter submission focus to the visible receipt when focus falls back to BODY", async () => {
+    const user = userEvent.setup();
+    const migrationClient = client({
+      preview: vi.fn().mockResolvedValue(previewFixture()),
+      commit: vi.fn().mockResolvedValue(commitResult),
+    });
+    renderPanel({ client: migrationClient, onCommitted: vi.fn().mockResolvedValue(undefined) });
+
+    await user.click(screen.getByRole("button", { name: "读取只读预览" }));
+    await screen.findByText("82 条成交");
+    await user.click(screen.getByRole("button", { name: "查看提交守卫" }));
+    screen.getByRole("button", { name: "确认提交归并" }).focus();
+    await user.keyboard("{Enter}");
+
+    const receipt = within(screen.getByRole("region", { name: "迁移提交回执" })).getByRole("status");
+    expect(receipt).toHaveFocus();
+    expect(receipt).toHaveTextContent("归并已提交");
+  });
+
+  it("does not steal focus from a still-mounted control while the receipt appears", async () => {
+    const user = userEvent.setup();
+    let resolveCommit!: (result: TradingViewMigrationCommitResult) => void;
+    const pendingCommit = new Promise<TradingViewMigrationCommitResult>((resolve) => { resolveCommit = resolve; });
+    const migrationClient = client({
+      preview: vi.fn().mockResolvedValue(previewFixture()),
+      commit: vi.fn().mockReturnValue(pendingCommit),
+    });
+    renderPanel({
+      client: migrationClient,
+      activeAliases: rollbackPreviewResult.aliases,
+      onCommitted: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await user.click(screen.getByRole("button", { name: "读取只读预览" }));
+    await screen.findByText("82 条成交");
+    await user.click(screen.getByRole("button", { name: "查看提交守卫" }));
+    await user.click(screen.getByRole("button", { name: "确认提交归并" }));
+    const historyButton = screen.getByRole("button", { name: /迁移历史 1：恢复只读回退预检/ });
+    historyButton.focus();
+
+    resolveCommit(commitResult);
+    await screen.findByRole("region", { name: "迁移提交回执" });
+    expect(historyButton).toHaveFocus();
   });
 
   it("requires a fresh preview after a stale commit and never retries the stale request", async () => {
@@ -541,6 +681,45 @@ describe("TradingViewAccountMigrationPanel", () => {
     });
     expect(migrationClient.rollback).not.toHaveBeenCalled();
     expect(await screen.findByText("只读回退预检可用")).toBeVisible();
+    expect(screen.getByText("可回退业务数据行").nextElementSibling).toHaveTextContent("3 行");
+    expect(screen.getByText("活动别名（账户和回合映射）").nextElementSibling).toHaveTextContent("1 条");
+    await user.click(screen.getByText("查看操作 ID 与校验值"));
+    expect(screen.getByText("归并后的数据摘要：sha256:after")).toBeVisible();
+    expect(screen.getByText(/操作记录、别名和依赖快照另行核对/)).toBeVisible();
+  });
+
+  it("separates rollback blockers from the read-only recovery boundary", async () => {
+    const user = userEvent.setup();
+    const blockedRollback = {
+      ...rollbackPreviewResult,
+      status: "blocked" as const,
+      blockers: [{
+        code: "migration-rollback-stale" as const,
+        message: "A reviews reference changed after the migration.",
+        table: "reviews",
+        primaryKey: "review-1",
+      }],
+    };
+    const migrationClient = client({
+      preview: vi.fn().mockResolvedValue(previewFixture()),
+      commit: vi.fn().mockResolvedValue(commitResult),
+      rollbackPreview: vi.fn().mockResolvedValue(blockedRollback),
+    });
+    renderPanel({ client: migrationClient, onCommitted: vi.fn().mockResolvedValue(undefined) });
+
+    await user.click(screen.getByRole("button", { name: "读取只读预览" }));
+    await screen.findByText("82 条成交");
+    await user.click(screen.getByRole("button", { name: "查看提交守卫" }));
+    await user.click(screen.getByRole("button", { name: "确认提交归并" }));
+    await screen.findByText(/归并已提交/);
+    await user.click(screen.getByRole("button", { name: "预检只读回退" }));
+
+    expect(await screen.findByText("复盘记录已变化")).toBeVisible();
+    expect(screen.queryByText("可回退业务数据行")).not.toBeInTheDocument();
+    expect(screen.getByText("涉及业务数据行").nextElementSibling).toHaveTextContent("3 行");
+    expect(screen.getByText(/风险：现在回退可能覆盖新的修改，因此不会执行/)).toBeVisible();
+    expect(screen.getByText(/对象：reviews \/ review-1/)).toBeVisible();
+    expect(migrationClient.rollback).not.toHaveBeenCalled();
   });
 
   it("recovers an active committed operation through aliases after reload", async () => {
@@ -551,11 +730,160 @@ describe("TradingViewAccountMigrationPanel", () => {
     });
     renderPanel({ client: migrationClient });
 
-    await user.click(await screen.findByRole("button", { name: "恢复只读回退预检" }));
+    await user.click(await screen.findByRole("button", { name: /迁移历史 1：恢复只读回退预检/ }));
     expect(migrationClient.rollbackPreview).toHaveBeenCalledWith({ operationId });
     expect(migrationClient.commit).not.toHaveBeenCalled();
     expect(migrationClient.rollback).not.toHaveBeenCalled();
     expect(await screen.findByText("只读回退预检可用")).toBeVisible();
+  });
+
+  it("uses workspace-owned aliases without issuing a second active-alias read", async () => {
+    const getActiveAliases = vi.fn();
+    const migrationClient = client({ getActiveAliases });
+    renderPanel({
+      client: migrationClient,
+      activeAliases: [{ operationId, kind: "account", oldId: "old", newId: "new" }],
+    });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /迁移历史 1：恢复只读回退预检/ })).toBeVisible());
+    expect(getActiveAliases).not.toHaveBeenCalled();
+  });
+
+  it("groups two migration histories by operation and keeps object IDs inspectable", async () => {
+    const firstOperation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const secondOperation = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const migrationClient = client({
+      rollbackPreview: vi.fn().mockResolvedValue(rollbackPreviewResult),
+    });
+    renderPanel({
+      client: migrationClient,
+      activeAliases: [
+        { operationId: firstOperation, kind: "account", oldId: "source-account-1", newId: "canonical-account" },
+        { operationId: firstOperation, kind: "episode", oldId: "old-episode-1", newId: "new-episode-1" },
+        { operationId: secondOperation, kind: "account", oldId: "source-account-2", newId: "canonical-account" },
+        { operationId: secondOperation, kind: "scope", oldId: "old-scope-2", newId: "new-scope-2" },
+      ],
+    });
+
+    const history = screen.getByRole("region", { name: "已提交操作恢复" });
+    expect(within(history).getByText("迁移历史 1")).toBeVisible();
+    expect(within(history).getByText("迁移历史 2")).toBeVisible();
+    expect(within(history).getByText(firstOperation)).toBeVisible();
+    expect(within(history).getByText(secondOperation)).toBeVisible();
+    expect(within(history).getAllByText("未提供")).toHaveLength(2);
+    expect(within(history).getByText("账户：source-account-1 → canonical-account")).toBeVisible();
+    expect(within(history).getByText("账户：source-account-2 → canonical-account")).toBeVisible();
+
+    await userEvent.setup().click(within(history).getAllByRole("button", { name: /迁移历史 \d+：恢复只读回退预检/ })[0]);
+    expect(migrationClient.rollbackPreview).toHaveBeenCalledWith({ operationId: firstOperation });
+    expect(migrationClient.rollback).not.toHaveBeenCalled();
+    await userEvent.setup().click(within(history).getAllByText("查看原文对象 ID")[0]);
+    expect(within(history).getByText("source-account-1")).toBeVisible();
+    expect(within(history).getByText("new-episode-1")).toBeVisible();
+  });
+
+  it("reveals the history owner and first row while preserving pointer and keyboard focus", async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    const originalWindowScrollBy = window.scrollBy;
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    Object.defineProperty(window, "scrollBy", { configurable: true, value: scrollIntoView });
+
+    try {
+      const firstOperation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const secondOperation = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      renderPanel({
+        activeAliases: [
+          { operationId: firstOperation, kind: "account", oldId: "source-account-1", newId: "canonical-account" },
+          { operationId: secondOperation, kind: "account", oldId: "source-account-2", newId: "canonical-account" },
+        ],
+      });
+
+      const history = screen.getByRole("region", { name: "已提交操作恢复" });
+      const summaries = within(history).getAllByText("查看原文对象 ID");
+      const secondRow = within(history).getByText("source-account-2").closest("li");
+      expect(secondRow).not.toBeNull();
+      vi.spyOn(secondRow as HTMLElement, "getBoundingClientRect").mockReturnValue({
+        top: 780,
+        bottom: 820,
+        left: 0,
+        right: 100,
+        width: 100,
+        height: 40,
+        x: 0,
+        y: 780,
+        toJSON: () => ({}),
+      } as DOMRect);
+      await user.click(summaries[1]);
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ top: 68, behavior: "auto" }));
+      expect(summaries[1]).toHaveFocus();
+      expect(within(history).getByText("source-account-2")).toBeVisible();
+
+      await user.click(summaries[1]);
+      expect(summaries[1]).toHaveFocus();
+
+      summaries[0].focus();
+      expect(summaries[0]).toHaveFocus();
+      await user.click(summaries[0]);
+      await waitFor(() => expect(summaries[0]).toHaveFocus());
+      expect(within(history).getByText("source-account-1")).toBeVisible();
+    } finally {
+      if (originalScrollIntoView) {
+        Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: originalScrollIntoView });
+      } else {
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      }
+      Object.defineProperty(window, "scrollBy", { configurable: true, value: originalWindowScrollBy });
+    }
+  });
+
+  it("states when there is no migration history and tolerates incomplete alias dependencies", () => {
+    renderPanel({
+      activeAliases: [
+        { operationId: "missing-object", kind: "account", oldId: "", newId: "canonical" },
+      ],
+    });
+
+    expect(screen.getByText("暂无可恢复的迁移记录。")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /恢复只读回退预检/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the active preview and commit flow ahead of history and identifies each history preflight", async () => {
+    const user = userEvent.setup();
+    const firstOperation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const secondOperation = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const migrationClient = client({
+      preview: vi.fn().mockResolvedValue(previewFixture()),
+      rollbackPreview: vi.fn().mockResolvedValue(rollbackPreviewResult),
+    });
+    renderPanel({
+      client: migrationClient,
+      activeAliases: [
+        { operationId: firstOperation, kind: "account", oldId: "source-account-1", newId: "canonical-account" },
+        { operationId: secondOperation, kind: "account", oldId: "source-account-2", newId: "canonical-account" },
+      ],
+    });
+
+    await user.click(screen.getByRole("button", { name: "读取只读预览" }));
+    const previewNotice = await screen.findByText("已生成只读迁移预览");
+    const history = screen.getByRole("region", { name: "已提交操作恢复" });
+    expect(previewNotice.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const historyButtons = within(history).getAllByRole("button", { name: /迁移历史 \d+：恢复只读回退预检/ });
+    expect(historyButtons).toHaveLength(2);
+    historyButtons.forEach((button, index) => {
+      const label = `迁移历史 ${index + 1}：恢复只读回退预检`;
+      expect(button).toHaveTextContent(label);
+      expect(button).toHaveAccessibleName(label);
+    });
+
+    await user.click(historyButtons[1]);
+    expect(await within(history).findByText("迁移历史 2：预检通过 · 未执行回退")).toBeVisible();
+    expect(migrationClient.rollback).not.toHaveBeenCalled();
   });
 
 });

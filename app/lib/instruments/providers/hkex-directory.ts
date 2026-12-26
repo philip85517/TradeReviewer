@@ -24,6 +24,7 @@ const HKEX_SECURITIES_URL =
   "https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx";
 const HKEX_ETPS_URL =
   "https://www.hkex.com.hk/-/media/HKEX-Market/Products/Securities/ETP/Market-Making-Obligations_List-of-ETPs_csv.csv";
+const HKEX_ETP_HEDGE_DELAY_MS = 300;
 
 const EQUITY_CATEGORIES = new Set([
   "EQUITY",
@@ -189,6 +190,7 @@ async function loadHkexDirectory(
   cache: CatalogCache,
   fetcher: typeof fetch,
   now: () => number,
+  onBodyStart?: () => (() => void) | void,
 ): Promise<Map<string, ResolvedInstrument>> {
   const state = catalogState(cache);
   const currentTime = now();
@@ -209,6 +211,7 @@ async function loadHkexDirectory(
       key: HKEX_SECURITIES_URL,
       now: currentTime,
       providerLabel: "港交所证券目录",
+      onBodyStart,
       validate: async (bytes) => {
         directory = await parseWorkbook(bytes, false);
       },
@@ -285,9 +288,28 @@ export class HkexDirectoryProvider implements InstrumentMetadataProvider {
     return lookup.market === "HK";
   }
 
+  getReadyEtp(lookup: InstrumentLookup): ResolvedInstrument | undefined {
+    if (!this.supports(lookup)) return undefined;
+    const state = catalogState(this.cache);
+    const currentTime = this.now();
+    if (
+      !state.etpSnapshot ||
+      state.etpSnapshot.loadedAt > currentTime ||
+      currentTime - state.etpSnapshot.loadedAt >= CATALOG_TTL_MS
+    ) {
+      return undefined;
+    }
+    const symbol = canonicalInstrumentSymbol(lookup.symbol, "HK").padStart(
+      5,
+      "0",
+    );
+    return state.etpSnapshot.value.get(symbol);
+  }
+
   async resolve(
     lookup: InstrumentLookup,
     fetcher: typeof fetch = this.fetcher,
+    callerSignal?: AbortSignal,
   ): Promise<ResolvedInstrument> {
     if (!this.supports(lookup)) noMetadata("港交所目录不支持该市场");
     const symbol = canonicalInstrumentSymbol(lookup.symbol, "HK").padStart(
@@ -298,6 +320,23 @@ export class HkexDirectoryProvider implements InstrumentMetadataProvider {
       this.cache,
       fetcher,
       this.now,
+      () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const clear = () => {
+          if (timer !== undefined) clearTimeout(timer);
+          timer = undefined;
+          callerSignal?.removeEventListener("abort", clear);
+        };
+        if (callerSignal?.aborted) return clear;
+        timer = setTimeout(() => {
+          if (callerSignal?.aborted) return;
+          void loadHkexEtpDirectory(this.cache, fetcher, this.now).catch(
+            () => undefined,
+          );
+        }, HKEX_ETP_HEDGE_DELAY_MS);
+        callerSignal?.addEventListener("abort", clear, { once: true });
+        return clear;
+      },
     )).get(symbol);
     if (!resolved) {
       resolved = (await loadHkexEtpDirectory(
@@ -309,4 +348,5 @@ export class HkexDirectoryProvider implements InstrumentMetadataProvider {
     if (!resolved) noMetadata("港交所目录未返回该证券");
     return validateProviderMetadataResult(resolved, lookup, "港交所目录");
   }
+
 }

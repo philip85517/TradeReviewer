@@ -1,7 +1,7 @@
 "use client";
 
 import Decimal from "decimal.js";
-import { Fragment, type ReactNode, useId, useState } from "react";
+import { Fragment, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { instrumentPresentation } from "../../lib/instruments/instrument-presentation";
 import { LIVE_FILL_PAGE_SIZE, type LiveFill, type LiveFillPage } from "../../lib/trades/live-fills";
 import type { Instrument } from "../../lib/trades/types";
@@ -75,20 +75,78 @@ export function LiveFillTable({
   status,
 }: LiveFillTableProps) {
   const priceDescriptionPrefix = useId();
+  const railRef = useRef<HTMLElement>(null);
+  const paginationRef = useRef<HTMLElement>(null);
+  const paginationFocus = useRef<{ page: number; direction: "previous" | "next" } | undefined>(undefined);
+  const lastPaginationFocus = useRef<{ page: number; direction: "previous" | "next" } | undefined>(undefined);
   const pages = Math.max(1, Math.ceil(page.total / LIVE_FILL_PAGE_SIZE));
+  useLayoutEffect(() => {
+    const request = paginationFocus.current;
+    if (!request) return;
+    // A failed directory request can keep the table busy while exposing
+    // recovery actions. Focus retry only while the paging request still owns
+    // focus; an initial load has no request and must not autofocus recovery.
+    if (status) {
+      const retry = railRef.current?.querySelector<HTMLButtonElement>("[data-live-fill-retry]");
+      if (!retry) {
+        paginationFocus.current = undefined;
+        return;
+      }
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement &&
+          !paginationRef.current?.contains(active)) {
+        paginationFocus.current = undefined;
+        return;
+      }
+      retry.focus({ preventScroll: true });
+      return;
+    }
+    if (busy) return;
+    if (page.page !== request.page) return;
+
+    paginationFocus.current = undefined;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement &&
+        !paginationRef.current?.contains(active)) return;
+    const buttons = paginationRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [];
+    const preferred = buttons[request.direction === "previous" ? 0 : 1];
+    const fallback = buttons[request.direction === "previous" ? 1 : 0];
+    (preferred?.disabled ? fallback : preferred)?.focus({ preventScroll: true });
+  }, [busy, page.page, status]);
+
+  const requestPage = (nextPage: number, direction: "previous" | "next") => {
+    const request = { page: nextPage, direction };
+    lastPaginationFocus.current = request;
+    paginationFocus.current = request;
+    onPage(nextPage);
+  };
   return (
-    <section className={styles.rail} aria-label="实盘成交" aria-busy={busy}>
+    <section ref={railRef} className={styles.rail} aria-label="实盘成交" aria-busy={busy}
+      onClickCapture={event => {
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (target?.closest("[data-live-fill-retry]")) {
+          // The retry control replaces the failed page request's fragment;
+          // re-arm its original target explicitly before the fragment unmounts.
+          paginationFocus.current = lastPaginationFocus.current;
+        } else if (target?.closest("[data-live-fill-first]")) {
+          const request = { page: 1, direction: "previous" as const };
+          lastPaginationFocus.current = request;
+          paginationFocus.current = request;
+        }
+      }}>
       <div className={styles.card}>
         <div className={styles.toolbar}>
           <span className={styles.count} role="status">{page.total} 笔成交</span>
           <FillDates key={from + "/" + to} from={from} to={to} onDates={onDates} busy={busy} />
-          <nav aria-label="成交分页" className={styles.pagination}>
+          <nav ref={paginationRef} aria-label="成交分页" className={styles.pagination}>
             <span>每页 {LIVE_FILL_PAGE_SIZE} 笔</span>
             <button type="button" disabled={busy || page.page <= 1}
-              onClick={() => onPage(page.page - 1)}>上一页</button>
+              data-library-focus="fill-page-prev"
+              onClick={() => requestPage(page.page - 1, "previous")}>上一页</button>
             <span>{page.page} / {pages}</span>
             <button type="button" disabled={busy || page.page >= pages}
-              onClick={() => onPage(page.page + 1)}>下一页</button>
+              data-library-focus="fill-page-next"
+              onClick={() => requestPage(page.page + 1, "next")}>下一页</button>
           </nav>
         </div>
         <div className={styles.head}>

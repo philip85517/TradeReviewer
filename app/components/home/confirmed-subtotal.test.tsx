@@ -1,5 +1,5 @@
 import {cleanup,fireEvent,render,screen,within} from '@testing-library/react';
-import {afterEach,it,expect} from 'vitest';
+import {afterEach,it,expect,vi} from 'vitest';
 import {MetricCards} from './metric-cards';
 import {createMockSource,DEFAULT_REQUEST} from './mock-source';
 import type {ConfirmedSubtotal} from './display-contract';
@@ -42,4 +42,21 @@ it('keeps the full amount unknown and opens exact subtotal, object coverage and 
  detail.scrollTop=500;
  fireEvent.click(screen.getByRole('button',{name:/^期间净盈亏，口径详情/}));
  expect(screen.getByRole('dialog').scrollTop).toBe(0);
+ fireEvent.keyDown(screen.getByRole('dialog'),{key:'Tab',shiftKey:true});
+ expect(screen.getByRole('button',{name:/^期间净盈亏，口径详情/})).toHaveFocus();
+});
+it('offers a repair locator only when the existing repair action is available',async()=>{
+ const view=await createMockSource({scenario:'normal',delayMs:0}).readHome(DEFAULT_REQUEST,new AbortController().signal);
+ const onLocateRepair=vi.fn();
+ render(<MetricCards view={view} status={{kind:'ready'}} onLocateRepair={onLocateRepair}/>);
+ fireEvent.click(within(screen.getByRole('article',{name:'期间净盈亏'})).getByRole('button'));
+ const detail=screen.getByRole('dialog');
+ const locator=within(detail).getByRole('button',{name:'定位一键修复'});
+ expect(locator).toHaveAttribute('type','button');
+ fireEvent.click(locator);
+ expect(onLocateRepair).toHaveBeenCalledTimes(1);
+ cleanup();
+ render(<MetricCards view={view} status={{kind:'ready'}}/>);
+ fireEvent.click(within(screen.getByRole('article',{name:'期间净盈亏'})).getByRole('button'));
+ expect(within(screen.getByRole('dialog')).queryByRole('button',{name:'定位一键修复'})).not.toBeInTheDocument();
 });

@@ -29,7 +29,7 @@ import { resolveHistoricalInstrumentIdentity } from "../../lib/instruments/histo
 import { type HomeMarketReadScheduler } from "../../lib/market/home-market-read-scheduler";
 import { marketRanges, sortedEpisodes, readInstrumentMarketState, emptyMarketState, marketReadFailure, supportedMarket, isHardMarketDataFailure, isAbortError } from "./market-read";
 import { createCancelledSnapshotRestorer } from "./market-refresh-cancellation";
-import { recoverUnfinishedMarketData as recoverUnfinishedMarketDataFromStorage } from "./market-refresh-recovery";
+import { duplicateRefreshNotice, recoverUnfinishedMarketData as recoverUnfinishedMarketDataFromStorage } from "./market-refresh-recovery";
 
 const EMPTY_MARKET_DATA_REFRESH: GlobalMarketRefreshState = EMPTY_GLOBAL_MARKET_REFRESH;
 
@@ -124,6 +124,10 @@ export function useMarketRefreshController({
   // per-instrument request identities are shared with hydration and unmount.
   const metadataRefreshes = useRef<Record<string, Promise<ResolvedInstrument | undefined>>>({});
   const activeMarketRefreshRuns = useRef(new Map<string, ActiveMarketRefreshRun>());
+  // Mark the user's local intent before waiting for Web Locks. Without this
+  // early marker a fast second click can be reported as a different page's
+  // lock contention before the first run has registered itself below.
+  const pendingRefreshRequest = useRef(false);
 
   function refreshSavedGlobalMarketSummary() {
     const inventory: GlobalMarketRefreshInventoryItem[] =
@@ -161,6 +165,8 @@ export function useMarketRefreshController({
         partial: summary.partial,
         failed: summary.failed,
         retryable: summary.retryable,
+        partialInstrumentIds: summary.partialInstrumentIds,
+        retryableInstrumentIds: summary.retryableInstrumentIds,
         failureDetails: summary.failureDetails,
         unfinishedInstrumentIds: summary.unfinishedInstrumentIds,
         unfinishedDetails: summary.unfinishedDetails,
@@ -187,19 +193,31 @@ export function useMarketRefreshController({
     instrumentIds?: readonly string[],
     options: MarketDataUpdateOptions = {},
   ): Promise<boolean> {
+    if (
+      pendingRefreshRequest.current ||
+      activeMarketRefreshRuns.current.size > 0
+    ) {
+      notify(duplicateRefreshNotice);
+      return false;
+    }
+    pendingRefreshRequest.current = true;
     let started = false;
-    await withGlobalMarketRefreshLock(
-      async () => {
-        started = true;
-        await runMarketDataUpdate(instrumentIds, options);
-      },
-      () => notify(
-        activeMarketRefreshRuns.current.size > 0
-          ? "当前页面正在更新行情，请等待完成。"
-          : "其他页面正在更新行情，请稍后再试。",
-      ),
-    );
-    return started;
+    try {
+      await withGlobalMarketRefreshLock(
+        async () => {
+          started = true;
+          await runMarketDataUpdate(instrumentIds, options);
+        },
+        () => notify(
+          activeMarketRefreshRuns.current.size > 0
+            ? duplicateRefreshNotice
+            : "其他页面正在更新行情，请稍后再试。",
+        ),
+      );
+      return started;
+    } finally {
+      pendingRefreshRequest.current = false;
+    }
   }
 
   async function runMarketDataUpdate(
@@ -275,6 +293,9 @@ export function useMarketRefreshController({
           )
         : fetch;
       const refreshSnapshots = new Map<string, MarketDataRefreshSnapshot>();
+      // A receipt belongs to this specific in-memory failure, never a stored job
+      // or a later refresh of the same symbol.
+      const dailySavedJobs = new Set<MarketDataJob>();
       if (globalRefresh) {
         setFailedMarketDataIds([]);
         setMarketDataRefresh({
@@ -284,7 +305,7 @@ export function useMarketRefreshController({
         });
       }
 
-      const { restoreCancelledSnapshot, cancelledRestoreWrites, cancelledRestoreStorageFailures } = createCancelledSnapshotRestorer({
+      const { restoreCancelledSnapshot, cancelledRestoreWrites } = createCancelledSnapshotRestorer({
         refreshSnapshots,
         marketDataRequestSequences,
         summariesById,
@@ -527,6 +548,7 @@ export function useMarketRefreshController({
                 })()
               : Promise.resolve();
           let next = { ...cached };
+          let dailySaved = false;
           let dailyReturnedBeforeCoverageFailure = false;
           if (!market) {
             next = {
@@ -568,6 +590,7 @@ export function useMarketRefreshController({
                 intradayInterval: next.intradayInterval,
               },
             });
+            dailySaved = refreshed.daily.dailySaved === true;
             next.daily = refreshed.daily.candles;
             dailyReturnedBeforeCoverageFailure = refreshed.daily.refreshErrorSource === "coverage-read" &&
               refreshed.daily.retainedPrevious === false;
@@ -668,6 +691,7 @@ export function useMarketRefreshController({
             ],
           };
           let persistedTerminalJob = false;
+          let terminalSavePending = false;
           try {
             await storageClient.putMarketDataJob(completedJob);
             marketDataJobsRef.current[instrumentId] = completedJob;
@@ -677,7 +701,22 @@ export function useMarketRefreshController({
               [instrumentId]: completedJob,
             }));
           } catch {
+            terminalSavePending = true;
+            // The provider work was attempted, but its terminal result could
+            // not be written. Keep it in the original unfinished/recovery
+            // queue with an explicit message. This avoids claiming a durable
+            // result (or moving it into the ordinary provider-failure retry
+            // queue) while also avoiding the misleading "not attempted"
+            // wording. A later recovery may replace this marker.
+            const terminalPersistenceMessage = dailySaved
+              ? "未收到更新状态的保存确认。恢复时可能重新请求行情。"
+              : "已尝试，更新结果未保存，可恢复重试";
+            const terminalPersistenceError = {
+              code: "storage-error",
+              message: terminalPersistenceMessage,
+            };
             next.dailyStatus = "storage-error";
+            next.dailyError = terminalPersistenceError;
             overallStatus = displayMarketDataStatus(
               next.dailyStatus,
               next.intradayStatus,
@@ -688,7 +727,29 @@ export function useMarketRefreshController({
                 ),
               },
             );
-            next.dailyMessage = "行情缓存保留，但同步状态写入失败";
+            next.dailyMessage = terminalPersistenceMessage;
+            const failedTerminalJob: MarketDataJob = {
+              ...completedJob,
+              status: "syncing",
+              error: terminalPersistenceError,
+              message: undefined,
+              intervals: completedJob.intervals.map((interval) => ({
+                ...interval,
+                ...(interval.interval === "1D"
+                  ? {
+                      status: "syncing" as const,
+                      message: terminalPersistenceMessage,
+                      error: undefined,
+                    }
+                  : {}),
+              })),
+            };
+            if (dailySaved) dailySavedJobs.add(failedTerminalJob);
+            marketDataJobsRef.current[instrumentId] = failedTerminalJob;
+            setMarketDataJobs((current) => ({
+              ...current,
+              [instrumentId]: failedTerminalJob,
+            }));
           }
           if (quotedEntry && evidencePublicationRef.current === quotedEntry &&
               (next.dailyStatus !== "storage-error" || hadDailyBeforeMetadata || dailyReturnedBeforeCoverageFailure)) {
@@ -716,10 +777,12 @@ export function useMarketRefreshController({
             delete marketDataAbortControllers.current[instrumentId];
           }
           return {
-            status: overallStatus,
+            status: terminalSavePending ? "syncing" : overallStatus,
             retryable:
-              Boolean(next.dailyError || next.intradayError) ||
-              isHardMarketDataFailure(overallStatus),
+              !terminalSavePending && (
+                Boolean(next.dailyError || next.intradayError) ||
+                isHardMarketDataFailure(overallStatus)
+              ),
           } satisfies MarketDataRefreshOutcome;
         },
         {
@@ -800,7 +863,6 @@ export function useMarketRefreshController({
               (outcome: MarketDataRefreshOutcome) =>
                 outcome.retryable || isHardMarketDataFailure(outcome.status),
             ),
-            ...cancelledRestoreStorageFailures,
           ]),
         ];
         const cancelled = results.filter((result) => result.status === "cancelled").length;
@@ -837,7 +899,7 @@ export function useMarketRefreshController({
             (outcome?.status && isHardMarketDataFailure(outcome.status)) ||
             result.status === "rejected",
           );
-          if (!isRetryable && !cancelledRestoreStorageFailures.has(result.item)) {
+          if (!isRetryable) {
             continue;
           }
           const persisted = persistedFailureDetails.get(result.item);
@@ -876,6 +938,11 @@ export function useMarketRefreshController({
           Object.values(marketDataJobsRef.current),
           finalInventory,
         );
+        const unfinishedDetails = finalSummary.unfinishedDetails.map((detail) =>
+          dailySavedJobs.has(marketDataJobsRef.current[detail.instrumentId])
+            ? { ...detail, dailySaved: true }
+            : detail,
+        );
         const finalFailureDetails = new Map(
           finalSummary.failureDetails.map((detail) => [
             detail.instrumentId,
@@ -907,12 +974,20 @@ export function useMarketRefreshController({
           partial: finalSummary.total > 0 ? finalSummary.partial : current.partial,
           failed: finalSummary.total > 0
             ? finalSummary.failed
-            : current.failed + cancelledRestoreStorageFailures.size,
+            : current.failed,
           retryable: finalSummary.total > 0
             ? finalRetryableIds.length
-            : (current.retryable ?? current.failed) + cancelledRestoreStorageFailures.size,
+            : (current.retryable ?? current.failed),
+          partialInstrumentIds: finalSummary.total > 0
+            ? finalSummary.partialInstrumentIds
+            : undefined,
+          // Use the final queue result plus rejected workers. Do not carry a
+          // previous snapshot's identities into the settled state.
+          retryableInstrumentIds: finalSummary.total > 0
+            ? finalRetryableIds
+            : undefined,
           unfinishedInstrumentIds: finalSummary.unfinishedInstrumentIds,
-          unfinishedDetails: finalSummary.unfinishedDetails,
+          unfinishedDetails,
           failureDetails: [...finalFailureDetails.values()],
           // This is the saved per-instrument inventory after the queue settles;
           // it is not a claim that every row belonged to this run.
@@ -930,6 +1005,7 @@ export function useMarketRefreshController({
     storageClient,
     currentExecutionSnapshot,
     activeMarketRefreshRuns,
+    pendingRefreshRequest,
     marketDataJobsRef,
     setMarketDataJobs,
     setFailedMarketDataIds,

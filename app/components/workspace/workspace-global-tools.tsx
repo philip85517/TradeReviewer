@@ -72,10 +72,10 @@ export function useWorkspaceGlobalTools({
       return;
     }
     if (item.action === "open-market-data") {
-      openQualityDataCheck("historical", [item.instrumentId]);
+      openQualityDataCheck("historical", [item.instrumentId], undefined, "notification");
       return;
     }
-    openQualityDataCheck("transaction", [item.instrumentId], item.episodeId);
+    openQualityDataCheck("transaction", [item.instrumentId], item.episodeId, "notification");
   }
 
   const fullHandlers = {

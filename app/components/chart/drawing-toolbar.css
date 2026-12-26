@@ -40,14 +40,59 @@
   }
 
   .recall-workspace .recall-chart-shell > .drawing-toolbar .drawing-more-tools {
-    top: 0;
+    /* The rail starts beside the plot's OHLC row. Keep the menu below that
+       row instead of covering the first readable chart facts. */
+    top: 44px;
     left: 48px;
+    grid-template-columns: repeat(2, 120px);
     max-height: calc(100% - 16px);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
+  .recall-workspace .drawing-more-tools button {
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 6px;
+    width: 120px;
+    min-width: 120px;
+    height: 36px;
+    min-height: 36px;
+    padding-inline: 6px;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .recall-workspace .drawing-more-tools button::after {
+    content: attr(aria-label);
+  }
+
   .recall-workspace .recall-chart-shell > .drawing-toolbar :is(button, summary) {
     scroll-margin-block: 10px;
   }
+}
+
+/* Keep the current secondary tool discoverable after its menu closes. The
+   summary keeps the legacy label and keyboard target, while the small marker
+   gives the rail a stable visual selection without changing chart state. */
+.drawing-more.has-active-tool > summary {
+  color: var(--blue, #2f80ed);
+  background: var(--blue-soft, rgba(47, 128, 237, .16));
+  box-shadow: inset 3px 0 0 var(--blue, #2f80ed);
+}
+
+.drawing-more-active-indicator {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue, #2f80ed);
+  box-shadow: 0 0 0 2px var(--surface, #111b29);
+}
+
+.drawing-more > summary {
+  position: relative;
 }

@@ -37,181 +37,52 @@ import {
 } from "../trades/tradingview-account-identity";
 import type { TradeExecution } from "../trades/types";
 import { getCommittedAliases as readCommittedAliases } from "./tradingview-account-migration-aliases";
+import {
+  tradingViewMigrationDependencyGuardBlockers,
+  writeTradingViewMigrationDependencyGuard,
+} from "./tradingview-account-migration-dependency-guard";
+import {
+  EXECUTION_COLUMNS,
+  PRINCIPAL_SPEC,
+  REFERENCE_SPECS,
+  type ReferenceSpec,
+} from "./tradingview-account-migration-references";
+import {
+  normalizedCommitRequest,
+  normalizedRollbackRequest,
+  requestDigest,
+} from "./tradingview-account-migration-request";
+import {
+  ledgerRows,
+  markOperationRolledBack,
+  parseResult,
+  readOperation,
+  readOperationByIdempotencyKey,
+  writeLedger,
+  writeOperation,
+  writeResult,
+  type TradingViewMigrationLedgerRow,
+} from "./tradingview-account-migration-ledger";
+import {
+  cloneRow,
+  cloneValue,
+  identifier,
+  jsonValue,
+  parseJson,
+  primaryValues,
+  referenceFields,
+  rowString,
+  samePrimaryKey,
+  type DbRow,
+} from "./tradingview-account-migration-row";
 
-type DbRow = Record<string, unknown>;
 type JsonRecord = Record<string, unknown>;
 type SqlInput = string | number | bigint | Uint8Array | null;
 
-type ReferenceSpec = {
-  primaryKeys: readonly string[];
-  columns: readonly string[];
-  jsonColumns: readonly string[];
-};
-
-type LedgerRow = {
-  tableName: string;
-  primaryKey: string;
-  before: DbRow | null;
-  after: DbRow | null;
-  beforeDigest: string;
-  afterDigest: string;
-};
-
-type DependencyRow = {
-  tableName: string;
-  rowKey: string;
-  rowDigest: string;
-};
-
-const EXECUTION_COLUMNS = new Set([
-  "id", "import_batch_id", "instrument_id", "account", "side", "executed_at",
-  "quantity", "price", "fee", "currency", "evidence_json", "created_at",
-  "updated_at", "trade_nature", "simulation_run_id",
-]);
-
-const PRINCIPAL_SPEC: ReferenceSpec = {
-  primaryKeys: ["account_id"],
-  columns: ["account_id", "currency", "amount", "as_of", "status", "source", "revision", "updated_at"],
-  jsonColumns: [],
-};
-
-function referenceSpec(primaryKeys: readonly string[], columns: readonly string[], jsonColumns: readonly string[] = []): ReferenceSpec {
-  return { primaryKeys, columns, jsonColumns };
-}
-
-const REFERENCE_SPECS: Readonly<Record<string, ReferenceSpec>> = {
-  import_batches: referenceSpec(
-    ["id"],
-    ["id", "source_fingerprint", "source_name", "source_type", "imported_at", "record_count", "reconciliation_json", "evidence_json", "created_at", "trade_nature", "simulation_run_id"],
-    ["reconciliation_json", "evidence_json"],
-  ),
-  reviews: referenceSpec(
-    ["episode_id"],
-    ["episode_id", "instrument_id", "cursor_json", "plan_json", "review_json", "drawings_json", "revisions_json", "confirmed_tags_json", "created_at", "updated_at"],
-    ["cursor_json", "plan_json", "review_json", "drawings_json", "revisions_json", "confirmed_tags_json"],
-  ),
-  tag_suggestions: referenceSpec(
-    ["id"],
-    ["id", "episode_id", "instrument_id", "tag", "status", "evidence_json", "created_at", "updated_at"],
-    ["evidence_json"],
-  ),
-  app_settings: referenceSpec(["key"], ["key", "value_json", "updated_at"], ["value_json"]),
-  trade_revisions: referenceSpec(
-    ["id"],
-    ["id", "instrument_id", "account_id", "request_json", "revision_json", "recorded_at"],
-    ["request_json", "revision_json"],
-  ),
-  recall_documents: referenceSpec(
-    ["episode_id"],
-    ["episode_id", "draft_json", "finalized_json", "revision", "updated_at"],
-    ["draft_json", "finalized_json"],
-  ),
-  recall_plan_versions: referenceSpec(
-    ["episode_id", "version_kind", "entity_id"],
-    ["episode_id", "version_kind", "document_revision", "entity_id", "state", "plan_id", "decision_id", "parent_version_id", "kind", "direction", "currency", "price_basis", "entry", "initial_stop", "size_input_mode", "size_input_value", "resolved_quantity", "quantity_unit", "capital_amount", "capital_currency", "capital_as_of", "capital_source", "capital_snapshot_ref", "recorded_phase", "source", "recorded_at", "knowledge_cursor", "execution_cursor", "has_seen_future", "retained_at", "revision_reason", "quantity_step", "step_source", "rounding", "derived_unrounded_quantity", "rounding_delta", "budget_amount", "budget_currency", "budget_scope", "budget_source_description", "budget_evidence_reference", "budget_provenance", "budget_knowledge_cursor", "budget_execution_cursor"],
-    [],
-  ),
-  recall_plan_targets: referenceSpec(
-    ["episode_id", "version_kind", "plan_entity_id", "entity_id"],
-    ["episode_id", "version_kind", "document_revision", "plan_entity_id", "entity_id", "ordinal", "price", "quantity", "ratio"],
-    [],
-  ),
-  recall_risk_baselines: referenceSpec(
-    ["episode_id", "version_kind", "entity_id"],
-    ["episode_id", "version_kind", "document_revision", "entity_id", "scope", "decision_id", "plan_version_id", "amount", "currency", "method", "method_version", "frozen_at", "corrects_baseline_id"],
-    [],
-  ),
-  recall_retained_bundles: referenceSpec(
-    ["episode_id", "version_kind", "entity_id"],
-    ["episode_id", "version_kind", "document_revision", "entity_id", "snapshot_id", "capture_revision", "retained_at", "evidence_digest", "evidence_json", "decisions_json", "capture_phase", "capture_cursor", "capture_execution_cursor", "capture_timeframe", "capture_viewport_json", "capture_has_seen_future"],
-    ["evidence_json", "decisions_json", "capture_viewport_json"],
-  ),
-  recall_bundle_plans: referenceSpec(["episode_id", "version_kind", "bundle_id", "plan_version_id"], ["episode_id", "version_kind", "document_revision", "bundle_id", "plan_version_id"]),
-  recall_bundle_baselines: referenceSpec(["episode_id", "version_kind", "bundle_id", "baseline_id"], ["episode_id", "version_kind", "document_revision", "bundle_id", "baseline_id"]),
-  recall_plan_associations: referenceSpec(["episode_id", "version_kind", "plan_id"], ["episode_id", "version_kind", "document_revision", "plan_id", "decision_id", "status"]),
-  recall_exit_evaluations: referenceSpec(
-    ["episode_id", "version_kind", "entity_id"],
-    ["episode_id", "version_kind", "document_revision", "entity_id", "state", "evaluation_id", "captured_decision_id", "early_exit", "adherence", "reason", "reason_detail", "compared_plan_version_id", "compared_target_id", "dictionary_version", "source", "recorded_by", "recorded_phase", "recorded_at", "knowledge_cursor", "execution_cursor", "has_seen_future", "retained_at"],
-  ),
-  recall_evaluation_associations: referenceSpec(["episode_id", "version_kind", "evaluation_id"], ["episode_id", "version_kind", "document_revision", "evaluation_id", "decision_id", "status"]),
-  recall_evaluation_tags: referenceSpec(["episode_id", "version_kind", "evaluation_entity_id", "tag_id"], ["episode_id", "version_kind", "document_revision", "evaluation_entity_id", "tag_id", "dictionary_version"]),
-  recall_evaluation_evidence: referenceSpec(["episode_id", "version_kind", "evaluation_entity_id", "ordinal"], ["episode_id", "version_kind", "document_revision", "evaluation_entity_id", "ordinal", "kind", "drawing_id", "text_revision", "owner_id", "snapshot_id"]),
-  recall_evaluation_executions: referenceSpec(["episode_id", "version_kind", "evaluation_entity_id", "execution_id"], ["episode_id", "version_kind", "document_revision", "evaluation_entity_id", "execution_id"]),
-  recall_bundle_evaluations: referenceSpec(["episode_id", "version_kind", "bundle_id", "evaluation_revision_id"], ["episode_id", "version_kind", "document_revision", "bundle_id", "evaluation_revision_id"]),
-  recall_evaluation_selections: referenceSpec(["episode_id", "version_kind", "decision_id"], ["episode_id", "version_kind", "document_revision", "decision_id", "evaluation_id"]),
-  recall_actual_metric_sources: referenceSpec(
-    ["episode_id", "version_kind", "bundle_id"],
-    ["episode_id", "version_kind", "document_revision", "bundle_id", "status", "missing_reason", "method_version", "capture_revision", "evidence_digest", "computed_at", "source_bundle_id", "risk_baseline_id", "risk_plan_version_id", "risk_amount", "risk_currency", "risk_scope", "risk_method"],
-  ),
-  recall_actual_metrics: referenceSpec(["episode_id", "version_kind", "bundle_id", "scope", "scope_id", "metric_key"], ["episode_id", "version_kind", "document_revision", "bundle_id", "scope", "scope_id", "metric_key", "value", "reason", "currency", "unit", "method_version"]),
-  recall_actual_metric_refs: referenceSpec(["episode_id", "version_kind", "bundle_id", "ref_kind", "ref_id"], ["episode_id", "version_kind", "document_revision", "bundle_id", "ref_kind", "ref_id"]),
-  recall_actual_metric_exits: referenceSpec(["episode_id", "version_kind", "bundle_id", "execution_id"], ["episode_id", "version_kind", "document_revision", "bundle_id", "execution_id", "decision_id", "quantity"]),
-  recall_manual_evaluations: referenceSpec(["episode_id", "version_kind", "entity_id"], ["episode_id", "version_kind", "document_revision", "entity_id", "state", "evaluation_id", "target_scope", "target_decision_id", "dictionary_version", "source", "recorded_by", "recorded_phase", "recorded_at", "knowledge_cursor", "execution_cursor", "has_seen_future", "retained_at"]),
-  recall_manual_evaluation_tags: referenceSpec(["episode_id", "version_kind", "evaluation_entity_id", "tag_id"], ["episode_id", "version_kind", "document_revision", "evaluation_entity_id", "tag_id", "dictionary_version"]),
-  recall_manual_evaluation_evidence: referenceSpec(["episode_id", "version_kind", "evaluation_entity_id", "ordinal"], ["episode_id", "version_kind", "document_revision", "evaluation_entity_id", "ordinal", "kind", "drawing_id", "text_revision", "owner_id", "snapshot_id"]),
-  recall_manual_evaluation_executions: referenceSpec(["episode_id", "version_kind", "evaluation_entity_id", "execution_id"], ["episode_id", "version_kind", "document_revision", "evaluation_entity_id", "execution_id"]),
-  recall_manual_evaluation_associations: referenceSpec(["episode_id", "version_kind", "evaluation_id"], ["episode_id", "version_kind", "document_revision", "evaluation_id", "decision_id", "status"]),
-  recall_manual_evaluation_association_executions: referenceSpec(["episode_id", "version_kind", "evaluation_id", "execution_id"], ["episode_id", "version_kind", "document_revision", "evaluation_id", "execution_id"]),
-  recall_bundle_manual_evaluations: referenceSpec(["episode_id", "version_kind", "bundle_id", "manual_evaluation_revision_id"], ["episode_id", "version_kind", "document_revision", "bundle_id", "manual_evaluation_revision_id"]),
-};
-
-const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-function identifier(value: string): string {
-  if (!IDENTIFIER.test(value)) throw new Error(`Unsafe SQLite identifier: ${value}`);
-  return `"${value}"`;
-}
+type LedgerRow = TradingViewMigrationLedgerRow;
 
 function digest(value: unknown): string {
   return canonicalMigrationPlanDigest(value);
-}
-
-function normalizedAffectedRows(rows: readonly TradingViewMigrationExpectedAffectedRow[] | undefined): TradingViewMigrationExpectedAffectedRow[] {
-  return [...(rows ?? [])]
-    .map((row) => ({ table: row.table, key: row.key, beforeDigest: row.beforeDigest }))
-    .sort((left, right) => `${left.table}\u0000${left.key}\u0000${left.beforeDigest}`.localeCompare(`${right.table}\u0000${right.key}\u0000${right.beforeDigest}`));
-}
-
-function normalizedCommitRequest(request: TradingViewMigrationCommitRequest): Readonly<Record<string, unknown>> {
-  return {
-    operationId: request.operationId,
-    idempotencyKey: request.idempotencyKey,
-    planDigest: request.planDigest,
-    baseSnapshotDigest: request.baseSnapshotDigest,
-    episodeMapDigest: request.episodeMapDigest ?? null,
-    expectedAffectedRows: normalizedAffectedRows(request.expectedAffectedRows),
-    provisionalPrincipalAction: request.provisionalPrincipalAction ?? null,
-  };
-}
-
-function normalizedRollbackRequest(request: TradingViewMigrationRollbackRequest): Readonly<Record<string, unknown>> {
-  return {
-    operationId: request.operationId,
-    rollbackOperationId: request.rollbackOperationId,
-    expectedAfterSnapshotDigest: request.expectedAfterSnapshotDigest,
-  };
-}
-
-function requestDigest(value: unknown): string {
-  return digest(value);
-}
-
-function cloneRow(row: ReadonlySqliteRow | null | undefined): DbRow | null {
-  if (!row) return null;
-  return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, cloneValue(value)]));
-}
-
-function cloneValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(cloneValue);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, child]) => [key, cloneValue(child)]));
-  return value;
-}
-
-function jsonValue(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  const serialized = JSON.stringify(value);
-  if (serialized === undefined) throw new Error("Migration transaction cannot serialize JSON");
-  return serialized;
 }
 
 function sqlInput(value: unknown): SqlInput {
@@ -219,12 +90,6 @@ function sqlInput(value: unknown): SqlInput {
   if (typeof value === "string" || typeof value === "number" || typeof value === "bigint") return value;
   if (value instanceof Uint8Array) return value;
   throw new Error("Unsupported SQLite value in migration transaction");
-}
-
-function parseJson(value: unknown): unknown {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== "string") return cloneValue(value);
-  return JSON.parse(value) as unknown;
 }
 
 function decimalString(value: string): string {
@@ -263,12 +128,6 @@ function normalizeExecution(execution: TradeExecution): Readonly<Record<string, 
   }
 }
 
-function rowString(row: DbRow, key: string): string {
-  const value = row[key];
-  if (typeof value !== "string") throw new Error(`Invalid ${key} in migration row`);
-  return value;
-}
-
 function executionFromRow(row: DbRow): TradeExecution {
   const evidence = row.evidence_json === null || row.evidence_json === undefined
     ? {}
@@ -302,37 +161,10 @@ function executionFromRow(row: DbRow): TradeExecution {
   };
 }
 
-function fieldName(sqlColumn: string, spec: ReferenceSpec): string {
-  return spec.jsonColumns.includes(sqlColumn) && sqlColumn.endsWith("_json")
-    ? sqlColumn.slice(0, -"_json".length)
-    : sqlColumn;
-}
-
 function sqlColumn(field: string, spec: ReferenceSpec): string {
   const candidate = spec.jsonColumns.includes(`${field}_json`) ? `${field}_json` : field;
   if (!spec.columns.includes(candidate)) throw new TradingViewMigrationTransactionError("migration-unsupported-reference", `Reference field ${field} is not whitelisted.`);
   return candidate;
-}
-
-function referenceFields(row: DbRow, spec: ReferenceSpec): JsonRecord {
-  const fields: JsonRecord = {};
-  for (const [column, value] of Object.entries(row)) {
-    if (!spec.columns.includes(column)) throw new TradingViewMigrationTransactionError("migration-unsupported-reference", `Reference column ${column} is not whitelisted.`);
-    fields[fieldName(column, spec)] = spec.jsonColumns.includes(column) ? parseJson(value) : cloneValue(value);
-  }
-  return fields;
-}
-
-function primaryValues(fields: Readonly<Record<string, unknown>>, spec: ReferenceSpec): unknown[] {
-  return spec.primaryKeys.map((key) => {
-    const value = fields[key];
-    if (value === undefined || value === null) throw new TradingViewMigrationTransactionError("migration-unsupported-reference", `Reference primary key ${key} is missing.`);
-    return value;
-  });
-}
-
-function samePrimaryKey(left: Readonly<Record<string, unknown>>, right: Readonly<Record<string, unknown>>, spec: ReferenceSpec): boolean {
-  return spec.primaryKeys.every((key) => left[key] === right[key]);
 }
 
 function readRow(database: DatabaseSync, table: string, spec: ReferenceSpec, fields: Readonly<Record<string, unknown>>): DbRow | null {
@@ -411,92 +243,6 @@ function readReferenceRow(database: DatabaseSync, table: string, fields: Readonl
   return readRow(database, table, spec, fields);
 }
 
-function encodedIdentityVariants(value: string): string[] {
-  const variants = [value];
-  let encoded = value;
-  for (let depth = 0; depth < 2; depth += 1) {
-    encoded = encodeURIComponent(encoded);
-    variants.push(encoded);
-  }
-  return [...new Set(variants)];
-}
-
-function containsIdentity(value: string, identities: readonly string[]): boolean {
-  return identities.some((identity) => {
-    if (encodedIdentityVariants(identity).some((variant) => value.includes(variant))) return true;
-    let decoded = value;
-    for (let depth = 0; depth < 2; depth += 1) {
-      try {
-        decoded = decodeURIComponent(decoded);
-      } catch {
-        break;
-      }
-      if (decoded.includes(identity)) return true;
-    }
-    return false;
-  });
-}
-
-function valueContainsIdentity(value: unknown, identities: readonly string[]): boolean {
-  if (typeof value === "string") {
-    if (containsIdentity(value, identities)) return true;
-    try {
-      return value.trim().startsWith("{") || value.trim().startsWith("[")
-        ? valueContainsIdentity(JSON.parse(value) as unknown, identities)
-        : false;
-    } catch {
-      return false;
-    }
-  }
-  if (Array.isArray(value)) return value.some((child) => valueContainsIdentity(child, identities));
-  if (value && typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>).some(([key, child]) => containsIdentity(key, identities) || valueContainsIdentity(child, identities));
-  }
-  return false;
-}
-
-function referenceRowKey(table: string, spec: ReferenceSpec, row: DbRow): string {
-  try {
-    return digest({ table, primaryKey: primaryValues(referenceFields(row, spec), spec) });
-  } catch {
-    return digest({ table, row });
-  }
-}
-
-function scanReferenceDependencies(database: DatabaseSync, identities: readonly string[]): DependencyRow[] {
-  if (identities.length === 0) return [];
-  const dependencies: DependencyRow[] = [];
-  for (const [table, spec] of Object.entries(REFERENCE_SPECS)) {
-    const rows = database.prepare(`select * from ${identifier(table)}`).all() as DbRow[];
-    for (const row of rows) {
-      if (!Object.entries(row).some(([key, value]) => containsIdentity(key, identities) || valueContainsIdentity(value, identities))) continue;
-      dependencies.push({
-        tableName: table,
-        rowKey: referenceRowKey(table, spec, row),
-        rowDigest: digest(row),
-      });
-    }
-  }
-  return dependencies.sort((left, right) => `${left.tableName}\u0000${left.rowKey}`.localeCompare(`${right.tableName}\u0000${right.rowKey}`));
-}
-
-function writeDependencyGuard(database: DatabaseSync, operationId: string, aliases: readonly TradingViewMigrationAlias[]): DependencyRow[] {
-  const identities = [...new Set(aliases.map((alias) => alias.newId))];
-  const dependencies = scanReferenceDependencies(database, identities);
-  const statement = database.prepare("insert into tradingview_account_migration_dependencies (operation_id, table_name, row_key, row_digest) values (?, ?, ?, ?)");
-  for (const dependency of dependencies) statement.run(operationId, dependency.tableName, dependency.rowKey, dependency.rowDigest);
-  return dependencies;
-}
-
-function readDependencyGuard(database: DatabaseSync, operationId: string): DependencyRow[] {
-  const rows = database.prepare("select table_name, row_key, row_digest from tradingview_account_migration_dependencies where operation_id = ? order by table_name, row_key").all(operationId) as DbRow[];
-  return rows.map((row) => ({
-    tableName: rowString(row, "table_name"),
-    rowKey: rowString(row, "row_key"),
-    rowDigest: rowString(row, "row_digest"),
-  }));
-}
-
 function readAliases(database: DatabaseSync, operationId: string): TradingViewMigrationAlias[] {
   const rows = database.prepare("select operation_id, alias_kind, old_id, new_id from tradingview_account_migration_aliases where operation_id = ? order by alias_kind, old_id").all(operationId) as DbRow[];
   return rows.map((row) => ({
@@ -505,25 +251,6 @@ function readAliases(database: DatabaseSync, operationId: string): TradingViewMi
     oldId: rowString(row, "old_id"),
     newId: rowString(row, "new_id"),
   }));
-}
-
-function dependencyGuardBlockers(database: DatabaseSync, operationId: string, aliases: readonly TradingViewMigrationAlias[]): TradingViewMigrationRollbackPreviewBlocker[] {
-  const expected = readDependencyGuard(database, operationId);
-  const expectedByKey = new Map(expected.map((row) => [`${row.tableName}\u0000${row.rowKey}`, row.rowDigest]));
-  const current = scanReferenceDependencies(database, [...new Set(aliases.map((alias) => alias.newId))]);
-  return current.flatMap((row) => {
-    const key = `${row.tableName}\u0000${row.rowKey}`;
-    const expectedDigest = expectedByKey.get(key);
-    if (expectedDigest === row.rowDigest) return [];
-    return [{
-      code: "migration-rollback-stale" as const,
-      message: expectedDigest === undefined
-        ? `A new ${row.tableName} reference points at an identity created by the migration.`
-        : `A ${row.tableName} reference changed after the migration.`,
-      table: row.tableName,
-      primaryKey: row.rowKey,
-    }];
-  });
 }
 
 function updateReferenceRow(database: DatabaseSync, row: TradingViewReferenceMigrationPlanRow): LedgerRow | null {
@@ -702,16 +429,6 @@ function applyPrincipal(
   };
 }
 
-function readOperation(database: DatabaseSync, operationId: string): DbRow | null {
-  return cloneRow(database.prepare("select * from tradingview_account_migration_operations where operation_id = ?").get(operationId) as DbRow | undefined);
-}
-
-function parseResult<T>(row: DbRow): T {
-  const value = parseJson(row.result_json);
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid migration operation result");
-  return value as T;
-}
-
 function begin(database: DatabaseSync, mode: "read" | "write"): void {
   database.exec(mode === "write" ? "begin immediate" : "begin");
 }
@@ -764,36 +481,6 @@ function validateExpectedRows(plan: TradingViewAccountMigrationPlan, expected: r
     if (expectedMap.get(`${row.table}\u0000${row.key}`) !== row.beforeDigest) {
       throw new TradingViewMigrationTransactionError("migration-stale", `The affected-row expectation for ${row.table}/${row.key} changed.`);
     }
-  }
-}
-
-function writeOperation(
-  database: DatabaseSync,
-  operationId: string,
-  kind: "commit" | "rollback",
-  parentOperationId: string | null,
-  idempotencyKey: string,
-  planDigest: string,
-  baseSnapshotDigest: string,
-  now: string,
-  request: unknown,
-): void {
-  const status = kind === "rollback" ? "rolled-back" : "committed";
-  database.prepare(`
-    insert into tradingview_account_migration_operations
-      (operation_id, operation_kind, parent_operation_id, idempotency_key, plan_digest, base_snapshot_digest, status, request_json, result_json, created_at, updated_at)
-    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(operationId, kind, parentOperationId, idempotencyKey, planDigest, baseSnapshotDigest, status, jsonValue(request), "{}", now, now);
-}
-
-function writeLedger(database: DatabaseSync, operationId: string, rows: readonly LedgerRow[]): void {
-  const statement = database.prepare(`
-    insert into tradingview_account_migration_rows
-      (operation_id, table_name, primary_key, before_json, after_json, before_digest, after_digest)
-    values (?, ?, ?, ?, ?, ?, ?)
-  `);
-  for (const row of rows) {
-    statement.run(operationId, row.tableName, row.primaryKey, jsonValue(row.before), jsonValue(row.after), row.beforeDigest, row.afterDigest);
   }
 }
 
@@ -980,23 +667,6 @@ function verifyRollbackRestoration(database: DatabaseSync, rows: readonly Ledger
   });
 }
 
-function ledgerRows(database: DatabaseSync, operationId: string): LedgerRow[] {
-  const rows = database.prepare("select table_name, primary_key, before_json, after_json, before_digest, after_digest from tradingview_account_migration_rows where operation_id = ? order by rowid").all(operationId) as DbRow[];
-  return rows.map((row) => ({
-    tableName: rowString(row, "table_name"),
-    primaryKey: rowString(row, "primary_key"),
-    before: parseJson(row.before_json) as DbRow | null,
-    after: parseJson(row.after_json) as DbRow | null,
-    beforeDigest: rowString(row, "before_digest"),
-    afterDigest: rowString(row, "after_digest"),
-  }));
-}
-
-function writeResult(database: DatabaseSync, operationId: string, result: Readonly<Record<string, unknown>>, afterSnapshotDigest: string, now: string): void {
-  database.prepare("update tradingview_account_migration_operations set after_snapshot_digest = ?, result_json = ?, updated_at = ? where operation_id = ?")
-    .run(afterSnapshotDigest, jsonValue(result), now, operationId);
-}
-
 type RollbackValidation = {
   original: DbRow;
   rows: LedgerRow[];
@@ -1050,7 +720,7 @@ function rollbackValidation(
       });
     }
   }
-  blockers.push(...dependencyGuardBlockers(database, operationId, aliases));
+  blockers.push(...tradingViewMigrationDependencyGuardBlockers(database, operationId, aliases));
   return {
     original,
     rows,
@@ -1113,7 +783,7 @@ export class TradingViewAccountMigrationStore {
         }
         throw new TradingViewMigrationTransactionError("migration-idempotency-conflict", "The migration operation was already used with different parameters.");
       }
-      const reusedKey = this.database.prepare("select operation_id from tradingview_account_migration_operations where idempotency_key = ?").get(request.idempotencyKey) as DbRow | undefined;
+      const reusedKey = readOperationByIdempotencyKey(this.database, request.idempotencyKey);
       if (reusedKey) throw new TradingViewMigrationTransactionError("migration-idempotency-conflict", "The idempotency key belongs to another migration operation.");
 
       const evaluated = evaluate(this.database, this.options);
@@ -1154,7 +824,7 @@ export class TradingViewAccountMigrationStore {
       writeLedger(this.database, request.operationId, applied.rows);
       const aliases = migrationAliases(request.operationId, plan);
       writeAliases(this.database, aliases);
-      writeDependencyGuard(this.database, request.operationId, aliases);
+      writeTradingViewMigrationDependencyGuard(this.database, request.operationId, aliases);
       writeResult(this.database, request.operationId, result, afterSnapshotDigest, now);
       return result;
     });
@@ -1215,7 +885,7 @@ export class TradingViewAccountMigrationStore {
       };
       writeLedger(this.database, request.rollbackOperationId, rollbackRows);
       writeResult(this.database, request.rollbackOperationId, result, afterSnapshotDigest, now);
-      this.database.prepare("update tradingview_account_migration_operations set status = 'rolled-back', updated_at = ? where operation_id = ?").run(now, request.operationId);
+      markOperationRolledBack(this.database, request.operationId, now);
       return result;
     });
   }

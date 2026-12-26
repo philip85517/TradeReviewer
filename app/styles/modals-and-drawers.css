@@ -275,6 +275,11 @@
 }
 
 @media (min-width: 1040px) {
+  .trade-library .library-shared-browse-controls > button.primary-action[data-library-focus="start-review"]:not(:disabled) {
+    background: #2169cc;
+    color: #fff;
+  }
+
   .trade-library .library-shared-browse-controls > button.primary-action[data-library-focus="start-review"]:disabled {
     opacity: .55;
     cursor: not-allowed;
@@ -734,6 +739,15 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
 .recall-mode .recall-review-host { grid-column: 1; grid-row: 1; min-height: 0; }
 .is-review .review-layout-controls { justify-content: space-between; min-height: 48px; }
 .is-review .review-page-header .review-layout-controls { justify-content: flex-end; min-height: 0; }
+@media (min-width: 1060px) {
+  /* Keep the same block formatting context when leaving the library.
+     The single review host fills the available workspace. */
+  .app-shell-desktop .workspace.recall-mode { display: block; }
+  .app-shell-desktop .recall-mode > .recall-review-host { height: 100%; }
+
+  /* Leave room for one asynchronously recovered migration operation. */
+  .settings-page-grid > .data-management-account-migration { min-height: 306px; }
+}
 @media (max-width: 1059px) {
   .workspace.recall-mode { display: flex; min-height: 0; }
   .workspace.recall-mode .recall-review-host { width: 100%; }
@@ -785,6 +799,23 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
 }
 
 #data-management-panel-quality, .data-management-grid.settings-page-grid { grid-template-columns: minmax(0, 1fr); }
+
+@media (min-width: 1040px) {
+  .settings-page-grid {
+    --settings-action-font: 600 13px/18px var(--font-ui);
+  }
+
+  .settings-page-grid .data-management-fx-refresh {
+    min-height: 36px;
+    border-color: var(--scope-control-border, #34445b);
+    border-radius: var(--scope-control-radius, 6px);
+    font: var(--settings-action-font);
+  }
+
+  .settings-page-grid .data-management-fx-refresh:hover:not(:disabled) {
+    border-color: #739dcc;
+  }
+}
 
 /* B2 trading-room shell: keep the desktop sidebar at the reference width
    through the 1055px acceptance viewport. The compact menu only becomes a
@@ -1045,7 +1076,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     height: 48px;
     margin: 0;
     padding: 0;
-    font: 700 20px/26px system-ui, sans-serif;
+    font: 700 20px/26px var(--font-ui);
     text-decoration: none;
     text-align: center;
     color: #6ca8ff;
@@ -1063,7 +1094,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     gap: 4px;
     border: 0;
     border-radius: 8px;
-    font: 400 12px/16px system-ui, sans-serif;
+    font: 400 12px/16px var(--font-ui);
     color: #a8b6cb;
     background: transparent;
     text-decoration: none;
@@ -1092,7 +1123,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     color: #53647b;
     background: transparent;
   }
-  .room-rail button:disabled small { font: 400 10px/12px system-ui, sans-serif; color: #899bb6; margin: 0; }
+  .room-rail button:disabled small { font: 400 10px/12px var(--font-ui); color: #899bb6; margin: 0; }
 }
 
 .timeframe-group[data-help] { position: relative; }

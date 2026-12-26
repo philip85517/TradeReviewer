@@ -2,15 +2,30 @@
 
 import { lazy, Suspense, type ComponentProps, type ReactNode } from "react";
 import type { DataManagementProps } from "../data-management/data-management";
-import { ScopedQualityDetails } from "../data-management/quality-details";
+import { QualityPendingRows } from "../data-management/quality-pending-rows";
+import qualityStyles from "../data-management/quality-details.module.css";
 import type { useMarketRefreshController } from "./use-market-refresh-controller";
 import type { useWorkspaceMarketSession } from "./use-workspace-market-session";
 
+const ScopedQualityDetails = lazy(() => import("../data-management/quality-details").then(module => ({ default: module.ScopedQualityDetails })));
 const LazyDataManagement = lazy(() => import("../data-management/data-management").then(module => ({ default: module.DataManagement })));
 
 type MarketSession = ReturnType<typeof useWorkspaceMarketSession>;
 type IndexProps = NonNullable<DataManagementProps["liveIndex"]>;
 type QualityProps = ComponentProps<typeof ScopedQualityDetails>;
+
+function QualityLoadingFallback({ live }: { live: boolean }) {
+  return (
+    <div
+      className={[qualityStyles.panel, live ? qualityStyles.liveReport : undefined].filter(Boolean).join(" ")}
+      aria-busy="true"
+    >
+      <h2>数据质量明细</h2>
+      <p role="status">正在加载数据健康明细…</p>
+      <QualityPendingRows includeDetails={live} />
+    </div>
+  );
+}
 
 type WorkspaceDataPageProps = {
   fallback: ReactNode;
@@ -40,17 +55,25 @@ type WorkspaceDataPageProps = {
 
 export function WorkspaceDataPage({ data, quality, market, fallback }: WorkspaceDataPageProps) {
   const { controller } = market;
+  const resumeScopeKey = JSON.stringify({
+    nature: quality.sharedScope.nature,
+    simulationRunId: quality.sharedScope.simulationRunId,
+    accountIds: [...quality.sharedScope.accountIds].sort(),
+    instrumentIds: [...data.activeInstrumentIds].sort(),
+  });
   const qualitySlot = !data.showDemo && data.activeTab === "quality" && (
-    <ScopedQualityDetails
-      {...quality}
-      onReadAgain={ids => {
-        const retry = new Set(ids);
-        for (const id of retry) market.marketHydrationKeys.current.delete(id);
-        market.setHydratedMarketIds(current => new Set([...current].filter(id => !retry.has(id))));
-        market.setMarketReadAttempt(attempt => attempt + 1);
-      }}
-      onOpenDataManagement={() => data.onTabChange("import")}
-    />
+    <Suspense fallback={<QualityLoadingFallback live={quality.sharedScope.nature === "live"} />}>
+      <ScopedQualityDetails
+        {...quality}
+        onReadAgain={ids => {
+          const retry = new Set(ids);
+          for (const id of retry) market.marketHydrationKeys.current.delete(id);
+          market.setHydratedMarketIds(current => new Set([...current].filter(id => !retry.has(id))));
+          market.setMarketReadAttempt(attempt => attempt + 1);
+        }}
+        onOpenDataManagement={() => data.onTabChange("import")}
+      />
+    </Suspense>
   );
 
   const marketRefresh: DataManagementProps["marketRefresh"] = {
@@ -87,6 +110,7 @@ export function WorkspaceDataPage({ data, quality, market, fallback }: Workspace
           onOpenImportHistory={data.onOpenImportHistory}
           importError={data.pendingImport ? null : data.importError}
           navigationNotice={data.navigationNotice}
+          resumeScopeKey={resumeScopeKey}
           onDismissNotice={() => {
             if (data.importError && !data.pendingImport) data.setImportError(null);
             else data.setNavigationNotice(null);

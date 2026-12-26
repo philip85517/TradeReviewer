@@ -38,6 +38,7 @@ export type ImportPhase =
 
 type Props = {
   hideImportActions?: boolean;
+  hideTradeSummary?: boolean;
   visible?: boolean;
   pendingReviewInstrumentIds?: string[];
   importedInstruments: InstrumentTradeSummary[];
@@ -68,6 +69,7 @@ function shortDate(value: string) {
 const MAX_VISIBLE_STOCK_CARDS = 80;
 
 type BoundedEpisodeListProps = {
+  hideTradeSummary: boolean;
   importedInstruments: InstrumentTradeSummary[];
   demoVisible: boolean;
   selectedInstrumentId: string;
@@ -81,6 +83,7 @@ type BoundedEpisodeListProps = {
 };
 
 function BoundedEpisodeList({
+  hideTradeSummary,
   importedInstruments,
   demoVisible,
   selectedInstrumentId,
@@ -118,7 +121,10 @@ function BoundedEpisodeList({
       const list = pagerRef.current?.closest(".episode-list");
       const first = list?.querySelector<HTMLButtonElement>(".stock-card-select, button.stock-card");
       first?.focus({ preventScroll: true });
-      list?.scrollIntoView?.({ block: "start" });
+      // Desktop drawers scroll the list itself. Scrolling its ancestors leaves
+      // the new first card focused below the previous page's scroll offset.
+      if (list && list.scrollHeight > list.clientHeight) list.scrollTop = 0;
+      else list?.scrollIntoView?.({ block: "start" });
       return;
     }
     const selectedCard = selectedCardRef.current;
@@ -186,10 +192,10 @@ function BoundedEpisodeList({
                   <span>{item.instrument.symbol}</span>
                 </div>
               </div>
-              <div className="stock-card-meta">
+              {!hideTradeSummary && <div className="stock-card-meta">
                 <span>最近 {shortDate(item.lastTradeAt)}</span>
                 <b>{item.tradeCount} 笔成交</b>
-              </div>
+              </div>}
               <div className={`market-data-state ${status}`}>
                 <Database size={11} />
                 {marketDataLabels?.[item.instrument.id] ?? marketDataStatusLabel(status)}
@@ -219,6 +225,7 @@ function BoundedEpisodeList({
 
 export function EpisodeSidebar({
   hideImportActions = false,
+  hideTradeSummary = false,
   visible = true,
   pendingReviewInstrumentIds,
   importedInstruments,
@@ -481,6 +488,7 @@ export function EpisodeSidebar({
 
         {filteredInstruments.length === 0 && importedInstruments.length > 0 && <div className="stock-filter-empty"><p>没有符合条件的股票</p><button type="button" onClick={clearFilters}>清除筛选</button></div>}
         <BoundedEpisodeList
+          hideTradeSummary={hideTradeSummary}
           key={`${selectedInstrumentId}|${query}|${pendingOnly}|${demoVisible}|${selectedPage}`}
           importedInstruments={filteredInstruments}
           demoVisible={demoVisible}

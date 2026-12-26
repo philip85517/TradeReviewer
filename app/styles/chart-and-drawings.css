@@ -42,6 +42,18 @@
   background: rgba(19, 30, 44, 0.86);
 }
 
+@media (min-width: 1024px) {
+  #data-management-panel-import {
+    grid-template-columns: minmax(286px, 1fr) minmax(0, 2fr);
+    align-items: start;
+  }
+
+  #data-management-panel-import .data-management-card:first-child .data-management-card-heading {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
 .data-management-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -166,6 +178,25 @@
 .data-management-fx-error {
   color: #f1d598;
   font-size: 12px;
+}
+
+.data-management-fx-feedback {
+  display: contents;
+}
+
+@media (min-width: 1040px) {
+  .data-management-fx-feedback:not(:empty) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 16px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .data-management-fx-feedback > .data-management-fx-status {
+    font-size: 12px;
+  }
 }
 
 .data-management-fx-refresh {

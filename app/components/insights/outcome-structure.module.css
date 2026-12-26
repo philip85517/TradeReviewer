@@ -24,7 +24,7 @@
 
 .zeroLine {
   position: absolute;
-  z-index: 1;
+  z-index: var(--z-content);
   top: 0;
   right: 0;
   height: 15px;
@@ -414,7 +414,7 @@
   background: #ffffff !important;
   outline: 2px solid #f0c674;
   outline-offset: 2px;
-  z-index: 2;
+  z-index: var(--z-local-raised);
 }
 
 @media (max-width: 640px), (pointer: coarse) {

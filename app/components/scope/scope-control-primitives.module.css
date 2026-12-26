@@ -7,6 +7,7 @@
   --scope-control-selected-border: #3797ff;
   --scope-control-selected-text: #edf6ff;
   --scope-control-focus: #9ecaff;
+  --scope-control-radius: 6px;
 }
 
 .radioGroup {
@@ -123,7 +124,7 @@
   height: 36px;
   box-sizing: border-box;
   border: 1px solid var(--scope-control-border);
-  border-radius: 6px;
+  border-radius: var(--scope-control-radius);
   padding: 0 25px 0 8px;
   color: #e7edf6;
   background: var(--scope-control-background);

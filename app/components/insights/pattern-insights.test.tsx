@@ -137,7 +137,7 @@ describe("PatternInsights", () => {
     render(
       <PatternInsights
         report={report()}
-        facts={[]}
+        facts={facts}
         suggestions={[]}
         episodeContexts={{}}
         onConfirmSuggestion={vi.fn()}
@@ -146,8 +146,35 @@ describe("PatternInsights", () => {
         onOpenEpisode={onOpenEpisode}
       />,
     );
-    await user.click(screen.getByRole("button", { name: "查看回合" }));
+    await user.click(screen.getByRole("button", { name: /查看回合 开放持仓股票/ }));
     expect(onOpenEpisode).toHaveBeenCalledWith("US:OPEN", "episode-open");
+    const card = document.querySelector('[data-insight-card="tag:breakout"]');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector('details[data-insight-section=\'["tag:breakout","evidence"]\']')).toBeInTheDocument();
+    expect(card?.querySelector('details[data-insight-section=\'["tag:breakout","counterexamples"]\']')).toBeInTheDocument();
+    expect(card?.querySelector('details[data-insight-section=\'["tag:breakout","baseline"]\']')).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /查看证据 小鹏汽车 XPEV/ })).toHaveAttribute("data-insight-target", "episode-win");
+    expect(screen.getByRole("button", { name: /查看回合 开放持仓股票/ })).toHaveAttribute("data-insight-target", "episode-open");
+  });
+
+  it.each([
+    ["r-multiple", "净盈亏 ÷ 计划风险金额"],
+    ["return-percent", "净盈亏 ÷ 累计开仓金额"],
+  ] as const)("explains %s separately from the tagged win rate", (metricBasis, formula) => {
+    render(
+      <PatternInsights
+        report={report({ formalInsights: [insight({ metricBasis })] })}
+        facts={facts}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/胜率为 5 个标签样本中该指标大于 0 的回合占比/)).toHaveTextContent(formula);
   });
 
   it("shows the return structure summary, accessible distribution table, and opens a bucket episode", async () => {
@@ -346,7 +373,7 @@ describe("PatternInsights", () => {
     expect(screen.getByText("中位 1.8R")).toBeInTheDocument();
     expect(screen.getByText("基准 0.6R")).toBeInTheDocument();
     expect(screen.getByText("胜率 60%")).toBeInTheDocument();
-    expect(screen.getByText("净盈亏 850")).toBeInTheDocument();
+    expect(screen.getByText("净盈亏 币种未知 +850")).toBeInTheDocument();
     expect(screen.getByText("MFE 8%")).toBeInTheDocument();
     expect(screen.getByText("MAE -3%")).toBeInTheDocument();
     expect(screen.getByText("回吐 2%")).toBeInTheDocument();
@@ -361,7 +388,7 @@ describe("PatternInsights", () => {
     await user.click(screen.getByText("证据交易（1）"));
     await user.click(
       screen.getByRole("button", {
-        name: "查看证据 小鹏汽车 XPEV",
+        name: /^查看证据 小鹏汽车 XPEV，.+ 至 .+$/,
       }),
     );
     expect(onOpenEpisode).toHaveBeenCalledWith(
@@ -650,5 +677,85 @@ describe("PatternInsights", () => {
     expect(onCategoryChange).toHaveBeenCalledWith("condition");
     expect(screen.getByText("多头回合")).toBeInTheDocument();
     expect(screen.queryByText("突破")).not.toBeInTheDocument();
+  });
+
+  it("keeps net PnL units explicit and refuses to add mixed currencies", () => {
+    const cnyFacts = facts.map((item) => ({ ...item, currency: "CNY" }));
+    const { rerender } = render(
+      <PatternInsights
+        report={report()}
+        facts={cnyFacts}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("净盈亏 CNY +850")).toBeInTheDocument();
+
+    rerender(
+      <PatternInsights
+        report={report()}
+        facts={cnyFacts.map((item, index) => ({ ...item, currency: index === 0 ? "USD" : "CNY" }))}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("净盈亏 多币种（不可合计）")).toBeInTheDocument();
+    expect(screen.queryByText("净盈亏 多币种 +850")).not.toBeInTheDocument();
+
+    rerender(
+      <PatternInsights
+        report={report()}
+        facts={[
+          { ...facts[0], currency: "USD" },
+          { ...facts[1], currency: "USD" },
+          { ...facts[2], currency: "HKD" },
+        ]}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("净盈亏 USD +850")).toBeInTheDocument();
+
+    rerender(
+      <PatternInsights
+        report={report({
+          formalInsights: [insight({ evidenceEpisodeIds: ["episode-win"], counterexampleEpisodeIds: ["missing-2"] })],
+        })}
+        facts={facts.map((item) => ({ ...item, currency: "CNY" }))}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("净盈亏 币种未知 +850")).toBeInTheDocument();
+
+    rerender(
+      <PatternInsights
+        report={report({ formalInsights: [insight({ netPnl: "", evidenceEpisodeIds: ["episode-win"], counterexampleEpisodeIds: ["episode-loss"] })] })}
+        facts={facts.map((item) => ({ ...item, currency: " " }))}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("净盈亏 币种未知：数据不足")).toBeInTheDocument();
   });
 });

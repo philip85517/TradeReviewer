@@ -127,7 +127,7 @@
 
 .panel {
   position: absolute;
-  z-index: 50;
+  z-index: var(--z-shell-popover);
   top: calc(100% + 9px);
   right: 0;
   width: min(360px, calc(100vw - 28px));
@@ -143,7 +143,15 @@
 .panel header strong { font-size: 13px; }
 .panel header small { color: var(--dashboard-muted); font-size: 11px; }
 
-.searchPopover { position: absolute; z-index: 50; top: calc(100% + 8px); left: 0; width: min(340px, calc(100vw - 28px)); max-height: min(420px, calc(100dvh - 120px)); overflow: auto; border: 1px solid var(--dashboard-line); border-radius: 11px; padding: 7px; background: var(--dashboard-card-elevated); box-shadow: 0 18px 45px rgba(0, 0, 0, .42); }
+.notificationFilter { display: flex; align-items: center; gap: 7px; margin-top: 8px; min-height: 36px; padding: 6px 8px; border: 1px solid var(--dashboard-line); border-radius: 7px; color: var(--dashboard-muted); background: var(--dashboard-card); }
+.notificationFilter input::-webkit-search-cancel-button { appearance: none; }
+.notificationFilter input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--text); background: transparent; font: inherit; font-size: 11px; }
+.notificationFilter:focus-within { border-color: var(--blue); box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 18%, transparent); }
+.clearNotificationFilter { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; color: var(--dashboard-muted); background: transparent; cursor: pointer; }
+.clearNotificationFilter:hover, .clearNotificationFilter:focus-visible, .clearFilterText:hover, .clearFilterText:focus-visible { color: var(--text); background: var(--blue-soft); }
+.clearFilterText { margin-left: 4px; padding: 2px 4px; border: 0; border-radius: 4px; color: var(--blue); background: transparent; cursor: pointer; font: inherit; }
+
+.searchPopover { position: absolute; z-index: var(--z-shell-popover); top: calc(100% + 8px); left: 0; width: min(340px, calc(100vw - 28px)); max-height: min(420px, calc(100dvh - 120px)); overflow: auto; border: 1px solid var(--dashboard-line); border-radius: 11px; padding: 7px; background: var(--dashboard-card-elevated); box-shadow: 0 18px 45px rgba(0, 0, 0, .42); }
 .searchResult { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px; border: 0; border-radius: 7px; color: var(--text); background: transparent; text-align: left; cursor: pointer; }
 .searchResult:hover, .searchResult:focus-visible { background: var(--blue-soft); }
 .searchResult span { min-width: 0; flex: 1 1 auto; display: grid; gap: 3px; }
@@ -155,6 +163,7 @@
 
 .notificationList { display: grid; gap: 2px; padding-top: 4px; max-height: min(420px, calc(100vh - 180px)); overflow: auto; }
 .notification { width: 100%; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 9px 6px; border: 0; border-radius: 7px; color: var(--text); background: transparent; text-align: left; cursor: pointer; }
+.notification:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .notification:hover, .notification:focus-visible { background: var(--blue-soft); }
 .notification > span:nth-child(2) { min-width: 0; display: grid; gap: 3px; }
 .notification strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
@@ -185,6 +194,10 @@
     left: auto;
     right: 0;
   }
+}
+
+@media (min-width: 1040px) {
+  .badge { background: #c73b50; }
 }
 
 @media (max-width: 620px) {

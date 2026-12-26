@@ -2,23 +2,26 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { CoverageSegment, DailyCandleRecord } from "../../lib/market/contracts";
 import type { MarketDataSyncStatus } from "../../lib/market/sync-status";
-import { buildInsightEpisodeFacts } from "../../lib/insights/episode-facts";
-import { buildPatternInsightReport } from "../../lib/insights/insight-engine";
 import type { TagSuggestionRecord } from "../../lib/insights/types";
 import { formatBeijingDate } from "../../lib/replay/format-time";
 import { createReviewSummaryClient } from "../../lib/storage/review-summary-client";
 import type { TradeLibraryEntry } from "../../lib/trades/library";
 import {
-  filterTradeLibraryEntriesByScope,
   reviewScopeOptions,
   type ReviewAccountOption,
-  type ReviewSummaryRange,
 } from "../../lib/reviews/review-summary";
 import {
   initialReviewSummaryFilters,
   type ReviewSummaryDrafts,
-} from "../insights/review-summary";
+} from "../insights/review-summary-state";
 import type { Category } from "../insights/pattern-insights";
+
+export type WorkspaceInsightStrategyReturn = {
+  filter: string;
+  episodeId: string;
+  top: number;
+  outcomeView: "overall" | "market" | "ipo";
+};
 
 type WorkspaceInsightsInput = {
   activeView: string;
@@ -43,9 +46,7 @@ export function useWorkspaceInsights({
   suggestionDecisions,
   dailyCoverageByInstrument,
 }: WorkspaceInsightsInput) {
-  const strategyReturn = useRef<{
-    filter: string; episodeId: string; top: number; outcomeView: "overall" | "market" | "ipo";
-  } | null>(null);
+  const strategyReturn = useRef<WorkspaceInsightStrategyReturn | null>(null);
   useLayoutEffect(() => {
     if (activeView !== "review" && activeView !== "insights") strategyReturn.current = null;
   }, [activeView]);
@@ -83,34 +84,6 @@ export function useWorkspaceInsights({
       ),
     [tradeLibraryEntries, needsInsightEpisodeContexts],
   );
-  // The cache intentionally belongs to this memoized range resolver and is
-  // discarded whenever one of its source inputs changes.
-  // eslint-disable-next-line react-hooks/immutability
-  const scopedInsightForRange = useMemo(() => {
-    const cache = new Map<string, {
-      facts: ReturnType<typeof buildInsightEpisodeFacts>["facts"];
-      excluded: ReturnType<typeof buildInsightEpisodeFacts>["excluded"];
-      report: ReturnType<typeof buildPatternInsightReport>;
-      ids: Set<string>;
-    }>();
-    return (range: ReviewSummaryRange) => {
-      const key = JSON.stringify([summaryScope, range.id, range.startDate, range.endDate]);
-      const cached = cache.get(key);
-      if (cached) return cached;
-      const entries = filterTradeLibraryEntriesByScope(scopedTradeLibraryEntries, summaryScope, range);
-      const ids = new Set(entries.flatMap(entry => entry.episodes.map(item => item.episode.id)));
-      const result = buildInsightEpisodeFacts(entries, marketDataCandles, marketDataStatuses, suggestionDecisions, dailyCoverageByInstrument);
-      const value = {
-        facts: result.facts,
-        excluded: result.excluded,
-        report: buildPatternInsightReport(result.facts, result.excluded),
-        ids,
-      };
-      cache.set(key, value);
-      return value;
-    };
-  }, [dailyCoverageByInstrument, marketDataCandles, marketDataStatuses, scopedTradeLibraryEntries, suggestionDecisions, summaryScope]);
-
   return {
     strategyReturn,
     summaryFilters,
@@ -125,6 +98,12 @@ export function useWorkspaceInsights({
     summaryClient,
     summaryScope,
     insightEpisodeContexts,
-    scopedInsightForRange,
+    patternInputs: {
+      scopedTradeLibraryEntries,
+      marketDataCandles,
+      marketDataStatuses,
+      suggestionDecisions,
+      dailyCoverageByInstrument,
+    },
   };
 }

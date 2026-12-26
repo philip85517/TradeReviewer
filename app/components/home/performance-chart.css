@@ -8,7 +8,7 @@
   box-shadow: inset 0 0 0 1px #283448;
   background: #111a26;
   color: #e6edf7;
-  font-family: system-ui, sans-serif;
+  font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
 .hp-performance-chart__stage { position: relative; width: 100%; }
@@ -46,13 +46,22 @@
 .hp-performance-chart__gap { pointer-events: none; cursor: help; outline: none; }
 .hp-performance-chart__gap > rect { pointer-events: fill; fill: transparent; stroke: transparent; stroke-width: 2; }
 .hp-performance-chart__gap:focus-visible > rect { stroke: #a9c8ff; }
+/* The page-wide outline surrounds the whole SVG group. Use the inset
+   frame instead so both the date and the original hit area stay intact. */
+.hp-performance-chart__gap[data-avoid-cutoff]:focus-visible { outline: none; }
+.hp-performance-chart__gap[data-avoid-cutoff]:focus-visible > rect { stroke: transparent; }
+.hp-performance-chart__gap-focus-frame { pointer-events: none; fill: none; }
+.hp-performance-chart__gap:focus-visible > .hp-performance-chart__gap-focus-frame {
+  stroke: #a9c8ff;
+  stroke-width: 2;
+}
 .hp-performance-chart__gap-symbol circle { fill: #162233; stroke: #6ca8ff; }
 .hp-performance-chart__gap-symbol text { fill: #6ca8ff; }
 .hp-performance-chart__gap-label { fill: #ffc66d !important; }
 .hp-performance-chart__empty { position: absolute; inset: 50px 16px; margin: 0; display: grid; place-items: center; text-align: center; color: #a8b6cb; font-size: 12px; line-height: 20px; }
 .hp-performance-chart__detail {
   position: absolute;
-  z-index: 3;
+  z-index: var(--z-chart-overlay);
   left: 12px;
   top: 12px;
   width: 264px;
@@ -92,3 +101,16 @@
 .hp-performance-chart__detail .hpm-date-trades { margin-top: 8px; }
 .hp-performance-chart__sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .hp-performance-chart__locator circle { animation: none; } }
+
+@media (min-width: 1040px) {
+  .hp-performance-chart__detail[data-pinned="false"] .hp-performance-chart__fields { margin-top: 2px; }
+  .hp-performance-chart__detail .hp-performance-chart__field { margin-top: 0; }
+  /* Use the heading's trailing space for the pinned action. Preserve the
+     source order so tabbing through the evidence still ends on the action. */
+  .hp-performance-chart__detail:has(.hpm-date-trades) .hp-performance-chart__detail-heading {
+    padding-right: 72px; min-height: 32px; gap: 4px; align-items: center;
+  }
+  .hp-performance-chart__detail .hpm-date-trades {
+    position: absolute; top: 12px; right: 12px; margin: 0; padding: 0 6px; height: 32px; font-size: 12px;
+  }
+}

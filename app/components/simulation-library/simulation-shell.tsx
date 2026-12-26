@@ -25,7 +25,11 @@ export function SimulationShell({ children, statistics, onView, search, importAc
   const detailAccount = detailIdentity?.account.id === query.accountId ? detailIdentity.account.label : null;
   const missingMarket = query.market !== 'all' && !options?.markets.some(item => item.id === query.market);
   const missingAccount = query.accountId !== 'all' && !options?.accounts.some(item => item.id === query.accountId);
-  const shell = useRoomShell({ current: 'library', onSelect: selectRoom });
+  const shell = useRoomShell({
+    current: 'library',
+    hrefForRoom: room => room === 'home' ? homeHref : undefined,
+    onSelect: selectRoom,
+  });
   function selectRoom(room: Room) {
     if (room === 'library') return;
     if (room === 'home') {

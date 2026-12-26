@@ -319,7 +319,7 @@ describe("TradeReviewWorkspace global refresh seam", () => {
         screen.getByRole("button", { name: "更新全部数据" }),
       ).toBeEnabled(),
     );
-    expect(screen.getByText(/已取消/)).toBeInTheDocument();
+    expect(screen.getAllByText(/已取消/).length).toBeGreaterThan(0);
     expect(screen.getByText("未完成 1 个标的")).toBeVisible();
     expect(
       screen.getByRole("button", { name: "恢复未完成行情" }),
@@ -397,6 +397,65 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     expect(screen.getByRole("button", { name: "重试队列中的 1 个标的" })).toBeEnabled();
     expect(refreshMocks.daily).not.toHaveBeenCalled();
     expect(refreshMocks.intraday).not.toHaveBeenCalled();
+  });
+
+  it("keeps a terminal job-write failure in recovery with an attempted-result message", async () => {
+    const baseClient = createLegacySqliteClient();
+    const writes: MarketDataJob[] = [];
+    const storageClient = {
+      ...baseClient,
+      putMarketDataJob: vi.fn(async (job: MarketDataJob) => {
+        writes.push(job);
+        if (job.status !== "syncing") {
+          throw new Error("terminal job write blocked");
+        }
+        return baseClient.putMarketDataJob(job);
+      }),
+    } as SqliteHttpClient;
+    refreshMocks.daily.mockResolvedValue({
+      source: "network" as const,
+      status: "complete" as const,
+      candles: [],
+      requestedRanges: [],
+    });
+    refreshMocks.intraday.mockResolvedValue({
+      source: "network" as const,
+      status: "complete" as const,
+      candles: [],
+      coverage: [],
+      requestedRanges: [],
+    });
+
+    render(
+      <TradeReviewWorkspace
+        formalSimulationEntry
+        homeLibraryEntry={openLiveWorkspaceEntry()}
+        initialFrame={initialFrame}
+        showDemo={false}
+        storageClient={storageClient}
+      />,
+    );
+
+    const user = await openDataManagement();
+    await user.click(await screen.findByRole("button", { name: "更新全部数据" }));
+    await waitFor(() => expect(refreshMocks.daily).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "更新全部数据" })).toBeEnabled(),
+    );
+
+    expect(writes.map((job) => job.status)).toEqual(["syncing", "complete"]);
+    expect(screen.getByText("未完成 1 个标的")).toBeVisible();
+    expect(screen.queryByText(/待重试/)).not.toBeInTheDocument();
+    const unfinished = screen.getByText("查看未完成明细（1 个标的）");
+    await user.click(unfinished);
+    const details = unfinished.closest("details");
+    expect(details).not.toBeNull();
+    expect(within(details!).getByText("更新结果未保存")).toBeVisible();
+    expect(within(details!).getByText(/更新状态未保存；日线明细未核实/)).toBeVisible();
+    expect(within(details!).queryByText(/日线已保存/)).not.toBeInTheDocument();
+    expect(within(details!).getByText(/已尝试，更新结果未保存，可恢复重试/)).toBeVisible();
+    expect(within(details!).getByText(/最近尝试：\d{4}年/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "恢复未完成行情" })).toBeEnabled();
   });
 
   it("retries only the displayed queue when its count matches the partial count but IDs differ", async () => {

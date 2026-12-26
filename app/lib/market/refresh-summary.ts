@@ -23,6 +23,8 @@ export type GlobalMarketRefreshSummary = {
   unfinished: number;
   unfinishedInstrumentIds: string[];
   unfinishedDetails: GlobalMarketRefreshUnfinishedDetail[];
+  /** Instruments classified as partially usable by the durable job snapshot. */
+  partialInstrumentIds: string[];
   retryableInstrumentIds: string[];
   failureDetails: GlobalMarketRefreshFailureDetail[];
   /** True when the numbers came from saved per-instrument jobs. */
@@ -55,6 +57,11 @@ export type GlobalMarketRefreshUnfinishedDetail = {
   requestedAt: string;
   status: Extract<MarketDataSyncStatus, "syncing" | "not-requested">;
   reason: string;
+  /** Derived from a syncing job's storage error; not persisted as a new field. */
+  attemptedWithoutSave?: boolean;
+  /** This run acknowledged at least one nonempty daily write, not full coverage. */
+  dailySaved?: boolean;
+  cancellationNotSaved?: boolean;
 };
 
 export type GlobalMarketRefreshInventoryItem = {
@@ -137,6 +144,7 @@ export function summarizeGlobalMarketRefresh(
     unfinished: Math.max(0, total - processed),
     unfinishedInstrumentIds: [],
     unfinishedDetails: [],
+    partialInstrumentIds: [],
     retryableInstrumentIds: [],
     failureDetails: [],
     restored: false,
@@ -169,6 +177,10 @@ function isUnfinishedJob(job: MarketDataJob) {
   );
 }
 
+function isAttemptedWithoutSave(job: MarketDataJob) {
+  return job.status === "syncing" && job.error?.code === "storage-error";
+}
+
 function unfinishedStatus(job: MarketDataJob): "syncing" | "not-requested" {
   return job.status === "syncing" ||
     job.intervals.some((interval) => interval.status === "syncing")
@@ -177,6 +189,9 @@ function unfinishedStatus(job: MarketDataJob): "syncing" | "not-requested" {
 }
 
 function unfinishedReason(job: MarketDataJob) {
+  if (isAttemptedWithoutSave(job)) {
+    return job.error?.message ?? "已尝试，更新结果未保存，可恢复重试";
+  }
   if (unfinishedStatus(job) === "syncing") {
     return "上次未结束，可重新尝试";
   }
@@ -207,6 +222,12 @@ function unfinishedDetail(
     requestedAt: job?.requestedAt ?? "",
     status: job ? unfinishedStatus(job) : "not-requested",
     reason: job ? unfinishedReason(job) : "尚未记录行情更新任务",
+    ...(job?.status === "not-requested" && job.error?.code === "storage-error"
+      ? { cancellationNotSaved: true }
+      : {}),
+    ...(job && isAttemptedWithoutSave(job)
+      ? { attemptedWithoutSave: true }
+      : {}),
   };
 }
 
@@ -347,6 +368,7 @@ export function summarizePersistedMarketDataJobs(
   let partial = 0;
   let failed = 0;
   const retryableJobs: MarketDataJob[] = [];
+  const partialInstrumentIds: string[] = [];
   const unfinishedItems: Array<{
     item: GlobalMarketRefreshInventoryItem;
     job?: MarketDataJob;
@@ -359,7 +381,10 @@ export function summarizePersistedMarketDataJobs(
     }
     const category = classifyPersistedJob(job);
     if (category === "complete") completed += 1;
-    else if (category === "partial") partial += 1;
+    else if (category === "partial") {
+      partial += 1;
+      partialInstrumentIds.push(item.instrumentId);
+    }
     else if (category === "failed") failed += 1;
     if (isRetryableJob(job)) retryableJobs.push(job);
   }
@@ -383,6 +408,7 @@ export function summarizePersistedMarketDataJobs(
     unfinished: Math.max(0, total - processed),
     unfinishedInstrumentIds,
     unfinishedDetails,
+    partialInstrumentIds,
     retryableInstrumentIds,
     failureDetails: retryableJobs.map(failureDetail),
     restored: true,

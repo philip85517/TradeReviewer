@@ -20,11 +20,13 @@ it('isolates evidence pending errors in both queue orders and resumes business',
   const store=new SqliteStore(db), instrument={id:'US:A',symbol:'A',name:'A',market:'US' as const,currency:'USD' as const};
   store.mergeExecutions([{id:'p',accountId:'A',accountLabel:'A',instrument,side:'buy' as const,executedAt:'2025-01-02T10:00:00Z',quantity:'1',price:'10',fee:'0',source:{platform:'broker',row:1}}]);
   db.prepare("update executions set trade_nature='simulation', simulation_run_id='run', evidence_json=? where id='p'").run(JSON.stringify({source:{platform:'tradingview',simulationRunId:'run',simulationTradeId:'1',simulationRole:'entry',fileName:'source_2026-01-01.csv'}}));
-  const spy=vi.spyOn(RecallEvidenceIndex.prototype,'pending').mockImplementationOnce(()=>{throw Error('post publish');}).mockImplementationOnce(()=>{throw Error('initial pending');});
-  expect(worker.runOnce()).toMatchObject({result:'infrastructure-error',queue:'evidence',businessResult:'published'});
+  const afterPublish=vi.spyOn(RecallEvidenceIndex.prototype,'pending').mockImplementationOnce(()=>{throw Error('post publish');});
+  const beforeEvidence=vi.spyOn(RecallEvidenceIndex.prototype,'nextPending').mockImplementationOnce(()=>{throw Error('initial pending');});
+  expect(worker.runOnce()).toMatchObject({result:'infrastructure-error',queue:'evidence',businessResult:'published',error:'post publish'});
   expect(db.prepare('select last_error from library_projection_head').get()).toMatchObject({last_error:null});
-  expect(worker.runOnce()).toMatchObject({result:'infrastructure-error',queue:'evidence'});
-  spy.mockRestore();
+  expect(worker.runOnce()).toMatchObject({result:'infrastructure-error',queue:'evidence',error:'initial pending'});
+  afterPublish.mockRestore();
+  beforeEvidence.mockRestore();
   db.prepare("update executions set fee='1' where id='p'").run();
   expect(worker.runOnce()).toMatchObject({queue:'business',result:'published'});
   expect(db.prepare('select last_error from library_projection_head').get()).toMatchObject({last_error:null});

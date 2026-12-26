@@ -19,6 +19,12 @@
   gap: 12px 20px;
 }
 
+.hp-period-selector__cutoff {
+  color: #ffc66d;
+  font-size: 12px;
+  line-height: 18px;
+}
+
 .hp-period-selector__shortcuts {
   display: flex;
   gap: 8px;
@@ -77,10 +83,20 @@
   white-space: nowrap;
 }
 
-.hp-period-selector__shortcut[aria-pressed="true"],
+.hp-period-selector__shortcut[aria-pressed="true"] {
+  border-color: #6ca8ff;
+  background: #203b62;
+}
+
 .hp-period-selector .hp-period-selector__apply:not(:disabled) {
   border-color: #6ca8ff;
   background: #162233;
+}
+
+.hp-period-selector button.hp-period-selector__shortcut[aria-pressed="true"]:hover:not(:disabled),
+.hp-period-selector__shortcut[aria-pressed="true"]:focus-visible {
+  border-color: #8dbdff;
+  background: #203b62;
 }
 
 .hp-period-selector .hp-period-selector__trigger {
@@ -108,7 +124,7 @@
 
 .hp-period-selector__popover {
   position: absolute;
-  z-index: 30;
+  z-index: var(--z-floating);
   top: calc(100% + 24px);
   left: 0;
   width: 480px;

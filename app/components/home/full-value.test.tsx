@@ -36,6 +36,21 @@ describe('full decimal readout', () => {
     expect(screen.getByRole('tooltip')).toHaveStyle({ left: '58px', top: '628px' });
   });
 
+  it('moves a long desktop readout above the holdings table heading when below would cover it', () => {
+    vi.stubGlobal('innerWidth', 1080); vi.stubGlobal('innerHeight', 800);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') === 'tooltip') return rect(0, 0, 360, 126);
+      if (this.tagName === 'THEAD') return rect(0, 198, 1000, 40);
+      return rect(196, 145, 90, 20);
+    });
+    render(<section className="hp-holdings">
+      <header className="hp-holdings-title"><p><Readout /></p></header>
+      <table><thead><tr><th /></tr></thead></table>
+    </section>);
+    fireEvent.focus(screen.getByRole('button'));
+    expect(screen.getByRole('tooltip')).toHaveStyle({ top: '13px' });
+  });
+
   it('closes when its source scrolls behind an ancestor clipping edge', () => {
     let source = rect(120, 120, 40, 40);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -96,5 +111,25 @@ describe('full decimal readout', () => {
     expect(screen.getByRole('tooltip')).toBeInTheDocument();
     fireEvent.blur(trigger);
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('keeps identical values associated with only the active trigger', () => {
+    function Pair() {
+      const { bind, tooltip } = useFullValueReadout('same-values');
+      return <div><button {...bind('未知', 'market-value')}>市值</button><button {...bind('未知', 'unrealized')}>浮盈</button>{tooltip}</div>;
+    }
+    render(<Pair />);
+    const market = screen.getByRole('button', { name: '市值' });
+    const unrealized = screen.getByRole('button', { name: '浮盈' });
+
+    fireEvent.focus(market);
+    const tooltip = screen.getByRole('tooltip');
+    expect(market).toHaveAttribute('aria-describedby', tooltip.id);
+    expect(unrealized).not.toHaveAttribute('aria-describedby');
+
+    fireEvent.focus(unrealized);
+    const nextTooltip = screen.getByRole('tooltip');
+    expect(unrealized).toHaveAttribute('aria-describedby', nextTooltip.id);
+    expect(market).not.toHaveAttribute('aria-describedby');
   });
 });

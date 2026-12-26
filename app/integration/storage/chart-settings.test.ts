@@ -4,6 +4,7 @@ import {
   loadChartSettings,
   saveChartSettings,
 } from "../../lib/storage/chart-settings";
+import { markChartSettingsSelection } from "../../components/chart/chart-settings-sync";
 import { syncPersistedChartSettings } from "../../components/chart/chart-settings-bootstrap";
 
 describe("chart settings storage", () => {
@@ -50,6 +51,27 @@ describe("chart settings storage", () => {
     localStorage.setItem("trade-reviewer:chart-settings:v1", JSON.stringify(settings));
     expect(loadChartSettings()).toEqual(settings);
     expect(document.documentElement.dataset.colorScheme).toBeUndefined();
+  });
+
+  it("shares a fresh read when two invalidations arrive during an older read", async () => {
+    const settings = loadChartSettings();
+    const stale = Promise.withResolvers<Response>();
+    const latest = { ...settings, colorScheme: "red-green" };
+    const fetcher = vi.fn().mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(Response.json(latest));
+    vi.stubGlobal("fetch", fetcher);
+
+    const initial = syncPersistedChartSettings();
+    markChartSettingsSelection();
+    const second = syncPersistedChartSettings();
+    markChartSettingsSelection();
+    const third = syncPersistedChartSettings();
+    stale.resolve(Response.json(settings));
+
+    await expect(initial).resolves.toBeUndefined();
+    await expect(Promise.all([second, third])).resolves.toEqual([latest, latest]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(document.documentElement.dataset.colorScheme).toBe("red-green");
   });
 
   it("loads SQLite settings once and applies the root scheme", async () => {

@@ -1,5 +1,8 @@
 "use client";
 
+/* Retained data-URL captures must be displayed verbatim, without image optimization. */
+/* eslint-disable @next/next/no-img-element */
+
 import {
   useMemo,
   useState,
@@ -20,6 +23,7 @@ import {
 } from "../../lib/recall-export";
 import type { RecallDocument } from "../../lib/recall/types";
 import type { TradeEpisode } from "../../lib/trades/types";
+import { formalContentKey } from "../recall/recall-draft";
 import { createRecallPptxManifest, recallPptxGlobalChoices } from "../../lib/recall-export/pptx-manifest";
 import { createRecallPptxBlob } from "../../lib/recall-export/pptx";
 
@@ -43,14 +47,43 @@ function moveItem<T>(items: readonly T[], from: number, to: number) {
   return next;
 }
 
-function statusLabel(status: RecallDocument["status"]) {
-  if (status === "completed") return "已完成";
-  if (status === "needs-confirmation") return "待重新确认";
-  return "进行中";
-}
-
 function initialSourceFor(document: RecallDocument, requested: RecallExportSource | undefined) {
   return requested === "completed" && document.lastCompleted ? "completed" : "draft";
+}
+
+const phaseLabels = {
+  "pre-entry": "入场前判断",
+  holding: "持仓过程",
+  "post-review": "事后复盘",
+} as const;
+
+function formatSourceDate(value: string) {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return "时间未知";
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).format(new Date(timestamp));
+}
+
+function decisionLabel(document: RecallDocument, decisionId: string) {
+  if (decisionId === "global") return "全局总结";
+  if (decisionId === "unassigned") return "待分配快照";
+  const index = document.decisions.findIndex((decision) => decision.id === decisionId);
+  return index >= 0 ? `决策 ${index + 1}` : "归属待确认";
+}
+
+function formatExecutionCutoff(cursor: string, episode: TradeEpisode) {
+  if (!cursor) return "未记录";
+  const execution = episode.executions.find((candidate) => candidate.id === cursor);
+  if (!execution) return `${cursor}（未找到对应成交记录）`;
+  return `${cursor} · ${formatSourceDate(execution.executedAt)}`;
+}
+
+function latestGlobalSnapshot(document: RecallDocument) {
+  return document.snapshots
+    .filter((snapshot) => snapshot.decisionId === "global")
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.updatedAt.localeCompare(a.updatedAt))[0];
 }
 
 export function RecallExportDialog({
@@ -86,7 +119,37 @@ export function RecallExportDialog({
     }
   }, [document, episode, generatedAt, order, source]);
   const manifest = manifestState.manifest;
+  const selectedDocument = source === "completed" ? document.lastCompleted : document;
   const textByKey = new Map(manifest?.textEntries.map((entry) => [entry.key, entry]));
+  const stageImageCount = manifest?.snapshots.filter((snapshot) => snapshot.decisionId !== "global").length ?? 0;
+  const globalImageCount = manifest?.snapshots.filter((snapshot) => snapshot.decisionId === "global").length ?? 0;
+  const hasDraftAfterCompletion = Boolean(
+    document.lastCompleted && formalContentKey(document) !== formalContentKey(document.lastCompleted),
+  );
+  const currentSourceIsCompleted = document.status === "completed" && !hasDraftAfterCompletion;
+  const currentSourceLabel = currentSourceIsCompleted ? "当前完成版本" : "当前草稿（已留存内容）";
+  const selectedSourceLabel = source === "draft" ? currentSourceLabel : "上次完成版本";
+  const selectedSourceNote = source === "draft"
+    ? currentSourceIsCompleted
+      ? "当前完成版本的已留存快照；ZIP 与目录不会包含未留存编辑。"
+      : "当前草稿的已留存快照。ZIP 和目录不包含未留存的编辑。"
+    : "最近一次完成时的已留存快照，不包含当前草稿或未留存编辑。";
+  const hasWorkingContent = document.working.drawings.length > 0
+    || (document.working.editingContext?.drawings.length ?? 0) > 0
+    || (document.working.decisionDrafts ?? []).some((draft) => draft.drawings.length > 0);
+  const globalComparison = source === "draft" && document.lastCompleted
+    ? (() => {
+      const current = latestGlobalSnapshot(document);
+      const completed = latestGlobalSnapshot(document.lastCompleted);
+      if (!current || !completed) return null;
+      return current.imageDataUrl === completed.imageDataUrl
+        ? "与上次完成相比：最近留存的全局总结图原图一致。"
+        : "与上次完成相比：最近留存的全局总结图原图不同（请以缩略图和图源明细核对，未按张数推断）。";
+    })()
+    : null;
+  const visibleWarnings = manifest?.warnings.filter((warning) => !(
+    warning.code === "working-content-excluded" && hasWorkingContent
+  )) ?? [];
 
   const commitOrder = (next: RecallExportOrder) => {
     setOrder(next);
@@ -208,28 +271,41 @@ export function RecallExportDialog({
 
   return (
     <section className="recall-export-dialog" role="dialog" aria-modal="true" aria-label="导出复盘">
-      <header>
-        <div>
-          <h2>导出复盘</h2>
-          <p>{manifest?.folderName ?? "无法生成导出清单"}</p>
-        </div>
-        <button type="button" aria-label="关闭导出" onClick={onClose}>×</button>
-      </header>
+      <div className="recall-export-context">
+        <header>
+          <div>
+            <h2>导出复盘</h2>
+            <p>{manifest?.folderName ?? "无法生成导出清单"}</p>
+          </div>
+          <button type="button" aria-label="关闭导出" onClick={onClose}>×</button>
+        </header>
 
-      <div className="recall-export-source" role="group" aria-label="导出版本">
-        <button type="button" className={source === "draft" ? "active" : ""} onClick={() => changeSource("draft")}>
-          最新已留存草稿 · {statusLabel(document.status)}
-        </button>
-        {document.lastCompleted && (
-          <button type="button" className={source === "completed" ? "active" : ""} onClick={() => changeSource("completed")}>
-            上次完成版本
+        <div className="recall-export-source" role="group" aria-label="导出版本">
+          <button type="button" className={source === "draft" ? "active" : ""} aria-pressed={source === "draft"} onClick={() => changeSource("draft")}>
+            {currentSourceLabel}{document.status === "needs-confirmation" && " · 待重新确认"}
           </button>
-        )}
+          {document.lastCompleted && (
+            <button type="button" className={source === "completed" ? "active" : ""} aria-pressed={source === "completed"} onClick={() => changeSource("completed")}>
+              上次完成版本
+            </button>
+          )}
+        </div>
+        {document.lastCompleted && <p className="recall-export-source-history">
+          “上次完成版本”指最近一次完成（{formatSourceDate(document.lastCompleted.completedAt)}）。再次完成会替换它，这里无法导出更早版本。
+        </p>}
       </div>
 
       {(error ?? manifestState.error) && <p role="alert">{error ?? manifestState.error}</p>}
+      {manifest && <p className="recall-export-selection" role="status">
+        {selectedSourceLabel} · ZIP／目录含 {manifest.snapshots.length} 张图（阶段 {stageImageCount} · 全局总结 {globalImageCount}）和 1 份复盘文档。
+      </p>}
+      <p className="recall-export-source-note"><strong>图源：</strong>{selectedSourceNote}</p>
+      {globalComparison && <p className="recall-export-comparison" role="status">{globalComparison}</p>}
+      {hasWorkingContent && <p className="recall-export-draft-boundary" role="status">
+        当前工作图存在编辑状态；下载清单只使用下方已留存原图，不以工作图推断导出内容。若要导出这次编辑，请先留存当前快照，再重新核对缩略图。
+      </p>}
       <div className="recall-export-pptx">
-        <p>三阶段图取代表快照；总结表只取已留存全局成果。导出不含当前未留存编辑。</p>
+        <p>PPTX 仅含三阶段代表图和总结表，缺失项会标明。所有格式均不含未留存的编辑。</p>
         {globalChoices.length > 1 && <label>总结表版本
           <select aria-label="总结表版本" value={globalBundleId ?? globalChoices[0]?.bundleId} onChange={event => setGlobalBundleId(event.target.value)} disabled={pptxBusy}>
             {globalChoices.map(choice => <option key={choice.bundleId} value={choice.bundleId}>{choice.retainedAt} · 修订 {choice.revision} · {choice.snapshotId}</option>)}
@@ -242,13 +318,15 @@ export function RecallExportDialog({
       {manifest && (
         <>
           <p>预览只包含已留存快照；拖动快照或文字可调整导出顺序。</p>
-          {manifest.warnings.length > 0 && (
+          {visibleWarnings.length > 0 && (
             <ul className="recall-export-warnings" aria-label="导出提示">
-              {manifest.warnings.map((warning) => <li key={`${warning.code}-${warning.decisionId ?? ""}`}>{warning.message}</li>)}
+              {visibleWarnings.map((warning) => <li key={`${warning.code}-${warning.decisionId ?? ""}`}>{warning.message}</li>)}
             </ul>
           )}
           <ol className="recall-export-snapshots" aria-label="快照顺序">
             {manifest.snapshots.map((snapshot, index) => {
+              const retained = selectedDocument?.snapshots.find((candidate) => candidate.id === snapshot.id);
+              const label = decisionLabel(selectedDocument ?? document, snapshot.decisionId);
               return (
                 <li
                   key={snapshot.id}
@@ -257,8 +335,32 @@ export function RecallExportDialog({
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={(event) => onSnapshotDrop(event, snapshot.id)}
                 >
-                  <strong>{snapshot.decisionId === "global" ? "全局总结" : `快照 ${index + 1}`}</strong>
+                  <strong>{label} · 快照 {index + 1}</strong>
                   <span>{snapshot.timeframe} · {snapshot.imagePath}</span>
+                  <div className="recall-export-snapshot-evidence">
+                    {retained ? <img
+                      src={retained.imageDataUrl}
+                      alt={`${label}已留存原图预览`}
+                      loading="lazy"
+                    /> : <p role="alert">找不到对应的留存原图，已停止把文件名当作图源依据。</p>}
+                    <div>
+                        <p className="recall-export-snapshot-summary">
+                          <strong>{label}</strong> · {retained?.phase ? phaseLabels[retained.phase] : "未记录阶段"} · 行情截止 {retained ? formatSourceDate(retained.cursor) : "未知"}
+                          {retained ? ` · 该原图留存 ${retained.drawings.length} 条画线` : ""}
+                        </p>
+                      <details className="recall-export-snapshot-details">
+                        <summary>查看快照明细</summary>
+                        <dl>
+                          <div><dt>快照 ID</dt><dd>{retained?.id ?? snapshot.id}</dd></div>
+                          <div><dt>留存时间</dt><dd>{retained ? formatSourceDate(retained.createdAt) : "未知"}</dd></div>
+                          <div><dt>行情截止</dt><dd>{retained ? formatSourceDate(retained.cursor) : "未知"}</dd></div>
+                          <div><dt>成交截止</dt><dd>{retained ? formatExecutionCutoff(retained.executionCursor, episode) : "未知"}</dd></div>
+                          <div><dt>阶段</dt><dd>{retained?.phase ? phaseLabels[retained.phase] : "未记录阶段"}</dd></div>
+                          <div><dt>留存画线</dt><dd>{retained?.drawings.length ?? "未知"} 条（仅统计该原图）</dd></div>
+                        </dl>
+                      </details>
+                    </div>
+                  </div>
                   {snapshot.textIds.length > 0 && (
                     <ol className="recall-export-texts" aria-label={`${snapshot.id}文字顺序`}>
                       {snapshot.textIds.map((key) => {
@@ -286,6 +388,7 @@ export function RecallExportDialog({
             })}
           </ol>
           <footer>
+            <small className="recall-export-footer-source">导出来源：{selectedSourceLabel}</small>
             <button type="button" onClick={downloadZip} disabled={!manifest}>下载 ZIP</button>
             <button type="button" onClick={exportDirectory} disabled={!canUseRecallDirectoryExport()}>
               导出到本地目录

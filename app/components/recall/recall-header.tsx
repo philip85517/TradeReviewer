@@ -52,7 +52,6 @@ export type RecallHeaderProps = {
   onEpisodeChange: (episodeId: string) => void;
   onToggleNavigation: () => void;
   onToggleStats: () => void;
-  onExport?: (document: RecallDocument) => void;
   onOpenExport: () => void;
   onCloseShortcuts: () => void;
   navToggleRef: Ref<HTMLButtonElement>;
@@ -94,7 +93,6 @@ export function RecallHeader({
   onEpisodeChange,
   onToggleNavigation,
   onToggleStats,
-  onExport,
   onOpenExport,
   onCloseShortcuts,
   navToggleRef,
@@ -107,6 +105,12 @@ export function RecallHeader({
     ["holding", "持仓过程"],
     ["post-review", "事后复盘"],
   ];
+  const hasCurrentDraftChanges = dirty || hasFormalDraft;
+  const statusLabel = document.status === "completed"
+    ? hasCurrentDraftChanges ? "草稿 · 基于上次完成版" : "已完成"
+    : document.status === "needs-confirmation"
+      ? "草稿 · 待重新确认"
+      : hasCurrentDraftChanges ? "草稿 · 有草稿修改" : "草稿";
 
   return (
     <>
@@ -136,9 +140,8 @@ export function RecallHeader({
               <span>复盘状态保存失败 · {reviewFailure}</span>
               <button type="button" aria-label="重试保存复盘状态" onClick={onRetryReview}>重试</button>
             </span>}
-            <span className="recall-save-context">
-              {document.status === "completed" ? "已完成" : document.status === "needs-confirmation" ? "待重新确认" : "草稿"}
-              {(dirty || hasFormalDraft) && " · 有草稿修改"}
+            <span className="recall-save-context" data-version-state={document.status === "completed" && hasCurrentDraftChanges ? "draft-after-completion" : document.status}>
+              {statusLabel}
             </span>
             {!conflict && !draftFailure && !reviewFailure && <span role="status"> · {saveStatus}</span>}
             {!editingSnapshot && <span className="recall-save-summary" role="status"> · <span>
@@ -178,7 +181,7 @@ export function RecallHeader({
             {navOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
           </button>
           <button type="button" className="recall-icon-button" aria-label="统计" aria-pressed={statsOpen} onClick={onToggleStats}><BarChart3 size={17} /></button>
-          <button type="button" className="recall-export-button" title="导出已留存内容" onClick={() => onExport ? onExport(document) : onOpenExport()}><Download size={15} />导出</button>
+          <button type="button" className="recall-export-button" title="导出已留存内容" onClick={onOpenExport}><Download size={15} />导出</button>
           {headerActions}
         </div>
       </header>

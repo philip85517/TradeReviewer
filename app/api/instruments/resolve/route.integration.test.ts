@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GET } from "./route";
+import { TENCENT_HK_700 } from "../../../lib/instruments/providers/__fixtures__/provider-responses";
 
 const NASDAQ_LISTED = [
   "Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF",
@@ -148,5 +149,39 @@ describe("GET /api/instruments/resolve integration", () => {
     });
     expect(chineseStarted).toBe(true);
     expect(chineseAborted).toBe(true);
+  });
+
+  it("normalizes a padded Hong Kong symbol and falls back after an HKEX 504", async () => {
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = String(input);
+      if (url.includes("hkex.com.hk")) {
+        return Promise.resolve(new Response("upstream timeout", { status: 504 }));
+      }
+      if (url.includes("qt.gtimg.cn")) {
+        return Promise.resolve(
+          new Response(TENCENT_HK_700, {
+            headers: { "content-type": "text/plain; charset=utf-8" },
+          }),
+        );
+      }
+      throw new Error(`Unexpected metadata URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const response = await GET(
+      new Request(
+        "http://localhost/api/instruments/resolve?market=HK&symbol=00700",
+        { headers: { "x-forwarded-for": "198.51.100.252" } },
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      market: "HK",
+      symbol: "700",
+      name: "腾讯控股",
+      source: "tencent",
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 });

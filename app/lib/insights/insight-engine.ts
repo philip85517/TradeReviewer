@@ -333,10 +333,12 @@ function buildInsight(
     fact.confirmedTagIds.includes("planned"),
   ).length;
   const metricLabel = basis === "r-multiple" ? "R" : "收益率";
+  const metricUnit = basis === "r-multiple" ? "R" : "%";
+  const differenceUnit = basis === "r-multiple" ? "R" : "个百分点";
   const conclusion =
     medianBaseline === null
-      ? `${definition.dimension.label}当前仅显示描述统计，中位${metricLabel}为 ${displayMetric(medianTagged)}；基准样本不足，不比较差异。`
-      : `${definition.dimension.label}样本的中位${metricLabel}为 ${displayMetric(medianTagged)}，与基准组相差 ${displayMetric(difference as Decimal)}；这是描述性相关，不代表因果或未来结果。`;
+      ? `${definition.dimension.label}当前仅显示描述统计，中位${metricLabel}为 ${displayMetric(medianTagged)}${metricUnit}；基准样本不足，不比较差异。`
+      : `${definition.dimension.label}样本的中位${metricLabel}为 ${displayMetric(medianTagged)}${metricUnit}，与基准组相差 ${displayMetric(difference as Decimal)}${differenceUnit}；这是描述性相关，不代表因果或未来结果。`;
   const isTag = definition.dimension.kind === "confirmed-tag";
 
   return {

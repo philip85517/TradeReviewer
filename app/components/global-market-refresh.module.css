@@ -70,13 +70,15 @@
 
 .refreshButton:hover:not(:disabled),
 .cancelButton:hover,
-.retryButton:hover,
-.recoverButton:hover {
+.retryButton:hover:not(:disabled),
+.recoverButton:hover:not([aria-disabled="true"]) {
   color: #fff;
   background: rgba(47, 128, 237, 0.18);
 }
 
-.refreshButton:disabled {
+.refreshButton:disabled,
+.retryButton:disabled,
+.recoverButton[aria-disabled="true"] {
   cursor: wait;
   opacity: 0.72;
 }
@@ -146,6 +148,16 @@
   display: none;
 }
 
+.statusArea[data-terminal-failure="true"] {
+  border-color: rgba(239, 83, 80, 0.58);
+  background: #21191f;
+}
+
+.statusArea[data-terminal-failure="true"] .statusLine > span:first-child {
+  color: #ffd0cc;
+  font-weight: 600;
+}
+
 .statusLine {
   min-width: 0;
   display: flex;
@@ -178,11 +190,11 @@
   white-space: normal;
 }
 
-.resultSummary > span:nth-child(2) {
+.resultSummary > span:nth-child(2)[data-alert="true"] {
   color: var(--refresh-warning);
 }
 
-.resultSummary > span:nth-child(3) {
+.resultSummary > span:nth-child(3)[data-alert="true"] {
   color: #f4aaa6;
 }
 
@@ -194,8 +206,17 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--refresh-warning);
+  color: #b3d5ff;
+  background: #1c3451;
+  border-radius: 4px;
+  padding-inline: 6px;
   white-space: nowrap;
+}
+
+.retryCount[data-alert="true"] {
+  color: #ffd0cc;
+  background: rgba(180, 47, 47, 0.34);
+  box-shadow: inset 0 0 0 1px rgba(239, 83, 80, 0.42);
 }
 
 .progressTrack {
@@ -224,6 +245,17 @@
   white-space: nowrap;
 }
 
+.queues {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--refresh-muted);
+}
+
 .retryDetails {
   min-width: 0;
   border-top: 1px solid rgba(174, 189, 208, 0.16);
@@ -247,8 +279,144 @@
 .retryHint {
   margin: 0;
   color: var(--refresh-muted);
+  font-size: 13px;
+  line-height: 18px;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.identityDetails {
+  min-width: 0;
+  border-top: 1px solid rgba(174, 189, 208, 0.16);
+  padding-top: 3px;
+}
+
+.identityDetails > summary {
+  min-height: 32px;
+  padding-block: 6px;
+  border-radius: 4px;
+  color: #b7d2f5;
+  cursor: pointer;
+}
+
+.identityContent {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 3px;
+  padding: 6px 7px;
+  border-radius: 4px;
+  background: rgba(47, 128, 237, 0.06);
+}
+
+.identityContent p {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.identityContent strong {
+  color: #d8e3f1;
+}
+
+.identityContent span {
+  min-width: 0;
+  color: #b7d2f5;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Long desktop queues can be narrowed without changing the queue itself. The
+ * action button and its count remain outside this local details-only filter. */
+.queueResults {
+  display: contents;
+}
+
+.queueFilter {
+  display: none;
+}
+
+.queueFilter[data-filtered="true"] {
+  display: grid;
+}
+
+.queueEmpty {
+  margin: 5px 0 0;
+  color: var(--refresh-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.rawHint,
+.rawDetails {
+  min-height: 36px;
+  margin-top: 5px;
+  color: var(--refresh-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.rawHint {
+  margin-bottom: 0;
+}
+
+.rawDetails {
+  border-top: 1px solid rgba(174, 189, 208, 0.16);
+  padding-top: 3px;
+}
+
+.queues > :is(.retryDetails, .unfinishedDetails):not([open]) + .rawDetails {
+  display: none;
+}
+
+.rawDetails > summary {
+  min-height: 36px;
+  padding-block: 8px;
+  border-radius: 4px;
+  color: #b7d2f5;
+  cursor: pointer;
+}
+
+.rawContent {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.rawInstrument {
+  min-width: 0;
+  padding: 5px;
+  border-radius: 4px;
+  background: rgba(47, 128, 237, 0.06);
+}
+
+.rawInstrument > strong {
+  display: block;
+  margin-bottom: 3px;
+  color: #d8e3f1;
+  overflow-wrap: anywhere;
+}
+
+.rawInstrument p {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 5px;
+  margin: 2px 0 0;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.rawInstrument p > span:first-child {
+  color: #b7d2f5;
+}
+
+.rawInstrument p > span:last-child {
+  min-width: 0;
+  color: #d8e3f1;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .failureList,
@@ -259,10 +427,19 @@
 }
 
 .failureList {
+  position: relative;
   max-height: 220px;
   overflow: auto;
   display: grid;
   gap: 5px;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.failureList:focus-visible,
+.unfinishedList:focus-visible {
+  outline: 2px solid #a9c8ff;
+  outline-offset: 2px;
 }
 
 .failureItem {
@@ -270,6 +447,22 @@
   padding: 4px 5px;
   border-radius: 4px;
   background: rgba(231, 199, 111, 0.06);
+}
+
+.failureList[role="listbox"] .failureItem,
+.unfinishedList[role="listbox"] .unfinishedItem {
+  cursor: pointer;
+}
+
+.failureList[role="listbox"] .failureItem[aria-selected="true"],
+.unfinishedList[role="listbox"] .unfinishedItem[aria-selected="true"] {
+  outline: 1px solid rgba(169, 200, 255, 0.72);
+  background: rgba(47, 128, 237, 0.14);
+}
+
+.failureList[role="listbox"] .failureItem[data-active="true"],
+.unfinishedList[role="listbox"] .unfinishedItem[data-active="true"] {
+  box-shadow: inset 2px 0 #a9c8ff;
 }
 
 .failureInstrument {
@@ -338,6 +531,7 @@
 }
 
 .unfinishedList {
+  position: relative;
   max-height: 180px;
   overflow: auto;
   margin: 4px 0 0;
@@ -345,6 +539,8 @@
   display: grid;
   gap: 4px;
   list-style: none;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 .unfinishedItem {
@@ -369,7 +565,7 @@
 }
 
 .unfinishedItem > span:nth-child(2) {
-  color: var(--refresh-warning);
+  color: #b7d2f5;
   text-align: right;
 }
 
@@ -377,6 +573,14 @@
   grid-column: 1 / -1;
   color: var(--refresh-muted);
   font-size: inherit;
+}
+
+.unfinishedItem > .persistenceNote {
+  color: #b7d2f5;
+}
+
+.unfinishedItem > .nextStepNote {
+  color: #d8e3f1;
 }
 
 .retryButton {
@@ -397,6 +601,16 @@
   background: rgba(47, 128, 237, 0.08);
 }
 
+.recoverButton[data-alert="true"] {
+  border-color: rgba(239, 83, 80, 0.48);
+  color: #ffd0cc;
+  background: rgba(180, 47, 47, 0.18);
+}
+
+.unfinishedDetails[data-alert="true"] > summary strong {
+  color: #ffd0cc;
+}
+
 .spin {
   animation: spin 900ms linear infinite;
 }
@@ -413,6 +627,188 @@
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (min-width: 1024px) {
+  :global(.data-management-card) .root {
+    max-width: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    column-gap: 8px;
+  }
+
+  :global(.data-management-card) .scope {
+    display: inline;
+  }
+
+  :global(.data-management-card) .statusArea {
+    gap: 8px;
+    margin: 10px 0 4px;
+    padding: 10px 12px;
+    font-size: 13px;
+    line-height: 18px;
+    box-shadow: none;
+  }
+
+  :global(.data-management-card) .resultSummary {
+    grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
+    gap: 6px;
+  }
+
+  .resultSummary > span {
+    padding-block: 6px;
+    background: var(--refresh-surface);
+    text-align: center;
+    border-radius: 4px;
+  }
+
+  .queues:has(.retryDetails):has(.unfinishedDetails) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  /* Queue headers and search controls stay in row one. A selected raw source
+   * is a separate row, so a long source can span the desktop columns without
+   * moving the other queue or changing its search position. */
+  .queues > :is(.retryDetails, .unfinishedDetails) {
+    grid-row: 1;
+  }
+
+  /* Long originals are siblings of the queues. Leave the row automatic so
+     two open sources never occupy the same cells. Short text stays inline. */
+  .queues > .rawDetails {
+    grid-column: 1 / -1;
+    min-width: 0;
+    scroll-margin-block: 16px;
+  }
+
+  .queues :is(.failureList, .unfinishedList) {
+    max-height: 232px;
+    border-bottom: 1px solid var(--refresh-border);
+    padding-bottom: 4px;
+  }
+
+  /* Reserve the list and its three-line help together. Short results
+     bring the original text closer without scrolling the search box. */
+  .queueFilter + .queueResults {
+    display: flow-root;
+    min-height: calc(4px + 232px + 5px + 3 * 18px);
+  }
+
+  /* Once filtering brings up a full-width source, let the taller column
+     determine its position. Use the same space before and after expansion
+     so the disclosure stays under the pointer. */
+  .queues:has(> .rawDetails):has(.queueFilter[data-filtered="true"]) {
+    row-gap: 6px;
+  }
+
+  .queues:has(> .rawDetails):has(.queueFilter[data-filtered="true"]) .queueResults {
+    /* Still reserve the list itself. Only the three-line hint is redundant
+       once the full-width source is present. */
+    min-height: calc(4px + 232px + 5px + 8px);
+  }
+
+  .queueResults > ul:empty {
+    display: none;
+  }
+
+  .queueEmpty {
+    margin-top: 4px;
+  }
+
+  .unfinishedItem {
+    column-gap: 0;
+  }
+
+  .unfinishedItem > span:first-child {
+    padding-right: 5px;
+  }
+
+  .failureInstrument,
+  .unfinishedItem > span {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #182436;
+  }
+
+  .queueFilter {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: auto minmax(120px, 1fr) auto;
+    align-items: center;
+    gap: 4px 6px;
+    margin-top: 5px;
+    color: var(--refresh-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .queueFilter label {
+    color: #d8e3f1;
+    white-space: nowrap;
+  }
+
+  .queueFilter input {
+    min-width: 0;
+    width: 100%;
+    min-height: 28px;
+    padding: 3px 6px;
+    border: 1px solid rgba(174, 189, 208, 0.28);
+    border-radius: 4px;
+    color: #e7effb;
+    background: rgba(10, 20, 34, 0.58);
+    font: inherit;
+  }
+
+  .queueFilter button {
+    min-height: 28px;
+    padding: 3px 7px;
+    border: 1px solid rgba(174, 189, 208, 0.25);
+    border-radius: 4px;
+    color: #b7d2f5;
+    background: rgba(47, 128, 237, 0.08);
+    cursor: pointer;
+    font: inherit;
+    white-space: nowrap;
+  }
+
+  .queueFilter button:disabled {
+    cursor: default;
+    opacity: 0.55;
+  }
+
+  .queueFilter button:hover:not(:disabled) {
+    color: #fff;
+    background: rgba(47, 128, 237, 0.18);
+  }
+
+  .queueFilter small {
+    grid-column: 1 / -1;
+    color: var(--refresh-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .rawHint,
+  .rawDetails {
+    box-sizing: border-box;
+    min-height: 40px;
+  }
+
+  .failureInstrument :is(strong, small) {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  :global(.data-management-card) .root[data-running="true"],
+  :global(.data-management-card) .root[data-preparing="true"] {
+    min-height: var(--refresh-idle-height, 0);
+  }
+
+  :global(.data-management-card) .actionRow {
+    flex-basis: 100%;
   }
 }
 

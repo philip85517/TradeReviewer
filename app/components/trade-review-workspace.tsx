@@ -3,7 +3,6 @@
 import { createWorkspaceViewActions, useWorkspaceRoomState, useWorkspaceRooms } from "./workspace/use-workspace-rooms";
 import { useWorkspaceEvidence, useDirectoryAuthority } from "./workspace/use-directory-authority";
 import { DirectReviewEntry, type StrategyReviewTarget } from "./workspace/strategy-review-entry";
-import { WorkspaceLibraryPage } from "./workspace/workspace-library-page";
 import { WorkspaceDataPage } from "./workspace/workspace-data-page";
 import { WorkspaceSettingsPage } from "./workspace/workspace-settings-page";
 import { WorkspaceInsightsPage } from "./workspace/workspace-insights-page";
@@ -49,6 +48,7 @@ import { fullLibraryBrowse } from './home/full-library';
 import { roomTodayKey } from "../lib/reviews/trading-room-scope";
 import { BookOpenCheck } from "lucide-react";
 import { WorkspaceStockData } from "./workspace/workspace-stock-data";
+import { WorkspaceModuleLoading } from "./workspace-connecting";
 import { WorkspaceDashboardPage, WorkspaceDashboardFooter } from "./workspace/workspace-dashboard-page";
 import { useWorkspaceGlobalTools } from "./workspace/workspace-global-tools";
 import { tradeRepairClient } from "../lib/storage/trade-repair-client";
@@ -68,7 +68,6 @@ import { episodePlanAtCursor } from "../lib/reviews/review-metrics";
 import type { EpisodeReviewRecord } from "../lib/reviews/types";
 import type { ActiveAliasLoader } from "../lib/storage/migration-browser-alias";
 import type { SqliteHttpClient } from "../lib/storage/sqlite-http-client";
-import { exportLegacyBrowserState } from "../lib/storage/browser-state-export";
 import { buildTradeEpisodes } from "../lib/trades/episodes";
 import type { TradeExecution } from "../lib/trades/types";
 import type { ScreenshotImportDependencies } from "./import/use-screenshot-import";
@@ -85,6 +84,29 @@ import {
   WorkspaceImportInputs,
 } from "./workspace/workspace-import";
 import type { ReviewDashboardProps } from "./workspace/workspace-dashboard-contract";
+
+const exportLegacyBrowserState: NonNullable<TradeReviewWorkspaceProps["legacyStateExporter"]> = async options => {
+  const legacy = await import("../lib/storage/browser-state-export");
+  return legacy.exportLegacyBrowserState(options);
+};
+
+// Start alongside directory hydration. Rendering a new lazy boundary only
+// after the directory commits would add a second fallback frame to cold visits.
+function useLibraryPage(active: boolean) {
+  type Page = typeof import("./workspace/workspace-library-page");
+  const [page, setPage] = useState<Page | { error: unknown }>();
+  useEffect(() => {
+    if (!active || page) return;
+    let current = true;
+    void import("./workspace/workspace-library-page").then(
+      module => { if (current) setPage(module); },
+      error => { if (current) setPage({ error }); },
+    );
+    return () => { current = false; };
+  }, [active, page]);
+  if (page && "error" in page) throw page.error;
+  return page;
+}
 
 function WorkspaceLazyFallback() {
   return <div aria-hidden="true" style={{ minWidth: 0, minHeight: "100%", flex: "1 1 auto" }} />;
@@ -159,6 +181,8 @@ export function TradeReviewWorkspace({
   const { setMarketStates, setQuoteBatch, setHydratedMarketIds } = bootstrapMarket;
 
   const reviewLayout = useReviewLayout();
+  const [summaryEpisode, setSummaryEpisode] = useState<string | null>(null);
+  const reviewStageRef = useRef<HTMLDivElement>(null);
   const {
     layout, stockDrawerOpen, setStockDrawerOpen, setDrawerOpen, setImportManagementOpen,
   } = reviewLayout;
@@ -170,6 +194,7 @@ export function TradeReviewWorkspace({
     setLibraryFocusRestoreOverride, libraryFocusReturnTrigger, setLibraryFocusReturnTrigger,
     aliasRecoveryState, setAliasRecoveryState, aliasRecoveryError, setAliasRecoveryError,
     aliasRecoveryAttempt, setAliasRecoveryAttempt,
+    activeAliases, setActiveAliases,
   } = useWorkspaceScopeState(homeLibraryEntry);
   const liveList = useLiveListLocation(formalSimulationEntry && !showDemo, sharedScope, homeActivityRange);
   const { showToast } = useToast();
@@ -179,6 +204,7 @@ export function TradeReviewWorkspace({
   const initialWorkspaceView: WorkspaceView = initialView ??
     (homeLibraryEntry || !Dashboard ? "library" : showDemo ? "review" : "dashboard");
   const roomState = useWorkspaceRoomState({
+    sharedScope,
     initialWorkspaceView,
     initialDashboardOpened: Boolean(Dashboard) && !showDemo && !homeLibraryEntry,
     initialReviewReturnView: Dashboard && !showDemo ? "dashboard" : "library",
@@ -191,6 +217,7 @@ export function TradeReviewWorkspace({
     libraryBrowseState, setLibraryBrowseState, libraryBrowseByNature, libraryFocusByNature, setLibraryFocusByNature,
     librarySourceSnapshot, setLibrarySourceSnapshot, dashboardRestoreContext, setDashboardRestoreContext,
     reviewQueueIds, setReviewQueueIds, navigationNotice, setNavigationNotice, activeView,
+    libraryQueueSelection, setLibraryQueueSelection,
     dashboardOpened, settingsOpened, reviewReturnView, setReviewReturnView, dataTab, setDataTab,
     recallLeaveGuardRef, dataCheckAliveRef, fullDataRevealHandlerRef, navigationAttemptRef,
     liveRevision, reloadForNavigation, workspaceRoot, notificationOrigin,
@@ -234,12 +261,14 @@ export function TradeReviewWorkspace({
   const { setActiveTool, setSelectedDrawingId, setLayersOpen } = chartTools;
   const [importedExecutions, setImportedExecutions] = useState<TradeExecution[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
+  const [chartSettingsError, setChartSettingsError] = useState<string | null>(null);
   const [reviewsHydrated, setReviewsHydrated] = useState(false);
   const [suggestionDecisions, setSuggestionDecisions] = useState<TagSuggestionRecord[]>([]);
   const [suggestionsHydrated, setSuggestionsHydrated] = useState(false);
   const [libraryTarget, setLibraryTarget] = useState<TradeLibraryTarget>();
   const [hydrated, setHydrated] = useState(false);
   const [storageState, setStorageState] = useState<StorageState>("loading");
+  const libraryPage = useLibraryPage(activeView === "library");
   const {
     episodeReviews, setEpisodeReviews, recallSummariesByEpisode,
     setRecallSummariesByEpisode, handleRecallSaved, saveReview,
@@ -407,7 +436,7 @@ export function TradeReviewWorkspace({
     scopeRequestGeneration: sharedScopeRequestGeneration,
     scopeByNature: sharedScopeByNature, focusInteractionGeneration,
     isScoped, ensureFull, setRetained, libraryBrowseByNature,
-    setLibraryBrowseState, setLibraryFocusRestoreOverride,
+    setLibraryBrowseState, setLibraryFocusRestoreOverride, setLibraryQueueSelection,
   });
 
   useEffect(() => {
@@ -419,6 +448,7 @@ export function TradeReviewWorkspace({
   }, [libraryDataScope.isScoped, sharedScope.nature, sharedScope.simulationRunId, sharedSimulationRunOptions, tradeLibraryEntries.length, updateSharedScope]);
   const cash = useWorkspaceCash({
     activeView, settingsOpened, showDemo, sharedScope, sharedAccountOptions,
+    initialCashReady: hydrated,
     instrumentMetadata, fxSnapshot, importedExecutions,
   });
   const qualityInput = useMemo(
@@ -435,7 +465,8 @@ export function TradeReviewWorkspace({
   );
 
   const pendingReviewInstrumentIds = useMemo(() => tradeLibraryEntries.filter((entry) => entry.reviewedEpisodeCount < entry.episodeCount).map((entry) => entry.instrument.id), [tradeLibraryEntries]);
-  const needsTagSuggestions = activeView !== "review" || !selectedImportedInstrument;
+  const needsTagSuggestions = activeView === "library" || activeView === "insights" ||
+    (activeView === "review" && !selectedImportedInstrument);
   const { tagSuggestions, confirmSuggestion, editSuggestion, rejectSuggestion, revokeSuggestion } =
     useWorkspaceTagSuggestions({
       needsTagSuggestions, tradeLibraryEntries, marketDataCandles, storageClient,
@@ -445,7 +476,7 @@ export function TradeReviewWorkspace({
     activeView, scopedTradeLibraryEntries,
     sharedAccountOptions,
     tradeLibraryEntries,
-    needsInsightEpisodeContexts: activeView !== "review" || !selectedImportedInstrument,
+    needsInsightEpisodeContexts: needsTagSuggestions,
     marketDataCandles,
     marketDataStatuses,
     suggestionDecisions,
@@ -533,7 +564,7 @@ export function TradeReviewWorkspace({
       },
       directory: {
         setStoredInstruments, setRecallSummariesByEpisode, setDirectoryPage,
-        setSharedScope, setSharedScopeRestored,
+        setSharedScope, setSharedScopeRestored, setActiveAliases,
       },
       publication: { setEvidencePublication, setImportedExecutions, setImportHistory, setRetained },
       reviews: {
@@ -669,10 +700,21 @@ export function TradeReviewWorkspace({
   const strategySource = directSource === "strategy" && activeView === "review" && reviewReturnView === "library";
   const navigationView = activeView === "review" && !showDemo && selectedImportedInstrument ? reviewReturnView : activeView;
   const currentRoom = navigationView === "dashboard" ? "home" : navigationView === "review" ? null : navigationView;
+  // A notification can switch rooms before the dialog mounts. Its original
+  // trigger may have been unmounted by the time normal modal cleanup runs.
+  const restoreNotificationFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (dataTarget || !restoreNotificationFocus.current) return;
+    restoreNotificationFocus.current = false;
+    if (activeView === "data" && document.activeElement === document.body) {
+      workspaceRoot.current?.querySelector<HTMLButtonElement>("[data-notification-trigger]")?.focus({ preventScroll: true });
+    }
+  }, [activeView, dataTarget, workspaceRoot]);
+
   const navInert = stockDrawerOpen || Boolean(dataTarget);
   const { shell, workspaceHistory, selectRoom, leaveWorkspace } = useWorkspaceRooms({
     enabled: Boolean(formalSimulationEntry && !showDemo),
-    contentReady: Boolean(directoryPage || storageState === "ready"),
+    contentReady: Boolean(directoryPage || storageState === "ready") && (activeView !== "library" || Boolean(libraryPage)),
     current: strategySource ? "strategy" : currentRoom ?? "library", inert: navInert, activeView, root: workspaceRoot,
     homeReturnTo: homeLibraryEntry?.returnTo, librarySourceSnapshot,
     onReturnToDashboardSource: returnToDashboardSource,
@@ -704,6 +746,7 @@ export function TradeReviewWorkspace({
     episodeContexts: insights.insightEpisodeContexts, confirmSuggestion, editSuggestion, rejectSuggestion, revokeSuggestion,
   });
   const sidebars = activeView === "review" ? createWorkspaceEpisodeSidebar({
+    hideTradeSummary: !showDemo && !!selectedEpisode && summaryEpisode !== selectedEpisode.id,
     reviewLayout, pendingReviewInstrumentIds, importedInstruments, reviewInstrumentIds, showDemo, importError, importOrchestrator,
     revealedDemoExecutions: demoSnapshot.executions, selectedInstrumentId, selectInstrument,
     marketDataStatuses, marketDataLabels, startMarketDataUpdate, failedMarketDataIds, marketDataRefresh,
@@ -711,7 +754,7 @@ export function TradeReviewWorkspace({
   const demoReview = activeView === "review" && showDemo ? createWorkspaceDemoReview({
     fallback: <WorkspaceLazyFallback />, initialFrame, chartTools, layout: reviewLayout,
     playback: { requestFrame, setPlaying, setHistoryMode },
-    actions: { activeCursor, timeframe, storageClient, setDrawingHistory, setImportError, setSettings },
+    actions: { activeCursor, timeframe, storageClient, setDrawingHistory, setImportError, setChartSettingsError, setSettings },
     chart: {
       revealRequest: demoRevealRequest, playing, speed, drawingHistory, settings,
       instruments: reviewInstruments, review: activeReview, visiblePlan: activePlan,
@@ -746,6 +789,7 @@ export function TradeReviewWorkspace({
         onReturnToReview={() => setActiveView("review")}
       />
       {importError && !pendingImport && activeView !== "data" && <p role="alert" className="navigation-notice">{importError}</p>}
+      {chartSettingsError && activeView !== "data" && <p role="alert" className="navigation-notice chart-settings-save-error chart-settings-save-error-global">{chartSettingsError}</p>}
       {activeDrawingSaveError && !selectedImportedInstrument && <p role="alert" className="navigation-notice">复盘状态保存失败 · {activeDrawingSaveError}<button type="button" disabled={activeDrawingSavePending} onClick={() => void retryDrawingState(activeEpisodeId).catch(() => undefined)}>重试保存复盘状态</button></p>}
       {!importPanelVisible && importStatus}
       {navigationNotice && activeView !== "data" && <p role="alert" className="navigation-notice">{navigationNotice}<button type="button" onClick={() => setNavigationNotice(null)}>关闭提示</button></p>}
@@ -788,7 +832,7 @@ export function TradeReviewWorkspace({
         )}
         {activeView === "data" && (
           <WorkspaceDataPage
-            fallback={<WorkspaceLazyFallback />}
+            fallback={<WorkspaceModuleLoading title="正在加载数据管理" message="正在准备导入记录与行情更新…" />}
             data={{
               showDemo, ownsDecodedBootstrap, importedExecutions, importHistory, importActions,
               scopeControls: workspaceScopeControls, globalTools: workspaceGlobalUtilities("data"),
@@ -823,45 +867,50 @@ export function TradeReviewWorkspace({
             scopeTools={workspaceGlobalSearch}
             fxSlot={resolvedFxSlot}
             onCommitted={reloadAfterMigrationCommit}
+            activeAliases={initialWorkspaceView === "settings" && !storageClientOverride && !activeAliasLoaderOverride
+              ? activeAliases : undefined}
             accountOptions={sharedAccountOptions}
             entries={scopedTradeLibraryEntries}
             sharedScope={sharedScope}
             cash={cash}
-            fallback={<WorkspaceLazyFallback />}
+            fallback={<WorkspaceModuleLoading title="正在加载设置" message="正在准备账户与参考资本配置…" />}
           />
         )}
         {activeView === "library" ? (
-          <WorkspaceLibraryPage
-            {...{
-              homeLibraryEntry, libraryDataScope, directoryPage, formalSimulationEntry, showDemo,
-              tradeLibraryEntries, homeActivityRange, localizeVisibleOnly, hydrated, quotedEntry: Boolean(quotedEntry),
-              hydratedMarketIds, marketDataDailyStatuses, librarySourceSnapshot, libraryBrowseState,
-              libraryFocusRestoreOverride, libraryFocusByNature, libraryFocusReturnTrigger, selectRoom,
-              returnToDashboardSource, clearHomeActivityRange, requireAuthoritative, saveEpisodeReview,
-              openDataCheck, startMarketDataUpdate, localizeLibraryPage, changeLibraryScope, claimDirectoryMount,
-              requireCurrentStock, setDetailDailyId, deferNavigation, withCurrentTrades, showSearchResult,
-              importedInstruments, selectImportedSummary, setNavigationNotice, setReviewQueueIds, setLibraryCandidateIds,
-              setHistoryMode, setActivePanelTab, setReviewReturnView, setLibraryTarget, setActiveView,
-              setLibraryFocusByNature, liveList, libraryBrowseByNature, setLibraryFocusRestoreOverride,
-              setLibraryFocusReturnTrigger, sharedScope, sharedAccountOptions, sharedSimulationRunOptions,
-              sharedSimulationHasMissingRun, instrumentMetadata, marketDataStatuses, marketDataLabels,
-              localizedMetadataFailures, reviewsHydrated, reviewExtras,
-            }}
-            directory={directory.model}
-            entries={directoryPage ? directory.entries : scopedTradeLibraryEntries}
-            onOpenSimulation={() => leaveWorkspace(libraryModeHref("simulation"))}
-            roomFxSnapshot={liveLibrary ? libraryFxSnapshot : fxSnapshot}
-            roomFxUpdating={libraryFxUpdating}
-            roomFxUpdateFailed={liveLibrary && !libraryFxUpdating && Boolean(libraryFx?.failed || fxRates.error)}
-            candlesByInstrument={marketDataCandles}
-            timeframe={legacyTimeframe}
-            onTimeframeChange={next => {
-              if (next === "1D" || next === "1W") setLegacyTimeframe(next);
-            }}
-            target={libraryTarget}
-            globalSearch={workspaceGlobalSearch}
-            globalTools={workspaceGlobalUtilities("library")}
-          />
+          !libraryPage ? <WorkspaceLazyFallback /> : (
+            <libraryPage.WorkspaceLibraryPage
+              {...{
+                homeLibraryEntry, libraryDataScope, directoryPage, formalSimulationEntry, showDemo,
+                tradeLibraryEntries, homeActivityRange, localizeVisibleOnly, hydrated, quotedEntry: Boolean(quotedEntry),
+                hydratedMarketIds, marketDataDailyStatuses, librarySourceSnapshot, libraryBrowseState,
+                libraryFocusRestoreOverride, libraryFocusByNature, libraryFocusReturnTrigger, selectRoom,
+                returnToDashboardSource, clearHomeActivityRange, requireAuthoritative, saveEpisodeReview,
+                openDataCheck, startMarketDataUpdate, localizeLibraryPage, changeLibraryScope, claimDirectoryMount,
+                requireCurrentStock, setDetailDailyId, deferNavigation, withCurrentTrades, showSearchResult,
+                importedInstruments, selectImportedSummary, setNavigationNotice, setReviewQueueIds, setLibraryCandidateIds,
+                queueSelection: libraryQueueSelection, onQueueSelectionChange: setLibraryQueueSelection,
+                setHistoryMode, setActivePanelTab, setReviewReturnView, setLibraryTarget, setActiveView,
+                setLibraryFocusByNature, liveList, libraryBrowseByNature, setLibraryFocusRestoreOverride,
+                setLibraryFocusReturnTrigger, sharedScope, sharedAccountOptions, sharedSimulationRunOptions,
+                sharedSimulationHasMissingRun, instrumentMetadata, marketDataStatuses, marketDataLabels,
+                localizedMetadataFailures, reviewsHydrated, reviewExtras,
+              }}
+              directory={directory.model}
+              entries={directoryPage ? directory.entries : scopedTradeLibraryEntries}
+              onOpenSimulation={() => leaveWorkspace(libraryModeHref("simulation"))}
+              roomFxSnapshot={liveLibrary ? libraryFxSnapshot : fxSnapshot}
+              roomFxUpdating={libraryFxUpdating}
+              roomFxUpdateFailed={liveLibrary && !libraryFxUpdating && Boolean(libraryFx?.failed || fxRates.error)}
+              candlesByInstrument={marketDataCandles}
+              timeframe={legacyTimeframe}
+              onTimeframeChange={next => {
+                if (next === "1D" || next === "1W") setLegacyTimeframe(next);
+              }}
+              target={libraryTarget}
+              globalSearch={workspaceGlobalSearch}
+              globalTools={workspaceGlobalUtilities("library")}
+            />
+          )
         ) : activeView !== "dashboard" && activeView === "insights" ? (
           <WorkspaceInsightsPage
             insights={insights}
@@ -887,7 +936,7 @@ export function TradeReviewWorkspace({
             }}
           />
         ) : activeView === "review" ? (
-          <>
+          <div ref={reviewStageRef} className="review-stage">
             {sidebars?.stockDrawer}
             <div className="review-content" inert={navInert}>
             {demoReview?.navigation}
@@ -924,6 +973,8 @@ export function TradeReviewWorkspace({
                 episodeSidebar={sidebars?.managementSidebar}
                 storageClient={storageClient}
                 workspace={{
+                  fullscreenTarget: reviewStageRef,
+                  onTradeSummaryEpisodeChange: setSummaryEpisode,
                   evidencePublication: currentPublication,
                   evidenceClient: storageClient,
                   reloadEvidence: reloadAfterMigrationCommit,
@@ -945,6 +996,7 @@ export function TradeReviewWorkspace({
                   importedTimelineCandles,
                   candlesByTimeframe: recallCandlesByTimeframe,
                   settings,
+                  chartSettingsError,
                   initialDrawings: drawingHistory.present,
                   onEpisodeChange: selectEpisode,
                   onInstrumentChange: selectInstrument,
@@ -952,13 +1004,13 @@ export function TradeReviewWorkspace({
                 {...{
                   importedAvailability, selectedMarketState, retryMarketRead, marketDataJobs,
                   invalidatePendingImportedReplayRestore, setTimeframe, enqueueImportedTimeframeState,
-                  setSettings, setImportError, startMarketDataUpdate, openDataCheck,
+                  setSettings, setImportError, setChartSettingsError, startMarketDataUpdate, openDataCheck,
                   returnFromReview, reviewReturnView: strategySource ? "strategy" : reviewReturnView,
                 }}
               />
             ) : demoReview?.chart}
             </div>
-          </>
+          </div>
         ) : null}
       </div>
 
@@ -976,7 +1028,10 @@ export function TradeReviewWorkspace({
             hydratedMarketIds, startMarketDataUpdate, storageClient,
             episodeReviews, reviewStates, currentEpisodeIds,
           }}
-          onClose={() => setDataTarget(undefined)}
+          onClose={() => {
+            restoreNotificationFocus.current = dataTarget.origin === "notification";
+            setDataTarget(undefined);
+          }}
           onRevise={reviseCurrentTrades}
           loadHistory={tradeRepairClient.history}
           onSupplement={scope => {

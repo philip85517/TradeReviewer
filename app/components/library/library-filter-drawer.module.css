@@ -6,7 +6,7 @@
 
 .drawer {
   position: fixed;
-  z-index: 80;
+  z-index: var(--z-drawer-overlay);
   inset: auto;
   display: flex;
   flex-direction: column;

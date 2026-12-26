@@ -8,7 +8,13 @@ import { hasResolvedLiveAccount } from "./library-account-directory";
 import type { LiveIndexCounts, LiveIndexStatus } from "./live-index-contract";
 import type { LiveDirectoryBootstrap } from "./sqlite-contracts";
 import { isLiveCounts, isLiveCatalog, isLiveFillPage } from "./live-projection-guards";
-import { liveFillPage, LIVE_FILL_PAGE_SIZE, type LiveFillPage } from "../trades/live-fills";
+import { parsePublishedJson } from "./published-json";
+import { LIVE_FILL_PAGE_SIZE } from "../trades/live-fills";
+
+// Preserve the established storage-module import paths for callers while the
+// pure publication readers live in their own modules.
+export { readLiveFillPage, type LiveFillPageOptions } from "./live-fill-reader";
+export { parsePublishedJson } from "./published-json";
 
 // Bump when the pairing rules, serialization or raw row mapping change.
 // Rebuild indexes that could have paired tied fills before normalizing
@@ -65,116 +71,6 @@ export function parseLiveBridge(value: string): LiveBridgeTuple[] | null {
         typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
   }
   return parsed as LiveBridgeTuple[];
-}
-
-/** Treat malformed JSON in a verified publication as a cache miss. */
-export function parsePublishedJson(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch (error) {
-    if (error instanceof SyntaxError) return null;
-    throw error;
-  }
-}
-
-/** The caller verifies the entire publication seal. Decode only the requested JSON line. */
-export type LiveFillPageOptions = {
-  descending?: boolean;
-  from?: string;
-  to?: string;
-};
-
-type FillPublicationCache = {
-  body: string;
-  fills: LiveFillPage["rows"];
-  range?: FilteredFillCache;
-};
-
-type FilteredFillCache = {
-  key: string;
-  fills: LiveFillPage["rows"];
-  episodeIds: string[];
-};
-
-// A verified directory row is request-scoped to the current publication. The
-// weak key lets a replaced publication release its decoded fills with the row;
-// no unbounded cache keyed by response text is retained.
-const fillPublicationCache = new WeakMap<object, FillPublicationCache>();
-
-function parsePublishedFills(body: string): LiveFillPage["rows"] | null {
-  const catalogEnd = body.indexOf("\n");
-  if (catalogEnd < 0) return null;
-  const fills: LiveFillPage["rows"] = [];
-  let start = catalogEnd + 1;
-  for (let pageNumber = 1; ; pageNumber++) {
-    const end = body.indexOf("\n", start);
-    const result = parsePublishedJson(body.slice(start, end < 0 ? undefined : end));
-    if (!isLiveFillPage(result, pageNumber)) return null;
-    fills.push(...result.rows);
-    if (end < 0) break;
-    start = end + 1;
-  }
-  return fills;
-}
-
-function copyLiveFillPage(page: LiveFillPage): LiveFillPage {
-  return {
-    ...page,
-    rows: page.rows.map(row => ({ ...row, episodeIds: [...row.episodeIds] })),
-    ...(page.episodeIds ? { episodeIds: [...page.episodeIds] } : {}),
-  };
-}
-
-/** Return a defensive response copy for paths that scan the publication. */
-export function readLiveFillPage(body: string, page: number, options?: LiveFillPageOptions, publication?: object): LiveFillPage | null {
-  if (!Number.isSafeInteger(page) || page < 1) return null;
-  const hasDateFilter = Boolean(options?.from || options?.to);
-  if (!options || (!options.descending && !hasDateFilter)) {
-    let start = 0;
-    for (let i = 0; i < page; i++) {
-      const newline = body.indexOf("\n", start);
-      if (newline < 0) return null;
-      start = newline + 1;
-    }
-    const end = body.indexOf("\n", start);
-    const result = parsePublishedJson(body.slice(start, end < 0 ? undefined : end));
-    return isLiveFillPage(result, page) ? result : null;
-  }
-
-  const cached = publication && fillPublicationCache.get(publication);
-  let publicationCache = cached;
-
-  const fills = cached?.body === body
-    ? cached.fills
-    : parsePublishedFills(body);
-  if (!fills) return null;
-  if (publication && (!cached || cached.body !== body)) {
-    publicationCache = { body, fills };
-    fillPublicationCache.set(publication, publicationCache);
-  }
-
-  // Keep descending, no-date reads on the original full-publication
-  // validation path, but do not run an identity filter over every fill.
-  if (!hasDateFilter) return copyLiveFillPage(liveFillPage(fills, page, options.descending));
-
-  // Filtered requests need the complete publication sequence before slicing;
-  // taking a page first would make a narrow date range depend on page layout.
-  const rangeKey = JSON.stringify([options.from ?? null, options.to ?? null]);
-  let filtered = publicationCache?.range?.key === rangeKey ? publicationCache.range : undefined;
-  if (!filtered) {
-    const rangeFills = fills.filter(fill =>
-      (!options.from || fill.tradingDate >= options.from) &&
-      (!options.to || fill.tradingDate <= options.to));
-    filtered = {
-      key: rangeKey,
-      fills: rangeFills,
-      episodeIds: [...new Set(rangeFills.flatMap(fill => fill.episodeIds))],
-    };
-    if (publicationCache) publicationCache.range = filtered;
-  }
-  const result = liveFillPage(filtered.fills, page, options.descending);
-  result.episodeIds = filtered.episodeIds;
-  return copyLiveFillPage(result);
 }
 
 export function detailDigest(directorySeal: string, instrumentId: string, body: string) {

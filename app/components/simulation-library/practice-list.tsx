@@ -18,6 +18,7 @@ type Props = {
   appliedQuery?: PracticeQuery;
   onQueryChange?: (query: PracticeQuery) => void;
   onRetry?: () => void;
+  confirmedImportReadFailure?: boolean;
   onOpen?: (key: PracticeKey, target: HTMLElement) => void;
 };
 const defaultQuery: PracticeQuery = { from: '', to: '', market: 'all', accountId: 'all', search: '', sort: 'date-asc', pageIndex: 1, pageSize: 6 };
@@ -62,7 +63,7 @@ export function PracticeSearch({ query, onQueryChange, onRefresh }: Pick<Props, 
   );
 }
 
-export function PracticeList({ historyRevision, page, error, onRefresh, pending = false, notice = '', options = null, appliedQuery, onQueryChange, onRetry, onOpen }: Props) {
+export function PracticeList({ historyRevision, page, error, onRefresh, pending = false, notice = '', options = null, appliedQuery, onQueryChange, onRetry, confirmedImportReadFailure = false, onOpen }: Props) {
   const query = appliedQuery ?? page?.query ?? defaultQuery;
   const update = (changes: Partial<PracticeQuery>) => onQueryChange?.({ ...query, ...changes });
   const label = (value: string, items: readonly { id: string; label: string }[] | undefined, all: string) => value === 'all' || !value ? all : items?.find(item => item.id === value)?.label ?? value;
@@ -71,9 +72,10 @@ export function PracticeList({ historyRevision, page, error, onRefresh, pending 
   const pageIndex = query.pageIndex;
   const firstPage = Math.max(1, Math.min(pageIndex - 1, pageCount - 2));
   const pages = Array.from({ length: Math.min(3, pageCount) }, (_, i) => firstPage + i);
+  const confirmedImportError = error.replace(/^新范围未应用：/, '');
   return (
     <div className="card practice-list">
-      <div className="practice-list-toolbar">
+      <div className="practice-list-toolbar" data-import-read-failure={error && confirmedImportReadFailure ? 'true' : undefined}>
         <div className="toolbar">
           <div>
             <h2 id="practice-list-heading" tabIndex={-1}>{page?.totalCount ?? '—'} 次练习</h2>
@@ -89,9 +91,9 @@ export function PracticeList({ historyRevision, page, error, onRefresh, pending 
           {page?.scopeNet.state === 'unknown' && page.scopeNet.reasonCode === 'missing-fx' && <span className="practice-list-fx-note practice-list-fx-note--missing">混币折算：汇率待补齐</span>}
         </div>
         <div className="practice-list-feedback">
-          {page && (error ? <span>上次结果 · 更新未生效</span> : pending ? <span>上次结果 · 更新中</span> : null)}
+          {page && (error ? <span>{confirmedImportReadFailure ? '仍显示上次结果' : '上次结果 · 更新未生效'}</span> : pending ? <span>上次结果 · 更新中</span> : null)}
           <div className="practice-list-status" role="status">
-            {error ? <>{error} {onRetry && <button type="button" onClick={onRetry}>重试</button>}</> : pending ? '加载中…' : notice || (!page ? '加载中…' : !page.rows.length ? (query.search ? '没有匹配的练习' : '暂无练习') : '')}
+            {error ? <>{confirmedImportReadFailure ? `导入已确认，列表读取失败${confirmedImportError ? `：${confirmedImportError}` : ''}` : error} {onRetry && <button type="button" onClick={onRetry}>{confirmedImportReadFailure ? '重试读取' : '重试'}</button>}</> : pending ? '加载中…' : notice || (!page ? '加载中…' : !page.rows.length ? (query.search ? '没有匹配的练习' : '暂无练习') : '')}
           </div>
         </div>
       </div>

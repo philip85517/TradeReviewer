@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { createCashClient } from "../../lib/cash/cash-client";
+import { CashClientError, createCashClient } from "../../lib/cash/cash-client";
 import {
   cashBaselineKey,
   type CashBaselineState,
@@ -27,10 +27,19 @@ import {
 } from "./cash-data";
 
 type CashAccountOption = { id: string; label: string };
+type PendingCashSave = { requestId: number; mutation: CashBaselineMutation };
+
+function cashMutationMatchesRequest(mutation: CashBaselineMutation, request: CashDataRequest): boolean {
+  if (mutation.scope.nature !== request.nature) return false;
+  if (request.nature === "simulation" && mutation.scope.simulationRunId !== request.simulationRunId) return false;
+  return request.accountIds.length === 0 || request.accountIds.includes(mutation.accountId);
+}
 
 type WorkspaceCashInput = {
   activeView: WorkspaceView;
   settingsOpened: boolean;
+  /** Delay the first read until the shell's persisted inputs have settled. */
+  initialCashReady: boolean;
   showDemo: boolean;
   sharedScope: SharedScope;
   sharedAccountOptions: readonly CashAccountOption[];
@@ -42,6 +51,7 @@ type WorkspaceCashInput = {
 export function useWorkspaceCash({
   activeView,
   settingsOpened,
+  initialCashReady,
   showDemo,
   sharedScope,
   sharedAccountOptions,
@@ -100,7 +110,9 @@ export function useWorkspaceCash({
   // The factory does not read their values; changing either creates a new identity.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- dependencies intentionally define invalidation identity
   const cashScopeKey = useMemo(() => Symbol("cash scope"), [cashScopeParameters, importedExecutions]);
-  const needsCashData = activeView === "dashboard" || settingsOpened;
+  // Bootstrap publishes metadata and executions separately. Wait for the
+  // committed scope, keeping later FX and evidence revisions as invalidations.
+  const needsCashData = initialCashReady && (activeView === "dashboard" || settingsOpened);
   // Restoring a room snapshot creates a fresh array for the same accounts.
   // A navigation-only refresh would discard a pending read-only cash retry.
   const cashAccountIds = JSON.stringify(sharedScope.accountIds);
@@ -120,14 +132,16 @@ export function useWorkspaceCash({
   const [cashSummary, setCashSummary] = useState<CashSummary | null>(null);
   const [cashSummaryScopeKey, setCashSummaryScopeKey] = useState<symbol | null>(null);
   const [cashLoading, setCashLoading] = useState(false);
-  const [cashSavingScopeKey, setCashSavingScopeKey] = useState<symbol | null>(null);
-  const cashSaving = cashSavingScopeKey === cashScopeKey;
+  const [cashSavingMutations, setCashSavingMutations] = useState<readonly PendingCashSave[]>([]);
   const [cashError, setCashError] = useState<string | null>(null);
+  const [cashReadErrorScopeKey, setCashReadErrorScopeKey] = useState<symbol | null>(null);
   const [cashSavedFact, setCashSavedFact] = useState<CashSavedFact | null>(null);
   const [cashSummaryRefreshError, setCashSummaryRefreshError] = useState<CashSummaryRefreshError | null>(null);
   const cashRequestSequence = useRef(0);
   const cashWriteSequence = useRef(0);
   const cashScopeKeyRef = useRef(cashScopeKey);
+  const cashDataRequestRef = useRef(cashDataRequest);
+  const cashSaving = cashDataRequest !== null && cashSavingMutations.some(({ mutation }) => cashMutationMatchesRequest(mutation, cashDataRequest));
   // Keep reload state out of the effect's synchronous body: a repeated scope key
   // must remain pending until the new request's own sequence settles.
   const [settledCashRequest, setSettledCashRequest] = useState<CashDataRequest | null>(null);
@@ -137,6 +151,7 @@ export function useWorkspaceCash({
       cashWriteSequence.current += 1;
     }
     cashScopeKeyRef.current = cashScopeKey;
+    cashDataRequestRef.current = cashDataRequest;
     const requestId = ++cashRequestSequence.current;
     if (!cashDataRequest) {
       return () => {
@@ -151,6 +166,7 @@ export function useWorkspaceCash({
       setCashSummary(summary);
       setCashSummaryScopeKey(cashScopeKey);
       setCashError(null);
+      setCashReadErrorScopeKey(null);
       setCashSavedFact(null);
       setCashSummaryRefreshError(null);
       setCashLoading(false);
@@ -159,6 +175,7 @@ export function useWorkspaceCash({
       setSettledCashRequest(cashDataRequest);
       setCashSummaryScopeKey(cashScopeKey);
       setCashError(error instanceof Error ? error.message : "现金数据暂时不可用");
+      setCashReadErrorScopeKey(cashScopeKey);
       setCashSummary(null);
       setCashLoading(false);
     });
@@ -168,61 +185,79 @@ export function useWorkspaceCash({
   }, [cashClient, cashDataRequest, cashScopeKey]);
 
   const refreshCashData = useCallback(async (): Promise<boolean> => {
+    const request = cashDataRequestRef.current;
+    const scopeKey = cashScopeKeyRef.current;
     const requestId = ++cashRequestSequence.current;
-    if (!cashDataRequest) return false;
+    if (!request) return false;
     setCashLoading(true);
     setCashError(null);
     setCashSummary(null);
     setCashSummaryScopeKey(null);
     try {
-      const { baselineState, summary } = await fetchCashData(cashClient, cashDataRequest);
-      if (requestId !== cashRequestSequence.current || cashScopeKey !== cashScopeKeyRef.current) return false;
-      setSettledCashRequest(cashDataRequest);
+      const { baselineState, summary } = await fetchCashData(cashClient, request);
+      if (requestId !== cashRequestSequence.current || scopeKey !== cashScopeKeyRef.current) return false;
+      setSettledCashRequest(request);
       setCashBaselineState(baselineState);
-      setCashBaselineScopeKey(cashScopeKey);
+      setCashBaselineScopeKey(scopeKey);
       setCashSummary(summary);
-      setCashSummaryScopeKey(cashScopeKey);
+      setCashSummaryScopeKey(scopeKey);
       setCashError(null);
+      setCashReadErrorScopeKey(null);
       setCashSavedFact(null);
       setCashSummaryRefreshError(null);
       return true;
     } catch (error) {
-      if (requestId !== cashRequestSequence.current || cashScopeKey !== cashScopeKeyRef.current) return false;
-      setSettledCashRequest(cashDataRequest);
-      setCashSummaryScopeKey(cashScopeKey);
+      if (requestId !== cashRequestSequence.current || scopeKey !== cashScopeKeyRef.current) return false;
+      setSettledCashRequest(request);
+      setCashSummaryScopeKey(scopeKey);
       const message = error instanceof Error ? error.message : "现金数据暂时不可用";
       setCashError(message);
-      setCashSummaryRefreshError({ scopeKey: cashScopeKey, message });
+      setCashReadErrorScopeKey(scopeKey);
+      setCashSummaryRefreshError({ scopeKey, message });
       setCashSummary(null);
       return false;
     } finally {
       if (requestId === cashRequestSequence.current) setCashLoading(false);
     }
-  }, [cashClient, cashDataRequest, cashScopeKey]);
+  }, [cashClient]);
 
   const saveCashBaseline = useCallback(async (draft: CashBaselineMutation): Promise<CashBaselineState | CashBaselineStorageState> => {
     const requestId = ++cashWriteSequence.current;
     const scopeAtWrite = cashScopeKey;
-    setCashSavingScopeKey(scopeAtWrite);
+    const pendingSave = { requestId, mutation: draft } satisfies PendingCashSave;
+    setCashSavingMutations(current => [...current, pendingSave]);
     setCashError(null);
     try {
       const nextState = await cashClient.saveBaseline(draft);
-      if (requestId !== cashWriteSequence.current || scopeAtWrite !== cashScopeKeyRef.current) return nextState;
-      setCashBaselineState(nextState);
-      setCashBaselineScopeKey(scopeAtWrite);
-      setCashSavedFact({ scopeKey: scopeAtWrite });
-      // The baseline changes both the editor state and the calculated total;
-      // re-read the summary through the same scope after the write succeeds.
-      const refreshed = await refreshCashData();
-      if (!refreshed && requestId === cashWriteSequence.current && scopeAtWrite === cashScopeKeyRef.current) {
-        setCashError(`${CASH_SUMMARY_REFRESH_NOTICE}；请重试读取`);
+      const currentRequest = cashDataRequestRef.current;
+      const currentScopeKey = cashScopeKeyRef.current;
+      const requestIsCurrent = requestId === cashWriteSequence.current && scopeAtWrite === currentScopeKey;
+      if (requestIsCurrent) {
+        setCashBaselineState(nextState);
+        setCashBaselineScopeKey(currentScopeKey);
+        setCashSavedFact({ scopeKey: currentScopeKey });
+      }
+      // A write may resolve after A → B → A. Do not apply its old response;
+      // re-read the latest relevant scope so the accepted row and summary are
+      // both current, while unrelated scopes avoid an extra refresh.
+      if (currentRequest && cashMutationMatchesRequest(draft, currentRequest)) {
+        const refreshed = await refreshCashData();
+        if (!refreshed && requestIsCurrent && requestId === cashWriteSequence.current && currentScopeKey === cashScopeKeyRef.current) {
+          setCashError(`${CASH_SUMMARY_REFRESH_NOTICE}；请重试读取`);
+        }
       }
       return nextState;
     } catch (error) {
-      if (requestId === cashWriteSequence.current && scopeAtWrite === cashScopeKeyRef.current) setCashError(error instanceof Error ? error.message : "现金基准保存失败");
+      // A CAS conflict belongs to the panel's edit session. Do not mirror the
+      // same warning into the workspace-level read-error slot, where it would
+      // survive an explicit conflict reload and render twice.
+      if (requestId === cashWriteSequence.current && scopeAtWrite === cashScopeKeyRef.current &&
+        !(error instanceof CashClientError && error.status === 409)) {
+        setCashError(error instanceof Error ? error.message : "现金基准保存失败");
+      }
       throw error;
     } finally {
-      if (requestId === cashWriteSequence.current) setCashSavingScopeKey(null);
+      setCashSavingMutations(current => current.filter(item => item.requestId !== requestId));
     }
   }, [cashClient, cashScopeKey, refreshCashData]);
 
@@ -231,15 +266,17 @@ export function useWorkspaceCash({
     cashSummaryScopeKey === cashScopeKey;
   const cashSavedFactForScope = cashSavedFact?.scopeKey === cashScopeKey ? cashSavedFact : null;
   const cashSummaryRefreshErrorForScope = cashSummaryRefreshError?.scopeKey === cashScopeKey ? cashSummaryRefreshError : null;
+  const cashSummaryForScope = cashRequestSettledForScope ? cashSummary : null;
+  const cashErrorForScope = cashRequestSettledForScope ? cashError : null;
+  const cashReadErrorForScope = cashReadErrorScopeKey === cashScopeKey;
   const cashBaselineForScope = cashBaselineScopeKey === cashScopeKey &&
-    (cashRequestSettledForScope || cashSavedFactForScope !== null)
+    ((cashRequestSettledForScope && !cashReadErrorForScope) || cashSavedFactForScope !== null)
     ? cashBaselineState
     : emptyCashBaselineStorageState();
-  const cashSummaryForScope = cashRequestSettledForScope ? cashSummary : null;
   const cashLoadingForScope = cashScopeReady && (cashLoading || !cashRequestSettledForScope);
-  const cashErrorForScope = cashRequestSettledForScope ? cashError : null;
   const cashBaselineDetailsForScope = useMemo(() => {
-    if (!cashRequestSettledForScope || cashBaselineScopeKey !== cashScopeKey) return [];
+    if (!cashRequestSettledForScope || cashBaselineScopeKey !== cashScopeKey ||
+      (cashReadErrorForScope && cashSavedFactForScope === null)) return [];
     const summaryByKey = cashSummary?.byScope ?? {};
     return cashBaselineState.records
       .filter(record => record.scope.nature === cashNature && record.scope.simulationRunId === cashSimulationRunId)
@@ -257,7 +294,7 @@ export function useWorkspaceCash({
           coverage,
         };
       });
-  }, [cashBaselineScopeKey, cashBaselineState.records, cashNature, cashRequestSettledForScope, cashScopeKey, cashSimulationRunId, cashSummary, sharedAccountOptions, sharedScope.accountIds]);
+  }, [cashBaselineScopeKey, cashBaselineState.records, cashNature, cashReadErrorForScope, cashRequestSettledForScope, cashSavedFactForScope, cashScopeKey, cashSimulationRunId, cashSummary, sharedAccountOptions, sharedScope.accountIds]);
 
   return {
     cashNature,

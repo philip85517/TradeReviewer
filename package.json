@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log ./scripts/native-node.sh scripts/debug-local.mjs",
-    "build": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build && node scripts/build-workers.mjs",
+    "build": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build --precompress && node scripts/build-workers.mjs",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log node scripts/start-local.mjs",
     "test": "npm run build && node --test tests/rendered-html.test.mjs tests/local-dev-storage.test.mjs tests/focused-review-ui.test.mjs",
     "test:unit": "vitest run",
@@ -18,8 +18,9 @@
     "assets:ocr": "node scripts/vendor-ocr-assets.mjs",
     "test:runtime:isolation": "./scripts/native-node.sh scripts/accept-runtime-isolation.mjs",
     "test:isolated": "./scripts/native-node.sh scripts/run-isolated-test.mjs run",
-    "test:resources": "./scripts/native-node.sh --test scripts/test-resources.test.mjs scripts/test-resources-race.test.mjs scripts/test-resource-copy.test.mjs scripts/test-resource-process.test.mjs",
+    "test:resources": "./scripts/native-node.sh --test scripts/test-resources.test.mjs scripts/test-resources-race.test.mjs scripts/test-resource-copy.test.mjs scripts/test-resource-process.test.mjs scripts/disk-round.test.mjs scripts/disk-scan.test.mjs",
     "test:resources:cleanup": "./scripts/native-node.sh scripts/run-isolated-test.mjs cleanup",
+    "disk:round": "./scripts/native-node.sh scripts/disk-round.mjs",
     "db:release-check": "./scripts/native-node.sh scripts/database-release-check.mjs"
   },
   "dependencies": {

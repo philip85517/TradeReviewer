@@ -64,6 +64,7 @@ export async function loadCatalogFile({
   now,
   providerLabel,
   validate,
+  onBodyStart,
 }: {
   cache: CatalogCache;
   fetcher: typeof fetch;
@@ -72,6 +73,7 @@ export async function loadCatalogFile({
   now: number;
   providerLabel: string;
   validate: (bytes: ArrayBuffer) => void | Promise<void>;
+  onBodyStart?: () => (() => void) | void;
 }): Promise<LoadedCatalogFile> {
   try {
     const cached = await cache.match(key);
@@ -92,6 +94,7 @@ export async function loadCatalogFile({
     providerLabel,
   );
   let bytes: ArrayBuffer;
+  const bodyCleanup = onBodyStart?.();
   try {
     bytes = await response.arrayBuffer();
   } catch (error) {
@@ -111,6 +114,8 @@ export async function loadCatalogFile({
       );
     }
     return invalidMetadataResponse(`${providerLabel}无法解析`);
+  } finally {
+    bodyCleanup?.();
   }
 
   await validate(bytes);

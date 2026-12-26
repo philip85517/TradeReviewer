@@ -159,6 +159,9 @@ describe('homepage mock journey', () => {
     expect(window.location.search).not.toContain('2026-02-01');
     await userEvent.click(screen.getByRole('button', { name: '按市值排序' }));
     await screen.findByText('1 / 2');
+    const marketSort = screen.getByRole('button', { name: '按市值排序' });
+    expect(marketSort.closest('th')).toHaveAttribute('aria-sort', 'descending');
+    expect(marketSort.querySelector('svg')).toHaveClass('lucide-arrow-down');
     await userEvent.click(screen.getByRole('button', { name: '下一页' }));
     await screen.findByText('2 / 2');
     await userEvent.type(screen.getByRole('searchbox', { name: '搜索持仓' }), '腾讯');

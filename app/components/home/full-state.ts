@@ -6,6 +6,9 @@ import type {HomeRequest} from './display-contract';
 import { FULL_CONTEXT_KEY } from './full-library';
 export { FULL_CONTEXT_KEY };
 export type FullMemories=Record<'current'|'historical',FullRequestV1['contribution']>;
+function sameRepairRange(a:FullRequestV1['currentPeriod'],b:FullRequestV1['currentPeriod']){
+ return a.from===b.from&&a.to===b.to;
+}
 export function fullHomeRequest(r:FullRequestV1):HomeRequest {
  const selection=r.selection;
  return {
@@ -39,6 +42,15 @@ export function useFullHome(){
   ++generation.current;
   inFlight.current=false;
  },[]);
+ const acceptResult=useCallback((next:FullResultV1)=>{
+  // A failed selection still shows the old period. Retire its feedback only
+  // when another range is actually applied. In-flight repairs settle below.
+  if(!repairControl.current&&current.current&&!sameRepairRange(current.current.request.currentPeriod,next.request.currentPeriod)){
+   setRepairMessage(null);
+  }
+  current.current=next;
+  setResult(next);
+ },[]);
  const readSelection=useCallback(async(request:FullRequestV1,reload:boolean)=>{
  const c=new AbortController(),token=++generation.current;
  controller.current?.abort();
@@ -65,9 +77,14 @@ export function useFullHome(){
   request=resetAccount(next.request);desired.current=request;
   next=await readFull(request,c.signal,next.releaseId);
  }
- if(token!==generation.current||c.signal.aborted)return;if(current.current&&JSON.stringify(current.current.request.selection)!==JSON.stringify(next.request.selection))for(const mode of ['current','historical'] as const)memories.current[mode]={...memories.current[mode],drillMarket:'all',page:1};current.current=next;setResult(next);desired.current=next.request;memories.current[next.request.contribution.mode]=next.request.contribution;return next.releaseId;}
+ if(!active())return;
+ if(current.current&&JSON.stringify(current.current.request.selection)!==JSON.stringify(next.request.selection))for(const mode of ['current','historical'] as const)memories.current[mode]={...memories.current[mode],drillMarket:'all',page:1};
+ acceptResult(next);
+ desired.current=next.request;
+ memories.current[next.request.contribution.mode]=next.request.contribution;
+ return next.releaseId;}
  catch(e){if(token===generation.current){if(current.current)desired.current=current.current.request;setAutoRecover(!current.current&&e instanceof FullReadError&&e.status===503);if(c.signal.reason==='timeout')setError('读取超时，新选择未应用，请重新读取');else if(!c.signal.aborted)setError(e instanceof Error?e.message:'读取失败');}}
- finally{clearTimeout(timeout);if(token===generation.current){inFlight.current=false;setPending(false);}}},[]);
+ finally{clearTimeout(timeout);if(token===generation.current){inFlight.current=false;setPending(false);}}},[acceptResult]);
  const load=useCallback((request:FullRequestV1,reload=false,marketSwitch=false,origin?:'contribution')=>{
   setContributionRequest(origin==='contribution'?request.contribution:null);
   setMarketPending(marketSwitch);
@@ -101,9 +118,10 @@ export function useFullHome(){
  const reload=useCallback(async()=>{setPending(true);setError(null);recoveryDelay.current=0;try{if(refresh?.canRetry)setRefresh(await retryFull());void load(desired.current,true);}catch(e){setPending(false);setError(e instanceof Error?e.message:'重试失败');}},[load,refresh]);
  const followPublication=useCallback(async(acquireSources=false)=>{
   repairControl.current?.abort();const control=new AbortController();repairControl.current=control;setRepairing(true);setRepairMessage('后台处理中，仍显示当前结果');
+  const period=desired.current.currentPeriod;
   let rangeNote='';
   try{
-   if(acquireSources){const accepted=await repairFull(desired.current.currentPeriod.from,control.signal,desired.current.currentPeriod.to);setRefresh(accepted);if(accepted.sourceRepairRange?.limited){rangeNote=`本次补齐 ${accepted.sourceRepairRange.from} 至 ${accepted.sourceRepairRange.to} 的逐日行情及期初、当前端点；更早日期请选相应自定义期间。`;setRepairMessage(rangeNote+'后台处理中，仍显示当前结果');}}
+   if(acquireSources){const accepted=await repairFull(period.from,control.signal,period.to);setRefresh(accepted);if(accepted.sourceRepairRange?.limited){rangeNote=`本次补齐 ${accepted.sourceRepairRange.from} 至 ${accepted.sourceRepairRange.to} 的逐日行情及期初、当前端点；更早日期请选相应自定义期间。`;setRepairMessage(rangeNote+'后台处理中，仍显示当前结果');}}
    const started=Date.now();let lastRelease=current.current?.releaseId;
    while(!control.signal.aborted&&Date.now()-started<90000){
     const status=await fullRead<FullRefreshStatus>('status',{},control.signal);setRefresh(status);
@@ -114,7 +132,13 @@ export function useFullHome(){
    }
    if(!control.signal.aborted)setRepairMessage(rangeNote+'后台仍在处理，可稍后重新读取');
   }catch(e){if(!control.signal.aborted)setRepairMessage(e instanceof Error?e.message:'后台状态暂不可用');}
-  finally{if(repairControl.current===control)setRepairing(false);}
+  finally{
+   if(repairControl.current===control){
+    repairControl.current=null;
+    if(current.current&&!sameRepairRange(period,current.current.request.currentPeriod))setRepairMessage(null);
+    setRepairing(false);
+   }
+  }
  },[load]);
  useEffect(()=>()=>repairControl.current?.abort(),[]);
  useEffect(()=>{if(repairing||!repairMessage?.startsWith('已读取最新结果'))return;const timer=setTimeout(()=>setRepairMessage(null),2000);return()=>clearTimeout(timer);},[repairing,repairMessage]);

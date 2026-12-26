@@ -26,9 +26,16 @@ function outcomeView(element: Element): OutcomeView | null {
 // Include the outcome view and expanded section so a repeated episode resolves to
 // the exact source card rather than whichever matching button happens to come first.
 function marketSection(element: Element) {
-  const source = element.closest(".insight-suggestions") ? "suggestions" : outcomeView(element);
+  const card = element.closest<HTMLElement>("[data-insight-card]")?.dataset.insightCard;
+  const source = element.closest(".insight-suggestions")
+    ? "suggestions"
+    : outcomeView(element) ?? (card ? "insights" : null);
   if (!source) return null;
   if (source === "suggestions") return "suggestions";
+  if (source === "insights") {
+    const section = element.closest<HTMLElement>("[data-insight-section]")?.dataset.insightSection;
+    return JSON.stringify([source, card ?? null, section ?? null]);
+  }
   if (element.hasAttribute("data-insight-strip")) return JSON.stringify([source, "overall-strip"]);
   const market = element.closest<HTMLElement>("[data-insight-market]")?.dataset.insightMarket;
   const section = element.closest("details")?.dataset.insightSection;

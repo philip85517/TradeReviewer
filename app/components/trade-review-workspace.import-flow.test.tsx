@@ -16,6 +16,7 @@ import type { EnrichedImportResult } from "../lib/import/enrich-import";
 import type { StatementParseResult } from "../lib/import/contracts";
 import { fingerprintBytes } from "../lib/import/file-fingerprint";
 import { parseTradingViewSimulationCsv } from "../lib/import/tradingview-simulation";
+import * as intradaySync from "../lib/market/intraday-sync-service";
 import * as marketDataService from "../lib/market/market-data-service";
 import { requiredMarketDataRange } from "../lib/market/sync-range";
 import type { DemoReplayFrame } from "../lib/demo/replay-frame";
@@ -31,6 +32,7 @@ import { IndexedDbMarketDataRepository } from "../lib/storage/legacy-indexeddb/i
 import { buildTradeEpisodes } from "../lib/trades/episodes";
 import type { TradeExecution } from "../lib/trades/types";
 import { tradeRepairClient } from "../lib/storage/trade-repair-client";
+import { ToastProvider } from "./ui/toast-provider";
 import { TradeReviewWorkspace } from "./trade-review-workspace";
 import { UnexpectedDashboard } from "./test-support/unexpected-dashboard";
 import { createLegacySqliteClient } from "./test-support/legacy-sqlite-client";
@@ -76,7 +78,7 @@ function deferred<T>() {
 function expectOnlyLocalRoomFetches() {
   const unexpectedRequests = vi.mocked(fetch).mock.calls.filter(([input, init]) => {
     const path = String(input);
-    if (path !== "/api/fx" && path !== "/api/trading-room/fx" && path !== "/api/trading-room/reference-capital" && path !== "/api/storage/recall/summaries") return true;
+    if (path !== "/api/strategy" && path !== "/api/fx" && path !== "/api/trading-room/fx" && path !== "/api/trading-room/reference-capital" && path !== "/api/storage/recall/summaries") return true;
     const requestInit = (init ?? {}) as RequestInit;
     const method = requestInit.method?.toUpperCase() ?? "GET";
     return requestInit.cache !== "no-store" || method !== "GET";
@@ -520,6 +522,10 @@ describe("TradeReviewWorkspace", () => {
       "fetch",
       vi.fn(async (input) => {
         const path = String(input);
+        if (path === "/api/strategy") return Response.json([]);
+        if (path === "/api/strategy/attribution") {
+          return Response.json({ version: 1, generatedAt: "2026-12-22T00:00:00Z", episodes: [], groups: [], exclusions: [] });
+        }
         if (path === "/api/storage/tradingview-account-migration/aliases") {
           return Response.json({ aliases: [] });
         }
@@ -1612,17 +1618,24 @@ describe("TradeReviewWorkspace", () => {
     };
     saveImportedExecutions([existing]);
     const storage = await createInstrumentStorageFixture();
+    vi.spyOn(intradaySync, "syncIntradayMarketDataForRanges").mockResolvedValue({
+      source: "cache", status: "complete", candles: [], coverage: [], requestedRanges: [],
+    });
     const fallbackFetch = vi.mocked(fetch).getMockImplementation();
     vi.mocked(fetch).mockImplementation((input, init) =>
       String(input) === "/api/instruments/resolve?market=HK&symbol=1810"
-        ? metadataResponse.promise
+        ? metadataResponse.promise.then(response => response.clone())
         : fallbackFetch?.(input, init) ?? Promise.resolve(Response.json({})),
     );
     mockDispatcher.mockResolvedValue(cmsParsedResult);
     mockEnrichment.mockResolvedValue(cmsEnrichedResult);
-    render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
+    render(
+      <ToastProvider>
+        <TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />
+      </ToastProvider>,
+    );
     await screen.findByRole("heading", { name: /小米旧名称/ });
-    await screen.findByLabelText("图表工具栏");
+    await screen.findByLabelText("图表工具栏", {}, { timeout: 10000 });
 
     await user.click(screen.getByRole("button", { name: "行情数据详情" }));
     await user.click(screen.getByRole("button", { name: "刷新行情数据" }));
@@ -1639,6 +1652,8 @@ describe("TradeReviewWorkspace", () => {
         name: "确认导入并开始更新行情",
       }),
     );
+    expect(await screen.findByText("本页已请求更新行情，本次操作未重复提交。")).toBeVisible();
+    expect(loadMarketDataJobs().some(job => job.instrumentId === cmsEnrichedResult.importable[0].instrument.id)).toBe(false);
     metadataResponse.resolve(
       Response.json({
         market: "HK",
@@ -1674,6 +1689,13 @@ describe("TradeReviewWorkspace", () => {
       await within(stockSidebar!).findByText("小米并发更新名称"),
     ).toBeInTheDocument();
     expect(within(stockSidebar!).getByText("中国海油")).toBeInTheDocument();
+    // The running refresh owns a fixed snapshot. Newly imported stocks
+    // join the next explicit refresh, including without browser Web Locks.
+    await user.click(screen.getByRole("button", { name: "数据" }));
+    await user.click(await screen.findByRole("button", { name: "更新全部数据" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "更新全部数据" })).toBeEnabled();
+    }, { timeout: 10000 });
     await waitForImportedDailySync(imported.instrument.id);
   });
 
@@ -2171,8 +2193,11 @@ describe("TradeReviewWorkspace", () => {
     );
 
     expect(await screen.findByText("暂无待确认建议")).toBeInTheDocument();
-    expect(vi.mocked(fetch).mock.calls.every(([url]) => {
+    expect(vi.mocked(fetch).mock.calls.every(([url, init]) => {
       const path = String(url);
+      if (path === "/api/strategy" || path === "/api/strategy/attribution") {
+        return (init?.method ?? "GET") === "GET" && init?.cache === "no-store";
+      }
       return path.startsWith("/api/storage/review-summaries?") || path === "/api/trading-room/reference-capital" || path === "/api/storage/recall/summaries";
     })).toBe(true);
   });

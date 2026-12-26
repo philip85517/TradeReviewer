@@ -70,7 +70,7 @@ type MarketDataRefreshIntervalResult<T, R, Ranges> = {
 };
 
 export type MarketDataRefreshResult = {
-  daily: MarketDataRefreshIntervalResult<DailyCandleRecord, CoverageSegment, DateRange> & { interval: "1D" };
+  daily: MarketDataRefreshIntervalResult<DailyCandleRecord, CoverageSegment, DateRange> & { interval: "1D"; dailySaved?: boolean };
   hourly: MarketDataRefreshIntervalResult<MarketCandleRecord, IntervalCoverageSegment, IntradayTimeRange> & { interval: "15m" | "1h" };
 };
 
@@ -177,6 +177,7 @@ export async function refreshMarketData(
     daily = {
       candles: [...dailyResult.value.candles], coverage: dailyCoverage,
       status: coverageError ? "storage-error" : dailyResult.value.status,
+      ...(dailyResult.value.source === "network" && dailyResult.value.dailySaved ? { dailySaved: true } : {}),
       source: dailyResult.value.source, requestedRanges: [...dailyResult.value.requestedRanges],
       ...(("error" in dailyResult.value && dailyResult.value.error) ? { error: dailyResult.value.error } : {}),
       ...(coverageError ? { refreshError: coverageError, refreshErrorSource: "coverage-read" as const } : {}), retainedPrevious: false, interval: "1D",

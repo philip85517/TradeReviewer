@@ -176,6 +176,10 @@ export function useRecallRestore({
       if (reason === "reload") pendingReloadRef.current = { episodeId: episodeToLoad.id, request };
       const loaded = await request;
       if (!isCurrent()) return;
+      // A missing server record cannot replace a local draft during conflict recovery.
+      if (!loaded && (reason === "reload" || reload) && draftRef.current?.episodeId === episodeToLoad.id) {
+        throw new Error("未找到此回合的保存记录，已保留本地内容。");
+      }
       const { document: nextDocument, migratedDraft } = resolveEpisodeDraft(loaded, episodeToLoad, initialDrawings);
       if (!isCurrent()) return;
       // A repository reload is an explicit discard boundary for field-level

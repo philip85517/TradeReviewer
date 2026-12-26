@@ -1,7 +1,7 @@
 'use client';
 
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Period } from './display-contract';
 import type { CalendarBucket, CalendarLevel, FullCalendar } from '../../lib/home/full-calendar-contract';
 import { missingReasonText } from './missing-reasons';
@@ -46,6 +46,12 @@ function monthEnd(value: string): string {
   const date = dateAt(`${value.slice(0, 7)}-01`);
   date.setUTCMonth(date.getUTCMonth() + 1, 0);
   return dateKey(date);
+}
+
+function monthWeeks(period: Period): number {
+  const first = period.from.slice(0, 7) + '-01';
+  const offset = (dateAt(first).getUTCDay() + 6) % 7;
+  return Math.ceil((offset + Number(monthEnd(first).slice(8))) / 7);
 }
 
 function yearEnd(value: string): string {
@@ -157,8 +163,9 @@ function CalendarGrid({data, today, period, pending, onPeriod, allRange}: Pick<F
         return <button key={key} type="button"
           className={'hp-full-calendar__cell hp-full-calendar__cell--' + (state === 'value' ? bucketTone(bucket) : state)}
           aria-label={[key, bucketStateLabel(bucket), range, count ? count + ' 回合' : ''].filter(Boolean).join('，')}
-          disabled={pending || state === 'future'}
-          onClick={() => onPeriod(periodForKey(key, level === 'year' ? 'month' : 'day', today, allRange))}>
+          disabled={state === 'future'} aria-disabled={pending || undefined} tabIndex={pending ? -1 : undefined}
+          onKeyDown={preventRepeat}
+          onClick={() => { if (!pending) onPeriod(periodForKey(key, level === 'year' ? 'month' : 'day', today, allRange)); }}>
           <strong>{label}</strong><span>{bucketStateLabel(bucket)}</span>
           {(range || !!count) && <small>{[range, count ? count + ' 回合' : ''].filter(Boolean).join(' · ')}</small>}
         </button>;
@@ -173,8 +180,17 @@ function CalendarGrid({data, today, period, pending, onPeriod, allRange}: Pick<F
   </>;
 }
 
+// Holding Enter must not activate the opposite arrow when focus changes at an endpoint.
+function preventRepeat(event: React.KeyboardEvent<HTMLButtonElement>) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault();
+}
+
 export function FullCalendarPanel(props: FullCalendarPanelProps) {
   const {children, active, onActive, period, today, allRange, level, data, pending, error, onRetry, onPeriod} = props;
+  const previousRef = useRef<HTMLButtonElement>(null);
+  const nextRef = useRef<HTMLButtonElement>(null);
+  const navigationTitleRef = useRef<HTMLElement>(null);
+  const periodTriggerRef = useRef<HTMLElement | null>(null);
   const anchor = period.to.slice(0, level === 'day' ? 7 : 4);
   const canPrevious = allRange && anchor > allRange.from.slice(0, anchor.length);
   const canNext = allRange && anchor < allRange.to.slice(0, anchor.length);
@@ -183,18 +199,44 @@ export function FullCalendarPanel(props: FullCalendarPanelProps) {
   const natural = level === 'year' || (level === 'day' ? fullMonth : fullYear);
   const title = !natural ? period.from + ' 至 ' + period.to : level === 'year' ? '全部年份' :
     level === 'month' ? anchor + ' 年' : anchor.slice(0,4) + ' 年 ' + Number(anchor.slice(5)) + ' 月';
+  const requestPeriod = (next: Period) => {
+    const focused = document.activeElement;
+    periodTriggerRef.current = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+    onPeriod(next);
+  };
   const move = (delta: number) => {
+    if (pending || !(delta < 0 ? canPrevious : canNext)) return;
     const date = dateAt(anchor + (level === 'day' ? '-01' : '-01-01'));
     if (level === 'day') date.setUTCMonth(date.getUTCMonth() + delta);
     else date.setUTCFullYear(date.getUTCFullYear() + delta);
-    onPeriod(periodForKey(dateKey(date).slice(0, anchor.length), level, today, allRange));
+    requestPeriod(periodForKey(dateKey(date).slice(0, anchor.length), level, today, allRange));
   };
+  // Keep focus through loading and down-drill. Only restore a removed trigger when
+  // the user did not move focus themselves while the request was pending.
+  useLayoutEffect(() => {
+    const trigger = periodTriggerRef.current;
+    if (trigger && (!pending || !trigger.isConnected)) {
+      if (document.activeElement === document.body && !trigger.isConnected) {
+        navigationTitleRef.current?.focus({preventScroll: true});
+      }
+      periodTriggerRef.current = null;
+    }
+    if (pending) return;
+    const focused = document.activeElement;
+    if (previousRef.current && focused === previousRef.current && !canPrevious) {
+      (canNext ? nextRef.current : navigationTitleRef.current)?.focus({preventScroll: true});
+    } else if (nextRef.current && focused === nextRef.current && !canNext) {
+      (canPrevious ? previousRef.current : navigationTitleRef.current)?.focus({preventScroll: true});
+    }
+  }, [canPrevious, canNext, pending, level, period, data, error]);
+
   return <section className="hp-full-calendar" aria-label="业绩趋势与盈亏日历">
     <div className="hp-full-calendar__switch" role="group" aria-label="表现视图">
       <button type="button" aria-pressed={!active} onClick={() => onActive(false)}>趋势</button>
       <button type="button" aria-pressed={active} disabled={!active && pending} onClick={() => onActive(true)}>日历</button>
     </div>
-    {!active ? children : <div className="hp-full-calendar__body" aria-busy={pending}>
+    {!active ? children : <div className="hp-full-calendar__body" aria-busy={pending}
+      style={level === 'day' ? {'--calendar-weeks': monthWeeks(period)} as CSSProperties : undefined}>
       <header className="hp-full-calendar__header">
         <div><h3>盈亏日历</h3><span>已平仓净盈亏（CNY）{data?.reasons.length ? ' · 已知小计' : ''}</span></div>
         <div className="hp-full-calendar__levels" role="group" aria-label="日历层级">
@@ -202,19 +244,26 @@ export function FullCalendarPanel(props: FullCalendarPanelProps) {
             const pressed = level === value && natural;
             const key = period.to.slice(0, value === 'day' ? 7 : 4);
             return <button key={value} type="button" aria-pressed={pressed}
-              disabled={pending || (value === 'year' && !allRange)}
-              onClick={() => { if (!pressed) onPeriod(periodForKey(key, value, today, allRange)); }}>{label}</button>;
+              aria-disabled={pending || undefined} disabled={value === 'year' && !allRange}
+              onClick={() => { if (pending || pressed) return; requestPeriod(periodForKey(key, value, today, allRange)); }}>{label}</button>;
           })}
         </div>
       </header>
       <div className="hp-full-calendar__navigation">
-        {level !== 'year' && natural && <button type="button" aria-label={level === 'day' ? '上一个月' : '上一年'} disabled={!canPrevious || pending} onClick={() => move(-1)}><ChevronLeft size={17} aria-hidden="true" /></button>}
-        <strong>{title}</strong>
-        {level !== 'year' && natural && <button type="button" aria-label={level === 'day' ? '下一个月' : '下一年'} disabled={!canNext || pending} onClick={() => move(1)}><ChevronRight size={17} aria-hidden="true" /></button>}
+        {level !== 'year' && natural && <button ref={previousRef} type="button" aria-label={level === 'day' ? '上一个月' : '上一年'}
+          disabled={!allRange} aria-disabled={!canPrevious || pending || undefined} tabIndex={canPrevious ? undefined : -1}
+          onKeyDown={preventRepeat} onClick={() => move(-1)}><ChevronLeft size={17} aria-hidden="true" /></button>}
+        <strong ref={navigationTitleRef} tabIndex={-1}>{title}</strong>
+        {level !== 'year' && natural && <button ref={nextRef} type="button" aria-label={level === 'day' ? '下一个月' : '下一年'}
+          disabled={!allRange} aria-disabled={!canNext || pending || undefined} tabIndex={canNext ? undefined : -1}
+          onKeyDown={preventRepeat} onClick={() => move(1)}><ChevronRight size={17} aria-hidden="true" /></button>}
       </div>
-      {error ? <div className="hp-full-calendar__status hp-full-calendar__status--error" role="alert"><span>{error}</span><button type="button" onClick={onRetry}>重试</button></div>
+      {error ? <div className="hp-full-calendar__status hp-full-calendar__status--error" role="alert"><span>{error}</span><button type="button" onClick={event => {
+        if (document.activeElement === event.currentTarget) navigationTitleRef.current?.focus({preventScroll: true});
+        onRetry();
+      }}>重试</button></div>
         : !data ? <p className="hp-full-calendar__status" role="status">日历加载中…</p>
-        : <CalendarGrid {...props} data={data} />}
+        : <CalendarGrid {...props} data={data} onPeriod={requestPeriod} />}
       {data?.reasons.length ? <p className="hp-full-calendar__note">{calendarReasonText(data.reasons)}，仅列出已确认的回合。</p> : null}
     </div>}
   </section>;

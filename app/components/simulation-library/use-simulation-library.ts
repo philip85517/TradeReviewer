@@ -10,6 +10,7 @@ type State = {
   statistics?: StatisticsReport & {snapshotVersion: string};
   error: string;
   listReadError: LibraryReadError | null;
+  confirmedImportReadFailure?: boolean;
   pending: boolean;
   returningIdentity?: { market: string; account: PracticeDetail['practice']['account'] };
   historyRevision: number;
@@ -56,7 +57,7 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
   }));
   const stateRef = useRef(state);
   type Intent = 'initial' | 'push' | 'replace' | 'pop';
-  const failedTarget = useRef<{ target: PreviewLocation; intent: Intent } | null>(null);
+  const failedTarget = useRef<{ target: PreviewLocation; intent: Intent; afterImport?: boolean } | null>(null);
   const currentIntent = useRef<Intent>('initial');
   const requestId = useRef(0);
   const failedPair = useRef<number | null>(null);
@@ -67,7 +68,7 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
     setState(next);
   }, []);
 
-  const run = useCallback(async (target: PreviewLocation, intent: Intent) => {
+  const run = useCallback(async (target: PreviewLocation, intent: Intent, afterImport = false) => {
     currentIntent.current = intent;
     controller.current?.abort();
     const id = ++requestId.current;
@@ -98,9 +99,9 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
     }
     const validation = validatePreviewLocation(target);
     if (validation) {
-      failedTarget.current = { target, intent };
+      failedTarget.current = { target, intent, afterImport };
       if (intent === 'pop' && (stateRef.current.page || stateRef.current.statistics)) write(stateRef.current.appliedLocation, 'replace');
-      update({ ...stateRef.current, desiredLocation: intent === 'pop' && (stateRef.current.page || stateRef.current.statistics) ? stateRef.current.appliedLocation : target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: false, listReadError: null, error: `${(stateRef.current.page || stateRef.current.statistics) ? '新范围未应用：' : ''}${validation}` });
+      update({ ...stateRef.current, desiredLocation: intent === 'pop' && (stateRef.current.page || stateRef.current.statistics) ? stateRef.current.appliedLocation : target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: false, listReadError: null, confirmedImportReadFailure: false, error: `${(stateRef.current.page || stateRef.current.statistics) ? '新范围未应用：' : ''}${validation}` });
       return;
     }
     // A deep link has no list options yet. Keep only the matching display label during the return.
@@ -108,7 +109,7 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
     const returningIdentity = practice && !stateRef.current.options && target.query.accountId === practice.account.id
       && (target.query.market === 'all' || target.query.market === practice.instrument.market)
       ? { market: practice.instrument.market, account: practice.account } : undefined;
-    update({ ...stateRef.current, returningIdentity, desiredLocation: target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: true, error: '', listReadError: null });
+    update({ ...stateRef.current, returningIdentity, desiredLocation: target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: true, error: '', listReadError: null, confirmedImportReadFailure: false });
     try {
       const { from, to } = target.query;
       const previous = stateRef.current;
@@ -139,10 +140,10 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
       update({ ...stateRef.current, options, page, statistics, historyRevision: previous.historyRevision + (intent === 'pop' ? 1 : 0), error: '', listReadError: null, pending: false, appliedLocation: applied, desiredLocation: applied, notice });
     } catch (error) {
       if (!active()) return;
-      failedTarget.current = { target, intent };
+      failedTarget.current = { target, intent, afterImport };
       if (intent === 'pop' && (stateRef.current.page || stateRef.current.statistics)) write(stateRef.current.appliedLocation, 'replace');
       const reason = error instanceof Error ? error.message : String(error);
-      update({ ...stateRef.current, pending: false, listReadError: asError(error), error: `${(stateRef.current.page || stateRef.current.statistics) ? '新范围未应用：' : ''}${reason}` });
+      update({ ...stateRef.current, pending: false, listReadError: asError(error), confirmedImportReadFailure: afterImport, error: `${(stateRef.current.page || stateRef.current.statistics) ? '新范围未应用：' : ''}${reason}` });
     }
   }, [port, update]);
 
@@ -197,16 +198,16 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
     };
   }, [initial, run]);
 
-  const changeQuery = useCallback((query: PracticeQuery) => {
+  const changeQuery = useCallback((query: PracticeQuery, afterImport = false) => {
     const { scenario, statistics } = stateRef.current.appliedLocation;
-    void run({ scenario, query, statistics: statistics && { metric: statistics.metric, bucket: null, page: 1 } }, 'push');
+    void run({ scenario, query, statistics: statistics && { metric: statistics.metric, bucket: null, page: 1 } }, 'push', afterImport);
   }, [run]);
   const changeStatistics = useCallback((statistics?: StatisticsSelection) => {
     const { scenario, query, statistics: last } = stateRef.current.appliedLocation;
     void run({ scenario, query, statistics }, last && statistics ? 'replace' : 'push');
   }, [run]);
-  const refresh = useCallback(() => { void run(stateRef.current.appliedLocation, 'replace'); }, [run]);
-  const retry = useCallback(() => { const failed = failedTarget.current; void run(failed?.target ?? stateRef.current.appliedLocation, failed?.intent ?? 'replace'); }, [run]);
+  const refresh = useCallback((afterImport = false) => { void run(stateRef.current.appliedLocation, 'replace', afterImport); }, [run]);
+  const retry = useCallback(() => { const failed = failedTarget.current; void run(failed?.target ?? stateRef.current.appliedLocation, failed?.intent ?? 'replace', failed?.afterImport); }, [run]);
   const openDetail = useCallback((key: PracticeKey) => { void run({ ...stateRef.current.appliedLocation, detail: key }, 'push'); }, [run]);
   const backToList = useCallback(() => {
     const predecessor = window.history.state?.previewListPredecessor;

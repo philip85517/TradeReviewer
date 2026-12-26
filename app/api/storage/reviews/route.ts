@@ -3,7 +3,7 @@ import type { EpisodeReviewRecord } from "../../../lib/reviews/types";
 import type { TagSuggestionRecord } from "../../../lib/insights/types";
 import type { EpisodeReviewState } from "../../../lib/storage/review-storage";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
-import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, mapLegacyDomainError, DEFAULT_JSON_BODY_LIMIT } from "../../../lib/http";
+import { readSameOriginJson, apiErrorResponse, mapLegacyDomainError } from "../../../lib/http";
 
 export const runtime = "nodejs";
 function response(body: unknown, status = 200) { return Response.json(body, { status, headers: { "Cache-Control": "no-store" } }); }
@@ -35,8 +35,7 @@ export async function GET(request: Request) {
   } catch { return error("storage-unavailable", 503); }
 }
 export async function PUT(request: Request) {
-  try { assertSameOriginMutation(request); } catch (error) { return apiErrorResponse(error); }
-  let body: unknown; try { body = await readBoundedJson(request, DEFAULT_JSON_BODY_LIMIT); } catch (error) { return apiErrorResponse(error); }
+  let body: unknown; try { body = await readSameOriginJson(request); } catch (error) { return apiErrorResponse(error); }
   try {
     const store = getSqliteStore(openSqliteDatabase());
     if (isReview(body)) return store.putReview(body) ? response(body) : error("conflict", 409);

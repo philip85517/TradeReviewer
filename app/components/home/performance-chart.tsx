@@ -38,7 +38,7 @@ type DateEntry = {
   reasons: string[];
 };
 type Gap = { first: DateEntry; last: DateEntry; entries: DateEntry[] };
-type Selection = { entry: DateEntry; gap?: Gap; source: "mouse" | "keyboard" };
+type Selection = { entry: DateEntry; gap?: Gap; pointerY?: number; source: "mouse" | "keyboard" };
 type Rect = { left: number; top: number; width: number; height: number };
 const CHART_NAME = "当前表现｜期间净盈亏（按日）";
 const unique = (items: readonly string[]) => [...new Set(items.filter(Boolean))];
@@ -231,7 +231,7 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
   const gaps = gapsFor(entries);
   // Selection owns only local interaction. Always read the current controlled point and evidence.
   const selectedEntry = chosen ? entries.find(entry => entry.point.key === chosen.entry.point.key) : null;
-  const selection: Selection | null = chosen && selectedEntry ? { entry: selectedEntry, source: chosen.source,
+  const selection: Selection | null = chosen && selectedEntry ? { entry: selectedEntry, source: chosen.source, pointerY: chosen.pointerY,
     ...(chosen.gap ? { gap: gaps.find(gap => gap.first.point.key === chosen.gap!.first.point.key) } : {}) } : null;
   const space = geometry(entries, size);
   const { plot, x, y } = space;
@@ -307,12 +307,35 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
       for (let column = 0; column <= 4; column++) for (let row = 0; row <= 4; row++) {
         candidates.push(clamp(minLeft + (maxLeft - minLeft) * column / 4, minTop + (maxTop - minTop) * row / 4));
       }
+      // The hit target spans the date column. Avoid both the actual pointer
+      // and the curve point while leaving the rest of that column available.
+      const pointerY = selection.pointerY === undefined ? undefined : selection.pointerY - rootBounds.top;
       const coversAnchor = (rect: Rect) => anchorX >= rect.left - 6 && anchorX <= rect.left + rect.width + 6
-        && anchorY >= rect.top - 6 && anchorY <= rect.top + rect.height + 6;
-      const heading = Array.from(root.querySelectorAll(".hp-performance-chart__heading > *"), node => node.getBoundingClientRect());
+        && ((anchorY >= rect.top - 6 && anchorY <= rect.top + rect.height + 6)
+          || (pointerY !== undefined && pointerY > rect.top - 4 && pointerY < rect.top + rect.height + 4));
+      const heading = Array.from(root.querySelectorAll(".hp-performance-chart__heading > *, .hp-performance-chart__cutoff-label"), node => node.getBoundingClientRect());
       const clearsText = (rect: Rect) => !heading.some(box => box.left - rootBounds.left < rect.left + rect.width + 4
         && box.right - rootBounds.left > rect.left - 4 && box.bottom - rootBounds.top > rect.top - 4
         && box.top - rootBounds.top < rect.top + rect.height + 4);
+      // The trend/calendar switch belongs to the parent panel, not the chart
+      // root. Keep the floating detail out of every actionable parent control
+      // so a passive hover never steals the next view's hit target.
+      const panel = root.closest<HTMLElement>(".hp-full-calendar");
+      // Include controls immediately above the chart (period shortcuts and
+      // metric cards) as well as the trend/calendar switch. They are part of
+      // the same desktop journey even though they are outside the chart panel.
+      const controlScope = root.closest<HTMLElement>(".hp-performance") ?? panel;
+      const controls = Array.from(controlScope?.querySelectorAll<HTMLElement>("button, a, [role='button']") ?? [])
+        .filter(control => !root.contains(control))
+        .map(control => {
+          const box = control.getBoundingClientRect();
+          return { left: box.left - rootBounds.left, top: box.top - rootBounds.top,
+            width: box.width, height: box.height };
+        })
+        .filter(box => box.width > 0 && box.height > 0);
+      const clearsControls = (rect: Rect) => !controls.some(box => box.left < rect.left + rect.width + 4
+        && box.left + box.width > rect.left - 4 && box.top < rect.top + rect.height + 4
+        && box.top + box.height > rect.top - 4);
       // Convert each Decimal once per placement, not once per candidate.
       const lines = space.segments.map(segment => segment.map(entry => ({ x: x(entry.index), y: y(entry.amount!) })));
       const obstruction = (rect: Rect) => {
@@ -324,7 +347,7 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
       };
       const clear = candidates.filter(rect => rect.left + rect.width <= size.width - 12
         && rect.left + rect.width <= viewportWidth - rootBounds.left - 12
-        && rect.top + rect.height <= bottom && !coversAnchor(rect) && clearsText(rect));
+        && rect.top + rect.height <= bottom && !coversAnchor(rect) && clearsText(rect) && clearsControls(rect));
       const fitting = clear.filter(rect => !obstruction(rect));
       // A narrow gap above a trough or below a peak can fall between columns.
       // If even the edges are full, let the floating card extend above the
@@ -336,13 +359,18 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
             const left = minLeft + (maxLeft - minLeft) * i / 40;
             for (const row of top === minTop ? [minTop, maxTop] : [top]) {
               const rect = { left, top: row, width: detailBounds.width, height: detailBounds.height };
-              if (!coversAnchor(rect) && clearsText(rect) && !obstruction(rect)) fitting.push(rect);
+              if (!coversAnchor(rect) && clearsText(rect) && clearsControls(rect) && !obstruction(rect)) fitting.push(rect);
             }
           }
         }
       }
       const distance = (rect: Rect) => Math.hypot(rect.left + rect.width / 2 - anchorX, rect.top + rect.height / 2 - anchorY);
-      const position = (fitting.length ? fitting : clear.length ? clear : candidates).reduce((best, candidate) => distance(candidate) < distance(best) ? candidate : best);
+      // Prefer a control-safe position even when the curve leaves no fully
+      // unobstructed slot. This keeps the switch usable in dense/long-text
+      // states while retaining the existing curve-collision fallback.
+      const controlSafe = candidates.filter(clearsControls);
+      const position = (fitting.length ? fitting : clear.length ? clear : controlSafe.length ? controlSafe : candidates)
+        .reduce((best, candidate) => distance(candidate) < distance(best) ? candidate : best);
       // Overlay only: selection never changes the following module's geometry.
       detail.dataset.placement = "floating";
       detail.style.position = "absolute";
@@ -496,7 +524,6 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
         {future && <g><rect data-testid="hp-chart-future-region" className="hp-performance-chart__future" x={space.boundary(future.first.index, false)} y={plot.top}
           width={plot.left + plot.width - space.boundary(future.first.index, false)} height={plot.height} />
           <line className="hp-performance-chart__cutoff" x1={space.boundary(future.first.index, false)} x2={space.boundary(future.first.index, false)} y1={plot.top} y2={plot.top + plot.height} />
-          <text className="hp-performance-chart__cutoff-label" x={plot.left + plot.width} y={plot.top + 16} textAnchor="end">截至 {series?.boundary.effectiveEnd ?? series?.boundary.asOf.slice(0, 10)}</text>
         </g>}
         {space.ticks.map(value => <g key={value.toFixed()}>
           <line className={value.isZero() ? "hp-performance-chart__zero" : "hp-performance-chart__grid"} x1={plot.left} x2={plot.left + plot.width} y1={y(value)} y2={y(value)} />
@@ -521,7 +548,7 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
         </g>}
         {valid.map(entry => <rect key={entry.point.key} data-testid={`hp-chart-point-${entry.point.key}`} className="hp-performance-chart__hit"
           x={space.boundary(entry.index, false)} y={plot.top} width={Math.max(0.01, space.boundary(entry.index, true) - space.boundary(entry.index, false))} height={plot.height}
-          onMouseEnter={() => activate({ entry, source: "mouse" }, false, graphRef.current)} onMouseLeave={() => leave(entry)}
+          onMouseEnter={event => activate({ entry, pointerY: event.clientY, source: "mouse" }, false, graphRef.current)} onMouseLeave={() => leave(entry)}
           onMouseDown={event => event.preventDefault()}
           onClick={() => { graphRef.current?.focus({ preventScroll: true }); pin({ entry, source: "mouse" }, graphRef.current); }} />)}
       </svg>
@@ -530,8 +557,13 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
       {gaps.map(gap => {
         const { label, range } = gapLabel(gap);
         const left = space.boundary(gap.first.index, false), right = space.boundary(gap.last.index, true);
+        // The cutoff label is anchored to the plot's right edge. Keep the
+        // hit rectangle unchanged, but start the nearby focus frame below
+        // the label so keyboard focus cannot run through its glyphs.
+        const avoidsCutoffLabel = Boolean(future && right > plot.left + plot.width - 140);
         return <g key={gap.first.point.key} className="hp-performance-chart__gap" tabIndex={0} role="button"
           data-gap-start={gap.first.point.businessDate} data-testid={`hp-chart-gap-${gap.first.point.key}`} aria-label={`${range} ${label}，金额未知，查看原因`}
+          data-avoid-cutoff={avoidsCutoffLabel ? "true" : undefined}
           aria-describedby={visible && selection?.gap?.first.point.key === gap.first.point.key ? detailId : undefined}
           onMouseDown={event => event.preventDefault()}
           onFocus={event => activate({ entry: gap.first, gap, source: "keyboard" }, true, event.currentTarget)}
@@ -539,19 +571,24 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
             if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget)) return;
             suppressed.current = null; if (!pinned) { clearTimers(); setDetailState(false); setSelection(null); }
           }}
-          onMouseEnter={event => activate({ entry: gap.first, gap, source: "mouse" }, false, event.currentTarget)} onMouseLeave={() => leave(gap.first)}
+          onMouseEnter={event => activate({ entry: gap.first, gap, pointerY: event.clientY, source: "mouse" }, false, event.currentTarget)} onMouseLeave={() => leave(gap.first)}
           onClick={event => { event.currentTarget.focus({ preventScroll: true }); pin({ entry: gap.first, gap, source: "mouse" }, event.currentTarget); }}
           onKeyDown={event => {
             if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pin({ entry: gap.first, gap, source: "keyboard" }, event.currentTarget); }
           }}>
           <title>{range} · {label} · {unique(gap.entries.flatMap(entry => entry.reasons)).join("；")}</title>
           <rect x={left} y={plot.top} width={Math.max(0.01, right - left)} height={plot.height} />
+          {avoidsCutoffLabel && <path className="hp-performance-chart__gap-focus-frame"
+            d={`M ${left} ${plot.top + 28} H ${right} V ${plot.top + plot.height} H ${left} Z`} />}
           {right - left >= 28 && <g className="hp-performance-chart__gap-symbol" transform={`translate(${(left + right) / 2}, ${plot.top + plot.height - 28})`}>
             <circle r="7" /><text textAnchor="middle" y="4">i</text>
           </g>}
           {right - left > 180 && <text className="hp-performance-chart__gap-label" x={(left + right) / 2} y={plot.top + plot.height - 48} textAnchor="middle">{label} · 金额 —</text>}
         </g>;
       })}
+      {future && <text className="hp-performance-chart__cutoff-label" x={plot.left + plot.width} y={plot.top + 16} textAnchor="end">
+        截至 {series?.boundary.effectiveEnd ?? series?.boundary.asOf.slice(0, 10)}
+      </text>}
     </svg>}
     {unavailable && <p className="hp-performance-chart__empty" role="status">{unavailableReason || "图表数据暂不可用"}</p>}
     {!unavailable && entries.length === 0 && <p className="hp-performance-chart__empty" role="status">期间内没有可用日期，金额 —</p>}

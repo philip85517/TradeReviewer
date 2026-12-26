@@ -13,7 +13,7 @@ import {MetricCards} from './metric-cards';
 import {PerformanceChart,type PerformanceChartHandle} from './performance-chart';
 import {FullCalendarPanel} from './full-calendar';
 import {useFullCalendar} from './use-full-calendar';
-import {PeriodSelector} from './period-selector';
+import {PeriodSelector,shanghaiCivilDate} from './period-selector';
 import {Holdings} from './holdings';
 import {HeaderControls,FilterChips,type SavedSearch} from './sections/header-controls';
 import {FullHistoryPanel} from './full-history';
@@ -105,6 +105,14 @@ export function FullHomepage() {
  const accounts=useAccountLabels(view?.accounts);
  const marketAccounts=accounts.filter(a=>a.id==='all'||!result||result.request.selection.market==='all'||result.accountIdsByMarket[result.request.selection.market].includes(a.id));
  const marketPending=state.marketPending;
+ const repairButton=useRef<HTMLButtonElement>(null);
+ // The temporary read action can disappear on cancel or when the read finishes.
+ const restoreRepairOnRemoval=useCallback((button:HTMLButtonElement|null)=>{
+  if(!button)return;
+  return ()=>{
+   if(button.ownerDocument.activeElement===button)repairButton.current?.focus({preventScroll:true});
+  };
+ },[]);
  const [slowPending,setSlowPending]=useState(false);
  if(!pending&&slowPending)setSlowPending(false);
  useLayoutEffect(()=>{if(!pending)return;const timer=setTimeout(()=>setSlowPending(true),500);return()=>clearTimeout(timer);},[pending]);
@@ -130,7 +138,11 @@ export function FullHomepage() {
  const shell=useRoomShell({
   current:'home',
   inert:!!detail||searchOpen,
-  onSelect(room:Room,trigger:HTMLButtonElement){
+  hrefForRoom(room){
+   if(room!=='library'||typeof window==='undefined')return;
+   return previewReturn(window.location.search)??undefined;
+  },
+  onSelect(room:Room,trigger:HTMLAnchorElement){
    reviewControl.current?.abort();
    if(room==='home'){
     const heading=document.getElementById('performance-heading');
@@ -227,7 +239,24 @@ export function FullHomepage() {
  },[result]);
  const missingReasons=result?[...result.core.reasons,...result.history.coverage.reasons,...result.contribution.coverage.reasons]:[];
  const missingText=missingReasonText(missingReasons);
- const today=result?.manifest.businessDate??request.period.to,range=state.request.historyRange;
+ const canLocateRepair=!!view&&!!missingText&&!pending&&!state.repairing;
+ const locateRepair=useCallback(()=>{
+  requestAnimationFrame(()=>{
+   const button=repairButton.current;
+   if(!button||button.getAttribute('aria-disabled')==='true')return;
+   button.scrollIntoView({block:'center',inline:'nearest'});
+   button.focus({preventScroll:true});
+  });
+ },[]);
+ // A publication's business date is the effective data watermark, not the
+ // user's Shanghai civil date. Keep those contracts separate so shortcuts,
+ // calendar navigation and future-day feedback do not move back a day.
+ const today=result ? shanghaiCivilDate() : request.period.to;
+ const effectiveCutoff=result
+  ? (result.manifest.businessDate < today ? result.manifest.businessDate : today)
+  : null;
+ const historyToday=result?.manifest.businessDate??today;
+ const range=state.request.historyRange;
  const applyPeriod=(period:Period)=>{setPeriodOpen(false);change({period});};
   return <div className="hp-preview hpm-complete" data-home-source="real" data-home-ready={!!view} data-home-version={result?.releaseId} data-home-pending={pending}>
     <div className="hp-canvas" inert={!!detail||searchOpen}>
@@ -237,16 +266,32 @@ export function FullHomepage() {
         else openLibrary(e.currentTarget);
       }}/>}
       <div className="hp-workspace"><header className="hp-page-header"><h1>我的交易室</h1><div className="hp-scope" aria-label="市场范围">{([['all','全部'],['CN','A股'],['HK','港股'],['US','美股']] as const).map(([market,label])=><button type="button" key={market} aria-pressed={request.market===market} onClick={()=>{if(pending||request.market!==market)state.change({market});}}>{label}</button>)}</div><HeaderControls showNativeCurrency request={request} accounts={accounts} accountOptions={marketAccounts} instruments={[]} onSearch={releaseId?search:undefined} retryInitialRead={releaseId?undefined:state.reload} detailOpen={!!detail} initialSearch={restoredSearch} onSearchContextChange={rememberSearch} capabilities={result?{...result.capabilities,assetTypeValues:['股票','ETF']}:undefined} pending={pending} error={error}  onChange={state.change} onOpenInstrument={openDetail} onSearchOpenChange={setSearchOpen}/><time className="hpm-updated" dateTime={result?.manifest.asOf}>{result?new Date(result.manifest.asOf).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour:"2-digit",minute:"2-digit"})+" 更新":""}</time></header>
-      <main className="hp-main"><FilterChips request={request} pending={pending} onChange={state.change}/><section className="hp-performance" aria-labelledby="performance-heading"><div className="hp-section-toolbar"><h2 id="performance-heading" tabIndex={-1}>当前表现</h2><PeriodSelector applied={request.period} draft={draft} open={periodOpen} pending={pending} error={null} showLastThreeMonths today={today} allRange={view?.dataRange??null} onDraftChange={setDraft} onOpenChange={open=>{if(open)setDraft({from:request.period.from,to:request.period.to});setPeriodOpen(open);}} onApply={applyPeriod}/></div>
-        {view?<MetricCards view={view} status={{kind:'ready'}}/>:<MetricCards view={null} placeholderCurrency="CNY" status={pending?{kind:'pending',reason:'读取中'}:{kind:'error',reason:unavailableReason!}}/>}
+      <main className="hp-main"><FilterChips request={request} pending={pending} onChange={state.change}/><section className="hp-performance" aria-labelledby="performance-heading"><div className="hp-section-toolbar"><h2 id="performance-heading" tabIndex={-1}>当前表现</h2><PeriodSelector applied={request.period} draft={draft} open={periodOpen} pending={pending} error={null} showLastThreeMonths today={today} effectiveCutoff={effectiveCutoff} allRange={view?.dataRange??null} onDraftChange={setDraft} onOpenChange={open=>{if(open)setDraft({from:request.period.from,to:request.period.to});setPeriodOpen(open);}} onApply={applyPeriod}/></div>
+        {view?<MetricCards view={view} status={{kind:'ready'}} onLocateRepair={canLocateRepair?locateRepair:undefined}/>:<MetricCards view={null} placeholderCurrency="CNY" status={pending?{kind:'pending',reason:'读取中'}:{kind:'error',reason:unavailableReason!}}/>}
         <FullCalendarPanel {...calendar} active={!!result&&calendar.active} pending={pending||calendar.pending}
           period={request.period} today={today} allRange={view?.dataRange??null} onPeriod={applyPeriod}>
           <PerformanceChart chartRef={chartRef} interactionKey={JSON.stringify([request.market,request.accountId,request.period,request.filters])} series={view?.series??null} reportCurrency="CNY" onOpenDateTrades={(date,trigger,gap)=>openLibrary(trigger,undefined,date,gap)} unavailableReason={!view?(pending?'图表加载中…':'首页尚未就绪，图表暂不可用'):undefined}/>
         </FullCalendarPanel>
       </section>
-      <div className="hp-read-status" aria-live="polite" aria-busy={pending||state.repairing}>{pending&&(!view||slowPending)&&<div role="status" className={marketPending?'hp-performance-chart__sr-only':undefined}><span>{view?'更新中，仍显示上次完整结果':'正在读取首页完整结果…'}</span><button onClick={state.cancel}>取消读取</button></div>}{(!pending||marketPending)&&(error||!!missingText||state.repairMessage)&&<div className={error?'hp-read-error':state.repairing?'':'hp-read-warning'}><span>{error?`${view?'新选择未应用，仍显示原范围。':'首页暂不可用。'}${error}`:state.repairMessage??`仍缺${missingText}，未知值不计作零。`}</span>{view&&missingText?<button type="button" className="hp-repair" onClick={()=>void state.repair()} disabled={pending||state.repairing}><span>{state.repairing?'后台处理中':'一键修复'}</span></button>:<button onClick={state.reload}>重新读取</button>}</div>}</div>
+      <div className="hp-read-status" aria-live="polite" aria-busy={pending||state.repairing}>
+        {pending&&(!view||slowPending)&&!state.repairing&&<div role="status" className={marketPending?'hp-performance-chart__sr-only':undefined}>
+          <span>{view?'更新中，仍显示上次完整结果':'正在读取首页完整结果…'}</span>
+          <button onClick={state.cancel}>取消读取</button>
+        </div>}
+        {(!pending||marketPending||state.repairing)&&(error||!!missingText||state.repairMessage)&&
+          <div className={error?'hp-read-error':state.repairing?'':'hp-read-warning'}>
+            <span>{error?`${view?'新选择未应用，仍显示原范围。':'首页暂不可用。'}${error}`:state.repairMessage??`仍缺${missingText}，未知值不计作零。`}</span>
+            {state.repairing&&pending&&slowPending&&<button ref={restoreRepairOnRemoval} onClick={state.cancel}>取消读取</button>}
+            {view&&missingText?<button ref={repairButton} type="button" className="hp-repair"
+              onKeyDown={event=>{if(event.key==='Enter'&&event.repeat)event.preventDefault();}}
+              aria-disabled={pending||state.repairing}
+              onClick={()=>{if(!pending&&!state.repairing)void state.repair();}}>
+              <span>{state.repairing?'后台处理中':'一键修复'}</span>
+            </button>:<button onClick={state.reload}>重新读取</button>}
+          </div>}
+      </div>
       <Holdings view={view} query={query} onQuery={value=>{typed.current=true;setQuery(value);}} onComposition={value=>{composing.current=value;if(!value)setCompositionEnd(n=>n+1);}} onChange={state.change} onDetail={openDetail} onReview={openReview} accountLabels={accounts} onExport={exported} pending={pending||reviewPending||detailPending} unavailableReason={unavailableReason}/>
-      {result&&<><FullHistoryPanel request={request} range={range} history={result.history} today={today} firstYear={result.historyBounds.fromYear} onRangeChange={historyRange=>state.load({...result.request,historyRange})}/><FullContributionPanel accountOptions={accounts} request={request} historyRange={range}
+      {result&&<><FullHistoryPanel request={request} range={range} history={result.history} today={historyToday} firstYear={result.historyBounds.fromYear} onRangeChange={historyRange=>state.load({...result.request,historyRange})}/><FullContributionPanel accountOptions={accounts} request={request} historyRange={range}
         reading={!!state.contributionRequest && pending && slowPending}
         retrySelection={error ? state.contributionRequest : null} currentNet={view?.metrics.net??null} data={result.contribution} selection={result.request.contribution} onSelection={state.contribution} onMarketChange={market=>state.change({market})} onOpenInstrument={(id,trigger)=>openDetail(id,trigger,result.request.contribution.mode==='historical'?'historical-contribution':'current')}/></>}
       {!result&&<><section className="hp-history" aria-busy={pending} aria-label={pending?"历史统计加载中":"历史统计暂不可用"}><div className="hp-history-heading"><h2>历史已平仓</h2></div><div className="hp-history-metrics">{['已平仓净盈亏','已平仓回合','范围胜率','费用（已扣除）'].map(label=><div key={label} className="hp-history-card"><span>{label}</span><strong>—</strong></div>)}</div><div className="hp-history-chart">{!pending&&<p className="hp-history-empty">尚未就绪，历史统计暂不可用</p>}</div></section><section className="hp-contribution" aria-busy={pending} aria-label={pending?"贡献加载中":"贡献暂不可用"} style={{minHeight:620}}><div className="hp-contrib-heading"><h2>当前期间贡献</h2></div>{!pending&&<div className="hp-contrib-feedback">尚未就绪，贡献暂不可用</div>}</section></>}

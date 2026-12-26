@@ -1,3 +1,4 @@
+import { rememberColorScheme } from "../chart/color-scheme-hint";
 import type { MarketHydrationInFlight } from "./use-market-refresh-controller";
 import { REVIEW_ID, DEFAULT_THESIS, DEMO_INSTRUMENT, defaultReviewRecord, fetchDemoFrame } from "./demo-session";
 import { accountRecoveryMessage, storageRecoveryMessage, readPersistedSharedScope, hasSavedSelection, isDefaultDirectoryLocation } from "./bootstrap-scope";
@@ -136,6 +137,7 @@ type BootstrapActions = {
     setDirectoryPage: SetState<LiveDirectoryBootstrap | undefined>;
     setSharedScope: SetState<SharedScope>;
     setSharedScopeRestored: SetState<boolean>;
+    setActiveAliases: SetState<readonly import("../../lib/storage/tradingview-account-migration-client").TradingViewAccountMigrationAlias[] | null>;
   };
   publication: {
     setEvidencePublication: SetState<RecallEvidencePublication | undefined>;
@@ -192,7 +194,7 @@ export function runWorkspaceBootstrapEffect(input: WorkspaceBootstrapInput): () 
   const { marketDataJobsRef, acceptedInitial, marketHydrationKeys, marketHydrationInFlight, marketIntradayKeys } = refs.quotes;
   const { drawingEpisodeRef, currentSelectionRef, selectionIdentityRef, recallLeaveGuardRef } = refs.cursor;
   const { setStorageState, setStorageError, setRestoring, aliasStatus, setHydrated } = actions.recovery;
-  const { setStoredInstruments, setRecallSummariesByEpisode, setDirectoryPage, setSharedScope, setSharedScopeRestored } = actions.directory;
+  const { setStoredInstruments, setRecallSummariesByEpisode, setDirectoryPage, setSharedScope, setSharedScopeRestored, setActiveAliases } = actions.directory;
   const { setEvidencePublication, setImportedExecutions, setImportHistory, setRetained } = actions.publication;
   const { setEpisodeReviews, setSettings, hydrateReviews } = actions.reviews;
   const { setMarketDataJobs, setMarketStates, setQuoteBatch, setFailedMarketDataIds, setMarketDataRefresh, setHydratedMarketIds, setQuoteOwner } = actions.market;
@@ -277,7 +279,10 @@ export function runWorkspaceBootstrapEffect(input: WorkspaceBootstrapInput): () 
             setEpisodeReviews(reviews);
             setRecallSummariesByEpisode(recalls);
             if (page.settings?.[FX_SETTINGS_KEY] != null) acceptLibraryFx(page.settings[FX_SETTINGS_KEY]);
-            if (isChartSettings(page.settings)) setSettings(page.settings);
+            if (isChartSettings(page.settings)) {
+              rememberColorScheme(page.settings);
+              setSettings(page.settings);
+            }
             setMarketDataJobs(jobs);
             setMarketStates(states);
             if (values) setQuoteBatch({ owner: page, day: roomTodayKey(at), values, retryIds: [],
@@ -350,6 +355,9 @@ export function runWorkspaceBootstrapEffect(input: WorkspaceBootstrapInput): () 
               throw new Error("未找到原账户或对应的模拟记录，请核对账户映射后重试。");
             }
           }
+          // Publish only a validated, current read. A failed restore must not
+          // replace the previous recovery snapshot with a partial alias list.
+          if (initialWorkspaceView === "settings" && !scopeRead) setActiveAliases(aliases);
         } catch (error) {
           if (!isCurrent()) return;
           if (navigation) throw error;
@@ -563,6 +571,7 @@ export function runWorkspaceBootstrapEffect(input: WorkspaceBootstrapInput): () 
         ), alreadyLoaded);
         if (showDemo) acceptLibraryFx(null);
         else if (bootstrap.settings?.[FX_SETTINGS_KEY] != null) acceptLibraryFx(bootstrap.settings[FX_SETTINGS_KEY]);
+        if (isChartSettings(bootstrap.settings)) rememberColorScheme(bootstrap.settings);
         setSettings(isChartSettings(bootstrap.settings) ? bootstrap.settings : DEFAULT_CHART_SETTINGS);
         setMarketDataJobs(jobs);
         setFailedMarketDataIds(
@@ -580,6 +589,8 @@ export function runWorkspaceBootstrapEffect(input: WorkspaceBootstrapInput): () 
                 partial: savedRefreshSummary.partial,
                 failed: savedRefreshSummary.failed,
                 retryable: savedRefreshSummary.retryable,
+                partialInstrumentIds: savedRefreshSummary.partialInstrumentIds,
+                retryableInstrumentIds: savedRefreshSummary.retryableInstrumentIds,
                 failureDetails: savedRefreshSummary.failureDetails,
                 unfinishedInstrumentIds: savedRefreshSummary.unfinishedInstrumentIds,
                 unfinishedDetails: savedRefreshSummary.unfinishedDetails,

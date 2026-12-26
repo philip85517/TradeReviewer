@@ -492,6 +492,14 @@
 .stock-sidebar-shell.drawer-open .episode-sidebar { display: block; min-height: 0; flex: 1; }
 .stock-drawer-heading { display: flex; align-items: center; justify-content: space-between; padding: 16px; }
 .stock-drawer-heading button { border: 0; background: transparent; padding: 8px; cursor: pointer; }
+/* On desktop keep the heading, filters and search reachable while only the
+   potentially long stock list scrolls. The mobile drawer keeps its existing
+   single-scroll layout below 1060px. */
+@media (min-width: 1060px) {
+  .stock-picker-shell.drawer-open .episode-sidebar { display: flex; flex-direction: column; overflow: hidden; }
+  .stock-picker-shell.drawer-open .episode-list { min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+  .stock-picker-shell.drawer-open .import-history-link { flex: 0 0 auto; }
+}
 .workspace.empty-mode { grid-template-columns: minmax(0, 1fr); }
 .empty-mode .stock-sidebar-shell:not(.drawer-open) { display: none; }
 .review-workspace-empty { padding: 32px; gap: 20px; text-align: center; align-content: center; justify-items: center; }
@@ -499,6 +507,7 @@
 .review-workspace-empty p { max-width: 580px; margin: 0; color: #b0bed0; font-size: 16px; line-height: 1.7; }
 .review-workspace-empty .import-format-help, .review-workspace-empty small { max-width: 580px; font-size: 13px; color: #a5b6cd; line-height: 1.7; }
 .navigation-notice, .global-import-status { margin: 0; padding: 10px 18px; font-size: 14px; background: #233349; color: #f1d598; }
+.navigation-notice.chart-settings-save-error { color: #ff8592; }
 .navigation-notice button { min-height: 36px; margin-left: 12px; padding: 4px 8px; }
 .navigation-notice button:enabled:hover,
 .data-management-history-button:enabled:hover { border-color: #75b5ff; color: var(--text); }
@@ -626,7 +635,12 @@ body { font-size: 14px; }
   .chart-footer { padding-bottom: 60px; }
 }
 
-.review-content { display: contents; }
+.review-stage, .review-content { display: contents; }
+.review-stage .recall-workspace:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.review-stage:fullscreen {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
 
 .position-stats-notice { color: #b9c7da; font-size: 13px; line-height: 1.6; }
 @media (max-width: 759px) {
@@ -754,11 +768,16 @@ body { font-size: 14px; }
 .review-queue-broker-tags span { padding: 2px 5px; border: 1px solid #2d4665; border-radius: 4px; color: #a8c7ec; background: rgba(47, 128, 237, .08); font-size: 11px; line-height: 1.2; }
 .review-queue-full-name small { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; }
 .review-queue-result { text-align: left; font-variant-numeric: tabular-nums; }
-.review-queue-result strong { color: #7bd0c0; font-family: var(--font-geist-mono); }
+.review-queue-result strong { color: inherit; font-family: var(--font-geist-mono); }
 .review-queue-result.neutral strong { color: var(--muted); }
-.review-queue-result.negative strong { color: #f18c8c; }
 .review-queue-status strong { width: fit-content; padding: 3px 6px; border-radius: 4px; color: #8fc4ff; background: rgba(47, 128, 237, .12); font-size: 12px; }
 .review-queue-status small { max-width: 100%; }
+@media (min-width: 1040px) {
+  .review-queue button.primary-action[data-library-focus="queue-open-selected"]:not(:disabled) {
+    background: #2169cc;
+    color: #fff;
+  }
+}
 @media (max-width: 900px) and (min-width: 760px) {
   .review-queue .review-queue-row { grid-template-columns: minmax(150px, 1fr) minmax(160px, 1fr) minmax(135px, .85fr) minmax(115px, .75fr); gap: 9px; }
 }
@@ -1030,6 +1049,10 @@ body { font-size: 14px; }
   background: transparent;
   cursor: pointer;
   white-space: nowrap;
+}
+
+@media (min-width: 1060px) and (width < 1160px) {
+  .module-tabs[role="tablist"] button:focus-visible { outline-offset: -3px; }
 }
 
 .module-tabs button:hover,

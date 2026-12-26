@@ -15,6 +15,8 @@ describe("RecallStoryboard", () => {
     expect(screen.getByText("导出不含当前未留存编辑")).toBeInTheDocument();
     expect(screen.getAllByText("该阶段尚无已留存快照")).toHaveLength(2);
     expect(screen.getByText("缺少已留存全局版本组合，汇总不可用")).toBeInTheDocument();
+    expect(screen.getByText(/holding-image/)).toBeInTheDocument();
+    expect(screen.getByText("行情截止")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("持仓过程代表快照"), { target: { value: "holding-image" } });
     expect(onChangeDocument.mock.calls[0][0]).toMatchObject({ storyboard: { holding: { snapshotId: "holding-image" } }, status: "in-progress" });
   });
@@ -26,7 +28,40 @@ describe("RecallStoryboard", () => {
     fireEvent.click(screen.getByRole("button", { name: "正式版本" }));
     expect(screen.getByAltText("持仓过程已留存原图")).toHaveAttribute("src", formalImage.imageDataUrl);
     expect(screen.getByLabelText("持仓过程代表快照")).toBeDisabled();
+    expect(screen.getByRole("article", { name: "持仓过程 · 正式版本" })).toHaveTextContent("正式版本");
+    expect(screen.getByRole("article", { name: "入场前判断 · 正式版本" })).toHaveTextContent("缺少已留存原图");
     expect(onChangeDocument).not.toHaveBeenCalled();
+  });
+  it("scrolls only the storyboard body after an explicit desktop source switch", () => {
+    const formalImage = { ...snapshot, id: "formal", imageDataUrl: "data:image/png;base64,AQ==" };
+    const withFormal: RecallDocument = { ...document, lastCompleted: { ...document, snapshots: [formalImage], status: "completed", completedAt: date } };
+    const scroller = window.document.createElement("div");
+    scroller.className = "recall-replay-more__body";
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 1000 },
+      clientHeight: { configurable: true, value: 300 },
+    });
+    window.document.body.appendChild(scroller);
+    const { unmount } = render(<RecallStoryboard document={withFormal} onChangeDocument={vi.fn()} />, { container: scroller });
+    const heading = scroller.querySelector<HTMLElement>(".recall-storyboard-heading");
+    expect(heading).not.toBeNull();
+    scroller.scrollTop = 100;
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      callback(0);
+      return 1;
+    });
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
+    vi.spyOn(heading!, "getBoundingClientRect").mockReturnValue({ top: 160 } as DOMRect);
+
+    fireEvent.click(screen.getByRole("button", { name: "正式版本" }));
+
+    expect(scroller.scrollTop).toBe(152);
+    expect(window.scrollY).toBe(0);
+    frame.mockRestore();
+    vi.unstubAllGlobals();
+    unmount();
+    scroller.remove();
   });
   it("shows a stale selected reference rather than silently previewing another image", () => {
     render(<RecallStoryboard document={{ ...document, storyboard: { holding: { snapshotId: "deleted" } } }} onChangeDocument={vi.fn()} />);

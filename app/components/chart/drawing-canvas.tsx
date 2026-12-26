@@ -115,11 +115,17 @@ const FALLBACK_ADAPTER_VERSION = 0;
 const DEFAULT_TEXT_CARD_BACKGROUND = "rgba(16, 23, 34, 0.86)";
 const DEFAULT_TEXT_COLOR = "#e7edf6";
 const DEFAULT_TEXT_AUXILIARY_COLOR = "#2f80ed";
+const DEFAULT_TEXT_CARD_NUMBER_COLOR = "#c6d2e3";
 const EDITOR_MIN_WIDTH = 220;
 const EDITOR_STYLE_BAR_HEIGHT = 36;
 const EDITOR_TOUCH_STYLE_BAR_HEIGHT = 44;
 const EDITOR_HINT_HEIGHT = 18;
 const EDITOR_VERTICAL_GAP = 2;
+// Avoid turning a chart redraw into an unbounded all-pairs layout pass. Real
+// review charts contain only a handful of anchored cards; dense outliers keep
+// their persisted layout and remain fully interactive instead.
+const MAX_TEXT_CARD_AVOIDANCE_CANDIDATES = 48;
+const TEXT_CARD_HANDLE_SIZE = 6;
 // Includes the textarea's 3px vertical padding and 1px borders. Keeping this
 // explicit prevents a large font from being clipped to a half line by the
 // grid row's min-height.
@@ -150,6 +156,16 @@ export function paintDrawingScene(
         .sort((left, right) => (left.zIndex ?? 0) - (right.zIndex ?? 0))
         .map((item, index) => [item.id, index + 1] as const),
     );
+    const textCardGeometries = resolveTextCardGeometries({
+      drawings: visibleDrawings,
+      width,
+      height,
+      plotWidth,
+      plotHeight,
+      pointFor,
+      pointForDrawing,
+      expandedTextIds,
+    });
     for (const drawing of visibleDrawings) {
       if (
         drawing.hidden ||
@@ -193,53 +209,38 @@ export function paintDrawingScene(
       }
       if (drawing.tool === "text") {
         const fontSize = drawing.fontSize ?? 14;
-        const hasCardPosition =
-          Number.isFinite(drawing.canvasX) && Number.isFinite(drawing.canvasY);
+        const resolved = textCardGeometries.get(drawing.id);
         // Legacy anchored cards intentionally retain their old geometry. New
         // normalized cards are constrained to the actual plot pane while the
         // backing canvas and stored coordinates remain unchanged.
-        const textPlotWidth = hasCardPosition && Number.isFinite(plotWidth)
-          ? Math.min(width, Math.max(1, plotWidth as number))
-          : width;
-        const textPlotHeight = hasCardPosition && Number.isFinite(plotHeight)
-          ? Math.min(height, Math.max(1, plotHeight as number))
-          : height;
-        const layout = textCardLayout(
+        const layout = resolved?.layout ?? textCardLayout(
           drawing.text ?? "关键位",
           drawing.textWidth ?? 180,
           fontSize,
-          textPlotWidth,
-          !hasCardPosition || expandedTextIds?.has(drawing.id) === true,
-          hasCardPosition ? Math.max(1, textPlotHeight - 8) : Number.POSITIVE_INFINITY,
-          hasCardPosition ? textCardLayoutOptions.controlWidth : 0,
-          hasCardPosition ? textCardLayoutOptions.controlHeight : 0,
+          width,
         );
         const anchorPoint = drawing.anchors[0]
           ? pointFor(drawing.anchors[0])
           : primaryPoint;
-        const geometry = hasCardPosition
-          ? textCardGeometry(
-              anchorPoint,
-              primaryPoint,
-              layout,
-              textPlotWidth,
-              textPlotHeight,
-            )
-          : {
-              x: primaryPoint.x,
-              y: primaryPoint.y,
-              width: layout.width,
-              height: layout.height,
-              anchor: anchorPoint,
-              connectorStart: anchorPoint,
-              connectorEnd: anchorPoint,
-            };
+        const geometry = resolved?.geometry ?? {
+          x: primaryPoint.x,
+          y: primaryPoint.y,
+          width: layout.width,
+          height: layout.height,
+          anchor: anchorPoint,
+          connectorStart: anchorPoint,
+          connectorEnd: anchorPoint,
+        };
         const hasAnchoredCard =
           drawing.placement !== "canvas" &&
           drawing.anchors.length > 0 &&
-          hasCardPosition;
+          Number.isFinite(drawing.canvasX) &&
+          Number.isFinite(drawing.canvasY);
         const auxiliaryColor = drawing.style.color === DEFAULT_TEXT_COLOR
           ? DEFAULT_TEXT_AUXILIARY_COLOR
+          : drawing.style.color;
+        const cardNumberColor = drawing.style.color === DEFAULT_TEXT_COLOR
+          ? DEFAULT_TEXT_CARD_NUMBER_COLOR
           : drawing.style.color;
         if (
           hasAnchoredCard &&
@@ -277,7 +278,7 @@ export function paintDrawingScene(
         }
         const cardNumber = cardNumberById.get(drawing.id);
         if (hasAnchoredCard && cardNumber !== undefined) {
-          context.fillStyle = auxiliaryColor;
+          context.fillStyle = cardNumberColor;
           context.font = canvasMonoFont(12, 600);
           context.fillText(String(cardNumber), geometry.x + Math.max(4, textWidth - 18), geometry.y + 14);
         }
@@ -323,6 +324,302 @@ function canvasTextMeasure(context: CanvasRenderingContext2D, value: string) {
   return typeof context.measureText === "function"
     ? context.measureText(value).width
     : value.length * 7;
+}
+
+type ResolvedTextCardGeometry = {
+  layout: ReturnType<typeof textCardLayout>;
+  geometry: ReturnType<typeof textCardGeometry>;
+  handlePoint: ProjectedPoint;
+};
+
+type TextCardGeometryResolutionOptions = {
+  drawings: readonly NormalizedDrawing[];
+  width: number;
+  height: number;
+  plotWidth?: number;
+  plotHeight?: number;
+  pointFor: (anchor: DrawingAnchor) => ProjectedPoint;
+  pointForDrawing: (drawing: NormalizedDrawing) => ProjectedPoint;
+  expandedTextIds?: ReadonlySet<string>;
+};
+
+function textCardRectanglesOverlap(
+  left: Pick<ReturnType<typeof textCardGeometry>, "x" | "y" | "width" | "height">,
+  right: Pick<ReturnType<typeof textCardGeometry>, "x" | "y" | "width" | "height">,
+) {
+  return (
+    left.x < right.x + right.width &&
+    left.x + left.width > right.x &&
+    left.y < right.y + right.height &&
+    left.y + left.height > right.y
+  );
+}
+
+function textCardHandleRect(point: ProjectedPoint) {
+  const halfSize = TEXT_CARD_HANDLE_SIZE / 2;
+  return {
+    x: point.x - halfSize,
+    y: point.y - halfSize,
+    width: TEXT_CARD_HANDLE_SIZE,
+    height: TEXT_CARD_HANDLE_SIZE,
+  };
+}
+
+function textCardGeometryAt(
+  entry: ResolvedTextCardGeometry,
+  x: number,
+  y: number,
+  plotWidth: number,
+  plotHeight: number,
+) {
+  return textCardGeometry(
+    entry.geometry.anchor,
+    { x, y },
+    entry.layout,
+    plotWidth,
+    plotHeight,
+  );
+}
+
+function compactShortTextCardLayout(
+  drawing: NormalizedDrawing,
+  entry: ResolvedTextCardGeometry,
+  plotWidth: number,
+  plotHeight: number,
+) {
+  const fontSize = drawing.fontSize ?? 14;
+  const text = drawing.text ?? "关键位";
+  // A single-line card has no expand control to reserve. Keep the persisted
+  // width exactly as the user's style preference and remove only the unused
+  // bottom control lane that otherwise makes colliding cards taller than the
+  // visible text.
+  const layout = textCardLayout(
+    text,
+    drawing.textWidth ?? 180,
+    fontSize,
+    plotWidth,
+    false,
+    Number.POSITIVE_INFINITY,
+    0,
+    0,
+  );
+  return {
+    layout,
+    handlePoint: entry.handlePoint,
+    geometry: textCardGeometryAt(
+      { ...entry, layout },
+      entry.geometry.x,
+      entry.geometry.y,
+      plotWidth,
+      plotHeight,
+    ),
+  } satisfies ResolvedTextCardGeometry;
+}
+
+function nearbyTextCardGeometry(
+  entry: ResolvedTextCardGeometry,
+  blockers: readonly ResolvedTextCardGeometry[],
+  plotWidth: number,
+  plotHeight: number,
+  avoidHandleRects: readonly Pick<ReturnType<typeof textCardHandleRect>, "x" | "y" | "width" | "height">[],
+) {
+  const origin = entry.geometry;
+  const gap = 4;
+  const candidatePoints: Array<{ x: number; y: number }> = [
+    { x: origin.x, y: origin.y },
+  ];
+  for (const handleRect of avoidHandleRects) {
+    if (!textCardRectanglesOverlap(origin, handleRect)) continue;
+    candidatePoints.push(
+      { x: handleRect.x + handleRect.width + gap, y: origin.y },
+      { x: handleRect.x - entry.layout.width - gap, y: origin.y },
+      { x: origin.x, y: handleRect.y + handleRect.height + gap },
+      { x: origin.x, y: handleRect.y - entry.layout.height - gap },
+    );
+  }
+  for (const blocker of blockers) {
+    const rect = blocker.geometry;
+    candidatePoints.push(
+      { x: rect.x + rect.width + gap, y: origin.y },
+      { x: rect.x - entry.layout.width - gap, y: origin.y },
+      { x: origin.x, y: rect.y + rect.height + gap },
+      { x: origin.x, y: rect.y - entry.layout.height - gap },
+      { x: rect.x + rect.width + gap, y: rect.y + rect.height + gap },
+      { x: rect.x - entry.layout.width - gap, y: rect.y - entry.layout.height - gap },
+    );
+  }
+
+  const seen = new Set<string>();
+  const candidates = candidatePoints
+    .map((point) => textCardGeometryAt(entry, point.x, point.y, plotWidth, plotHeight))
+    .filter((geometry) => {
+      const key = `${geometry.x}:${geometry.y}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((left, right) => {
+      const leftDistance =
+        (left.x - origin.x) ** 2 + (left.y - origin.y) ** 2;
+      const rightDistance =
+        (right.x - origin.x) ** 2 + (right.y - origin.y) ** 2;
+      return leftDistance - rightDistance;
+    });
+  const withoutTextCollisions = candidates.filter((geometry) =>
+    !blockers.some((blocker) => textCardRectanglesOverlap(geometry, blocker.geometry)),
+  );
+  const withoutTextOrHandleCollisions = withoutTextCollisions.filter((geometry) =>
+    !avoidHandleRects.some((handleRect) => textCardRectanglesOverlap(geometry, handleRect)),
+  );
+  return withoutTextOrHandleCollisions[0] ?? withoutTextCollisions[0] ?? origin;
+}
+
+/**
+ * Resolves the display geometry shared by paint, hit-testing and editor
+ * placement. Coordinates are intentionally display-only: no drawing records
+ * are mutated, so replay anchors, snapshots and undo/redo retain their exact
+ * persisted values.
+ */
+export function resolveTextCardGeometries({
+  drawings,
+  width,
+  height,
+  plotWidth,
+  plotHeight,
+  pointFor,
+  pointForDrawing,
+  expandedTextIds,
+}: TextCardGeometryResolutionOptions) {
+  const resolved = new Map<string, ResolvedTextCardGeometry>();
+  const actualPlotWidth = Number.isFinite(plotWidth)
+    ? Math.min(width, Math.max(1, plotWidth as number))
+    : width;
+  const actualPlotHeight = Number.isFinite(plotHeight)
+    ? Math.min(height, Math.max(1, plotHeight as number))
+    : height;
+  const compactCandidates: NormalizedDrawing[] = [];
+
+  for (const drawing of drawings) {
+    if (drawing.tool !== "text") continue;
+    const hasCardPosition =
+      Number.isFinite(drawing.canvasX) && Number.isFinite(drawing.canvasY);
+    const textPlotWidth = hasCardPosition ? actualPlotWidth : width;
+    const textPlotHeight = hasCardPosition ? actualPlotHeight : height;
+    const layout = textCardLayout(
+      drawing.text ?? "关键位",
+      drawing.textWidth ?? 180,
+      drawing.fontSize ?? 14,
+      textPlotWidth,
+      !hasCardPosition || expandedTextIds?.has(drawing.id) === true,
+      hasCardPosition ? Math.max(1, textPlotHeight - 8) : Number.POSITIVE_INFINITY,
+      hasCardPosition ? textCardLayoutOptions.controlWidth : 0,
+      hasCardPosition ? textCardLayoutOptions.controlHeight : 0,
+    );
+    const cardPoint = pointForDrawing(drawing);
+    const anchorPoint = drawing.anchors[0]
+      ? pointFor(drawing.anchors[0])
+      : cardPoint;
+    const geometry = hasCardPosition
+      ? textCardGeometry(
+          anchorPoint,
+          cardPoint,
+          layout,
+          textPlotWidth,
+          textPlotHeight,
+        )
+      : {
+          x: cardPoint.x,
+          y: cardPoint.y,
+          width: layout.width,
+          height: layout.height,
+          anchor: anchorPoint,
+          connectorStart: anchorPoint,
+          connectorEnd: anchorPoint,
+        };
+    const entry = { layout, geometry, handlePoint: cardPoint } satisfies ResolvedTextCardGeometry;
+    resolved.set(drawing.id, entry);
+    if (
+      !drawing.hidden &&
+      drawing.placement !== "canvas" &&
+      drawing.anchors.length > 0 &&
+      hasCardPosition &&
+      layout.fullLines.length === 1 &&
+      layout.lines.length === 1
+    ) {
+      compactCandidates.push(drawing);
+    }
+  }
+
+  const collidingIds = new Set<string>();
+  if (compactCandidates.length > MAX_TEXT_CARD_AVOIDANCE_CANDIDATES) {
+    return resolved;
+  }
+  const orderedCompactCandidates = [...compactCandidates].sort((left, right) =>
+    (left.zIndex ?? 0) - (right.zIndex ?? 0) || left.id.localeCompare(right.id),
+  );
+  for (let leftIndex = 0; leftIndex < orderedCompactCandidates.length; leftIndex += 1) {
+    const left = orderedCompactCandidates[leftIndex];
+    const leftGeometry = resolved.get(left.id)?.geometry;
+    if (!leftGeometry) continue;
+    for (let rightIndex = leftIndex + 1; rightIndex < orderedCompactCandidates.length; rightIndex += 1) {
+      const right = orderedCompactCandidates[rightIndex];
+      const rightGeometry = resolved.get(right.id)?.geometry;
+      if (rightGeometry && textCardRectanglesOverlap(leftGeometry, rightGeometry)) {
+        collidingIds.add(left.id);
+        collidingIds.add(right.id);
+      }
+    }
+  }
+  if (collidingIds.size === 0) return resolved;
+
+  for (const drawing of orderedCompactCandidates) {
+    if (!collidingIds.has(drawing.id)) continue;
+    const entry = resolved.get(drawing.id);
+    if (!entry) continue;
+    resolved.set(
+      drawing.id,
+      compactShortTextCardLayout(
+        drawing,
+        entry,
+        actualPlotWidth,
+        actualPlotHeight,
+      ),
+    );
+  }
+
+  const staticBlockers = drawings
+    .filter((drawing) =>
+      drawing.tool === "text" &&
+      !drawing.hidden &&
+      !collidingIds.has(drawing.id),
+    )
+    .map((drawing) => resolved.get(drawing.id))
+    .filter((entry): entry is ResolvedTextCardGeometry => Boolean(entry));
+  const placedMovingCards: ResolvedTextCardGeometry[] = [];
+  const collisionHandleRects = orderedCompactCandidates
+    .filter((drawing) => collidingIds.has(drawing.id))
+    .map((drawing) => {
+      const entry = resolved.get(drawing.id);
+      return entry ? textCardHandleRect(entry.handlePoint) : null;
+    })
+    .filter((rect): rect is ReturnType<typeof textCardHandleRect> => Boolean(rect));
+  for (const drawing of orderedCompactCandidates) {
+    if (!collidingIds.has(drawing.id)) continue;
+    const entry = resolved.get(drawing.id);
+    if (!entry) continue;
+    const blockers = [...staticBlockers, ...placedMovingCards];
+    const geometry = nearbyTextCardGeometry(
+      entry,
+      blockers,
+      actualPlotWidth,
+      actualPlotHeight,
+      collisionHandleRects,
+    );
+    const next = { ...entry, geometry };
+    resolved.set(drawing.id, next);
+    placedMovingCards.push(next);
+  }
+  return resolved;
 }
 
 const names: Record<Exclude<DrawingTool, "cursor">, string> = {
@@ -576,49 +873,42 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     return pointFor(drawing.anchors[0] ?? { time: cursor, price: minPrice });
   }, [cursor, minPrice, pointFor, size.height, size.width]);
 
-  function textGeometryForDrawing(
-    drawing: NormalizedDrawing,
-    expanded = expandedTextIds.has(drawing.id),
-  ) {
-    const hasCardPosition =
-      Number.isFinite(drawing.canvasX) && Number.isFinite(drawing.canvasY);
-    const textWidth = hasCardPosition ? boundedPlot.width : size.width;
-    const textHeight = hasCardPosition ? boundedPlot.height : size.height;
-    const layout = textCardLayout(
-      drawing.text ?? "关键位",
-      drawing.textWidth ?? 180,
-      drawing.fontSize ?? 14,
-      textWidth,
-      !hasCardPosition || expanded,
-      hasCardPosition ? Math.max(1, textHeight - 8) : Number.POSITIVE_INFINITY,
-      hasCardPosition ? textCardLayoutOptions.controlWidth : 0,
-      hasCardPosition ? textCardLayoutOptions.controlHeight : 0,
-    );
-    const cardPoint = pointForDrawing(drawing);
-    const anchorPoint = drawing.anchors[0]
-      ? pointFor(drawing.anchors[0])
-      : cardPoint;
-    const geometry = hasCardPosition
-      ? textCardGeometry(
-          anchorPoint,
-          cardPoint,
-          layout,
-          textWidth,
-          textHeight,
-        )
-      : {
-          x: cardPoint.x,
-          y: cardPoint.y,
-          width: layout.width,
-          height: layout.height,
-          anchor: anchorPoint,
-          connectorStart: anchorPoint,
-          connectorEnd: anchorPoint,
-        };
-    return {
-      layout,
-      geometry,
-    };
+  const textCardGeometries = useMemo(
+    () => resolveTextCardGeometries({
+      drawings,
+      width: size.width,
+      height: size.height,
+      plotWidth: boundedPlot.width,
+      plotHeight: boundedPlot.height,
+      pointFor,
+      pointForDrawing,
+      expandedTextIds,
+    }),
+    [
+      boundedPlot.height,
+      boundedPlot.width,
+      drawings,
+      expandedTextIds,
+      pointFor,
+      pointForDrawing,
+      size.height,
+      size.width,
+    ],
+  );
+
+  function textGeometryForDrawing(drawing: NormalizedDrawing) {
+    const resolved = textCardGeometries.get(drawing.id);
+    if (resolved) return resolved;
+    return resolveTextCardGeometries({
+      drawings: [drawing],
+      width: size.width,
+      height: size.height,
+      plotWidth: boundedPlot.width,
+      plotHeight: boundedPlot.height,
+      pointFor,
+      pointForDrawing,
+      expandedTextIds,
+    }).get(drawing.id)!;
   }
 
   function textEditorFrame(editorValue: string, editorWidth: number, fontSize: TextEditor["fontSize"], x: number, y: number) {

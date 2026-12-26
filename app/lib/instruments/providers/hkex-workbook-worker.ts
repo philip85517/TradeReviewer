@@ -6,7 +6,7 @@ const workerSource = `
 const { parentPort, workerData } = require('node:worker_threads');
 const XLSX = require(workerData.xlsxPath);
 try {
-  const workbook = XLSX.read(workerData.bytes, { type: 'array', dense: true });
+  const workbook = XLSX.read(workerData.bytes, { type: 'array', dense: true, nodim: true });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) throw new Error('missing sheet');
   const values = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
@@ -27,7 +27,7 @@ export async function workbookRows(bytes: ArrayBuffer, headers: readonly string[
     }
   } catch { /* Non-native process shims may expose an unsupported stub. */ }
   if (!threads?.Worker || !modules?.createRequire) {
-    const workbook = XLSX.read(bytes, { type: "array" });
+    const workbook = XLSX.read(bytes, { type: "array", nodim: true });
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
     if (!sheet) throw new Error("missing sheet");
     const values = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });

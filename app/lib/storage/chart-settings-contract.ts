@@ -1,10 +1,12 @@
+export const CHART_COLOR_SCHEMES = ["teal-red", "green-red", "blue-orange", "red-green"] as const;
+
 export type ChartSettings = {
   version: 1;
   showGrid: boolean;
   showVolume: boolean;
   showExecutions: boolean;
   showAverageCost: boolean;
-  colorScheme: "teal-red" | "green-red" | "blue-orange" | "red-green";
+  colorScheme: typeof CHART_COLOR_SCHEMES[number];
 };
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
@@ -25,9 +27,6 @@ export function isChartSettings(value: unknown): value is ChartSettings {
     typeof candidate.showVolume === "boolean" &&
     typeof candidate.showExecutions === "boolean" &&
     typeof candidate.showAverageCost === "boolean" &&
-    (candidate.colorScheme === "teal-red" ||
-      candidate.colorScheme === "green-red" ||
-      candidate.colorScheme === "blue-orange" ||
-      candidate.colorScheme === "red-green")
+    CHART_COLOR_SCHEMES.some(scheme => candidate.colorScheme === scheme)
   );
 }

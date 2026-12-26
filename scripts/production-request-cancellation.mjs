@@ -1,5 +1,27 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 
+// Vinext matches precompressed variants by substring, including "br;q=0"
+// and unrelated names. Only forward the client's preferred eligible tokens.
+export function sanitizeAssetAcceptEncoding(url,acceptEncoding) {
+  if(typeof acceptEncoding!=='string' || typeof url!=='string')return acceptEncoding;
+  if(!url.startsWith('/assets/')) {
+    try { if(!decodeURIComponent(new URL(url,'http://localhost').pathname).startsWith('/assets/'))return acceptEncoding; }
+    catch { return acceptEncoding; }
+  }
+  let best=0;
+  const tokens=new Set();
+  for(const item of acceptEncoding.split(',')) {
+    const match=/^(zstd|br|gzip|identity)(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(item.trim());
+    if(!match)continue;
+    const quality=Number(match[2] ?? 1);
+    if(!quality || quality<best)continue;
+    if(quality>best)tokens.clear();
+    best=quality;
+    tokens.add(match[1].toLowerCase());
+  }
+  return tokens.size ? [...tokens].join(', ') : undefined;
+}
+
 export async function startAbortableProductionServer(handler,startServer) {
   if (!handler || typeof handler !== 'object' || typeof handler.fetch !== 'function') throw new TypeError('Unsupported production handler');
   const original=handler.fetch;
@@ -33,6 +55,12 @@ export async function startAbortableProductionServer(handler,startServer) {
     const listener=listeners[0];
     server.removeListener('request',listener);
     server.on('request',function(req,res) {
+      const originalAcceptEncoding=req.headers['accept-encoding'];
+      const assetAcceptEncoding=sanitizeAssetAcceptEncoding(req.url,originalAcceptEncoding);
+      if(assetAcceptEncoding!==originalAcceptEncoding) {
+        if(assetAcceptEncoding===undefined)delete req.headers['accept-encoding'];
+        else req.headers['accept-encoding']=assetAcceptEncoding;
+      }
       const controller=new AbortController();
       const state={signal:controller.signal,res,disconnected:false,closed:false};
       const cleanup=()=>{req.removeListener('aborted',abort); res.removeListener('close',closed); res.removeListener('finish',cleanup); state.request=undefined;};

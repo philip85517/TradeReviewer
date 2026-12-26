@@ -1,4 +1,5 @@
 import { cashExecutionWatermark } from "./cash-execution-watermark";
+import type { CashExecutionReuse } from "./cash-read-store";
 import type { DatabaseSync } from "node:sqlite";
 import type { BuildCashSummaryInput, CashSummary } from "./cash-model";
 
@@ -30,7 +31,7 @@ export function createCashSummaryCache(db: DatabaseSync) {
   let snapshot: Snapshot | undefined;
   return (
     key: string,
-    readInput: (executions?: CashReadInput["executions"]) => CashReadInput,
+    readInput: (reuse?: CashExecutionReuse) => CashReadInput,
     calculate: (input: CashReadInput) => CashSummary,
   ): CashSummary => {
     if (db.isTransaction) return calculate(readInput());
@@ -40,9 +41,11 @@ export function createCashSummaryCache(db: DatabaseSync) {
       const compatible = snapshot?.schema === schema ? snapshot : undefined;
       const previous = compatible?.stamp === version ? compatible : undefined;
       const watermark = previous ? previous.watermark : cashExecutionWatermark(db);
-      const input = previous?.input ?? readInput(
-        watermark !== undefined && compatible?.watermark === watermark ? compatible.input.executions : undefined,
-      );
+      const input = previous?.input ?? readInput(compatible ? {
+        executions: compatible.input.executions,
+        previousWatermark: compatible.watermark,
+        currentWatermark: watermark,
+      } : undefined);
       const summary = previous?.key === key ? previous.summary : calculate(input);
       db.exec("COMMIT");
       snapshot = { stamp: version, schema, watermark, input, key, summary };

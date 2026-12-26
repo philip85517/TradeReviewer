@@ -13,6 +13,7 @@ export type DataCheckTarget = {
   instrument: Instrument;
   accountId: string;
   cursor?: string;
+  origin?: "notification";
   revealedExecutionIds?: ReadonlySet<string>;
   reveal?: () => boolean;
 };
@@ -72,6 +73,7 @@ export function createWorkspaceDataChecks(input: WorkspaceDataChecksInput) {
     instrumentId: string,
     accountId: string,
     revealedExecutionIds?: ReadonlySet<string>,
+    origin?: DataCheckTarget["origin"],
   ): void {
     const review = (
       activeView === "review" && selectedEpisode
@@ -102,6 +104,7 @@ export function createWorkspaceDataChecks(input: WorkspaceDataChecksInput) {
       setDrawerOpen(false);
       setStockDrawerOpen(false);
       setDataTarget({
+        ...(origin && { origin }),
         instrument,
         accountId,
         ...(review
@@ -160,6 +163,7 @@ export function createWorkspaceDataChecks(input: WorkspaceDataChecksInput) {
     _dimension: TradingRoomQualityDimensionId,
     ids: readonly string[],
     episodeId?: string,
+    origin?: DataCheckTarget["origin"],
   ): void {
     const instrumentId = ids.find(id =>
       importedInstruments.some(item => item.instrument.id === id) ||
@@ -184,6 +188,8 @@ export function createWorkspaceDataChecks(input: WorkspaceDataChecksInput) {
         importedExecutions,
         episodeAccountId,
       ),
+      undefined,
+      origin,
     );
   }
 

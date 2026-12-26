@@ -418,6 +418,7 @@ export async function syncMarketData({
     };
   }
 
+  let dailySaved = false;
   const attemptedRanges: DateRange[] = [];
   const failures: MarketDataFailedRange[] = [];
   for (const gap of gaps) {
@@ -639,6 +640,7 @@ export async function syncMarketData({
         symbol: result.providerSymbol,
       },
     });
+    if (candles.length > 0) dailySaved = true;
   }
 
   const candles = await repository.getDailyCandles(
@@ -660,6 +662,7 @@ export async function syncMarketData({
   }
   return {
     source: "network" as const,
+    ...(dailySaved ? { dailySaved: true as const } : {}),
     status: coverageStatusForDateRange(required, coverage),
     candles,
     requestedRanges: attemptedRanges,

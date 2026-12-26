@@ -51,3 +51,55 @@
     padding-inline: 5px;
   }
 }
+
+@media (min-width: 1040px) {
+  .hp-review:enabled:hover,
+  .hp-review:enabled:active {
+    color: #6ca8ff !important;
+  }
+
+  .hp-holdings-table {
+    container-type: inline-size;
+    container-name: holdings-table;
+  }
+
+  @container holdings-table (max-width: 1150px) {
+    .hp-holdings-with-review {
+      --hp-col-1: 25%;
+      --hp-col-2: 7.5%;
+      --hp-col-3: 8%;
+      --hp-col-4: 10.5%;
+      --hp-col-5: 10.5%;
+      --hp-col-6: 13.5%;
+      --hp-col-7: 15%;
+      --hp-col-8: 10%;
+    }
+
+    .hp-holdings .hp-holdings-with-review td:last-child {
+      padding-inline: 2px;
+    }
+  }
+}
+
+@media (1040px <= width < 1080px) {
+  .hp-holdings-table table.hp-holdings-with-review {
+    min-width: 886px;
+  }
+
+  .hp-holdings .hp-holdings-with-review :is(th, td) {
+    padding-inline: 4px;
+  }
+
+  .hp-holdings .hp-holdings-with-review :is(th, td):first-child {
+    padding-left: 8px;
+  }
+
+  .hp-holdings-with-review {
+    --hp-col-3: 7%;
+    --hp-col-4: 10%;
+    --hp-col-5: 10%;
+    --hp-col-6: 13.25%;
+    --hp-col-7: 16%;
+    --hp-col-8: 11.25%;
+  }
+}

@@ -196,6 +196,57 @@ function expectRowNetPnl() {
 }
 
 describe("ReviewQueue coverage warnings", () => {
+  it("uses the restored controlled selection and reports clearing it", async () => {
+    const user = userEvent.setup();
+    const source = entry([]);
+    const rows = buildReviewQueue([source], { status: "all", sort: "newest" });
+    const onSelectionChange = vi.fn();
+    render(
+      <ReviewQueue
+        entries={[source]}
+        rows={rows}
+        sort="newest"
+        onSort={() => {}}
+        onOpen={() => {}}
+        selectedIds={new Set([rows[0]!.item.episode.id])}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+
+    expect(screen.getByText("已选 1 个回合")).toBeInTheDocument();
+    const checkbox = within(screen.getByRole("button", { name: /复盘腾讯控股/ })).getByRole("checkbox");
+    expect(checkbox).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "取消选择" }));
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    expect([...onSelectionChange.mock.calls[0]![0] as Set<string>]).toEqual([]);
+  });
+
+  it("keeps the restored row focusable and clears it when focus moves", async () => {
+    const user = userEvent.setup();
+    const entries = pagedEntries(2);
+    const rows = buildReviewQueue(entries, { status: "all", sort: "newest" });
+    render(<ReviewQueue entries={entries} rows={rows} sort="newest" onSort={() => {}} onOpen={() => {}} />);
+
+    const target = screen.getAllByRole("button", { name: /复盘腾讯控股/ }).find(row => row.getAttribute("data-library-focus") === "queue-round:episode-coverage-1")!;
+    await user.click(target);
+    expect(document.activeElement).toBe(target);
+    const other = screen.getAllByRole("button", { name: /复盘腾讯控股/ }).find(row => row !== target)!;
+    await user.click(other);
+    expect(document.activeElement).toBe(other);
+    expect(target).not.toHaveFocus();
+  });
+
+  it("does not mark a row when its checkbox receives focus", async () => {
+    const user = userEvent.setup();
+    const source = entry([]);
+    render(<ReviewQueue entries={[source]} rows={buildReviewQueue([source], { status: "all", sort: "newest" })} sort="newest" onSort={() => {}} onOpen={() => {}} />);
+    const row = screen.getByRole("button", { name: /复盘腾讯控股/ });
+    await user.click(row);
+    await user.click(within(row).getByRole("checkbox"));
+    expect(document.activeElement).toBe(within(row).getByRole("checkbox"));
+    expect(row).not.toHaveFocus();
+  });
+
   it("uses the displayed currency for a half-cent loss that converts to zero", () => {
     const stock = entry([]);
     stock.episodes[0]!.metrics.netPnl = "-0.005";

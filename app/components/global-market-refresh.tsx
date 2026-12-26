@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useLayoutEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import {
   AlertTriangle,
   Check,
@@ -18,6 +19,8 @@ import styles from "./global-market-refresh.module.css";
 
 export type GlobalMarketRefreshState = {
   running: boolean;
+  /** Recovery is reading durable state before a queue can start. */
+  preparing?: boolean;
   total: number;
   /** Items whose refresh produced a usable result; partial results count. */
   completed: number;
@@ -28,6 +31,10 @@ export type GlobalMarketRefreshState = {
   failed: number;
   /** Independent retryable item count; partial instruments may overlap it. */
   retryable?: number;
+  /** Optional identity-level recovery set. Counts alone cannot establish overlap. */
+  retryableInstrumentIds?: string[];
+  /** Optional identity-level result set used to verify partial/retry overlap. */
+  partialInstrumentIds?: string[];
   /** Number of provider operations currently in flight. */
   active?: number;
   /** Number of items that were in the snapshot but did not start. */
@@ -46,6 +53,7 @@ export type GlobalMarketRefreshState = {
 
 export const EMPTY_GLOBAL_MARKET_REFRESH: GlobalMarketRefreshState = {
   running: false,
+  preparing: false,
   total: 0,
   completed: 0,
   processed: 0,
@@ -69,6 +77,22 @@ export type GlobalMarketRefreshProps = {
   onRetryFailed?: () => void;
   onRecoverUnfinished?: () => void;
   disabled?: boolean;
+  /** Transient, page-local queue state restored after switching data tabs. */
+  transientState?: GlobalMarketRefreshTransientState;
+};
+
+export type GlobalMarketQueueTransientState = {
+  query?: string;
+  selectedInstrumentId?: string;
+  rawOpen?: boolean;
+  activeIndex?: number;
+  scrollTop?: number;
+  open?: boolean;
+};
+
+export type GlobalMarketRefreshTransientState = {
+  retry?: GlobalMarketQueueTransientState;
+  unfinished?: GlobalMarketQueueTransientState;
 };
 
 function progressLabel(
@@ -76,13 +100,16 @@ function progressLabel(
   summary: ReturnType<typeof summarizeGlobalMarketRefresh>,
 ) {
   const processed = summary.processed;
+  if (state.preparing) {
+    return "正在读取已保存的行情更新任务状态…";
+  }
   if (state.running) {
     if (state.current) return `正在更新：${state.current}`;
     return `正在更新 ${processed}/${state.total}`;
   }
   if (state.cancelled && state.cancelled > 0) {
     if (state.restored) {
-      return `本次更新已取消；已保存行情状态：已读取 ${processed}/${summary.total} 个标的`;
+      return `本次更新已取消（${state.cancelled} 个标的），已读取 ${processed}/${summary.total} 个标的`;
     }
     return `已取消，成功 ${state.completed}/${state.total}；已处理 ${processed}/${state.total}`;
   }
@@ -119,6 +146,26 @@ function coverageLabel(
   return `${interval.coverageStart ?? "未知"} 至 ${interval.coverageEnd ?? "未知"}`;
 }
 
+const WIDE_RAW_THRESHOLD = 240;
+
+function failureRawLength(detail: GlobalMarketRefreshFailureDetail) {
+  return detail.intervals.reduce((length, interval) => (
+    length + (coverageLabel(interval)?.length ?? 0) + interval.reason.length
+  ), detail.instrumentId.length + detail.symbol.length);
+}
+
+function isWideFailureRaw(detail: GlobalMarketRefreshFailureDetail) {
+  return failureRawLength(detail) >= WIDE_RAW_THRESHOLD;
+}
+
+function unfinishedRawLength(detail: GlobalMarketRefreshUnfinishedDetail) {
+  return detail.instrumentId.length + detail.symbol.length + detail.reason.length;
+}
+
+function isWideUnfinishedRaw(detail: GlobalMarketRefreshUnfinishedDetail) {
+  return unfinishedRawLength(detail) >= WIDE_RAW_THRESHOLD;
+}
+
 function statusLabel(status: GlobalMarketRefreshFailureDetail["intervals"][number]["status"]) {
   if (status === "source-rate-limited") return "行情源访问受限";
   if (status === "source-forbidden") return "行情源拒绝访问";
@@ -133,88 +180,618 @@ function statusLabel(status: GlobalMarketRefreshFailureDetail["intervals"][numbe
   return "行情部分可用";
 }
 
-function unfinishedStatusLabel(
-  status: GlobalMarketRefreshUnfinishedDetail["status"],
+function uniqueInstrumentIds(ids: string[] | undefined) {
+  if (!ids) return undefined;
+  return [...new Set(ids)];
+}
+
+function completeInstrumentIds(ids: string[] | undefined, expected: number) {
+  if (!ids) return undefined;
+  const unique = uniqueInstrumentIds(ids);
+  if (!unique || unique.length !== ids.length || unique.length !== expected) return undefined;
+  return unique;
+}
+
+function retryCoverageLabel(
+  details: GlobalMarketRefreshFailureDetail[],
+  retryable: number,
+  retryableIds: string[] | undefined,
 ) {
+  const detailIds = new Set(details.map(detail => detail.instrumentId));
+  if (retryableIds) {
+    const knownDetails = retryableIds.filter(id => detailIds.has(id)).length;
+    const missing = retryableIds.length - knownDetails;
+    if (missing > 0) {
+      return `已收到 ${knownDetails}/${retryableIds.length} 条待重试明细；其余 ${missing} 条原文暂未提供。`;
+    }
+    return `已收到 ${knownDetails}/${retryableIds.length} 条待重试明细；待重试名单已按标的核对。`;
+  }
+  if (details.length === 0) {
+    return `目前只有待重试数量（${retryable}），没有逐个标的名单；暂时无法确认两组有多少相同标的。`;
+  }
+  if (details.length < retryable) {
+    return `已收到 ${detailIds.size}/${retryable} 条待重试明细；还有明细未提供，暂时无法确认两组有多少相同标的。`;
+  }
+  if (details.length > retryable) {
+    return `明细（${detailIds.size}）多于待重试数量（${retryable}），暂不判断两组是否相同，请重新读取状态。`;
+  }
+  return `已收到 ${detailIds.size}/${retryable} 条待重试明细；没有完整名单，不能仅凭数量判断两组是否相同。`;
+}
+
+type InstrumentSetComparison = {
+  overlap: number;
+  retryOnly: string[];
+  partialOnly: string[];
+};
+
+function compareInstrumentSets(
+  retryableIds: string[] | undefined,
+  partialIds: string[] | undefined,
+): InstrumentSetComparison | undefined {
+  if (!retryableIds || !partialIds) return undefined;
+  const partialSet = new Set(partialIds);
+  const retrySet = new Set(retryableIds);
+  return {
+    overlap: retryableIds.filter(id => partialSet.has(id)).length,
+    retryOnly: retryableIds.filter(id => !partialSet.has(id)),
+    partialOnly: partialIds.filter(id => !retrySet.has(id)),
+  };
+}
+
+function overlapLabel(comparison: InstrumentSetComparison | undefined) {
+  if (!comparison) {
+    return "名单不全，暂时无法确认两组有多少相同标的。";
+  }
+  if (comparison.retryOnly.length === 0 && comparison.partialOnly.length === 0) {
+    return `两组中有 ${comparison.overlap} 个相同标的；没有各自独有标的。`;
+  }
+  return `两组中有 ${comparison.overlap} 个相同标的；待重试独有 ${comparison.retryOnly.length} 个，部分可用独有 ${comparison.partialOnly.length} 个。`;
+}
+
+function overlapDetails(comparison: InstrumentSetComparison | undefined) {
+  if (!comparison || (comparison.retryOnly.length === 0 && comparison.partialOnly.length === 0)) return null;
+  return (
+    <details className={styles.identityDetails}>
+      <summary>查看各自独有标的（完整标识）</summary>
+      <div className={styles.identityContent}>
+        {comparison.retryOnly.length > 0 && (
+          <p>
+            <strong>待重试独有（{comparison.retryOnly.length}）</strong>
+            <span>{comparison.retryOnly.join("、")}</span>
+          </p>
+        )}
+        {comparison.partialOnly.length > 0 && (
+          <p>
+            <strong>部分可用独有（{comparison.partialOnly.length}）</strong>
+            <span>{comparison.partialOnly.join("、")}</span>
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function failureSummary(detail: GlobalMarketRefreshFailureDetail) {
+  const intervals = detail.intervals;
+  if (intervals.length === 0) return "行情更新失败，原文可查";
+  const labels = intervals.map((interval) => {
+    return `${intervalLabel(interval.interval)}：${statusLabel(interval.status)}${interval.reason ? "（原文可查）" : ""}`;
+  });
+  if (labels.length === 1) return labels[0];
+  return `${labels.length} 个周期受影响：${labels.slice(0, 2).join("；")}${labels.length > 2 ? "；其余周期原文可查" : ""}`;
+}
+
+function FailureRawDetails({
+  detail,
+  open,
+}: {
+  detail: GlobalMarketRefreshFailureDetail;
+  open?: boolean;
+}) {
+  return (
+    <details
+      className={styles.rawDetails}
+      data-raw-queue="retry"
+      data-wide={isWideFailureRaw(detail) ? "true" : undefined}
+      open={open}
+    >
+      <summary>查看 {detail.symbol} 的完整原文</summary>
+      <div className={styles.rawContent}>
+        <section className={styles.rawInstrument}>
+          <strong>{detail.symbol} · {detail.instrumentId}</strong>
+          {detail.intervals.map((interval) => (
+            <p key={`${detail.instrumentId}:raw:${interval.interval}`}>
+              <span>{intervalLabel(interval.interval)}</span>
+              <span>
+                {coverageLabel(interval)
+                  ? `${coverageLabel(interval)}；`
+                  : ""}
+                {statusLabel(interval.status)}：{interval.reason}
+              </span>
+            </p>
+          ))}
+        </section>
+      </div>
+    </details>
+  );
+}
+
+function unfinishedStatusLabel(detail: GlobalMarketRefreshUnfinishedDetail) {
+  if (detail.attemptedWithoutSave && detail.dailySaved === true) {
+    return "日线已保存，更新状态未确认";
+  }
+  if (detail.cancellationNotSaved) return "取消状态未保存";
+  if (detail.attemptedWithoutSave) {
+    return "更新结果未保存";
+  }
+  const status = detail.status;
   return status === "syncing" ? "上次未结束，可重新尝试" : "尚未开始";
 }
 
-function unfinishedAttemptLabel(requestedAt: string) {
-  return requestedAt ? `最近尝试：${requestedAtLabel(requestedAt)}` : "最近尝试：无记录";
+function unfinishedPersistenceLabel(detail: GlobalMarketRefreshUnfinishedDetail) {
+  if (!detail.attemptedWithoutSave || detail.dailySaved === true) return undefined;
+  return "保存对象：更新状态未保存；日线明细未核实";
+}
+
+function unfinishedNextStepLabel(detail: GlobalMarketRefreshUnfinishedDetail) {
+  if (detail.attemptedWithoutSave || detail.cancellationNotSaved) return "可恢复未完成";
+  return "可恢复未完成行情";
+}
+
+function unfinishedAttemptLabel(detail: GlobalMarketRefreshUnfinishedDetail) {
+  const label = detail.attemptedWithoutSave ? "最近尝试" : "历史尝试";
+  return detail.requestedAt ? `${label}：${requestedAtLabel(detail.requestedAt)}` : `${label}：无记录`;
+}
+
+function UnfinishedRawDetails({
+  detail,
+  open,
+}: {
+  detail: GlobalMarketRefreshUnfinishedDetail;
+  open?: boolean;
+}) {
+  return (
+    <details
+      className={styles.rawDetails}
+      data-raw-queue="unfinished"
+      data-wide={isWideUnfinishedRaw(detail) ? "true" : undefined}
+      open={open}
+    >
+      <summary>查看 {detail.symbol} 的完整原文</summary>
+      <div className={styles.rawContent}>
+        <section className={styles.rawInstrument}>
+          <strong>{detail.symbol} · {detail.instrumentId}</strong>
+          <p><span>{unfinishedStatusLabel(detail)}</span><span>{unfinishedAttemptLabel(detail)}</span></p>
+          <p><span>原文</span><span>{detail.reason}</span></p>
+        </section>
+      </div>
+    </details>
+  );
+}
+
+function useQueueFilter<T extends { symbol: string; instrumentId: string }>(details: T[], initialQuery = "") {
+  const [value, setQuery] = useState(initialQuery);
+  const query = details.length > 2 ? value : "";
+  const term = query.trim().toLowerCase();
+  const visibleDetails = term
+    ? details.filter(item => `${item.symbol} ${item.instrumentId}`.toLowerCase().includes(term))
+    : details;
+  // Preserve substring matches while making a full ID usable even when it prefixes another ID.
+  const selectedDetail = !term ? [] : visibleDetails.length === 1
+    ? visibleDetails
+    : visibleDetails.filter(item => item.instrumentId.toLowerCase() === term);
+  return { query, setQuery, visibleDetails, selectedDetail };
+}
+
+function useQueueListSelection<T extends { instrumentId: string }>(
+  visibleDetails: T[],
+  querySelected: T[],
+  initialState?: GlobalMarketQueueTransientState,
+) {
+  const [selectedInstrumentId, setSelectedInstrumentId] = useState<string | null>(() => (
+    initialState?.selectedInstrumentId && visibleDetails.some(item => item.instrumentId === initialState.selectedInstrumentId)
+      ? initialState.selectedInstrumentId
+      : null
+  ));
+  const [requestedIndex, setActiveIndex] = useState(() => {
+    if (initialState?.activeIndex !== undefined) return Math.max(0, initialState.activeIndex);
+    if (initialState?.selectedInstrumentId) {
+      const index = visibleDetails.findIndex(item => item.instrumentId === initialState.selectedInstrumentId);
+      if (index >= 0) return index;
+    }
+    return 0;
+  });
+  const activeIndex = Math.min(requestedIndex, Math.max(0, visibleDetails.length - 1));
+  const [selectionVersion, setSelectionVersion] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
+  const selectedByRow = selectedInstrumentId
+    ? visibleDetails.find(item => item.instrumentId === selectedInstrumentId)
+    : undefined;
+  const selected = selectedByRow ?? querySelected[0];
+
+  const initialScroll = useRef(initialState?.scrollTop);
+  useLayoutEffect(() => {
+    if (initialScroll.current !== undefined && listRef.current) {
+      listRef.current.scrollTop = initialScroll.current;
+      initialScroll.current = undefined;
+    }
+  }, []);
+
+  useEffect(() => {
+    const item = visibleDetails[activeIndex];
+    if (!item) return;
+    const list = listRef.current;
+    if (!list || document.activeElement !== list) return;
+    const element = list.querySelector<HTMLElement>(`[data-queue-index="${activeIndex}"]`);
+    if (!element) return;
+    const top = element.offsetTop;
+    const bottom = top + element.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+  }, [activeIndex, visibleDetails]);
+
+  const selectDetail = (instrumentId: string) => {
+    const nextIndex = visibleDetails.findIndex(item => item.instrumentId === instrumentId);
+    if (nextIndex >= 0) setActiveIndex(nextIndex);
+    setSelectedInstrumentId(instrumentId);
+    setSelectionVersion(version => version + 1);
+  };
+
+  const clearSelection = () => {
+    setSelectedInstrumentId(null);
+    setActiveIndex(0);
+  };
+
+  const handleListKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (visibleDetails.length === 0) return;
+    const page = Math.max(1, Math.floor((listRef.current?.clientHeight ?? 240) / 48));
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      event.preventDefault();
+      setActiveIndex(Math.min(activeIndex + 1, visibleDetails.length - 1));
+    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      setActiveIndex(Math.max(activeIndex - 1, 0));
+    } else if (event.key === "PageDown") {
+      event.preventDefault();
+      setActiveIndex(Math.min(activeIndex + page, visibleDetails.length - 1));
+    } else if (event.key === "PageUp") {
+      event.preventDefault();
+      setActiveIndex(Math.max(activeIndex - page, 0));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setActiveIndex(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setActiveIndex(visibleDetails.length - 1);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      selectDetail(visibleDetails[activeIndex].instrumentId);
+    }
+  };
+
+  return {
+    listRef,
+    activeIndex,
+    selected,
+    rawOpen: Boolean(selectedByRow) && (selectionVersion > 0 || initialState?.rawOpen !== false),
+    selectionVersion,
+    selectDetail,
+    clearSelection,
+    handleListKeyDown,
+  };
+}
+
+function QueueFilter({
+  queueLabel, detailCount, actionCount, visible, query, onQueryChange,
+}: {
+  queueLabel: "待重试" | "未完成";
+  detailCount: number;
+  actionCount: number;
+  visible: number;
+  query: string;
+  onQueryChange: (query: string) => void;
+}) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  if (detailCount <= 2) return null;
+  const action = queueLabel === "待重试" ? "重试" : "恢复";
+  return (
+    <div className={styles.queueFilter} data-filtered={!!query}>
+      <label htmlFor={id}>按代码查找</label>
+      <input
+        id={id}
+        ref={input}
+        type="search"
+        value={query}
+        onChange={event => onQueryChange(event.target.value)}
+        placeholder="输入股票代码"
+        aria-label={`按代码查找${queueLabel}明细`}
+        aria-describedby={`${id}-count`}
+      />
+      <button
+        type="button"
+        onClick={() => {
+          onQueryChange("");
+          input.current?.focus();
+        }}
+        disabled={!query}
+        aria-label={`清空${queueLabel}明细筛选`}
+      >
+        清空
+      </button>
+      <small id={`${id}-count`} aria-live="polite">
+        {query ? `显示 ${visible} 项。` : "仅筛选明细展示。"}{action}按钮范围仍为全部 {actionCount} 个标的。
+      </small>
+    </div>
+  );
 }
 
 function UnfinishedDetails({
   details,
+  unfinished,
+  transientState,
 }: {
+  unfinished: number;
   details: GlobalMarketRefreshUnfinishedDetail[];
+  transientState?: GlobalMarketQueueTransientState;
 }) {
+  const { query, setQuery, visibleDetails, selectedDetail } = useQueueFilter(details, transientState?.query);
+  const {
+    listRef, activeIndex, selected, rawOpen, selectionVersion, selectDetail, clearSelection, handleListKeyDown,
+  } = useQueueListSelection(visibleDetails, selectedDetail, transientState);
+  const [open, setOpen] = useState(transientState?.open ?? false);
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    clearSelection();
+  };
   if (details.length === 0) return null;
+  const dailySavedDetails = details.filter(item => item.attemptedWithoutSave && item.dailySaved === true);
+  const attemptedWithoutDailyEvidence = details.filter(item => item.attemptedWithoutSave && item.dailySaved !== true);
+  const dailySavedNotice = dailySavedDetails.length === 1
+    ? `${dailySavedDetails[0].symbol} 日线已保存，更新状态未确认`
+    : `${dailySavedDetails.length} 个标的日线已保存，更新状态未确认`;
+  const attemptedWithoutDailyEvidenceNotice = attemptedWithoutDailyEvidence.length === 1
+    ? `${attemptedWithoutDailyEvidence[0].symbol} 更新结果未保存`
+    : `${attemptedWithoutDailyEvidence.length} 个标的更新结果未保存`;
+  const notices = [
+    dailySavedDetails.length > 0 && dailySavedNotice,
+    details.some(item => item.cancellationNotSaved) && "取消状态未保存",
+    attemptedWithoutDailyEvidence.length > 0 && attemptedWithoutDailyEvidenceNotice,
+  ].filter(Boolean);
+  const hasRecoveryAlert = notices.length > 0;
+  const selectedRaw = details.length > 2 && selected && isWideUnfinishedRaw(selected)
+    ? (
+      <UnfinishedRawDetails
+        key={`${selected.instrumentId}:${selectionVersion}`}
+        detail={selected}
+        open={rawOpen}
+      />
+    )
+    : null;
   return (
-    <details className={styles.unfinishedDetails} aria-label="未完成行情明细">
-      <summary>查看未完成明细（{details.length} 个标的）</summary>
-      <ul className={styles.unfinishedList}>
-        {details.map((detail) => (
-          <li key={detail.instrumentId} className={styles.unfinishedItem}>
-            <span>
-              <strong>{detail.symbol}</strong>
-              {detail.market ? ` · ${detail.market}` : ""}
-            </span>
-            <span>{unfinishedStatusLabel(detail.status)}</span>
-            <small>{unfinishedAttemptLabel(detail.requestedAt)}</small>
-            <small>{detail.instrumentId}</small>
-            <small>{detail.reason}</small>
-          </li>
-        ))}
-      </ul>
+    <>
+    <details
+      data-queue="unfinished"
+      className={styles.unfinishedDetails}
+      aria-label="未完成行情明细"
+      data-alert={hasRecoveryAlert ? "true" : undefined}
+      open={open}
+      onToggle={event => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <span>查看未完成明细（{unfinished} 个标的）</span>
+        {notices.length > 0 && <strong> · {notices.join("；")}；可恢复未完成</strong>}
+      </summary>
+      <QueueFilter
+        queueLabel="未完成"
+        detailCount={details.length}
+        actionCount={unfinished}
+        visible={visibleDetails.length}
+        query={query}
+        onQueryChange={changeQuery}
+      />
+      <div className={styles.queueResults}>
+        <ul
+          className={styles.unfinishedList}
+          ref={listRef}
+          data-queue-prefix="unfinished"
+          role={details.length > 2 ? "listbox" : undefined}
+          aria-label={details.length > 2 ? "未完成明细列表；用鼠标点选或方向键选择，再按 Enter 查看原文" : undefined}
+          tabIndex={details.length > 2 ? 0 : undefined}
+          aria-activedescendant={details.length > 2 && visibleDetails[activeIndex]
+            ? `unfinished-detail-${visibleDetails[activeIndex].instrumentId}`
+            : undefined}
+          onKeyDown={details.length > 2 ? handleListKeyDown : undefined}
+        >
+          {visibleDetails.map((detail, index) => (
+            <li
+              key={detail.instrumentId}
+              id={`unfinished-detail-${detail.instrumentId}`}
+              data-queue-index={index}
+              className={styles.unfinishedItem}
+              role={details.length > 2 ? "option" : undefined}
+              aria-selected={details.length > 2
+                ? selected?.instrumentId === detail.instrumentId
+                : undefined}
+              data-active={details.length > 2 && visibleDetails[activeIndex]?.instrumentId === detail.instrumentId}
+              title={details.length > 2 ? "点击查看该标的原文；也可聚焦列表后用方向键选择" : undefined}
+              onClick={details.length > 2 ? () => selectDetail(detail.instrumentId) : undefined}
+            >
+              <span>
+                <strong>{detail.symbol}</strong>
+                {detail.market ? ` · ${detail.market}` : ""}
+              </span>
+              <span>{unfinishedStatusLabel(detail)}</span>
+              <small>{unfinishedAttemptLabel(detail)}</small>
+              <small>{detail.instrumentId}</small>
+              {unfinishedPersistenceLabel(detail) && (
+                <small className={styles.persistenceNote}>{unfinishedPersistenceLabel(detail)}</small>
+              )}
+              {(detail.attemptedWithoutSave || detail.cancellationNotSaved) && (
+                <small className={styles.nextStepNote}>{unfinishedNextStepLabel(detail)}</small>
+              )}
+              <small>{details.length > 2 ? "原因可查看原文" : detail.reason}</small>
+            </li>
+          ))}
+        </ul>
+        {query && visibleDetails.length === 0 && (
+          <p className={styles.queueEmpty}>没有匹配的未完成明细。清空筛选可查看全部。</p>
+        )}
+        {details.length > 2 && selected && !isWideUnfinishedRaw(selected) && (
+          <UnfinishedRawDetails
+            key={`${selected.instrumentId}:${selectionVersion}`}
+            detail={selected}
+            open={rawOpen}
+          />
+        )}
+        {details.length > 2 && !selected && (
+            <p className={styles.rawHint}>
+              点选一行或聚焦列表后用方向键选择，再按 Enter 查看尝试记录；也可按代码筛选。重名时输入完整标识。
+            </p>
+        )}
+      </div>
     </details>
+    {selectedRaw}
+    </>
   );
 }
 
 function RetryDetails({
   details,
   retryable,
+  retryableIds,
+  transientState,
 }: {
   details: GlobalMarketRefreshFailureDetail[];
   retryable: number;
+  retryableIds?: string[];
+  transientState?: GlobalMarketQueueTransientState;
 }) {
+  const { query, setQuery, visibleDetails, selectedDetail } = useQueueFilter(details, transientState?.query);
+  const {
+    listRef, activeIndex, selected, rawOpen, selectionVersion, selectDetail, clearSelection, handleListKeyDown,
+  } = useQueueListSelection(visibleDetails, selectedDetail, transientState);
+  const [open, setOpen] = useState(transientState?.open ?? false);
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    clearSelection();
+  };
+  const selectedRaw = details.length > 2 && selected && isWideFailureRaw(selected)
+    ? (
+      <FailureRawDetails
+        key={`${selected.instrumentId}:${selectionVersion}`}
+        detail={selected}
+        open={rawOpen}
+      />
+    )
+    : null;
   return (
-    <details className={styles.retryDetails}>
+    <>
+    <details
+      data-queue="retry"
+      className={styles.retryDetails}
+      aria-label="待重试行情明细"
+      open={open}
+      onToggle={event => setOpen(event.currentTarget.open)}
+    >
       <summary>查看待重试明细（{retryable} 个标的）</summary>
       {details.length === 0 ? (
         <p className={styles.retryHint}>同步状态写入后可查看待重试明细。</p>
       ) : (
-        <ul className={styles.failureList}>
-          {details.map((detail) => (
-            <li key={detail.instrumentId} className={styles.failureItem}>
-              <div className={styles.failureInstrument}>
-                <strong>{detail.symbol}</strong>
-                <span>{detail.market}</span>
-                <small>{detail.instrumentId}</small>
-                <small className={styles.failureAttempt}>
-                  最近尝试：{requestedAtLabel(detail.requestedAt)}
-                </small>
-              </div>
-              <ul className={styles.failureIntervals}>
-                {detail.intervals.map((interval) => (
-                  <li key={`${detail.instrumentId}:${interval.interval}`}>
-                    <span>{intervalLabel(interval.interval)}</span>
-                    <span>
-                      {coverageLabel(interval)
-                        ? `${coverageLabel(interval)}；`
-                        : ""}
-                      {statusLabel(interval.status)}：{interval.reason}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
+        <>
+          <QueueFilter
+            queueLabel="待重试"
+            detailCount={details.length}
+            actionCount={retryable}
+            visible={visibleDetails.length}
+            query={query}
+            onQueryChange={changeQuery}
+          />
+          <div className={styles.queueResults}>
+            <ul
+              className={styles.failureList}
+              ref={listRef}
+              data-queue-prefix="retry"
+              role={details.length > 2 ? "listbox" : undefined}
+              aria-label={details.length > 2 ? "待重试明细列表；用鼠标点选或方向键选择，再按 Enter 查看原文" : undefined}
+              tabIndex={details.length > 2 ? 0 : undefined}
+              aria-activedescendant={details.length > 2 && visibleDetails[activeIndex]
+                ? `retry-detail-${visibleDetails[activeIndex].instrumentId}`
+                : undefined}
+              onKeyDown={details.length > 2 ? handleListKeyDown : undefined}
+            >
+              {visibleDetails.map((detail, index) => (
+                <li
+                  key={detail.instrumentId}
+                  id={`retry-detail-${detail.instrumentId}`}
+                  data-queue-index={index}
+                  className={styles.failureItem}
+                  role={details.length > 2 ? "option" : undefined}
+                  aria-selected={details.length > 2
+                    ? selected?.instrumentId === detail.instrumentId
+                    : undefined}
+                  data-active={details.length > 2 && visibleDetails[activeIndex]?.instrumentId === detail.instrumentId}
+                  title={details.length > 2 ? "点击查看该标的原文；也可聚焦列表后用方向键选择" : undefined}
+                  onClick={details.length > 2 ? () => selectDetail(detail.instrumentId) : undefined}
+                >
+                  <div className={styles.failureInstrument}>
+                    <strong>{detail.symbol}</strong>
+                    <span>{detail.market}</span>
+                    <small>{detail.instrumentId}</small>
+                    <small className={styles.failureAttempt}>
+                      最近尝试：{requestedAtLabel(detail.requestedAt)}
+                    </small>
+                  </div>
+                  {details.length <= 2 ? (
+                    <ul className={styles.failureIntervals}>
+                      {detail.intervals.map((interval) => (
+                        <li key={`${detail.instrumentId}:${interval.interval}`}>
+                          <span>{intervalLabel(interval.interval)}</span>
+                          <span>
+                            {coverageLabel(interval)
+                              ? `${coverageLabel(interval)}；`
+                              : ""}
+                            {statusLabel(interval.status)}：{interval.reason}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <ul className={styles.failureIntervals}>
+                      <li>
+                        <span>摘要</span>
+                        <span>{failureSummary(detail)}</span>
+                      </li>
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {query && visibleDetails.length === 0 && (
+              <p className={styles.queueEmpty}>没有匹配的待重试明细。清空筛选可查看全部。</p>
+            )}
+            {details.length > 2 && selected && !isWideFailureRaw(selected) && (
+                <FailureRawDetails
+                  key={`${selected.instrumentId}:${selectionVersion}`}
+                  detail={selected}
+                  open={rawOpen}
+                />
+            )}
+            {details.length > 2 && !selected && (
+                <p className={styles.rawHint}>
+                  点选一行或聚焦列表后用方向键选择，再按 Enter 查看原始错误；也可按代码筛选。重名时输入完整标识。
+                </p>
+            )}
+          </div>
+        </>
       )}
+      <p className={styles.retryHint}>{retryCoverageLabel(details, retryable, retryableIds)}</p>
       <p className={styles.retryHint}>
-        限流或网络异常时可稍后重试。行情源不支持的历史周期可能仍无法补齐。
+        遇到限流或网络异常，可稍后重试。
       </p>
     </details>
+    {selectedRaw}
+    </>
   );
 }
 
@@ -231,31 +808,143 @@ export function GlobalMarketRefresh({
   onRetryFailed,
   onRecoverUnfinished,
   disabled = false,
+  transientState,
 }: GlobalMarketRefreshProps) {
-  const canRefresh = instrumentCount > 0 && !disabled && !state.running;
+  const unfinishedCountId = useId();
+  const panelRef = useRef<HTMLElement>(null);
+  const refreshButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const recoverButtonRef = useRef<HTMLButtonElement>(null);
+  const openQueues = useRef(new Map<string, number>());
+  const previousRunningRef = useRef(state.running);
+  const focusActionRef = useRef<"refresh" | "retry" | "recover" | "cancel" | null>(null);
+  const runSourceRef = useRef<"refresh" | "retry" | "recover" | null>(null);
+  const focusOriginRef = useRef<HTMLElement | null>(null);
+  const canRefresh = instrumentCount > 0 && !disabled && !state.running && !state.preparing;
   const summary = summarizeGlobalMarketRefresh(state);
+  // Numeric counts remain authoritative. Identity lists are accepted for
+  // overlap only when they are complete, unique and agree with those counts.
+  const retryableIds = completeInstrumentIds(state.retryableInstrumentIds, summary.retryable);
+  const partialIds = completeInstrumentIds(state.partialInstrumentIds, summary.partial);
+  const retryableCount = summary.retryable;
   const scopedRun = state.running && summary.total !== instrumentCount;
   const runningLabel = scopedRun ? "正在更新行情" : "正在更新全部行情";
-  const canRetry = !state.running && summary.retryable > 0 && onRetryFailed;
-  const canRecover =
-    !state.running && summary.unfinished > 0 && onRecoverUnfinished;
+  const showRetry = !state.running && retryableCount > 0 && onRetryFailed;
+  const canRetry = showRetry && !state.preparing;
+  const showRecover = !state.running && summary.unfinished > 0 && onRecoverUnfinished;
+  const canRecover = showRecover && !state.preparing;
   const progress = summary.total > 0
     ? Math.min(100, Math.round((summary.processed / summary.total) * 100))
     : 0;
   const hasResult =
     summary.total > 0 ||
     summary.partial > 0 ||
-    summary.retryable > 0 ||
+    retryableCount > 0 ||
     (state.failureDetails?.length ?? 0) > 0;
   const failureDetails = state.failureDetails ?? [];
+  const unfinishedDetails = state.unfinishedDetails ?? [];
+  const hasRecoveryAlert = !state.running && unfinishedDetails.some(detail => (
+    detail.attemptedWithoutSave || detail.cancellationNotSaved
+  ));
+  const identityComparison = compareInstrumentSets(retryableIds, partialIds);
+
+  const markAction = (
+    action: "refresh" | "retry" | "recover" | "cancel",
+    event: MouseEvent<HTMLButtonElement>,
+  ) => {
+    // Keep the following card in place when the queue controls collapse.
+    const panel = panelRef.current;
+    if (panel && action !== "cancel") {
+      openQueues.current.clear();
+      panel.querySelectorAll<HTMLDetailsElement>("details[data-queue][open]").forEach(group => {
+        openQueues.current.set(group.dataset.queue!, group.querySelector("ul")?.scrollTop ?? 0);
+      });
+      panel.style.setProperty("--refresh-idle-height", `${panel.getBoundingClientRect().height}px`);
+    }
+    if (action !== "cancel") runSourceRef.current = action;
+    focusActionRef.current = action;
+    focusOriginRef.current = event.currentTarget;
+  };
+
+  const focusIfUserHasNotMoved = (target: HTMLElement | null) => {
+    if (!target) return;
+    const active = document.activeElement;
+    const origin = focusOriginRef.current;
+    if (
+      active !== origin &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active &&
+      document.contains(active)
+    ) {
+      return;
+    }
+    target.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    const wasRunning = previousRunningRef.current;
+    previousRunningRef.current = state.running;
+    if (wasRunning === state.running) return;
+
+    if (state.running) {
+      // The original action disappears while running. Keep a visible target
+      // for both input methods unless the user already moved elsewhere.
+      if (focusActionRef.current && focusOriginRef.current) {
+        focusIfUserHasNotMoved(cancelButtonRef.current);
+      }
+      return;
+    }
+
+    // Both disclosures unmount while running. Restore both before applying
+    // scroll offsets, as the open pair shares the available height.
+    if (state.cancelled && openQueues.current.size) {
+      const groups = panelRef.current?.querySelectorAll<HTMLDetailsElement>("details[data-queue]");
+      groups?.forEach(group => { group.open = openQueues.current.has(group.dataset.queue!); });
+      groups?.forEach(group => {
+        const list = group.querySelector("ul");
+        if (list && group.open) list.scrollTop = openQueues.current.get(group.dataset.queue!) ?? 0;
+      });
+    }
+    openQueues.current.clear();
+
+    const action = focusActionRef.current;
+    if (!action) return;
+    const source = runSourceRef.current;
+    const target = action === "cancel"
+      ? source === "recover"
+        ? recoverButtonRef.current ?? retryButtonRef.current ?? refreshButtonRef.current
+        : retryButtonRef.current ?? recoverButtonRef.current ?? refreshButtonRef.current
+      : action === "retry"
+        ? retryButtonRef.current ?? refreshButtonRef.current
+        : action === "recover"
+          ? recoverButtonRef.current ?? refreshButtonRef.current
+          : refreshButtonRef.current;
+    focusIfUserHasNotMoved(target);
+    focusActionRef.current = null;
+    runSourceRef.current = null;
+    focusOriginRef.current = null;
+  }, [state.running, state.cancelled]);
 
   return (
-    <section className={styles.root} aria-label="全局行情更新">
+    <section
+      ref={panelRef}
+      className={styles.root}
+      data-running={state.running}
+      data-preparing={state.preparing}
+      data-cancelled={!state.running && (state.cancelled ?? 0) > 0 ? "true" : undefined}
+      aria-label="全局行情更新"
+    >
       <div className={styles.actionRow}>
         <button
           type="button"
           className={styles.refreshButton}
-          onClick={onRefresh}
+          ref={refreshButtonRef}
+          onClick={(event) => {
+            markAction("refresh", event);
+            onRefresh();
+          }}
           disabled={!canRefresh}
           aria-label={state.running ? runningLabel : "更新全部数据"}
         >
@@ -269,7 +958,11 @@ export function GlobalMarketRefresh({
           <button
             type="button"
             className={styles.cancelButton}
-            onClick={onCancel}
+            ref={cancelButtonRef}
+            onClick={(event) => {
+              markAction("cancel", event);
+              onCancel();
+            }}
             aria-label={scopedRun ? "取消本次行情更新" : "取消全部行情更新"}
           >
             <X size={13} aria-hidden="true" />
@@ -281,43 +974,57 @@ export function GlobalMarketRefresh({
       <div
         className={`${styles.statusArea} ${!state.running ? styles.idleStatusArea : ""}`}
         aria-live="polite"
+        data-terminal-failure={hasRecoveryAlert ? "true" : undefined}
       >
-        {(state.running || hasResult) && (
+        {(state.running || state.preparing || hasResult) && (
           <>
             <div className={styles.statusLine}>
               <span>{progressLabel(state, summary)}</span>
               {state.running && state.active ? <span>{state.active} 个进行中</span> : null}
-              {!state.running && summary.retryable > 0 ? (
-                <span className={styles.retryCount}>
+              {!state.running && retryableCount > 0 ? (
+                <span className={styles.retryCount} data-alert={hasRecoveryAlert ? "true" : undefined}>
                   <AlertTriangle size={12} aria-hidden="true" />
-                  待重试 {summary.retryable} 个标的
+                  待重试 {retryableCount} 个标的
                 </span>
               ) : null}
             </div>
             {!state.running && summary.total > 0 && (
               <div
                 className={styles.resultSummary}
-                aria-label={state.restored ? "已保存行情状态汇总" : "行情更新结果"}
+                aria-label={state.restored ? "已保存行情更新任务状态汇总" : "行情更新结果"}
               >
                 <span>更新完成 {summary.completed} 个标的</span>
-                <span>部分可用 {summary.partial} 个标的</span>
-                <span>更新失败 {summary.failed} 个标的</span>
-                <span>未完成 {summary.unfinished} 个标的</span>
+                <span data-alert={summary.partial > 0}>部分可用 {summary.partial} 个标的</span>
+                <span data-alert={hasRecoveryAlert && summary.failed > 0}>更新失败 {summary.failed} 个标的</span>
+                <span id={unfinishedCountId}>未完成 {summary.unfinished} 个标的</span>
               </div>
             )}
-            <div
-              className={styles.progressTrack}
-              role="progressbar"
-              aria-label={scopedRun ? "本次行情更新进度" : "全部行情更新进度"}
-              aria-valuemin={0}
-              aria-valuemax={state.total || 1}
-              aria-valuenow={Math.min(summary.processed, state.total || 0)}
-            >
-              <span className={styles.progressValue} style={{ width: `${progress}%` }} />
-            </div>
+            {state.running && (
+              <div
+                className={styles.progressTrack}
+                role="progressbar"
+                aria-label={scopedRun ? "本次行情更新进度" : "全部行情更新进度"}
+                aria-valuemin={0}
+                aria-valuemax={state.total || 1}
+                aria-valuenow={Math.min(summary.processed, state.total || 0)}
+              >
+                <span className={styles.progressValue} style={{ width: `${progress}%` }} />
+              </div>
+            )}
+            {!state.running && (retryableCount > 0 || (state.restored && summary.completed < summary.total)) && (
+              <>
+                <p className={styles.retryHint}>
+                  {state.restored && "读取任务状态不代表行情完整。"}
+                  {retryableCount > 0 && (
+                    <>部分可用指数据不全或非最新，待重试指可再试的标的。{overlapLabel(identityComparison)}</>
+                  )}
+                </p>
+                {retryableCount > 0 && overlapDetails(identityComparison)}
+              </>
+            )}
           </>
         )}
-        {!state.running && (state.cancelled ?? 0) > 0 && (
+        {!state.running && !state.restored && (state.cancelled ?? 0) > 0 && (
           <span className={styles.muted}>本次取消了 {state.cancelled} 个标的的更新任务。</span>
         )}
         {!state.running && (state.newlyImported ?? 0) > 0 && (
@@ -326,35 +1033,58 @@ export function GlobalMarketRefresh({
             更新期间新增 {state.newlyImported} 只股票，下次更新时加入。
           </span>
         )}
-        {!state.running && <UnfinishedDetails details={state.unfinishedDetails ?? []} />}
-        {!state.running && summary.retryable > 0 && (
-          <>
-            <RetryDetails details={failureDetails} retryable={summary.retryable} />
-            <p className={styles.retryHint}>每个标的只计一次，部分可用的标的也可能需要重试。</p>
-          </>
-        )}
       </div>
 
-      {canRetry && (
+      {showRetry && (
         <button
           type="button"
           className={styles.retryButton}
-          onClick={onRetryFailed}
+          ref={retryButtonRef}
+          onClick={(event) => {
+            markAction("retry", event);
+            onRetryFailed();
+          }}
+          disabled={!canRetry}
         >
           <RotateCcw size={13} aria-hidden="true" />
-          重试队列中的 {summary.retryable} 个标的
+          重试队列中的 {retryableCount} 个标的
         </button>
       )}
-      {canRecover && (
+      {showRecover && (
         <button
           type="button"
           className={styles.recoverButton}
-          onClick={onRecoverUnfinished}
+          ref={recoverButtonRef}
+          data-alert={hasRecoveryAlert ? "true" : undefined}
+          onClick={(event) => {
+            if (!canRecover) return;
+            markAction("recover", event);
+            onRecoverUnfinished();
+          }}
+          aria-disabled={!canRecover}
           aria-label="恢复未完成行情"
+          aria-describedby={unfinishedCountId}
         >
           <RotateCcw size={13} aria-hidden="true" />
           恢复未完成 ({summary.unfinished})
         </button>
+      )}
+      {!state.running && (retryableCount > 0 || !!state.unfinishedDetails?.length) && (
+        <div className={styles.queues}>
+          {retryableCount > 0 && (
+            <RetryDetails
+              details={failureDetails}
+              retryable={retryableCount}
+              retryableIds={retryableIds}
+              transientState={transientState?.retry}
+            />
+          )}
+          <UnfinishedDetails
+            unfinished={summary.unfinished}
+            details={unfinishedDetails}
+            transientState={transientState?.unfinished}
+          />
+        </div>
       )}
     </section>
   );

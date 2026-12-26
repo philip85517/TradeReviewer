@@ -8,7 +8,7 @@ import {
   type SetStateAction,
 } from "react";
 import { WorkspaceRecovery } from "./account-recovery";
-import { renderWorkspaceConnecting } from "../workspace-connecting";
+import { renderInitialConnecting, renderWorkspaceConnecting } from "../workspace-connecting";
 import type { StorageState, WorkspaceView } from "./workspace-bootstrap";
 
 type AliasRecoveryState = "loading" | "ready" | "error";
@@ -113,7 +113,7 @@ export function useWorkspaceRecovery({ runtime, actions }: UseWorkspaceRecoveryI
         />
       );
     } else if (storageState === "loading") {
-      blockingView = renderWorkspaceConnecting(library);
+      blockingView = renderInitialConnecting(library, activeView);
     } else {
       blockingView = renderWorkspaceConnecting(library,
         <section className="review-workspace review-workspace-loading" aria-busy={true} aria-label="SQLite 存储状态">

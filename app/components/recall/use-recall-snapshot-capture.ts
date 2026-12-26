@@ -125,8 +125,12 @@ export function useRecallSnapshotCapture({
       setDocument((current) => current ? saveDecisionSnapshot(current, nextSnapshot, episode) : current);
       markDirty();
       setError(null);
-      const owner = snapshotOwnerLabel(document.decisions, nextSnapshot.decisionId);
-      showToast({ message: `${owner}的快照已加入草稿`, variant: "status" });
+      // Desktop shows the per-decision count on the control. A floating
+      // confirmation here would obscure the volume bars during playback.
+      if (!window.matchMedia?.("(min-width: 1024px)").matches) {
+        const owner = snapshotOwnerLabel(document.decisions, nextSnapshot.decisionId);
+        showToast({ message: `${owner}的快照已加入草稿`, variant: "status" });
+      }
     } catch (captureError) {
       setError(captureError instanceof Error ? captureError.message : "图表截图失败，未创建快照");
     }

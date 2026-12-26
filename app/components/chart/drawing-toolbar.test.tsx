@@ -64,3 +64,25 @@ it("offers the plan-price action in More and returns keyboard focus", async () =
   expect(action).toHaveBeenCalledOnce(); expect(summary.closest("details")).not.toHaveAttribute("open"); expect(summary).toHaveFocus();
   rerender(<DrawingToolbar {...props} />); await user.click(summary); expect(screen.queryByRole("button", {name:"显示计划价格"})).toBeNull();
 });
+
+it("keeps a selected secondary tool discoverable after More closes", () => {
+  render(
+    <DrawingToolbar
+      activeTool="rectangle"
+      canUndo={false}
+      canRedo={false}
+      allLocked={false}
+      onToolChange={vi.fn()}
+      onUndo={vi.fn()}
+      onRedo={vi.fn()}
+      onClear={vi.fn()}
+      onToggleLock={vi.fn()}
+    />,
+  );
+
+  const summary = screen.getByText("更多绘图工具").closest("summary")!;
+  expect(summary).toHaveAttribute("aria-label", "更多绘图工具，当前选择：矩形区间");
+  expect(summary).toHaveAttribute("data-active-tool", "rectangle");
+  expect(summary.closest("details")).toHaveClass("has-active-tool");
+  expect(screen.getByRole("button", { name: "文字标注" })).toHaveAttribute("title", "文字标注（快捷键 T）");
+});

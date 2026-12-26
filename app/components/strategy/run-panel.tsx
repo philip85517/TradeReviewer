@@ -67,6 +67,7 @@ export function RunPanel({ definition, run, busy, suspended, advance, view }: Pr
   const [info, setInfo] = useState("");
   const atEnd = run.status === "complete";
   const historical = run.viewDate !== run.latestDate;
+  const advanceDisabled = atEnd || busy || playing;
   const pause = () => setPlaying(false);
   if (playing && (suspended || historical || atEnd)) pause();
 
@@ -128,7 +129,11 @@ export function RunPanel({ definition, run, busy, suspended, advance, view }: Pr
             : <>
               <button className="st-primary" disabled={atEnd || (busy && !playing)}
                 onClick={() => setPlaying(!playing)}>{playing ? "暂停" : "播放"}</button>
-              <button disabled={atEnd || busy || playing} onClick={() => void advance()}>下一交易日</button>
+              <button aria-disabled={advanceDisabled} aria-busy={busy}
+                onKeyDown={e => {
+                  if ((e.key === "Enter" || e.key === " ") && (advanceDisabled || e.repeat)) e.preventDefault();
+                }}
+                onClick={() => { if (!advanceDisabled) void advance(); }}>下一交易日</button>
               <select aria-label="速度" value={speed} disabled={atEnd} onChange={e => setSpeed(+e.target.value)}>
                 {[.5, 1, 2, 4].map(s => <option key={s} value={s}>速度 {s}×</option>)}
               </select>

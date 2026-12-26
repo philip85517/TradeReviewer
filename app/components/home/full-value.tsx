@@ -2,7 +2,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 
-type Readout = { value: string; anchor: HTMLElement; context: unknown };
+type Readout = { value: string; source: string; anchor: HTMLElement; context: unknown };
 /** Formatting never discards the source decimal; mouse and keyboard share one readout. */
 export function useFullValueReadout(context: unknown) {
   const [readout, setReadout] = useState<Readout | null>(null);
@@ -16,6 +16,8 @@ export function useFullValueReadout(context: unknown) {
     if (!current) return;
     function place() {
       if (!current!.anchor.isConnected || !panel.current) { setReadout(null); return; }
+      // Measure without the width constraint used at the top of the holdings table.
+      panel.current.style.removeProperty('max-width');
       const anchor = current!.anchor.getBoundingClientRect(), bounds = panel.current.getBoundingClientRect();
       const width = window.innerWidth, height = window.innerHeight;
       if (anchor.bottom < 0 || anchor.top > height || anchor.right < 0 || anchor.left > width) { setReadout(null); return; }
@@ -27,8 +29,39 @@ export function useFullValueReadout(context: unknown) {
       }
       if (anchor.right < leftEdge || anchor.left > rightEdge || anchor.bottom < topEdge || anchor.top > bottomEdge) { setReadout(null); return; }
       const below = anchor.bottom + 6;
-      const top = Math.max(12, Math.min(below + bounds.height <= height - 12 ? below : anchor.top - bounds.height - 6, height - bounds.height - 12));
-      const left = Math.max(12, Math.min(anchor.left, width - bounds.width - 12));
+      // Keep short summary readouts in the free space before search, clear of the table headings.
+      const summary = width >= 1040 ? current!.anchor.closest('.hp-holdings-title p') : null;
+      const end = summary?.lastElementChild?.getBoundingClientRect().right;
+      const search = summary?.parentElement?.querySelector('.hp-search')?.getBoundingClientRect().left;
+      const beside = end !== undefined && search !== undefined && end + bounds.width + 16 <= Math.min(search, width - 4);
+      const above = anchor.top - bounds.height - 6;
+      let preferredTop = below + bounds.height <= height - 12 ? below : above;
+      let preferredLeft = anchor.left;
+      if (beside) {
+        preferredLeft = end + 8;
+        preferredTop = anchor.top + (anchor.height - bounds.height) / 2;
+      } else if (summary) {
+        // A long valuation note should clear both the search field and the column labels.
+        const heading = summary.closest('.hp-holdings')?.querySelector('thead');
+        preferredTop = above;
+        const title = summary.parentElement?.querySelector('h2');
+        if (title && search !== undefined) {
+          // The heading stretches across its grid track at compact desktop widths.
+          const text = document.createRange();
+          text.selectNodeContents(title);
+          preferredLeft = Math.min(Math.max(anchor.left, text.getBoundingClientRect().right + 8), search - bounds.width - 8);
+        }
+        if (above < 12 && heading) {
+          // Below the header, keep the quantity, prices, totals and actions visible.
+          const row = heading.getBoundingClientRect();
+          const quantity = heading.rows[0]?.cells[2]?.getBoundingClientRect();
+          preferredTop = row.bottom + 6;
+          preferredLeft = row.left;
+          if (quantity) panel.current.style.maxWidth = `${quantity.left - row.left - 4}px`;
+        }
+      }
+      const top = Math.max(12, Math.min(preferredTop, height - bounds.height - 12));
+      const left = Math.max(12, Math.min(preferredLeft, width - bounds.width - 12));
       setPosition(previous => previous.left === left && previous.top === top ? previous : { left, top });
     }
     place();
@@ -40,14 +73,15 @@ export function useFullValueReadout(context: unknown) {
     return () => { observer?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
   }, [current]);
 
-  const bind = (value: string) => {
+  const bind = (value: string, sourceKey?: string) => {
+    const source = `${id}-${sourceKey ?? value}`;
     const show = (event: SyntheticEvent<HTMLElement>, target: typeof focused) => {
-      target.current = { value, anchor: event.currentTarget, context };
+      target.current = { value, source, anchor: event.currentTarget, context };
       if (document.activeElement === event.currentTarget) focused.current = target.current;
       setReadout(target.current);
     };
     const restore = (source: Readout | null) => setReadout(source && source.context === context && source.anchor.isConnected ? source : null);
-    return { tabIndex: 0, 'aria-describedby': current?.value === value ? id : undefined,
+    return { tabIndex: 0, 'aria-describedby': current?.source === source ? id : undefined,
       onFocus: (event: SyntheticEvent<HTMLElement>) => show(event, focused), onMouseEnter: (event: SyntheticEvent<HTMLElement>) => show(event, hovered),
       onBlur: () => { focused.current = null; restore(hovered.current); },
       onMouseLeave: () => { hovered.current = null; restore(focused.current); },

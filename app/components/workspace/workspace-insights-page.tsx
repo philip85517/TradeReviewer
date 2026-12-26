@@ -8,10 +8,9 @@ import type { PatternInsights } from "../insights/pattern-insights";
 import type { ReviewSummary } from "../insights/review-summary";
 
 const LazyReviewSummary = lazy(() => import("../insights/review-summary").then(module => ({ default: module.ReviewSummary })));
-const LazyPatternInsights = lazy(() => import("../insights/pattern-insights").then(module => ({ default: module.PatternInsights })));
+const LazyWorkspaceInsightsPatterns = lazy(() => import("./workspace-insights-patterns").then(module => ({ default: module.WorkspaceInsightsPatterns })));
 
 type ReviewSummaryProps = ComponentProps<typeof ReviewSummary>;
-type PatternInsightsProps = ComponentProps<typeof PatternInsights>;
 
 type SummaryProps = Pick<ReviewSummaryProps,
   | "scopeControls"
@@ -23,14 +22,15 @@ type SummaryProps = Pick<ReviewSummaryProps,
   | "onOpenEpisode"
 >;
 
+type PatternInsightsProps = ComponentProps<typeof PatternInsights>;
 type PatternProps = Pick<PatternInsightsProps,
-  | "suggestions"
   | "onConfirmSuggestion"
   | "onEditSuggestion"
   | "onRejectSuggestion"
   | "onRevokeSuggestion"
   | "initialOutcomeView"
 > & {
+  suggestions: ReturnType<typeof useWorkspaceInsights>["patternInputs"]["suggestionDecisions"];
   suggestionsReady: boolean;
 };
 
@@ -50,26 +50,25 @@ export function WorkspaceInsightsPage({
   fallback,
 }: WorkspaceInsightsPageProps) {
   const renderScopedInsights = (range: ReviewSummaryRange) => {
-    const { facts, report, ids } = insights.scopedInsightForRange(range);
     return (
       <Suspense fallback={fallback}>
-        <LazyPatternInsights
-          report={report}
-          facts={facts}
+        <LazyWorkspaceInsightsPatterns
+          {...insights.patternInputs}
+          range={range}
+          summaryScope={insights.summaryScope}
           strategyReturn={insights.strategyReturn}
-          scopedEpisodeIds={ids}
-          suggestions={pattern.suggestionsReady
-            ? pattern.suggestions.filter(suggestion => ids.has(suggestion.episodeId))
-            : []}
-          episodeContexts={insights.insightEpisodeContexts}
-          onConfirmSuggestion={pattern.onConfirmSuggestion}
-          onEditSuggestion={pattern.onEditSuggestion}
-          onRejectSuggestion={pattern.onRejectSuggestion}
-          onRevokeSuggestion={pattern.onRevokeSuggestion}
+          suggestions={pattern.suggestions}
+          suggestionsReady={pattern.suggestionsReady}
+          insightEpisodeContexts={insights.insightEpisodeContexts}
           onOpenEpisode={summary.onOpenEpisode}
           initialOutcomeView={pattern.initialOutcomeView ?? "overall"}
           category={insights.patternCategory}
           onCategoryChange={insights.setPatternCategory}
+          onConfirmSuggestion={pattern.onConfirmSuggestion}
+          onEditSuggestion={pattern.onEditSuggestion}
+          onRejectSuggestion={pattern.onRejectSuggestion}
+          onRevokeSuggestion={pattern.onRevokeSuggestion}
+          fallback={fallback}
         />
       </Suspense>
     );

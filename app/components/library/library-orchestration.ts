@@ -8,7 +8,11 @@ import {
   normalizeTradeLibraryBrowseState,
   type TradeLibraryBrowseState,
 } from "./library-browse-state";
+import { libraryFocusKey } from "./library-focus-key";
 import { prepareLibraryLayout } from "./prepare-library-layout";
+import { clearLibraryHistoryTransient, restoreLibraryHistoryTransient } from "./library-history-transient";
+
+export { libraryFocusKey };
 
 export const PAGINATION_RESET_KEYS: ReadonlySet<keyof TradeLibraryBrowseState> = new Set([
   "query",
@@ -46,6 +50,7 @@ type CommittedLibraryData = {
 };
 
 type BrowseControllerOptions = {
+  initialFocusKey?: string;
   initialBrowseState?: TradeLibraryBrowseState;
   defaultMode: TradeLibraryBrowseState["mode"];
   target?: BrowseTarget;
@@ -57,6 +62,7 @@ type BrowseControllerOptions = {
 };
 
 export function useTradeLibraryBrowseController({
+  initialFocusKey,
   initialBrowseState,
   defaultMode,
   target,
@@ -100,6 +106,18 @@ export function useTradeLibraryBrowseController({
   }, [activeNature]);
   useLayoutEffect(() => { committed.current = committedData; });
 
+  // The workspace may finish validating the history entry after the first
+  // indexed page has mounted. Restore before painting, only for its own row.
+  const showingFillRows = liveFillList && activeNature === "live" && browseState.showFills !== false;
+  if (initialFocusKey?.startsWith("control:stock-round:") && !target && natureHistory.current === activeNature &&
+      browseState.mode === "stocks" && !browseState.statistics &&
+      (showingFillRows ? !browseState.expandedFill : !browseState.expandedStockIds.length)) {
+    const restored = restoreLibraryHistoryTransient(browseState, committedData.entries, liveFillList);
+    if (restored?.transient.focusKey === initialFocusKey && restored.browseState !== browseState) {
+      setBrowseState(restored.browseState);
+    }
+  }
+
   const requireComplete = async () => {
     const generation = browseGeneration.current;
     if (!onRequireFullData) throw Error("完整交易读取不可用");
@@ -124,6 +142,10 @@ export function useTradeLibraryBrowseController({
   };
 
   const updateBrowseState = (patch: Partial<TradeLibraryBrowseState>, fullDataReady = false) => {
+    if (patch.mode !== undefined || patch.showFills !== undefined || "expandedFill" in patch ||
+        Object.keys(patch).some(key => PAGINATION_RESET_KEYS.has(key as keyof TradeLibraryBrowseState))) {
+      clearLibraryHistoryTransient();
+    }
     const showingFills = Boolean(liveFillList && activeNature === "live" && browseState.mode === "stocks" &&
       browseState.showFills !== false && !browseState.statistics);
     const directoryFillPatch = directory && showingFills && Object.keys(patch).every(key =>
@@ -178,34 +200,6 @@ export function useTradeLibraryBrowseController({
 }
 
 // Focus identities describe controls, not changing labels or DOM positions.
-export function libraryFocusKey(element: Element): string | null {
-  const explicit = element.getAttribute("data-library-focus");
-  if (explicit) return `control:${explicit}`;
-  const tab = element.getAttribute("data-mode");
-  if (tab) return `tab:${tab}`;
-  const label = element.getAttribute("aria-label") ?? "";
-  if (element.matches(".review-queue-row") || element.closest(".review-queue-row-shell") || label.startsWith("打开") && label.includes("次交易")) return null;
-  if (element.closest('[aria-label="股票列表排序"]')) {
-    const column = label.split("，")[0];
-    return ["最近成交", "净盈亏", "收益率"].includes(column) ? `stock-sort:${column}` : null;
-  }
-  if (element.closest('[aria-label="回合列表排序"]')) {
-    const column = label.startsWith("按成交时间排序") ? "date" : label.startsWith("按加权收益率排序") ? "return" : /^按 .+ 净盈亏排序/.test(label) ? "pnl" : null;
-    return column ? `round-sort:${column}` : null;
-  }
-  const pagination = element.closest('nav[aria-label="股票列表分页"], nav[aria-label="回合列表分页"]');
-  if (pagination && element.matches("button")) {
-    const direction = label || element.textContent?.trim();
-    return direction === "上一页" || direction === "下一页" ? `page:${pagination.getAttribute("aria-label")}:${direction}` : null;
-  }
-  if (element.matches("summary")) {
-    const text = element.textContent?.trim() ?? "";
-    const name = ["绩效摘要", "原币绩效汇总", "统计详情", "原币金额", "折算用途与快照", "列设置"].find(value => text.startsWith(value));
-    return name ? `summary:${name}` : null;
-  }
-  return label ? `label:${label}` : null;
-}
-
 function isFocusTargetVisible(element: HTMLElement): boolean {
   if (element.matches(":disabled")) return false;
   let child: HTMLElement | null = null;
@@ -227,6 +221,7 @@ type FocusRestoreOptions = {
   onFocusKeyChange?: (key: string | null) => void;
   browseState: TradeLibraryBrowseState;
   onBrowseStateChange?: (state: TradeLibraryBrowseState) => void;
+  focusRestoreRevision?: unknown;
 };
 
 export function useTradeLibraryFocusRestore({
@@ -237,25 +232,30 @@ export function useTradeLibraryFocusRestore({
   onFocusKeyChange,
   browseState,
   onBrowseStateChange,
+  focusRestoreRevision,
 }: FocusRestoreOptions) {
   const sectionRef = useRef<HTMLElement>(null);
   const wasMountedForFocus = useRef(false);
   const wasInDetail = useRef(Boolean(selectedInstrumentId || selectedEpisodeId));
+  const lastFocusKey = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const inDetail = Boolean(selectedInstrumentId || selectedEpisodeId);
     const returningToList = wasInDetail.current && !inDetail;
     wasInDetail.current = inDetail;
-    if (!returningToList && wasMountedForFocus.current) return;
+    if (!returningToList && wasMountedForFocus.current && initialFocusKey === lastFocusKey.current) return;
     wasMountedForFocus.current = true;
     if (inDetail || !initialFocusKey || !sectionRef.current) return;
     const active = document.activeElement;
     if (active && active !== document.body && active !== document.documentElement && active !== focusReturnTrigger) return;
     const target = Array.from(sectionRef.current.querySelectorAll<HTMLElement>("[aria-label], [data-mode], [data-library-focus], button, summary, [role=button]"))
       .find(element => libraryFocusKey(element) === initialFocusKey && isFocusTargetVisible(element));
-    target?.focus({ preventScroll: true });
+    if (target) {
+      target.focus({ preventScroll: true });
+      lastFocusKey.current = initialFocusKey;
+    }
     // Only mount or returning from detail restores focus.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedInstrumentId, selectedEpisodeId, sectionRef]);
+  }, [browseState, focusRestoreRevision, initialFocusKey, selectedInstrumentId, selectedEpisodeId, sectionRef]);
 
   useLayoutEffect(() => {
     onBrowseStateChange?.(browseState);

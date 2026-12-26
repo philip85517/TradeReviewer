@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { COLOR_SCHEME_BOOT_SCRIPT } from "./components/chart/color-scheme-hint";
+import { readServerColorScheme } from "./components/chart/color-scheme-server";
 import { ChartSettingsBootstrap } from "./components/chart/chart-settings-bootstrap";
 import { AppShell } from "./components/shell/app-shell";
 import { ToastProvider } from "./components/ui/toast-provider";
@@ -57,8 +59,12 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const colorScheme = readServerColorScheme();
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" data-color-scheme={colorScheme} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: COLOR_SCHEME_BOOT_SCRIPT }} />
+      </head>
       <body
         className="antialiased"
       >

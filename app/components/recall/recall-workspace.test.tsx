@@ -48,6 +48,7 @@ const replayChartHarness = vi.hoisted(() => {
     pendingReady: null as (() => void) | null,
     lastProps: null as ReplayViewProps & { averageCost?: number; settings?: { showAverageCost?: boolean }; onPlanPriceChange?: (id: string, price: string) => void; planLinesEditable?: boolean } | null,
     handle: {
+      captureGlobal: vi.fn(),
       capture: vi.fn().mockResolvedValue({ imageDataUrl: "data:image/png;base64,AA==", viewport }),
       flush: vi.fn().mockResolvedValue(undefined),
       getViewport: vi.fn(() => viewport),
@@ -349,6 +350,7 @@ beforeEach(() => {
   replayChartHarness.pendingReady = null;
   replayChartHarness.lastProps = null;
   replayChartHarness.handle.capture.mockReset();
+  replayChartHarness.handle.captureGlobal.mockReset().mockImplementation(() => replayChartHarness.handle.capture());
   replayChartHarness.handle.capture.mockResolvedValue({
     imageDataUrl: "data:image/png;base64,AA==",
     viewport: replayChartHarness.viewport,
@@ -367,6 +369,117 @@ afterEach(() => {
 });
 
 describe("RecallWorkspace autosave reconciliation", () => {
+  it("reserves completion synchronously so repeated clicks create one formal save", async () => {
+    const initial = createRecallDocument(replayEpisode, "2025-01-02T10:00:00.000Z");
+    initial.snapshots = replayEpisode.executions.map((execution, index) => ({
+      ...retainedSnapshot(replayEpisode, execution.id),
+      id: `completion-dedupe-${index}`,
+      executionCursor: execution.id,
+    }));
+    let submitted: RecallDocument | undefined;
+    let resolveSave!: (document: RecallDocument) => void;
+    const repository: RecallRepository = {
+      load: vi.fn().mockResolvedValue(initial),
+      save: vi.fn().mockImplementation((document: RecallDocument) => {
+        submitted = document;
+        return new Promise<RecallDocument>(resolve => { resolveSave = resolve; });
+      }),
+      fetch: vi.fn(),
+    };
+    renderRecall(replayEpisode, initial, repository);
+    await screen.findByTestId("mock-replay-chart");
+    openMoreRecords();
+    const completeButton = screen.getByRole("button", { name: /保存并完成回合复盘/ });
+    fireEvent.click(completeButton);
+    fireEvent.click(completeButton);
+    await waitFor(() => expect(repository.save).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("正在保存复盘…", { exact: true })).toBeInTheDocument();
+    await act(async () => {
+      resolveSave({ ...submitted!, revision: submitted!.revision + 1 });
+      await Promise.resolve();
+    });
+    expect(repository.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the blind cursor when isolated capture fails or the user declines clipping", async () => {
+    const initial = createRecallDocument(replayEpisode);
+    initial.snapshots = replayEpisode.executions.map((execution, index) => ({
+      ...retainedSnapshot(replayEpisode, execution.id),
+      id: `isolated-${index}`,
+      executionCursor: execution.id,
+    }));
+    const save = vi.fn();
+    renderRecall(replayEpisode, initial, { load: vi.fn().mockResolvedValue(initial), save, fetch: vi.fn() });
+    const chart = await screen.findByTestId("mock-replay-chart");
+    const visible = chart.dataset.revealedCandles;
+    replayChartHarness.handle.captureGlobal.mockRejectedValueOnce(new Error("独立截图失败"))
+      .mockResolvedValueOnce({ imageDataUrl: "data:image/png;base64,AA==", viewport: replayChartHarness.viewport, warnings: ["文字超出边界"] });
+    openMoreRecords();
+    const button = screen.getByRole("button", { name: /保存并完成回合复盘/ });
+    fireEvent.click(button);
+    await screen.findByText("独立截图失败");
+    expect(chart.dataset.revealedCandles).toBe(visible);
+    fireEvent.click(button);
+    await screen.findByRole("button", { name: "仍然留存" });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await screen.findByText(/已取消完成/);
+    expect(screen.getByTestId("mock-replay-chart").dataset.revealedCandles).toBe(visible);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("releases the round reservation after failure and allows an explicit retry", async () => {
+    const initial = createRecallDocument(replayEpisode, "2025-01-02T10:00:00.000Z");
+    initial.snapshots = replayEpisode.executions.map((execution, index) => ({
+      ...retainedSnapshot(replayEpisode, execution.id),
+      id: `completion-retry-${index}`,
+      executionCursor: execution.id,
+    }));
+    let formalAttempts = 0;
+    const repository: RecallRepository = {
+      load: vi.fn().mockResolvedValue(initial),
+      save: vi.fn().mockImplementation(async (document: RecallDocument, options?: { finalize?: boolean }) => {
+        if (options?.finalize) {
+          formalAttempts += 1;
+          if (formalAttempts === 1) throw new Error("temporary completion failure");
+        }
+        return { ...document, revision: document.revision + 1 };
+      }),
+      fetch: vi.fn(),
+    };
+    renderRecall(replayEpisode, initial, repository);
+    await screen.findByTestId("mock-replay-chart");
+    openMoreRecords();
+    const completeButton = screen.getByRole("button", { name: /保存并完成回合复盘/ });
+    fireEvent.click(completeButton);
+    const retry = await screen.findByRole("button", { name: "重试保存原版本" });
+    expect(repository.load).toHaveBeenCalledTimes(2);
+    expect(formalAttempts).toBe(1);
+    fireEvent.click(completeButton);
+    expect(formalAttempts).toBe(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(formalAttempts).toBe(2));
+    expect(vi.mocked(repository.save).mock.calls[1]).toEqual(vi.mocked(repository.save).mock.calls[0]);
+    expect(screen.queryByText("重试保存原版本")).not.toBeInTheDocument();
+  });
+
+  it("requires an explicit reveal before previewing exports during blind replay", async () => {
+    const initial = createRecallDocument(replayEpisode);
+    const save = vi.fn(async (draft: RecallDocument) => ({ ...draft, revision: draft.revision + 1 }));
+    renderRecall(replayEpisode, initial, { load: vi.fn().mockResolvedValue(initial), save, fetch: vi.fn() });
+    const chart = await screen.findByTestId("mock-replay-chart");
+    const cursor = chart.getAttribute("data-cursor");
+    const trigger = screen.getByRole("button", { name: "导出" });
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("dialog", { name: "导出复盘" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "继续导出" }));
+    expect(await screen.findByRole("dialog", { name: "导出复盘" })).toBeInTheDocument();
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].working.hasSeenFuture).toBe(true));
+    expect(chart.getAttribute("data-cursor")).toBe(cursor);
+  });
+
   it("guides missing snapshot recovery without advancing or naming unrevealed decisions", async () => {
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
     const initial = createRecallDocument(replayEpisode);
@@ -470,6 +583,22 @@ describe("RecallWorkspace autosave reconciliation", () => {
     expect(more).toHaveAttribute("data-open", "false");
     expect(moreButton).toHaveAttribute("aria-expanded", "false");
     expect(moreBody).toHaveAttribute("hidden");
+  });
+
+  it("shows retained and record totals in the collapsed footer without renaming actions", async () => {
+    const initial = createRecallDocument(replayEpisode, "2025-01-02T10:00:00.000Z");
+    initial.snapshots = [retainedSnapshot(replayEpisode)];
+    renderRecall(replayEpisode, initial);
+
+    await screen.findByTestId("mock-replay-chart");
+    const retainButton = screen.getByRole("button", { name: "留存当前快照" });
+    const moreButton = screen.getByRole("button", { name: "更多 / 记录" });
+
+    expect(retainButton.querySelector(".recall-retained-count")).toHaveTextContent("本笔 1 份");
+    expect(moreButton).toHaveTextContent("共 1 份");
+    expect(moreButton).toHaveAttribute("aria-label", "更多 / 记录");
+    expect(moreButton).toHaveAttribute("title", expect.stringContaining("共 1 份已留存快照"));
+    expect(screen.getByText("共 1 份已留存快照", { exact: true })).toHaveClass("sr-only");
   });
 
   it("keeps the holding quantity in the closed replay summary slot", async () => {
@@ -1453,7 +1582,7 @@ describe("RecallWorkspace autosave reconciliation", () => {
       await vi.advanceTimersByTimeAsync(1000);
       await Promise.resolve();
     });
-    expect(screen.getByText(/已完成.*有草稿修改/)).toBeInTheDocument();
+    expect(screen.getByText(/草稿 · 基于上次完成版/)).toBeInTheDocument();
     await openMoreRecords();
     expect(screen.getByRole("button", { name: /保存并完成回合复盘/ })).not.toBeDisabled();
     vi.useRealTimers();
@@ -1500,7 +1629,9 @@ describe("RecallWorkspace autosave reconciliation", () => {
     });
     expect(repository.save).toHaveBeenCalledTimes(1);
     await openMoreRecords();
-    fireEvent.click(screen.getByRole("button", { name: /保存并完成回合复盘/ }));
+    const completeButton = screen.getByRole("button", { name: /保存并完成回合复盘/ });
+    completeButton.focus();
+    fireEvent.click(completeButton);
     expect(repository.save).toHaveBeenCalledTimes(1);
     await act(async () => {
       resolveAutosave({ ...autosaveInput!, revision: 1 });
@@ -1511,9 +1642,12 @@ describe("RecallWorkspace autosave reconciliation", () => {
     expect(repository.save).toHaveBeenCalledTimes(2);
     expect(vi.mocked(repository.save).mock.calls[1]?.[1]).toEqual({ expectedRevision: 1, finalize: true });
     expect(replayChartHarness.handle.capture).toHaveBeenCalled();
-    expect(screen.getByText(/已完成/)).toBeInTheDocument();
+    expect(screen.getByText("已完成", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/有草稿修改/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /保存并完成回合复盘/ })).toBeDisabled();
+    const completedButton = screen.getByRole("button", { name: /保存并完成回合复盘/ });
+    expect(completedButton).toHaveAttribute("aria-disabled", "true");
+    expect(completedButton).not.toBeDisabled();
+    expect(document.activeElement).toBe(completedButton);
   });
 });
 
@@ -2327,7 +2461,7 @@ it("serializes finalization with an autosave scheduled while chart capture is pe
     await Promise.resolve();
   });
   expect(screen.queryByText("Stale completion revision")).not.toBeInTheDocument();
-  expect(screen.getByText(/已完成/)).toBeInTheDocument();
+  expect(screen.getByText("已完成", { exact: true })).toBeInTheDocument();
   expect(vi.mocked(repository.save).mock.calls.some(([, options]) => options?.finalize)).toBe(true);
   expect(repository.save).toHaveBeenCalledTimes(1);
 });
@@ -2722,7 +2856,10 @@ it("rejects completion when a Text edit lands while the global flush is pending,
   expect(repository.save).toHaveBeenCalled();
   const [draft, options] = vi.mocked(repository.save).mock.calls.at(-1)!;
   expect(options?.finalize).not.toBe(true);
-  expect(draft.working.drawings).toHaveLength(1);
+  // A pending capture never changes the live editor from the decision to global.
+  expect(draft.working.drawings).toHaveLength(0);
+  expect(draft.working.editingContext?.decisionId).toBe("completion-close");
+  expect(draft.working.decisionDrafts?.find(item => item.decisionId === "completion-close")?.drawings).toHaveLength(1);
   expect(screen.getByRole("button", { name: "add Text" })).toBeInTheDocument();
 
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
@@ -3248,7 +3385,7 @@ it("retains the plan input and blocks leaving after autosave and retry fail", as
   fireEvent.change(entry, { target: { value: "9.51" } });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   expect(repository.save).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("alert")).toHaveTextContent("未收到服务端确认");
+  expect(screen.getByRole("button", { name: "重试保存复盘草稿" }).closest('[role="alert"]')).toHaveTextContent("未收到服务端确认");
   expect(screen.queryByText("已保存")).not.toBeInTheDocument();
   let allowed = true;
   await act(async () => { allowed = await guard!(); });
@@ -3257,7 +3394,7 @@ it("retains the plan input and blocks leaving after autosave and retry fail", as
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "重试保存复盘草稿" })); });
   expect(repository.save).toHaveBeenCalledTimes(2);
   expect(entry).toHaveValue("9.51");
-  expect(screen.getByRole("alert")).toHaveTextContent("未收到服务端确认");
+  expect(screen.getByRole("button", { name: "重试保存复盘草稿" }).closest('[role="alert"]')).toHaveTextContent("未收到服务端确认");
 });
 
 it("holds a failed autosave for explicit retry and preserves the latest edit", async () => {

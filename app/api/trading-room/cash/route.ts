@@ -4,7 +4,7 @@ import {
   createCashSummaryCache,
   type CashReadInput,
 } from "../../../lib/cash/cash-summary-cache";
-import { readCashExecutions } from "../../../lib/cash/cash-read-store";
+import { readCashExecutions, type CashExecutionReuse } from "../../../lib/cash/cash-read-store";
 import { openSqliteDatabase } from "../../../../db/sqlite";
 import { FX_SETTINGS_KEY, toRoomFxSnapshot, type FxState } from "../../../lib/fx/room-contracts";
 import {
@@ -97,13 +97,14 @@ export function createCashHandlers(store: CashReadStore, db?: DatabaseSync) {
       if (today !== null && !validDate(today)) return error("invalid-request", "现金日期无效", 400);
       try {
         const selection = { scope, accountIds: parseAccountIds(url), today: today ?? roomTodayKey(), targetCurrency };
-        const readInput = (executions?: CashReadInput["executions"]): CashReadInput => {
+        const readInput = (reuse?: CashExecutionReuse): CashReadInput => {
           const settings = store.getSettings();
           const instruments = store.getInstruments();
+          const executions = db
+            ? readCashExecutions(db, instruments, store instanceof SqliteStore ? reuse : undefined)
+            : store.getExecutions();
           return {
-            executions: db
-              ? (executions && store instanceof SqliteStore ? executions : readCashExecutions(db, instruments))
-              : store.getExecutions(),
+            executions,
             baselines: parseCashBaselineState(settings[CASH_SETTINGS_KEY]).records,
             fxSnapshot: readFxSnapshot(settings[FX_SETTINGS_KEY]),
             instrumentMetadata: metadataFrom(instruments),

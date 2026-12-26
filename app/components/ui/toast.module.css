@@ -8,6 +8,24 @@
   pointer-events: none;
 }
 
+/* Keep the market refresh recovery rail actionable after cancellation by
+   placing the real notification in the left data card, instead of hiding or
+   dismissing it. The marker is emitted by the shared refresh control. */
+@media (min-width: 1024px) {
+  :global(body:has(.data-management-card [data-cancelled="true"])) .region {
+    left: 96px;
+    right: auto;
+    bottom: 20px;
+    width: min(420px, calc(33vw - 62px));
+    justify-items: start;
+  }
+
+  :global(body:has(.data-management-card [data-cancelled="true"])) .region .toast {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
 /* Keep the replay controls usable while feedback is visible. */
 :global(body:has(.recall-workspace)) .region {
   bottom: 116px;

@@ -1,7 +1,7 @@
 import {act,cleanup,fireEvent,render,renderHook,screen,waitFor,within} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {FullHomepage} from './full-homepage';
-import {PeriodSelector} from './period-selector';
+import {PeriodSelector,shanghaiCivilDate} from './period-selector';
 import {fullLibraryParameters} from './full-client';
 import {TradeLibrary} from '../library/trade-library';
 import {FullHistoryPanel} from './full-history';
@@ -30,6 +30,16 @@ it.each([
  const apply=vi.fn();render(<PeriodSelector applied={{preset:'ytd',from:`${today.slice(0,4)}-01-01`,to:today}} draft={{from:'',to:''}} open={false} pending={false} error={null} showLastThreeMonths today={today} allRange={null} onDraftChange={vi.fn()} onOpenChange={vi.fn()} onApply={apply}/>);
  fireEvent.click(screen.getByRole('button',{name:'近3个自然月'}));
  expect(apply).toHaveBeenCalledWith({preset:'last-3-months',from,to:today});
+});
+it('uses the Shanghai civil date at both sides of midnight',()=>{
+ expect(shanghaiCivilDate(Date.parse('2026-12-22T15:59:59.999Z'))).toBe('2026-12-22');
+ expect(shanghaiCivilDate(Date.parse('2026-12-22T16:00:00.000Z'))).toBe('2026-12-23');
+});
+it('keeps a lagging publication cutoff visible without changing civil-date shortcuts',()=>{
+ const apply=vi.fn();render(<PeriodSelector applied={{preset:'ytd',from:'2026-01-01',to:'2026-12-23'}} draft={{from:'2026-01-01',to:'2026-12-23'}} open={false} pending={false} error={null} showLastThreeMonths today="2026-12-23" effectiveCutoff="2026-12-22" allRange={null} onDraftChange={vi.fn()} onOpenChange={vi.fn()} onApply={apply}/>);
+ expect(screen.getByRole('note')).toHaveTextContent('数据有效截止 2026-12-22');
+ fireEvent.click(screen.getByRole('button',{name:'近3个自然月'}));
+ expect(apply).toHaveBeenCalledWith({preset:'last-3-months',from:'2026-10-01',to:'2026-12-23'});
 });
 it('keeps the appended shortcut reachable by keyboard',()=>{
  const apply=vi.fn(),today='2026-09-19';render(<PeriodSelector applied={{preset:'ytd',from:'2026-01-01',to:today}} draft={{from:'',to:''}} open={false} pending={false} error={null} showLastThreeMonths today={today} allRange={null} onDraftChange={vi.fn()} onOpenChange={vi.fn()} onApply={apply}/>);

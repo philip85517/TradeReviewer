@@ -19,6 +19,7 @@ export type WorkspaceEpisodeSidebarBindings = {
   reviewInstrumentIds?: ReadonlySet<string>;
   importedInstruments: EpisodeSidebarProps["importedInstruments"];
   showDemo: boolean;
+  hideTradeSummary?: boolean;
   importError: string | null;
   revealedDemoExecutions: EpisodeSidebarProps["revealedDemoExecutions"];
   selectedInstrumentId: string;
@@ -42,7 +43,7 @@ export type WorkspaceEpisodeSidebar = {
  * while closed so its modal ref/focus lifecycle is unchanged.
  */
 export function createWorkspaceEpisodeSidebar({
-  reviewLayout, pendingReviewInstrumentIds, importedInstruments, reviewInstrumentIds, showDemo, importError, importOrchestrator,
+  reviewLayout, pendingReviewInstrumentIds, importedInstruments, reviewInstrumentIds, showDemo, hideTradeSummary, importError, importOrchestrator,
   revealedDemoExecutions, selectedInstrumentId, selectInstrument, marketDataStatuses, marketDataLabels,
   startMarketDataUpdate, failedMarketDataIds, marketDataRefresh,
 }: WorkspaceEpisodeSidebarBindings): WorkspaceEpisodeSidebar {
@@ -60,6 +61,7 @@ export function createWorkspaceEpisodeSidebar({
     const picker = mode === "stocks";
     const props: EpisodeSidebarProps = {
       hideImportActions: picker,
+      hideTradeSummary,
       visible: picker ? stockDrawerOpen : undefined,
       pendingReviewInstrumentIds,
       importedInstruments: picker && reviewInstrumentIds

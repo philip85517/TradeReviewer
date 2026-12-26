@@ -5,6 +5,7 @@ import { useCashBaselinePanel, type CashBaselinePanelProps } from "../data-manag
 import { SettingsPage } from "../data-management/settings-page";
 import { useTradingRoomPrincipalSlot, type TradingRoomPrincipalSlotProps } from "../data-management/trading-room-principal-slot";
 import { useMigrationPanel } from "../data-management/tradingview-account-migration-panel";
+import type { TradingViewAccountMigrationAlias } from "../../lib/storage/tradingview-account-migration-client";
 import { CASH_SUMMARY_REFRESH_NOTICE } from "./cash-data";
 
 type SettingsSessionProps = {
@@ -21,16 +22,17 @@ type SettingsSessionProps = {
   requiresRun: boolean;
   cashSaved: boolean;
   retrySummary?: () => Promise<boolean>;
+  activeAliases?: readonly TradingViewAccountMigrationAlias[] | null;
 };
 
 // The workspace owns one edit session from the first visit. Controllers keep
 // receiving scope changes and save responses even while the page is absent.
 export function SettingsSession(props: SettingsSessionProps) {
-  const { active, cash, demo, onCommitted, principal, requiresRun, cashSaved, retrySummary } = props;
+  const { active, cash, demo, onCommitted, principal, requiresRun, cashSaved, retrySummary, activeAliases } = props;
   const { instrumentCount, scopeControls, globalTools, scopeTools, fxSlot } = props;
   const editor = useTradingRoomPrincipalSlot(principal, active);
   const cashEditor = useCashBaselinePanel(cash && { ...cash, embedded: true }, active);
-  const migration = useMigrationPanel({ onCommitted }, active, !demo);
+  const migration = useMigrationPanel({ onCommitted, activeAliases }, active, !demo);
 
   if (!active) return null;
   const cashSlot = demo ? undefined : cash ? (

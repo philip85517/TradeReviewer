@@ -12,6 +12,8 @@ import { replayCursorForEpisode } from "./episode-timeline";
 import {
   applyChartSettingsToDocument,
   createChartSettingsSetter,
+  hasPendingChartSettingsWrite,
+  subscribeToPersistedChartSettings,
 } from "../chart/chart-settings-sync";
 import {
   useCallback,
@@ -42,16 +44,30 @@ export function useWorkspaceChartSession(
   const [activePanelTab, setActivePanelTab] = useState<"stats" | "notes">(
     "stats",
   );
-  const [settings, setSettingsState] = useState<ChartSettings>(
-    DEFAULT_CHART_SETTINGS,
-  );
+  // Do not paint the temporary default over the confirmed pre-hydration color.
+  const [loadedSettings, setSettingsState] = useState<ChartSettings>();
+  const settings = loadedSettings ?? DEFAULT_CHART_SETTINGS;
   const setSettings = useMemo(
-    () => createChartSettingsSetter(setSettingsState),
+    () => createChartSettingsSetter(next => setSettingsState(previous =>
+      typeof next === "function" ? next(previous ?? DEFAULT_CHART_SETTINGS) : next,
+    )),
     [],
   );
+  useLayoutEffect(() => {
+    if (loadedSettings) applyChartSettingsToDocument(loadedSettings);
+  }, [loadedSettings]);
   useEffect(() => {
-    applyChartSettingsToDocument(settings);
-  }, [settings]);
+    const unsubscribe = subscribeToPersistedChartSettings(next => {
+      // A cross-tab refresh adopts only the semantic color. Keep local
+      // toggles, replay drafts and an in-flight local preview untouched.
+      if (hasPendingChartSettingsWrite()) return;
+      setSettingsState(previous => ({
+        ...(previous ?? DEFAULT_CHART_SETTINGS),
+        colorScheme: next.colorScheme,
+      }));
+    });
+    return unsubscribe;
+  }, []);
 
   const [selectedInstrumentId, setSelectedInstrumentId] = useState(
     showDemo ? "demo" : "",

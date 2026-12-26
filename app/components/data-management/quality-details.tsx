@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
 import { sharedScopeMatchesEntry, type SharedScope } from "../../lib/reviews/shared-scope";
 import { buildTradingRoomModel, createDefaultRoomScope, type RoomScope, type TradingRoomMetadataInput } from "../../lib/reviews/trading-room-scope";
@@ -9,12 +9,14 @@ import { buildCurrentPortfolio } from "../../lib/reviews/trading-room-portfolio"
 import type { TradingRoomQuote } from "../../lib/reviews/trading-room-holdings";
 import type { TradeLibraryEntry } from "../../lib/trades/library";
 import styles from "./quality-details.module.css";
+import { QualityPendingRows } from "./quality-pending-rows";
 
 type QualityDimensionId = "transaction" | "holdings" | "historical" | "fx";
 
 export type QualityDetailsProps = {
   accountLabelsByEpisode?: ReadonlyMap<string, string>;
   model: TradingRoomQualityModel;
+  headingRef?: Ref<HTMLHeadingElement>;
   description?: string;
   heldInstrumentCount?: number;
   excludedSymbols?: string[];
@@ -43,12 +45,24 @@ type ScopedQualityProps = Pick<QualityDetailsProps, "accountLabelsByEpisode" | "
   onReadAgain: (ids: string[]) => void;
 };
 
+// The container and heading are focus targets only for the duration of a
+// retry. Ordinary clicks on their contents must not move focus to them.
+function focusForRetry(element: HTMLDivElement | HTMLHeadingElement | null) {
+  if (!element) return;
+  element.tabIndex = -1;
+  element.addEventListener("blur", () => element.removeAttribute("tabindex"), { once: true });
+  element.focus({ preventScroll: true });
+}
+
 // Formal entry points don't mount the legacy dashboard. Use the shared scope
 // directly, without inheriting a drill-down date or the last visited account.
 export function ScopedQualityDetails({
   entries, sharedScope, asOf, instrumentMetadata, quotes, input, hydratedIds, marketStates,
   accountState, fxLoading, fxError, onReadAgain, ...actions
 }: ScopedQualityProps) {
+  const regionRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
   const selected = useMemo(() => entries.filter(entry => sharedScopeMatchesEntry(entry, sharedScope)), [entries, sharedScope]);
   const ready = selected.every(entry => hydratedIds.has(entry.instrument.id));
   const failed = selected.filter(entry => marketStates[entry.instrument.id]?.dailyReadFailed);
@@ -91,6 +105,14 @@ export function ScopedQualityDetails({
     };
   }, [pending, selected, sharedScope, asOf, instrumentMetadata, input, quotes, fxError]);
 
+  // Both render branches keep the same outer div. If the user has moved
+  // elsewhere while waiting, leave the new focus and scroll position alone.
+  useLayoutEffect(() => {
+    if (pending || document.activeElement !== regionRef.current) return;
+    if (retryRef.current) retryRef.current.focus({ preventScroll: true });
+    else focusForRetry(headingRef.current);
+  }, [pending]);
+
   const notice = accountState === "error" ? "账户范围恢复失败，请在页顶重试。"
     : accountState === "loading" ? "正在恢复账户范围…"
     : sharedScope.nature === "unknown" ? "交易性质尚未核实，请先核对账本性质。"
@@ -98,24 +120,27 @@ export function ScopedQualityDetails({
     : pending ? "正在读取当前范围的行情和汇率…"
     : "截至 " + asOf + "，当前范围没有可检查的交易回合。";
   const reading = pending && accountState !== "error" && sharedScope.nature !== "unknown" && (accountState === "loading" || selected.length > 0);
-  const reserveSpace = sharedScope.nature === "live" ? styles.liveReport : undefined;
-  if (!report) return <div className={[styles.panel, reading && reserveSpace].filter(Boolean).join(" ")}>
+  const reserveSpace = sharedScope.nature === "live"
+    ? (report && failed.length ? styles.liveReportUnavailable : styles.liveReport)
+    : undefined;
+  if (!report) return <div ref={regionRef} className={[styles.panel, styles.waiting, reading && reserveSpace].filter(Boolean).join(" ")}>
     <h2>数据质量明细</h2>
     <p role={accountState === "error" ? "alert" : "status"}>{notice}</p>
-    {reading && <div className={styles.pendingRows} aria-hidden="true">
-      {["交易盈亏可信度", "持仓估值行情", "历史复盘 K 线", "人民币估算汇率"].map(label => <span key={label}>{label}</span>)}
-    </div>}
+    {reading && <QualityPendingRows includeDetails={sharedScope.nature === "live"} />}
   </div>;
   const { model, heldInstrumentCount, excludedSymbols } = report;
   const unavailable = failed.length ? new Set(failed.map(entry => entry.instrument.id)) : null;
-  return <div className={reserveSpace}>
+  return <div ref={regionRef} className={reserveSpace}>
     {unavailable && <div className={styles.readError} role="alert">
       <span>{unavailable.size} 个标的的本地行情读取失败，持仓与复盘覆盖暂未确认。</span>
-      <button className={styles.action} onClick={() => onReadAgain([...unavailable])}>重新读取本地行情</button>
+      <button ref={retryRef} className={styles.action} onClick={event => {
+        if (document.activeElement === event.currentTarget) focusForRetry(regionRef.current);
+        onReadAgain([...unavailable]);
+      }}>重新读取本地行情</button>
     </div>}
     {fxError && model.dimensions.some(d => d.id === "fx" && d.totalCount > 0) &&
       <p role="alert">汇率读取失败，以下仅展示已有数据。</p>}
-    <QualityDetails {...actions} key={model.scopeKey}
+    <QualityDetails {...actions} key={model.scopeKey} headingRef={headingRef}
       ratePublicationDate={(input.fxState?.publishedAt ?? input.fxSnapshot?.asOf)?.slice(0, 10)}
       heldInstrumentCount={heldInstrumentCount} excludedSymbols={excludedSymbols}
       description={"当前账本和账户 · 全部历史至 " + asOf + " · 仅统计已识别资产"}
@@ -211,6 +236,7 @@ function retryStatusMessage(state: RetryState): string {
 }
 
 export function QualityDetails({
+  headingRef,
   model,
   accountLabelsByEpisode,
   heldInstrumentCount, excludedSymbols, ratePublicationDate,
@@ -237,10 +263,10 @@ export function QualityDetails({
   };
 
   return (
-    <section className={styles.panel} aria-label="数据质量明细">
+    <section className={styles.panel} aria-label="数据质量明细" data-quality-panel>
       <header className={styles.heading}>
         <div>
-          <h2>数据质量明细</h2>
+          <h2 ref={headingRef}>数据质量明细</h2>
           <p>{description}</p>
           {model.unknownAssetCount > 0 && <p>{model.unknownAssetCount} 个标的的资产类型待核实，{model.unknownAssetEpisodeCount} 个回合未纳入统计。
             {excludedSymbols?.length ? "（" + excludedSymbols.slice(0, 4).join("、") + (excludedSymbols.length > 4 ? "等" : "") + "）" : null}</p>}
@@ -271,7 +297,7 @@ export function QualityDetails({
           const dimensionAction = dimension.action;
           const renderDimensionAction = dimensionAction !== "none" && !hasIssueAction(dimension, dimensionAction);
           return (
-            <article className={styles.dimension} key={dimension.id} aria-label={dimension.label}>
+            <article className={styles.dimension} key={dimension.id} aria-label={dimension.label} data-quality-dimension={dimension.id}>
               <div className={styles.dimensionHeading}>
                 <div>
                   <h3>{dimension.label}</h3>
@@ -280,7 +306,7 @@ export function QualityDetails({
                 <strong>{stale ? dimension.totalCount + " 个外币回合使用上次汇率估算" :
                   <>已用 {dimension.availableCount} / {dimension.totalCount} 个{denominatorUnit(dimension)}；受影响 {dimension.affectedCount} 个</>}</strong>
               </div>
-              <details className={styles.technical}><summary aria-label={dimension.label + "详情，查看原因与受影响对象"}>查看原因与受影响对象</summary>
+              <details className={styles.technical} data-quality-detail={dimension.id}><summary aria-label={dimension.label + "详情，查看原因与受影响对象"}>查看原因与受影响对象</summary>
               <dl className={styles.meta}>
                 <div><dt>原因</dt><dd>{stale && ratePublicationDate ? "本次更新失败，沿用 " + ratePublicationDate + " 汇率" : dimension.reason}</dd></div>
                 {dimension.asOf && <div><dt>数据时点</dt><dd>{formatAsOf(dimension.asOf) ?? dimension.asOf}</dd></div>}
@@ -318,12 +344,12 @@ export function QualityDetails({
               )}
 
               {dimension.issues.length > 0 && (
-                <ul className={styles.issues}>
+                <ul className={styles.issues} data-quality-issue-list data-quality-dimension={dimension.id}>
                   {dimension.issues.map(issue => {
                     const issueIds = idsForIssue(dimension, issue);
                     const accountLabel = issue.episodeId && accountLabelsByEpisode?.get(issue.episodeId);
                     return (
-                      <li key={issue.id}>
+                      <li key={issue.id} data-quality-row-key={issue.id}>
                         <div>
                           <strong>{issue.label}</strong>
                           {accountLabel && <span>账户 · {accountLabel}</span>}

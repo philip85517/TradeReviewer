@@ -22,7 +22,7 @@
 .layoutLoading {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--z-modal);
 }
 
 .stockRowShell {
@@ -39,10 +39,50 @@
   outline-offset: -2px;
 }
 
+/* The compact action replaces the bare chevron only on desktop. Keeping the
+   icon in the same final grid cell preserves the established narrow layout. */
+.stockRowAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 18px;
+  color: var(--link, #8fbfff);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.stockRowAction svg {
+  flex: 0 0 auto;
+  transition: transform 160ms ease;
+}
+
+@media (min-width: 1060px) {
+  .stockRowAction > span { display: inline; }
+
+  :global(.trade-library) .stockRowShell > :global(.library-stock-row) .stockRowAction {
+    min-width: 68px;
+  }
+
+  :global(.trade-library) .stockRowShell > :global(.library-stock-row)[aria-expanded="true"] .stockRowAction svg {
+    transform: rotate(90deg);
+  }
+}
+
+@media (min-width: 760px) and (max-width: 1059px) {
+  .stockRowAction > span { display: none; }
+}
+
+@media (max-width: 759px) {
+  .stockRowAction { display: none; }
+}
+
 @media (min-width: 1160px) {
   :global(.trade-library) .stockHeader,
   :global(.trade-library) .stockRowShell > :global(.library-stock-row) {
-    grid-template-columns: minmax(190px, 1.04fr) minmax(185px, 1fr) minmax(150px, .8fr) minmax(132px, .78fr) minmax(244px, 1.18fr) 20px;
+    grid-template-columns: minmax(190px, 1.04fr) minmax(185px, 1fr) minmax(150px, .8fr) minmax(132px, .78fr) minmax(244px, 1.18fr) minmax(68px, .34fr);
   }
 
   :global(.trade-library) .stockRowShell > :global(.library-stock-row) {
@@ -72,7 +112,18 @@
   }
 }
 
-.stockGroup { --green: #53d7a0; --red: #ff8592; }
+@media (min-width: 1060px) and (max-width: 1279px) {
+  :global(.trade-library) .stockHeader,
+  :global(.trade-library) .stockRowShell > :global(.library-stock-row) {
+    /* At 1080px the rail leaves roughly 950px for the table. The former
+       desktop minima exceeded that width and pushed the final action outside
+       the clipping edge. Keep the amount column at 210px, then compact only
+       the descriptive columns so every track plus its gaps fits in the rail. */
+    grid-template-columns: minmax(160px, 1fr) minmax(145px, 1fr) minmax(105px, .8fr) minmax(92px, .7fr) minmax(210px, 1.1fr) minmax(68px, .4fr);
+  }
+}
+
+.stockGroup { --green: var(--market-up, #26a69a); --red: var(--market-down, #ef5350); }
 
 :global(.trade-library) .stockRowShell > :global(.library-stock-row) > :global(.library-stock-identity),
 :global(.trade-library) .stockRowShell > :global(.library-stock-row) > :global(.library-stock-meta),
@@ -410,6 +461,23 @@
   min-height: 48px;
 }
 
+/* Reserve the header and one round during the read and any retry.
+   The panel adds a 1px border and 14px bottom padding. */
+@media (min-width: 1040px) {
+  .roundPanel > :is([role="alert"], [role="status"]) { min-height: 240px; }
+
+  @container (900px <= width < 1043px) {
+    /* Allow two lines for the return. Shorter values must not pull the
+       following fill up on arrival. Header 36 + gap 4 + group 118. */
+    .roundPanel > :is([role="alert"], [role="status"]) { min-height: 158px; }
+    .roundHeader + .runGroup:last-child { min-height: 118px; align-content: start; }
+  }
+
+  @container (min-width: 1043px) {
+    .roundPanel > :is([role="alert"], [role="status"]) { min-height: 143px; }
+  }
+}
+
 .roundPanel [role="alert"] button {
   min-height: 36px;
   padding: 0 10px;
@@ -454,6 +522,20 @@
   font-weight: 600;
 }
 
+/* Keep the direction colors legible without changing the focus ring. */
+@media (min-width: 1040px) {
+  .runGroupHeader,
+  .roundRow:hover,
+  .roundRow:focus { background: var(--page, #0b1220); }
+
+  @container (width < 900px) {
+    /* Fit the four-line summary in its loading space. Shorter summaries
+       still shrink when there is no original-currency line. */
+    .runGroupHeader { padding-bottom: 7px; }
+    .runGroupMetrics small { font-size: 12px; line-height: 14px; }
+    .runGroupMetrics strong { font-size: 14px; line-height: 16px; }
+  }
+}
 
 .fullName {
   align-self: center;
@@ -483,6 +565,33 @@
   .roundRow {
     grid-template-columns: minmax(140px, .75fr) minmax(220px, 1.15fr) minmax(80px, .42fr) minmax(220px, 1fr) minmax(94px, .44fr);
     padding-block: 6px;
+  }
+}
+
+/* Keep the name disclosure from taking a fractional data column on the
+   desktop layout.  The summary stays a compact, stable action while the
+   complete name remains allowed to wrap inside its own details box. */
+@media (min-width: 1040px) {
+  .fullName {
+    width: min-content;
+  }
+
+  @container (width < 900px) {
+    .roundRow {
+      grid-template-columns: minmax(120px, .8fr) minmax(200px, 1.2fr) minmax(70px, .6fr) minmax(130px, .7fr) minmax(86px, .55fr);
+    }
+  }
+
+  @container (900px <= width < 1043px) {
+    .roundRow {
+      grid-template-columns: minmax(120px, .8fr) minmax(200px, 1.2fr) minmax(70px, .6fr) minmax(220px, 1fr) minmax(86px, .55fr);
+    }
+  }
+
+  @container (min-width: 1043px) {
+    .roundRow {
+      grid-template-columns: minmax(120px, .8fr) minmax(200px, 1.2fr) minmax(70px, .6fr) minmax(240px, 1fr) minmax(86px, .55fr);
+    }
   }
 }
 

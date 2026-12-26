@@ -104,6 +104,20 @@ function displayNumber(value: string) {
   }).format(number);
 }
 
+function currencyLabel(currencies: (string | null | undefined)[]) {
+  const codes = currencies.map((code) => code?.trim().toUpperCase());
+  const known = new Set(codes.filter(Boolean));
+  if (known.size > 1) return "多币种";
+  return codes.length && codes.every(Boolean) ? codes[0]! : "币种未知";
+}
+
+function amount(value: string | null | undefined, currency: string) {
+  if (value === null || value === undefined || value.trim() === "" || !Number.isFinite(Number(value))) return `${currency}：数据不足`;
+  const number = Number(value);
+  const sign = number > 0 ? "+" : "";
+  return `${currency} ${sign}${displayNumber(value)}`;
+}
+
 function percent(value: string | null) {
   return value === null ? "—" : `${displayNumber(value)}%`;
 }
@@ -137,6 +151,13 @@ function versionLabel(insight: PatternInsight) {
   );
 }
 
+function calculationBasisLabel(insight: PatternInsight) {
+  const metric = insight.metricBasis === "r-multiple"
+    ? "单回合 R 倍数 = 净盈亏 ÷ 计划风险金额。"
+    : "单回合费用后收益率 = 净盈亏 ÷ 累计开仓金额（含取得成本）× 100%。";
+  return `${metric}胜率为 ${insight.sampleCount} 个标签样本中该指标大于 0 的回合占比。`;
+}
+
 function EpisodeLink({
   fact,
   kind,
@@ -151,8 +172,9 @@ function EpisodeLink({
   return (
     <button
       type="button"
-      className="insight-episode-row"
-      aria-label={`查看${kind} ${fact.instrumentName} ${fact.instrumentSymbol}`}
+      className={`insight-episode-row ${styles.episodeRow}`}
+      data-insight-target={fact.episodeId}
+      aria-label={`查看${kind} ${fact.instrumentName} ${fact.instrumentSymbol}，${formatMarketTradingDate(fact.startedAt, fact.market)} 至 ${formatMarketTradingDate(fact.endedAt, fact.market)}`}
       onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
     >
       <span>
@@ -201,8 +223,19 @@ function InsightCard({
   const baseline = insight.baselineEpisodeIds
     .map((id) => factsByEpisode.get(id))
     .filter((item): item is InsightEpisodeFact => Boolean(item));
+  // Net PnL is calculated for the tagged sample, represented by evidence and
+  // counterexamples. Baseline and unrelated report facts must never label it.
+  const insightCurrencies = currencyLabel(
+    [...insight.evidenceEpisodeIds, ...insight.counterexampleEpisodeIds].map(
+      (id) => factsByEpisode.get(id)?.currency,
+    ),
+  );
+  const netPnl = insightCurrencies === "多币种" ? "多币种（不可合计）" : amount(insight.netPnl, insightCurrencies);
   return (
-    <article className={`${styles.observationCard} insight-card ${early ? "early" : ""}`}>
+    <article
+      className={`${styles.observationCard} insight-card ${early ? "early" : ""}`}
+      data-insight-card={insight.id}
+    >
       <header>
         <div>
           <span className="insight-confidence">
@@ -234,7 +267,7 @@ function InsightCard({
             : `${displayNumber(insight.medianBaseline)}${suffix}`}
         </span>
         <span>胜率 {percent(insight.winRate)}</span>
-        <span>净盈亏 {displayNumber(insight.netPnl)}</span>
+        <span>净盈亏 {netPnl}</span>
         <span>
           路径样本 {insight.pathSampleCount} / {insight.sampleCount}
           {insight.pathSampleCount < insight.sampleCount ? " · 日线不完整" : ""}
@@ -247,9 +280,15 @@ function InsightCard({
           <span>计划遵守 {percent(insight.planAdherenceRate)}</span>
         )}
       </div>
-      <details className="insight-version"><summary>计算口径与版本</summary>{versionLabel(insight)}</details>
+      <details className="insight-version" data-insight-section={JSON.stringify([insight.id, "version"])}>
+        <summary>计算口径与版本</summary>
+        <div className={styles.versionDetails}>
+          <p>{calculationBasisLabel(insight)}</p>
+          <p>{versionLabel(insight)}</p>
+        </div>
+      </details>
       <div className="insight-evidence-grid">
-        <details>
+        <details data-insight-section={JSON.stringify([insight.id, "evidence"])}>
           <summary>证据交易（{evidence.length}）</summary>
           {evidence.map((fact) => (
             <EpisodeLink
@@ -262,7 +301,7 @@ function InsightCard({
           ))}
           {evidence.length === 0 && <p>当前样本没有正结果证据。</p>}
         </details>
-        <details>
+        <details data-insight-section={JSON.stringify([insight.id, "counterexamples"])}>
           <summary>反例（{counterexamples.length}）</summary>
           {counterexamples.map((fact) => (
             <EpisodeLink
@@ -275,7 +314,7 @@ function InsightCard({
           ))}
           {counterexamples.length === 0 && <p>当前样本没有负结果反例。</p>}
         </details>
-        <details>
+        <details data-insight-section={JSON.stringify([insight.id, "baseline"])}>
           <summary>基准组（{baseline.length}）</summary>
           {baseline.map((fact) => (
             <EpisodeLink
@@ -286,12 +325,13 @@ function InsightCard({
               onOpenEpisode={onOpenEpisode}
             />
           ))}
+          {insight.baselineCount === 0 && <p>当前有效样本没有基准回合。</p>}
         </details>
       </div>
-      {(insight.sampleChain?.excluded.length ?? 0) > 0 && <details className={styles.metricExclusions}>
+      {(insight.sampleChain?.excluded.length ?? 0) > 0 && <details className={styles.metricExclusions} data-insight-section={JSON.stringify([insight.id, "exclusions"])}>
         <summary>此指标未纳入样本（{insight.sampleChain?.excluded.length}）</summary>
         {insight.sampleChain?.excluded.map(item => {
-          return <div key={`${item.episodeId}:${item.reason}`}><span>{item.instrumentName} · {item.reasonLabel}</span><button type="button" onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button></div>;
+          return <div key={`${item.episodeId}:${item.reason}`}><span>{item.instrumentName} · {item.reasonLabel}</span><button type="button" data-insight-target={item.episodeId} aria-label={`查看回合 ${item.instrumentName}，原因：${item.reasonLabel}`} onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button></div>;
         })}
       </details>}
     </article>
@@ -307,7 +347,7 @@ function ExclusionList({
 }) {
   if (exclusions.length === 0) return null;
   return (
-    <section className="insight-exclusions" aria-label="未进入统计的回合">
+    <section className={`insight-exclusions ${styles.exclusions}`} aria-label="未进入统计的回合">
       <header>
         <AlertTriangle size={15} />
         <h2>未进入统计的回合</h2>
@@ -315,7 +355,7 @@ function ExclusionList({
       </header>
       <div>
         {exclusions.map((item) => (
-          <article key={`${item.episodeId}:${item.reason}`}>
+          <article key={`${item.episodeId}:${item.reason}`} data-insight-card="exclusions" data-insight-section={JSON.stringify(["exclusions", item.episodeId, item.reason])}>
             <span>
               <strong>{item.instrumentName}</strong>
               <small>
@@ -324,7 +364,7 @@ function ExclusionList({
             </span>
             <span>
               <b>{item.reasonLabel}</b>
-              <button type="button" onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button>
+              <button type="button" data-insight-target={item.episodeId} aria-label={`查看回合 ${item.instrumentName} ${formatBeijingDate(item.startedAt)}，原因：${item.reasonLabel}`} onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button>
             </span>
           </article>
         ))}

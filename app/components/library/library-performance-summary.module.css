@@ -441,8 +441,8 @@
    either disclosure adds a full-width row without moving its trigger. */
 @media (min-width: 1160px) {
   :global([data-live-toolbar]) ~ .summary {
-    --green: #53d7a0;
-    --red: #ff8592;
+    --green: var(--market-up, #26a69a);
+    --red: var(--market-down, #ef5350);
     margin-bottom: 8px;
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 6px 10px;
@@ -505,5 +505,14 @@
       background: var(--surface);
     }
     :global([data-live-toolbar]) ~ .summary .disclosure:not([open])::details-content { display: none; }
+  }
+}
+
+/* Keep desktop direction values on the existing deep surface.  The card
+   geometry stays unchanged; this only replaces the elevated fill so every
+   market palette keeps its semantic color readable at the 1040px boundary. */
+@media (min-width: 1040px) {
+  .metricCard {
+    background: var(--surface, #111a2b);
   }
 }

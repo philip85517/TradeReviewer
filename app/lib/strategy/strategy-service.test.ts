@@ -23,6 +23,29 @@ function makeStrategy(db: ReturnType<typeof database>) {
   return createStrategy(db, { name: "日涨幅轮动", market: "CN", currency: "CNY", kind: "daily-relative-strength-demo", rules: DEMO_RULES });
 }
 
+function countReadStatements(db: ReturnType<typeof database>) {
+  let count = 0;
+  const counted = new Proxy(db, {
+    get(target, property, receiver) {
+      if (property !== "prepare") return Reflect.get(target, property, receiver);
+      return (sql: string) => {
+        const statement = target.prepare(sql);
+        return new Proxy(statement, {
+          get(statementTarget, statementProperty, statementReceiver) {
+            const value = Reflect.get(statementTarget, statementProperty, statementReceiver);
+            if (!["all", "get", "run"].includes(String(statementProperty)) || typeof value !== "function") return value;
+            return (...args: unknown[]) => {
+              count += 1;
+              return value.apply(statementTarget, args);
+            };
+          },
+        });
+      };
+    },
+  }) as ReturnType<typeof database>;
+  return { db: counted, count: () => count };
+}
+
 describe("strategy run persistence", () => {
   it("uses the server fixture, computes 6/14->6/17, and orders sells before buys", () => {
     const db = database();
@@ -119,5 +142,21 @@ describe("strategy run persistence", () => {
     expect(() => createRun(db, strategy.id, {})).toThrow("Strategy not found");
     expect(listRuns(db, strategy.id)).toHaveLength(1);
     expect(getRunProjection(db, run.id).id).toBe(run.id);
+  });
+
+  it("loads a projection with a fixed number of read statements as days grow", () => {
+    const db = database();
+    const strategy = makeStrategy(db);
+    const run = createRun(db, strategy.id, {});
+    let expected = run;
+    for (let index = 1; index <= 4; index += 1) {
+      expected = advanceRun(db, run.id, { idempotencyKey: `projection-read-${index}` });
+    }
+
+    const counted = countReadStatements(db);
+    const actual = getRunProjection(counted.db, run.id);
+    expect(actual).toEqual(expected);
+    // run row, completed-date guard, bars, checkpoints+holdings, decisions+orders
+    expect(counted.count()).toBe(7);
   });
 });

@@ -93,10 +93,24 @@ export function LiveFillList({ browse, update, directory, revision, rows, activi
     if (page && page.page !== fillPage) update({ fillPage: page.page, expandedFill: undefined });
   }, [page, fillPage, update]);
   const tablePage = page ?? indexed.fallback ?? liveFillPage([], 1);
+  useEffect(() => {
+    // A restored fill is provisional until the exact page for the current
+    // range is available. Do not let an old history entry expand a different
+    // fill or a partial episode set.
+    if (!page || !expandedFill) return;
+    const fill = page.rows.find(row => row.id === expandedFill.id);
+    const expected = [...((expandedFill as ExpandedFillScope).episodeIds ?? [])].sort();
+    const actual = [...(fill?.episodeIds ?? [])].sort();
+    if (!fill || fill.instrumentId !== expandedFill.instrumentId || fill.accountId !== (expandedFill as ExpandedFillScope).accountId ||
+        expected.length !== actual.length ||
+        expected.some((id, index) => id !== actual[index])) {
+      update({ expandedFill: undefined });
+    }
+  }, [expandedFill, page, update]);
   const errorMessage = !page && indexed.error ? (
     <>成交页读取失败或目录已变化，请重试或刷新交易库。
-      <button type="button" onClick={indexed.retry}>重试读取</button>
-      <button type="button" onClick={() => changePage(1)}>返回第一页</button>
+      <button type="button" data-live-fill-retry onClick={indexed.retry}>重试读取</button>
+      <button type="button" data-live-fill-first onClick={() => changePage(1)}>返回第一页</button>
     </>
   ) : undefined;
   return (

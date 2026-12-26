@@ -348,7 +348,7 @@ describe("ReviewSummary", () => {
     await user.type(screen.getByRole("textbox", { name: "修正" }), "追价");
     await user.type(screen.getByRole("textbox", { name: "下期重点" }), "确认");
     await user.click(
-      screen.getByRole("checkbox", { name: "作为总结证据 episode-1" }),
+      screen.getByRole("checkbox", { name: "作为总结证据 1：Alpha · 2026-09-01" }),
     );
     await user.click(screen.getByRole("button", { name: "保存阶段总结" }));
 
@@ -384,13 +384,54 @@ describe("ReviewSummary", () => {
     render(<ReviewSummary entries={[entry()]} scopeId={scopeId} onScopeChange={vi.fn()} client={client} onOpenEpisode={vi.fn()} />);
     await waitFor(() => expect(screen.getByLabelText("保持")).toBeEnabled());
     await user.type(screen.getByLabelText("保持"), "saved text");
-    await user.click(screen.getByRole("button", {name:"保存阶段总结"}));
+    const saveButton = screen.getByRole("button", {name:"保存阶段总结"});
+    await user.click(saveButton);
+    expect(saveButton).toHaveAttribute("aria-disabled", "true");
+    await user.click(saveButton);
+    expect(client.put).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("保持")).toBeDisabled();
     expect(screen.getByLabelText("总结日期范围")).toBeDisabled();
     expect(screen.getByLabelText("总结统计范围")).toBeDisabled();
     await act(async () => finish(note(scopeId, "all", "saved text")));
     expect(screen.getByLabelText("保持")).toHaveValue("saved text");
     expect(screen.getByLabelText("保持")).toBeEnabled();
+  });
+
+  it("keeps save focus for an in-place keyboard retry and distinguishes feedback semantics", async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    const client: ReviewSummaryClient = {
+      get: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn(async (value) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("503");
+        return value;
+      }),
+    };
+    render(
+      <ReviewSummary
+        entries={[entry()]}
+        scopeId="review-scope:v1:account-a:US:live::USD"
+        onScopeChange={vi.fn()}
+        client={client}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByLabelText("保持")).toBeEnabled());
+    const saveButton = screen.getByRole("button", { name: "保存阶段总结" });
+    await user.type(screen.getByLabelText("保持"), "焦点保留");
+    await user.click(saveButton);
+
+    const failure = await screen.findByRole("alert");
+    expect(failure).toHaveTextContent("保存失败：记录已更新或本机存储不可用");
+    expect(saveButton).toHaveFocus();
+    expect(saveButton).toHaveAttribute("aria-disabled", "false");
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("阶段总结已保存"));
+    expect(saveButton).toHaveFocus();
+    expect(client.put).toHaveBeenCalledTimes(2);
   });
 
   it("keeps unsaved observations across evidence navigation and summary remount", async () => {

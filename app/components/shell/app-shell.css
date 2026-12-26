@@ -22,7 +22,7 @@
 .app-shell-rail {
   position: fixed;
   inset: 0 auto 0 0;
-  z-index: 40;
+  z-index: var(--z-shell-rail);
   width: 72px;
   height: 100dvh;
   min-height: 100dvh;
@@ -44,7 +44,7 @@
   display: grid;
   place-items: center;
   color: #6ca8ff;
-  font: 700 20px/26px system-ui, sans-serif;
+  font: 700 20px/26px var(--font-ui);
 }
 
 .room-rail-items {
@@ -75,8 +75,9 @@
   border-radius: 8px;
   color: #a8b6cb;
   background: transparent;
-  font: 400 12px/16px system-ui, sans-serif;
+  font: 400 12px/16px var(--font-ui);
   cursor: pointer;
+  text-decoration: none;
 }
 
 .app-shell-rail .room-item svg {

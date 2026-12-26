@@ -14,6 +14,14 @@ import type { ReviewSummaryClient } from "../../lib/storage/review-summary-clien
 import type { TradeLibraryEntry } from "../../lib/trades/library";
 import { UnifiedPageHeader } from "../workspace/unified-page-header";
 import styles from "./review-summary.module.css";
+import {
+  initialReviewSummaryFilters,
+  type ReviewSummaryDrafts,
+  type ReviewSummaryFilters,
+} from "./review-summary-state";
+
+export { initialReviewSummaryFilters } from "./review-summary-state";
+export type { ReviewSummaryDrafts, ReviewSummaryFilters } from "./review-summary-state";
 
 type Props = {
   entries: TradeLibraryEntry[];
@@ -37,17 +45,8 @@ type Props = {
 
 export type ReviewSummaryTab = "summary" | "patterns";
 
-type Preset = "all" | "last-30" | "last-90" | "custom";
-export type ReviewSummaryFilters = { preset: Preset; customStart: string; customEnd: string };
-export function initialReviewSummaryFilters(today = new Intl.DateTimeFormat("sv-SE").format(new Date())): ReviewSummaryFilters {
-  return { preset: "all", customStart: today, customEnd: today };
-}
-export type ReviewSummaryDrafts = Record<string, Draft>;
-type Draft = {
-  note: ReviewSummaryNote;
-  loaded: boolean;
-  dirty: boolean;
-};
+type Preset = ReviewSummaryFilters["preset"];
+type FeedbackTone = "idle" | "success" | "error";
 
 function subtractDays(date: string, days: number) {
   const value = new Date(`${date}T00:00:00.000Z`);
@@ -167,7 +166,7 @@ export function ReviewSummary({
   const [retry, setRetry] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<{ tone: FeedbackTone; text: string }>({ tone: "idle", text: "" });
   const range = useMemo(
     () => rangeFor(preset, today, customStart, customEnd),
     [customEnd, customStart, preset, today],
@@ -190,7 +189,7 @@ export function ReviewSummary({
     let active = true;
     queueMicrotask(() => {
       if (!active) return;
-      setMessage("");
+      setFeedback({ tone: "idle", text: "" });
       setLoadFailed(false);
     });
     if (draftsRef.current[key]?.loaded) return () => { active = false; };
@@ -214,7 +213,7 @@ export function ReviewSummary({
       .catch(() => {
         if (!active) return;
         setLoadFailed(true);
-        setMessage("阶段总结读取失败，可稍后重试");
+        setFeedback({ tone: "error", text: "阶段总结读取失败，可稍后重试" });
       });
     return () => {
       active = false;
@@ -231,14 +230,14 @@ export function ReviewSummary({
         dirty: true,
       },
     }));
-    setMessage("");
+    setFeedback({ tone: "idle", text: "" });
   };
 
   const validRange = !range.startDate || !range.endDate || range.startDate <= range.endDate;
   const save = async () => {
     if (!current.loaded || saving || !validRange) return;
     setSaving(true);
-    setMessage("");
+    setFeedback({ tone: "idle", text: "" });
     const note = {
       ...current.note,
       version: 1 as const,
@@ -256,9 +255,9 @@ export function ReviewSummary({
           [key]: { note: saved, loaded: true, dirty: false },
         };
       });
-      setMessage("阶段总结已保存");
+      setFeedback({ tone: "success", text: "阶段总结已保存" });
     } catch {
-      setMessage("保存失败：记录已更新或本机存储不可用");
+      setFeedback({ tone: "error", text: "保存失败：记录已更新或本机存储不可用" });
     } finally {
       setSaving(false);
     }
@@ -266,8 +265,8 @@ export function ReviewSummary({
 
   const tabs = (
     <nav className="module-tabs" role="tablist" aria-label="模式洞察视图" onKeyDown={handleTabKeyDown}>
-      <button type="button" role="tab" id="review-summary-tab-summary" data-tab="summary" aria-selected={selectedTab === "summary"} aria-controls="review-summary-panel-summary" onClick={() => changeTab("summary")}>阶段总结</button>
-      <button type="button" role="tab" id="review-summary-tab-patterns" data-tab="patterns" aria-selected={selectedTab === "patterns"} aria-controls="review-summary-panel-patterns" onClick={() => changeTab("patterns")}>模式分析</button>
+      <button type="button" role="tab" id="review-summary-tab-summary" data-tab="summary" aria-selected={selectedTab === "summary"} aria-controls="review-summary-panel-summary" tabIndex={selectedTab === "summary" ? 0 : -1} onClick={() => changeTab("summary")}>阶段总结</button>
+      <button type="button" role="tab" id="review-summary-tab-patterns" data-tab="patterns" aria-selected={selectedTab === "patterns"} aria-controls="review-summary-panel-patterns" tabIndex={selectedTab === "patterns" ? 0 : -1} onClick={() => changeTab("patterns")}>模式分析</button>
     </nav>
   );
   const filterControls = scopes.length > 0 ? (
@@ -404,7 +403,7 @@ export function ReviewSummary({
 
       <details className="review-summary-evidence">
         <summary>总结证据（{current.note.evidenceEpisodeIds.length}）</summary>
-        {summary.episodeIds.map((episodeId) => {
+        {summary.episodeIds.map((episodeId, evidenceIndex) => {
           const entry = entries.find(entry => entry.episodes.some(item => item.episode.id === episodeId));
           const item = entry?.episodes.find(item => item.episode.id === episodeId);
           const label = `${entry?.instrument.name ?? "回合"} · ${item?.episode.startedAt.slice(0, 10) ?? ""}`;
@@ -412,7 +411,7 @@ export function ReviewSummary({
             <input
               type="checkbox"
               disabled={!current.loaded || saving || !validRange}
-              aria-label={`作为总结证据 ${episodeId}`}
+              aria-label={`作为总结证据 ${evidenceIndex + 1}：${label}`}
               checked={current.note.evidenceEpisodeIds.includes(episodeId)}
               onChange={(event) =>
                 update({
@@ -430,12 +429,20 @@ export function ReviewSummary({
       </details>
 
       <footer className={styles.footer}>
-        <span className={styles.feedback} role="status">{message}</span>
+        <span
+          className={styles.feedback}
+          role={feedback.tone === "error" ? "alert" : "status"}
+          aria-live={feedback.tone === "error" ? "assertive" : "polite"}
+          aria-atomic="true"
+          data-feedback={feedback.tone}
+        >{feedback.text}</span>
         {loadFailed && <button type="button" onClick={() => setRetry(value => value + 1)}>重试读取阶段总结</button>}
         <button
           className={styles.saveButton}
           type="button"
-          disabled={saving || !current.loaded || !validRange}
+          disabled={!current.loaded || !validRange}
+          aria-disabled={saving || !current.loaded || !validRange}
+          aria-busy={saving}
           onClick={() => void save()}
           aria-label="保存阶段总结"
         >

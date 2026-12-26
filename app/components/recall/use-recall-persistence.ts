@@ -35,6 +35,9 @@ export function useRecallPersistence({
   const [draftFailure, setDraftFailure] = useState<string | null>(null);
 
   const draftRef = useRef<RecallDocument | null>(null);
+  // A reload of the same episode also invalidates outstanding completion work.
+  const installationRef = useRef(0);
+  const [installationId, setInstallationId] = useState(0);
   const dirtyRef = useRef(false);
   const draftGenerationRef = useRef(0);
   const saveQueueRef = useRef(Promise.resolve());
@@ -54,6 +57,8 @@ export function useRecallPersistence({
   }, []);
 
   const installDraft = useCallback((nextDocument: RecallDocument, migratedDraft: boolean) => {
+    installationRef.current += 1;
+    setInstallationId(installationRef.current);
     acceptedQueuedSavesRef.current.delete(nextDocument.episodeId);
     draftRef.current = nextDocument;
     setDocument(nextDocument);
@@ -153,6 +158,8 @@ export function useRecallPersistence({
     document,
     setDocument,
     draftRef,
+    installationRef,
+    installationId,
     formalBaseline,
     setFormalBaseline,
     dirty,

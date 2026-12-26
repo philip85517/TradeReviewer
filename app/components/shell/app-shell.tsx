@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent,
   type ReactNode,
 } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -20,7 +21,9 @@ export type Room = 'home' | 'library' | 'insights' | 'strategy' | 'data' | 'sett
 export type RoomShellConfig = {
   current: Room;
   inert?: boolean;
-  onSelect: (room: Room, trigger: HTMLButtonElement) => void;
+  onSelect: (room: Room, trigger: HTMLAnchorElement) => void;
+  /** Optional consumer-owned destination for stateful return/filter URLs. */
+  hrefForRoom?: (room: Room) => string | undefined;
 };
 
 type Registration = { id: symbol; config: RoomShellConfig };
@@ -94,8 +97,18 @@ const enabledRooms: Room[] = ['home', 'library', 'insights', 'strategy', 'data']
 // The server-rendered rail is visible before React can handle a click.
 const subscribeHydration = () => () => {};
 
-function RoomRail({ config }: { config: RoomShellConfig }) {
+function isPlainNavigationClick(event: MouseEvent<HTMLAnchorElement>) {
+  return event.button === 0
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.shiftKey
+    && !event.altKey
+    && !event.defaultPrevented;
+}
+
+function RoomRail({ config, pathname, search }: { config: RoomShellConfig; pathname: string; search: string }) {
   const hydrated = useSyncExternalStore(subscribeHydration, () => true, () => false);
+  const hrefFor = (room: Room) => config.hrefForRoom?.(room) ?? roomHref(room, pathname, search);
   return (
     <nav
       aria-label="主导航"
@@ -106,34 +119,46 @@ function RoomRail({ config }: { config: RoomShellConfig }) {
       <div className="room-logo" aria-label="TradeReview">TR</div>
       <div className="room-rail-items">
         {enabledRooms.map((room) => (
-          <button
+          <a
             key={room}
-            type="button"
-            disabled={!hydrated}
+            href={hrefFor(room)}
             className="room-item"
             aria-label={roomLabels[room]}
             aria-current={config.current === room ? 'page' : undefined}
             onClick={(event) => {
-              if (!config.inert) config.onSelect(room, event.currentTarget);
+              // Keep browser-native modifier/middle-click/new-tab behavior. The
+              // current page guard only belongs to an ordinary in-page click.
+              if (config.inert) {
+                event.preventDefault();
+                return;
+              }
+              if (!isPlainNavigationClick(event)) return;
+              event.preventDefault();
+              config.onSelect(room, event.currentTarget);
             }}
           >
             <RoomNavIcon name={roomLabels[room]} />
             <span>{roomLabels[room]}</span>
-          </button>
+          </a>
         ))}
-        <button
-          type="button"
+        <a
+          href={hrefFor('settings')}
           className="room-item room-settings"
-          disabled={!hydrated}
           aria-label={roomLabels.settings}
           aria-current={config.current === 'settings' ? 'page' : undefined}
           onClick={(event) => {
-            if (!config.inert) config.onSelect('settings', event.currentTarget);
+            if (config.inert) {
+              event.preventDefault();
+              return;
+            }
+            if (!isPlainNavigationClick(event)) return;
+            event.preventDefault();
+            config.onSelect('settings', event.currentTarget);
           }}
         >
           <RoomNavIcon name="设置" />
           <span>设置</span>
-        </button>
+        </a>
       </div>
     </nav>
   );
@@ -146,6 +171,10 @@ export function useRoomShell(config: RoomShellConfig | null) {
   const current = config?.current;
   const inert = Boolean(config?.inert);
   const register = context.register;
+  // Resolve the two stateful destinations as values so a changed filter/return
+  // URL can refresh the registered rail without depending on an inline lambda.
+  const homeHref = config?.hrefForRoom?.('home');
+  const libraryHref = config?.hrefForRoom?.('library');
 
   // A room can open a review or change filters without changing its active rail item.
   useLayoutEffect(() => {
@@ -157,12 +186,19 @@ export function useRoomShell(config: RoomShellConfig | null) {
     return register(id.current, {
       current,
       inert,
+      // Read the latest consumer config without making registration depend on
+      // an inline resolver recreated by a rendering page.
+      hrefForRoom: (room) => {
+        if (room === 'home') return homeHref;
+        if (room === 'library') return libraryHref;
+        return latest.current?.hrefForRoom?.(room);
+      },
       onSelect: (room, trigger) => {
         const active = latest.current;
         if (active && !active.inert) active.onSelect(room, trigger);
       },
     });
-  }, [current, inert, register]);
+  }, [current, inert, register, homeHref, libraryHref]);
 
   return { shared: context.shared, push: context.push };
 }
@@ -179,7 +215,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const push = useCallback((href: string) => router.push(href), [router]);
   const register = useCallback((id: symbol, config: RoomShellConfig) => {
-    setRegistration((previous) => (previous?.id === id ? previous : { id, config }));
+    setRegistration((previous) => previous?.id === id && previous.config === config ? previous : { id, config });
     return () => setRegistration((previous) => (previous?.id === id ? null : previous));
   }, []);
 
@@ -202,7 +238,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <RoomShellContext.Provider value={contextValue}>
       {shellRoute ? (
         <div className={`app-shell${shellRoute && desktop ? ' app-shell-desktop' : ''}`}>
-          {desktop && <RoomRail config={config} />}
+          {desktop && <RoomRail config={config} pathname={pathname} search={search} />}
           <div className="app-shell-content">{children}</div>
         </div>
       ) : children}

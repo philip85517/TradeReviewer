@@ -20,8 +20,10 @@
   --gold: #f3ba2f;
   --font-ui: "Geist", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "Geist Mono", "SFMono-Regular", Consolas, monospace;
-  --font-geist-sans: "Geist", sans-serif;
-  --font-geist-mono: "Geist Mono", sans-serif;
+  --font-geist-sans: var(--font-ui);
+  --font-geist-mono: var(--font-mono);
+  /* Shared auxiliary/caption size for formal calendar annotations. */
+  --font-size-helper: 12px;
   --market-up: #26a69a;
   --market-down: #ef5350;
   --z-base: 0;
@@ -30,6 +32,34 @@
   --z-overlay: 90;
   --z-modal: 100;
   --z-toast: 150;
+  /* Local layers inside an existing stacking context. */
+  --z-local-raised: 2;
+  --z-local-control: 3;
+  --z-local-notice: 5;
+  --z-content: 1;
+  --z-chart: 2;
+  --z-chart-overlay: 3;
+  --z-toolbar: 4;
+  --z-drawing: 5;
+  --z-panel: 8;
+  --z-floating: 30;
+  --z-menu: 35;
+  --z-drawing-menu: 45;
+  --z-drawer-backdrop: 65;
+  --z-drawer: 66;
+  --z-navigation-backdrop: 70;
+  --z-navigation: 71;
+  --z-navigation-menu: 72;
+  --z-navigation-overlay: 73;
+  --z-navigation-drawer: 74;
+  /* Overlays shared across desktop rooms. */
+  --z-shell-rail: 40;
+  --z-shell-popover: 50;
+  --z-shell-panel: 55;
+  --z-shell-overlay: 60;
+  --z-drawer-overlay: 80;
+  --z-floating-detail: 140;
+  --z-date-filter: 1000;
 }
 
 :root[data-color-scheme="teal-red"],

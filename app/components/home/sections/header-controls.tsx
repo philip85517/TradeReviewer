@@ -70,8 +70,8 @@ export function HeaderControls({showNativeCurrency=false,request,accounts,accoun
   useEffect(()=>{
     if(!focusAfterApply.current||pending)return;
     focusAfterApply.current=false;
-    if(error)filterError.current?.focus({preventScroll:true});
-    else filterButton.current?.focus({preventScroll:true});
+    // Returning from a tall filter panel may put the trigger above the viewport.
+    (error ? filterError : filterButton).current?.focus();
   },[request.filters,error,pending]);
   useEffect(()=>{
     const close=(e:PointerEvent)=>{
@@ -162,7 +162,7 @@ export function HeaderControls({showNativeCurrency=false,request,accounts,accoun
           focusAfterApply.current=false;
           setFiltersOpen(false);
         }
-      }} onKeyDown={e=>{if(e.key==='Escape'&&filtersOpen){e.stopPropagation();focusAfterApply.current=false;setFiltersOpen(false);filterButton.current?.focus({preventScroll:true});}}}>
+      }} onKeyDown={e=>{if(e.key==='Escape'&&filtersOpen){e.stopPropagation();focusAfterApply.current=false;setFiltersOpen(false);filterButton.current?.focus();}}}>
         <button type="button" className="hpm-icon" ref={filterButton} aria-label="附加筛选" aria-haspopup="dialog" aria-expanded={filtersOpen} onClick={()=>{focusAfterApply.current=false;setFiltersOpen(v=>!v);setAccountOpen(false);}}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l-7 8v8l-4-2v-6z" fill="none" stroke="currentColor" strokeWidth="1.5"/></svg>{count>0&&<span className="hpm-filter-count">{count}</span>}</button>
         <div className="hpm-filter-panel" hidden={!filtersOpen} inert={!filtersOpen} role="dialog" aria-label="附加筛选">
           <fieldset><legend>标的类别</legend>{['股票','ETF','基金'].map(type=><label key={type} title={capabilities?.assetTypeValues&&!capabilities.assetTypeValues.includes(type)?'该分类暂无来源定义，暂不可用':undefined}><input type="checkbox" disabled={!!capabilities&&(!capabilities.assetTypes||!!capabilities.assetTypeValues&&!capabilities.assetTypeValues.includes(type))} checked={draft.assetTypes.includes(type)} onChange={e=>setDraft({...draft,assetTypes:e.target.checked?[...draft.assetTypes,type]:draft.assetTypes.filter(v=>v!==type)})}/>{type}</label>)}{capabilities?.assetTypeValues&&!capabilities.assetTypeValues.includes('基金')&&<p>基金分类暂无来源定义，暂不可用</p>}</fieldset>

@@ -5,7 +5,7 @@
 .practice-search > svg { position: absolute; top: 9px; left: 10px; color: #aab9ce; pointer-events: none; }
 .practice-search input { min-width: 0; flex: 1; }
 .practice-search :is(input, button):focus-visible { position: relative; outline-offset: -2px; }
-.practice-search:focus-within > svg { z-index: 1; }
+.practice-search:focus-within > svg { z-index: var(--z-content); }
 .practice-list-toolbar .toolbar > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .practice-search button, .practice-list-actions > button, .practice-sort, .practice-list-footer button { min-width: 36px; height: 36px; }
 /* Keep the focus ring inside the scrollport and clear of the header text. */
@@ -53,6 +53,17 @@
   .practice-list-feedback { display: contents; }
 }
 
+@media (min-width: 1040px) {
+  /* Reserve room for the currency, compact value and help control while loading. */
+  .practice-list-total > :first-child { min-inline-size: 110px; }
+  .practice-list-total > :nth-child(2) {
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: 101px;
+    min-height: 36px;
+  }
+}
+
 @media (min-width: 1160px) {
   .library-preview .card.practice-list { padding-top: 3px; }
   .practice-list-toolbar {
@@ -62,16 +73,51 @@
       "count   total   feedback actions"
       "summary summary feedback actions";
     align-items: center;
-    column-gap: 12px;
+    column-gap: 10px;
     overflow-wrap: anywhere;
   }
   .library-preview .practice-list-toolbar .toolbar,
   .practice-list-toolbar .toolbar > div:first-child { display: contents; }
-  .practice-list-toolbar h2 { grid-area: count; width: fit-content; }
+  .practice-list-toolbar h2 { grid-area: count; width: fit-content; min-inline-size: 76px; }
   .library-preview .practice-list-toolbar .scope-summary { grid-area: summary; margin-top: 0; line-height: 16px; }
   .practice-list-toolbar .practice-list-actions { grid-area: actions; }
   .practice-list-total { grid-area: total; line-height: 16px; }
   .practice-list-total .metric-value__text { white-space: normal; overflow: visible; }
   .practice-list-feedback { grid-area: feedback; }
   .practice-list-feedback .practice-list-status { height: auto; min-height: 36px; }
+  .practice-list-toolbar[data-import-read-failure] {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    grid-template-areas:
+      "count    total    actions"
+      "summary  summary  actions"
+      "feedback feedback feedback";
+  }
+}
+
+@media (min-width: 1040px) {
+  .practice-list-toolbar[data-import-read-failure] .practice-list-feedback {
+    display: flex;
+    flex: 0 0 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    margin-block: 8px;
+    padding: 4px 12px;
+    border-radius: 6px;
+    background: #26364a;
+    overflow-wrap: anywhere;
+  }
+  .practice-list-toolbar[data-import-read-failure] .practice-list-status {
+    flex: 1 1 440px;
+    height: auto;
+    min-height: 36px;
+    color: #f4d393;
+  }
+  .practice-list-toolbar[data-import-read-failure] .practice-list-status button {
+    margin-inline-start: auto;
+    padding-inline: 12px;
+    border: 1px solid #7189a8;
+    border-radius: 6px;
+    color: #f1f6ff;
+  }
 }

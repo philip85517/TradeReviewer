@@ -37,6 +37,28 @@ function fact(
 }
 
 describe("buildOutcomeDiagnosticsReport", () => {
+  it("keeps the 15-sample profit tail as two rounded-up entries", () => {
+    const facts = [
+      ...Array.from({ length: 7 }, (_, index) => fact(`loss-${index + 1}`, "-1", index + 1)),
+      fact("profit-1", "40", 8),
+      fact("profit-2", "10.04", 9),
+      ...Array.from({ length: 6 }, (_, index) => fact(`profit-${index + 3}`, "1.66", index + 10)),
+    ];
+    const report = buildOutcomeDiagnosticsReport(
+      buildOutcomeStructureReport(facts, []),
+      facts,
+    );
+
+    expect(report.sampleCount).toBe(15);
+    expect(report.sides.profit.sampleCount).toBe(8);
+    expect(report.sides.profit.tailEpisodeIds).toEqual(["profit-1", "profit-2"]);
+    expect(Number(report.sides.profit.tailConcentrationPercent)).toBeCloseTo(83.4, 8);
+    expect(report.diagnostics.find(({ id }) => id === "profit-tail")?.evidenceEpisodeIds).toEqual([
+      "profit-1",
+      "profit-2",
+    ]);
+  });
+
   it("calculates loss and profit breadth plus worst and best 20% concentration", () => {
     const facts = [
       fact("loss-1", "-20", 1),
@@ -81,6 +103,16 @@ describe("buildOutcomeDiagnosticsReport", () => {
       },
       calculationVersion: 1,
     });
+    expect(report.diagnostics[0].conclusion).toContain("亏损收益率绝对值合计");
+    expect(report.diagnostics[0].conclusion).not.toContain("亏损总额");
+    expect(report.diagnostics[0].evidenceEpisodeIds).toEqual(["loss-1"]);
+  });
+
+  it("distinguishes an outlier from high concentration", () => {
+    const facts = ["-3", "-1", "-1", "-1", "-1"].map((v, i) => fact(String(i), v, i + 1));
+    const report = buildOutcomeDiagnosticsReport(buildOutcomeStructureReport(facts, []), facts);
+    expect(report.diagnostics[0].id).toBe("loss-tail");
+    expect(report.diagnostics[0].conclusion).toContain("集中度仍低于分界值");
   });
 
   it("describes broad losses and many small profits when tails are not concentrated", () => {

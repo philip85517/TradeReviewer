@@ -168,6 +168,126 @@ describe("/api/trading-room/cash", () => {
     }
   });
 
+  it("re-decodes one same-length execution update by ID without decoding the full ledger", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cash-single-delta-"));
+    const file = join(dir, "cash.sqlite");
+    const db = new DatabaseSync(file);
+    const other = new DatabaseSync(file);
+    try {
+      initializeSqlite(db);
+      const store = new SqliteStore(db);
+      store.putSettings({ [CASH_SETTINGS_KEY]: baseline });
+      store.mergeTradeData({ instruments, executions: [execution("delta-buy", "buy", "30000", "2026-09-02")] });
+      const { GET } = createCashHandlers(store, db);
+      const request = new Request("http://localhost/api/trading-room/cash?nature=live&today=2026-09-26");
+      expect((await GET(request).then((response) => response.json()) as CashSummary).cashTotal.originalByCurrency.CNY).toBe("70000");
+
+      const prepared = vi.spyOn(db, "prepare");
+      const row = other.prepare("SELECT evidence_json FROM executions WHERE id = ?").get("delta-buy") as { evidence_json: string };
+      const nextEvidence = row.evidence_json.replace('"netAmount":"-30000"', '"netAmount":"-30100"');
+      expect(nextEvidence).toHaveLength(row.evidence_json.length);
+      other.prepare("UPDATE executions SET evidence_json = ? WHERE id = ?").run(nextEvidence, "delta-buy");
+
+      expect((await GET(request).then((response) => response.json()) as CashSummary).cashTotal.originalByCurrency.CNY).toBe("69900");
+      expect(prepared.mock.calls.filter(([sql]) => /FROM\s+(?:main\.)?executions\s+WHERE\s+id\s*=\s*\?/i.test(sql))).toHaveLength(1);
+      expect(prepared.mock.calls.some(([sql]) => /^\s*SELECT\s+rowid,/i.test(sql) && /FROM\s+(?:main\.)?executions/i.test(sql) && !/WHERE\s+id\s*=\s*\?/i.test(sql))).toBe(false);
+      prepared.mockRestore();
+    } finally {
+      other.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("re-decodes up to sixteen distinct same-length updates and falls back on duplicate IDs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cash-batch-delta-"));
+    const file = join(dir, "cash.sqlite");
+    const db = new DatabaseSync(file);
+    const other = new DatabaseSync(file);
+    try {
+      initializeSqlite(db);
+      const store = new SqliteStore(db);
+      store.putSettings({ [CASH_SETTINGS_KEY]: baseline });
+      store.mergeTradeData({ instruments, executions: [
+        execution("batch-buy-a", "buy", "30000", "2026-09-02"),
+        execution("batch-buy-b", "buy", "10000", "2026-09-03"),
+      ] });
+      const { GET } = createCashHandlers(store, db);
+      const request = new Request("http://localhost/api/trading-room/cash?nature=live&today=2026-09-26");
+      expect((await GET(request).then((response) => response.json()) as CashSummary).cashTotal.originalByCurrency.CNY).toBe("60000");
+
+      const prepared = vi.spyOn(db, "prepare");
+      for (const [id, before, after] of [
+        ["batch-buy-a", "-30000", "-30100"],
+        ["batch-buy-b", "-10000", "-10100"],
+      ] as const) {
+        const row = other.prepare("SELECT evidence_json FROM executions WHERE id = ?").get(id) as { evidence_json: string };
+        const nextEvidence = row.evidence_json.replace(`"netAmount":"${before}"`, `"netAmount":"${after}"`);
+        expect(nextEvidence).toHaveLength(row.evidence_json.length);
+        other.prepare("UPDATE executions SET evidence_json = ? WHERE id = ?").run(nextEvidence, id);
+      }
+
+      expect((await GET(request).then((response) => response.json()) as CashSummary).cashTotal.originalByCurrency.CNY).toBe("59800");
+      expect(prepared.mock.calls.filter(([sql]) => /FROM\s+(?:main\.)?executions\s+WHERE\s+id\s*=\s*\?/i.test(sql))).toHaveLength(1);
+      expect(prepared.mock.calls.some(([sql]) => /^\s*SELECT\s+rowid,/i.test(sql) && /FROM\s+(?:main\.)?executions/i.test(sql) && !/WHERE\s+id\s*=\s*\?/i.test(sql))).toBe(false);
+
+      prepared.mockClear();
+      const row = other.prepare("SELECT evidence_json FROM executions WHERE id = ?").get("batch-buy-a") as { evidence_json: string };
+      other.prepare("UPDATE executions SET evidence_json = ? WHERE id = ?").run(
+        row.evidence_json.replace('"netAmount":"-30100"', '"netAmount":"-30200"'),
+        "batch-buy-a",
+      );
+      const twice = other.prepare("SELECT evidence_json FROM executions WHERE id = ?").get("batch-buy-a") as { evidence_json: string };
+      other.prepare("UPDATE executions SET evidence_json = ? WHERE id = ?").run(
+        twice.evidence_json.replace('"netAmount":"-30200"', '"netAmount":"-30300"'),
+        "batch-buy-a",
+      );
+      expect((await GET(request).then((response) => response.json()) as CashSummary).cashTotal.originalByCurrency.CNY).toBe("59600");
+      expect(prepared.mock.calls.some(([sql]) => /^\s*SELECT\s+rowid,/i.test(sql) && /FROM\s+(?:main\.)?executions/i.test(sql) && !/WHERE\s+id\s*=\s*\?/i.test(sql))).toBe(true);
+      prepared.mockRestore();
+    } finally {
+      other.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to a full execution read when the event table is not AUTOINCREMENT", async () => {
+    for (const fakeSequence of [false, true]) {
+      const dir = mkdtempSync(join(tmpdir(), "cash-watermark-guard-"));
+      const file = join(dir, "cash.sqlite");
+      const db = new DatabaseSync(file);
+      const other = new DatabaseSync(file);
+      try {
+        initializeSqlite(db);
+        const store = new SqliteStore(db);
+        store.putSettings({ [CASH_SETTINGS_KEY]: baseline });
+        store.mergeTradeData({ instruments, executions: [execution("guard-buy", "buy", "18000", "2026-09-02")] });
+        const { GET } = createCashHandlers(store, db);
+        const read = async () => {
+          const response = await GET(new Request("http://localhost/api/trading-room/cash?nature=live&today=2026-09-26"));
+          expect(response.status).toBe(200);
+          return (await response.json() as CashSummary).cashTotal.originalByCurrency.CNY;
+        };
+
+        const ddl = (other.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='home_source_change'").get() as { sql: string }).sql;
+        other.exec(`DROP TABLE home_source_change;${ddl.replace(/AUTOINCREMENT/i, "/* AUTOINCREMENT */")}`);
+        if (fakeSequence) other.exec("INSERT INTO sqlite_sequence(name,seq) VALUES('home_source_change',18)");
+        expect(await read()).toBe("82000");
+        const row = other.prepare("SELECT evidence_json FROM executions WHERE id='guard-buy'").get() as { evidence_json: string };
+        other.prepare("UPDATE executions SET evidence_json=? WHERE id=?").run(
+          row.evidence_json.replace('"netAmount":"-18000"', '"netAmount":"-17000"'),
+          "guard-buy",
+        );
+        expect(await read()).toBe("83000");
+      } finally {
+        other.close();
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it("reads real executions, baselines, metadata, and FX in one persisted calculation path", async () => {
     const store = memoryStore();
     const { GET } = createCashHandlers(store);

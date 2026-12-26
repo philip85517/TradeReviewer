@@ -14,6 +14,7 @@ import { textLayout } from "../../lib/chart/text-geometry";
 import {
   DrawingCanvas,
   paintDrawingScene,
+  resolveTextCardGeometries,
   type DrawingCanvasHandle,
 } from "./drawing-canvas";
 
@@ -156,6 +157,103 @@ afterEach(() => {
 });
 
 describe("recall chart Text review", () => {
+  it("keeps non-overlapping anchored cards unchanged and locally separates collisions", () => {
+    const makeCard = (id: string, canvasX: number, canvasY: number) => savedDrawing({
+      id,
+      tool: "text",
+      anchors: [{ time: candles[0].time, price: 100 }],
+      placement: "anchor",
+      canvasX,
+      canvasY,
+      textWidth: 180,
+      text: "日线 1080",
+    });
+    const pointFor = () => ({ x: 10, y: 40 });
+    const pointForDrawing = (drawing: NormalizedDrawing) => ({
+      x: (drawing.canvasX ?? 0) * 640,
+      y: (drawing.canvasY ?? 0) * 360,
+    });
+    const separated = [makeCard("left", 0.05, 0.1), makeCard("right", 0.7, 0.1)];
+    const unchanged = resolveTextCardGeometries({
+      drawings: separated,
+      width: 640,
+      height: 360,
+      pointFor,
+      pointForDrawing,
+    });
+    expect(unchanged.get("left")?.geometry).toMatchObject({ x: 32, y: 36, width: 180 });
+    expect(unchanged.get("right")?.geometry).toMatchObject({ x: 448, y: 36, width: 180 });
+
+    const colliding = [
+      makeCard("one", 0.35, 0.2),
+      makeCard("two", 0.4, 0.2),
+      makeCard("three", 0.45, 0.2),
+      makeCard("four", 0.5, 0.2),
+    ];
+    const resolved = resolveTextCardGeometries({
+      drawings: colliding,
+      width: 640,
+      height: 360,
+      pointFor,
+      pointForDrawing,
+    });
+    const geometries = colliding.map((drawing) => resolved.get(drawing.id)!.geometry);
+    const handleRectangles = colliding.map((drawing) => ({
+      x: (drawing.canvasX ?? 0) * 640 - 3,
+      y: (drawing.canvasY ?? 0) * 360 - 3,
+      width: 6,
+      height: 6,
+    }));
+    for (let left = 0; left < geometries.length; left += 1) {
+      for (let right = left + 1; right < geometries.length; right += 1) {
+        const a = geometries[left];
+        const b = geometries[right];
+        expect(
+          a.x >= b.x + b.width ||
+            b.x >= a.x + a.width ||
+            a.y >= b.y + b.height ||
+            b.y >= a.y + a.height,
+        ).toBe(true);
+      }
+    }
+    for (const card of geometries) {
+      for (const handle of handleRectangles) {
+        expect(
+          card.x >= handle.x + handle.width ||
+            handle.x >= card.x + card.width ||
+            card.y >= handle.y + handle.height ||
+            handle.y >= card.y + card.height,
+        ).toBe(true);
+      }
+    }
+    expect(colliding.map((drawing) => drawing.canvasX)).toEqual([0.35, 0.4, 0.45, 0.5]);
+
+    const unselectedContext = fakeContext();
+    const selectedContext = fakeContext();
+    const paintArgs = {
+      width: 640,
+      height: 360,
+      drawings: colliding,
+      pointFor,
+      pointForDrawing,
+      currency: "USD",
+    };
+    paintDrawingScene(unselectedContext, paintArgs);
+    paintDrawingScene(selectedContext, { ...paintArgs, selectedDrawingId: "one" });
+    const strokeCalls = (context: CanvasRenderingContext2D) =>
+      (context.strokeRect as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    expect(strokeCalls(selectedContext)).toEqual(strokeCalls(unselectedContext));
+
+    const mixed = resolveTextCardGeometries({
+      drawings: [...colliding, separated[0]],
+      width: 640,
+      height: 360,
+      pointFor,
+      pointForDrawing,
+    });
+    expect(mixed.get("left")).toEqual(unchanged.get("left"));
+  });
+
   it("paints Text with a real canvas font family and a numbered anchor card", () => {
     const context = fakeContext();
     const drawing = savedDrawing({
@@ -180,6 +278,57 @@ describe("recall chart Text review", () => {
     expect(context.font).toContain("14px");
     expect(context.font).not.toContain("var(");
     expect(context.fillText).toHaveBeenCalledWith("1", expect.any(Number), expect.any(Number));
+  });
+
+  it("uses a neutral default number color without changing custom card colors", () => {
+    const fillStyles: string[] = [];
+    const defaultContext = fakeContext();
+    Object.defineProperty(defaultContext, "fillStyle", {
+      configurable: true,
+      get: () => fillStyles.at(-1) ?? "",
+      set: (value: string) => fillStyles.push(value),
+    });
+    const defaultDrawing = savedDrawing({
+      id: "default-number-color",
+      tool: "text",
+      anchors: [{ time: candles[0].time, price: 100 }],
+      placement: "anchor",
+      canvasX: 0.3,
+      canvasY: 0.2,
+      text: "默认颜色",
+      style: { color: "#e7edf6", lineWidth: 1.5, opacity: 1 },
+    });
+
+    paintDrawingScene(defaultContext, {
+      width: 100,
+      height: 100,
+      drawings: [defaultDrawing],
+      pointFor: () => ({ x: 10, y: 40 }),
+      pointForDrawing: () => ({ x: 30, y: 20 }),
+      currency: "HKD",
+    });
+
+    expect(fillStyles).toContain("#c6d2e3");
+
+    fillStyles.length = 0;
+    const customContext = fakeContext();
+    Object.defineProperty(customContext, "fillStyle", {
+      configurable: true,
+      get: () => fillStyles.at(-1) ?? "",
+      set: (value: string) => fillStyles.push(value),
+    });
+    const customDrawing = { ...defaultDrawing, id: "custom-number-color", style: { ...defaultDrawing.style, color: "#ff00aa" } };
+
+    paintDrawingScene(customContext, {
+      width: 100,
+      height: 100,
+      drawings: [customDrawing],
+      pointFor: () => ({ x: 10, y: 40 }),
+      pointForDrawing: () => ({ x: 30, y: 20 }),
+      currency: "HKD",
+    });
+
+    expect(fillStyles).toContain("#ff00aa");
   });
 
   it("provides an expand control while keeping the full text in the editor", () => {

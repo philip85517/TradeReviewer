@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -53,10 +53,77 @@ describe("FxPanel", () => {
     expect(screen.getByText("更新失败：汇率源响应 502")).toBeVisible();
   });
 
+  it("keeps a long failure reason readable without dropping source or rate details", () => {
+    const reason = "更新失败：汇率源响应 502；本次请求未完成，沿用最近一次成功获取的汇率，请稍后重试并保留原币金额。";
+    render(<FxPanel state={{ ...completeState, error: reason }} loading={false} refreshing={false} error={null} onRefresh={vi.fn()} />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(reason);
+    expect(screen.getByText("中国银行 · 中行折算价（源报价每100单位外币，以下换算为1外币）")).toBeVisible();
+    expect(screen.getByText("6.7521")).toBeVisible();
+    expect(screen.getByText("0.8606")).toBeVisible();
+    expect(screen.getAllByText(/源发布时间/)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "刷新汇率" })).toBeVisible();
+  });
+
   it("keeps the refresh action disabled while loading", () => {
     render(<FxPanel state={null} loading={true} refreshing={false} error={null} onRefresh={vi.fn()} />);
 
     expect(screen.getByText("正在读取汇率…")).toBeVisible();
     expect(screen.getByRole("button", { name: "刷新汇率" })).toBeDisabled();
+  });
+
+  it("keeps focus on the refresh button across an async failed refresh", async () => {
+    let resolveRefresh!: () => void;
+    const onRefresh = vi.fn(() => new Promise<void>(resolve => { resolveRefresh = resolve; }));
+    const view = render(<FxPanel state={completeState} loading={false} refreshing={false} error={null} onRefresh={onRefresh} />);
+    const button = screen.getByRole("button", { name: "刷新汇率" });
+
+    button.focus();
+    await userEvent.setup().click(button);
+    view.rerender(<FxPanel state={completeState} loading={false} refreshing error={null} onRefresh={onRefresh} />);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveFocus();
+    await userEvent.setup().click(button);
+    fireEvent.keyDown(button, { key: "Enter", repeat: true });
+    fireEvent.keyDown(button, { key: " ", repeat: false });
+    expect(onRefresh).toHaveBeenCalledOnce();
+    resolveRefresh();
+    view.rerender(<FxPanel state={{ ...completeState, error: "更新失败：受控 503" }} loading={false} refreshing={false} error={null} onRefresh={onRefresh} />);
+
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("does not reclaim focus after the user deliberately leaves during refresh", async () => {
+    let resolveRefresh!: () => void;
+    const onRefresh = vi.fn(() => new Promise<void>(resolve => { resolveRefresh = resolve; }));
+    const view = render(
+      <>
+        <FxPanel state={completeState} loading={false} refreshing={false} error={null} onRefresh={onRefresh} />
+        <button type="button">另一个控件</button>
+      </>,
+    );
+    const button = screen.getByRole("button", { name: "刷新汇率" });
+    const other = screen.getByRole("button", { name: "另一个控件" });
+
+    button.focus();
+    await userEvent.setup().click(button);
+    view.rerender(
+      <>
+        <FxPanel state={completeState} loading={false} refreshing error={null} onRefresh={onRefresh} />
+        <button type="button">另一个控件</button>
+      </>,
+    );
+    fireEvent.keyDown(document, { key: "Tab" });
+    other.focus();
+    resolveRefresh();
+    view.rerender(
+      <>
+        <FxPanel state={completeState} loading={false} refreshing={false} error={null} onRefresh={onRefresh} />
+        <button type="button">另一个控件</button>
+      </>,
+    );
+
+    await waitFor(() => expect(other).toHaveFocus());
+    expect(button).not.toHaveFocus();
   });
 });

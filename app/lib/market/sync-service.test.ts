@@ -122,6 +122,7 @@ describe("syncMarketData", () => {
     });
 
     expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ dailySaved: true });
     expect(String(fetcher.mock.calls[0]?.[0])).toContain(
       "start=2023-03-07&end=2023-03-07",
     );
@@ -330,6 +331,8 @@ describe("syncMarketData", () => {
     });
 
     expect(first).toMatchObject({ source: "network", status: "partial" });
+    expect(first).not.toHaveProperty("dailySaved");
+    expect(second).not.toHaveProperty("dailySaved");
     expect(await repo.getCoverage("HK:1810")).toEqual([
       expect.objectContaining({
         startDate: "2024-01-02",

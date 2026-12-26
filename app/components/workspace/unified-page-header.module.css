@@ -330,3 +330,51 @@
   .room .contentRail .scopeControls { width: 100%; }
   .room .contentRail[data-content-layout="compact"] :global(.room-search) { flex: 1 1 100%; }
 }
+
+/* Settings and data keep the ordinary three-field scope, tabs (when present),
+   search and utilities on one desktop row through the compact desktop band.
+   The simulation run field is intentionally excluded: its four-field layout
+   keeps the established wrapping contract. */
+@media (min-width: 1040px) and (max-width: 1159px) {
+  :global(.data-management-unified-header) .contentRail {
+    :global(.room-control-bar):not(:has([data-scope-field="run"])) {
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 8px;
+
+      & > .scopeControls {
+        flex: 1 1 auto;
+        flex-wrap: nowrap;
+        gap: 8px;
+        width: auto;
+        min-width: 0;
+      }
+
+      & > .scopeControls [data-scope-field] {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+
+      & > .scopeControls [data-scope-field="nature"],
+      & > .scopeControls [data-scope-field="currency"] {
+        min-width: 80px;
+      }
+
+      & > .scopeControls [data-scope-field="account"] {
+        flex-grow: 1.4;
+        min-width: 180px;
+      }
+
+      & > :global(.module-tabs) {
+        flex: 0 0 auto;
+      }
+
+      & > :global(.room-search) {
+        flex: 1 1 160px;
+        min-width: 150px;
+        max-width: 220px;
+        margin-left: 0;
+      }
+    }
+  }
+}

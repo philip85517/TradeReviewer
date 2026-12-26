@@ -4,12 +4,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useMemo,
   type RefObject,
 } from "react";
 import { useRoomShell, type Room } from "../shell/app-shell";
 import type { RecallLeaveDestination, RecallLeaveGuard } from "../recall/recall-workspace";
 import type { SharedScope } from "../../lib/reviews/shared-scope";
 import type { TradeLibraryBrowseState } from "../library/trade-library";
+import type { LibraryQueueSelectionSnapshot } from "../library/library-queue-orchestration";
 import type { RoomPendingSourceSnapshot } from "../../lib/reviews/trading-room-pending";
 import type { ReviewChartLocateRequest } from "../../lib/replay/chart-location";
 import type { NavigationRead, WorkspaceView } from "./workspace-bootstrap";
@@ -28,6 +30,7 @@ export type UseWorkspaceRoomStateOptions = {
   initialDashboardOpened: boolean;
   initialLibraryBrowseState: () => TradeLibraryBrowseState | undefined;
   initialLibraryFocus?: string;
+  sharedScope?: SharedScope;
 };
 
 /** State shared by the room rail, browser history and the review leave guard. */
@@ -37,6 +40,7 @@ export function useWorkspaceRoomState({
   initialDashboardOpened,
   initialLibraryBrowseState,
   initialLibraryFocus,
+  sharedScope,
 }: UseWorkspaceRoomStateOptions) {
   const [libraryBrowseState, setLibraryBrowseState] = useState(initialLibraryBrowseState);
   const libraryBrowseByNature = useRef(new Map<SharedScope["nature"], TradeLibraryBrowseState>());
@@ -46,6 +50,21 @@ export function useWorkspaceRoomState({
   const [librarySourceSnapshot, setLibrarySourceSnapshot] = useState<RoomPendingSourceSnapshot | null>(null);
   const [dashboardRestoreContext, setDashboardRestoreContext] = useState<RoomPendingSourceSnapshot | null>(null);
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>();
+  // Kept in the workspace owner so leaving the library for a single review
+  // does not discard its temporary checkbox selection. TradeLibrary still
+  // validates the scope before exposing it again.
+  const [libraryQueueSelection, setLibraryQueueSelection] = useState<LibraryQueueSelectionSnapshot>();
+  // The library itself is unmounted in other rooms. A scope change there
+  // must also clear the selection, even if the user returns to the old account.
+  const scopeKey = useMemo(() => sharedScope && JSON.stringify([
+    sharedScope.nature, sharedScope.simulationRunId,
+    [...sharedScope.accountIds].sort(), sharedScope.reportCurrency,
+  ]), [sharedScope]);
+  const [previousScope, setPreviousScope] = useState(scopeKey);
+  if (previousScope !== scopeKey) {
+    setPreviousScope(scopeKey);
+    if (libraryQueueSelection?.ids.length) setLibraryQueueSelection(undefined);
+  }
   const [navigationNotice, setNavigationNotice] = useState<string | null>(null);
   const [activeView, setActiveViewState] = useState<WorkspaceView>(initialWorkspaceView);
   const [dashboardOpened, setDashboardOpened] = useState(initialDashboardOpened);
@@ -99,6 +118,7 @@ export function useWorkspaceRoomState({
     libraryFocusByNature, setLibraryFocusByNature,
     librarySourceSnapshot, setLibrarySourceSnapshot,
     dashboardRestoreContext, setDashboardRestoreContext, reviewQueueIds, setReviewQueueIds,
+    libraryQueueSelection, setLibraryQueueSelection,
     navigationNotice, setNavigationNotice, activeView, setActiveViewState,
     dashboardOpened, setDashboardOpened, settingsOpened, setSettingsOpened,
     reviewReturnView, setReviewReturnView, dataTab, setDataTab,
@@ -213,7 +233,13 @@ export type UseWorkspaceRoomsOptions = {
 
 export function useWorkspaceRooms(options: UseWorkspaceRoomsOptions) {
   const shell = useRoomShell(options.enabled ? {
-    current: options.current, inert: options.inert, onSelect: selectRoom,
+    current: options.current,
+    inert: options.inert,
+    // Keep copied/new-tab home navigation on the same return contract as a
+    // plain click. The current production contract is `/home`; retaining the
+    // consumer-owned value also keeps future return URLs from being flattened.
+    hrefForRoom: room => room === "home" ? options.homeReturnTo ?? "/home" : undefined,
+    onSelect: selectRoom,
   } : null);
   const workspaceHistory = useWorkspaceHistory({
     enabled: options.enabled, contentReady: options.contentReady,

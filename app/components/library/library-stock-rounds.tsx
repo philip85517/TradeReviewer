@@ -1,5 +1,7 @@
 "use client";
 
+import { usePagerFocus } from "./use-pager-focus";
+
 import { ChevronRight } from "lucide-react";
 import { Fragment, type ReactNode, createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LiveDirectoryModel } from "../../lib/trades/live-directory-client";
@@ -372,7 +374,10 @@ function ExpandedStock({ instrumentId, indexed, ready, load, children }: {
   }, [instrumentId, indexed, attempt]);
   if (!indexed || (ready && confirmed)) return children;
   return failed
-    ? <div role="alert">交易回合读取失败。<button type="button" onClick={() => {
+    ? <div role="alert">交易回合读取失败。<button type="button" onClick={event => {
+        // The retry button unmounts while loading. Return to its disclosure.
+        const panel = event.currentTarget.closest("section");
+        panel?.parentElement?.querySelector<HTMLButtonElement>(".library-stock-row")?.focus();
         setFailed(false);
         setAttempt(value => value + 1);
       }}>重试</button></div>
@@ -490,7 +495,10 @@ const StockRow = memo(function StockRow({
           {valuation && <small className={valuation.warning ? styles.quoteWarning : undefined}>{valuation.label}</small>}
           {stockOpenLabel && <small>{stockOpenLabel}</small>}
         </span>
-        <ChevronRight size={16} />
+        <span className={styles.stockRowAction} aria-hidden="true">
+          <span>{expanded ? "收起" : "展开"}</span>
+          <ChevronRight size={16} />
+        </span>
       </button>
       {showNameFailure && <p id={nameNoticeId} className={styles.metadataNameNotice}
         data-short-code={isCodeFallback && presentation.primaryName.length <= 8 || undefined}
@@ -541,6 +549,7 @@ export function LibraryStockRounds({
   const requestedPage = Number.isInteger(page) && page > 0 ? page : 1;
   const totalPages = Math.max(1, Math.ceil(totalGroups / pageSize));
   const currentPage = Math.min(requestedPage, totalPages);
+  const capturePagerFocus = usePagerFocus(currentPage);
   const start = (currentPage - 1) * pageSize;
   const details = directoryStocks && groups.length
     ? new Map(groups.map(group => [group.entry.instrument.id, group]))
@@ -600,7 +609,7 @@ export function LibraryStockRounds({
         <span />
       </div>
       {performanceSortDisabled && <p className={styles.sortNotice} role="status">绩效排序不可用：{performanceSortAvailability.reason ?? "请缩小范围"}。</p>}
-      {totalGroups > 0 && <nav className={styles.pagination} aria-label="股票列表分页">
+      {totalGroups > 0 && <nav className={styles.pagination} aria-label="股票列表分页" onClickCapture={capturePagerFocus}>
         <span>显示 {visibleStart}-{visibleEnd}/{totalGroups}</span>
         <button type="button" disabled={currentPage <= 1} onClick={() => onPageChange?.(currentPage - 1)}>上一页</button>
         <span aria-label={`第${currentPage}页，共${totalPages}页`}>{currentPage}/{totalPages}</span>

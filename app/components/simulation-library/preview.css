@@ -27,7 +27,7 @@
 .library-preview .preview-date-filter, .library-preview .preview-filter-date { width: 290px; max-width: 100%; }
 .library-preview .preview-filter-market { width: 180px; }
 .library-preview .preview-filter-account { width: 216px; }
-.library-preview .preview-filter-date button, .library-preview .filters select { display: block; margin-top: 4px; width: 100%; max-width: 100%; height: 36px; text-align: left; font: 14px/20px sans-serif; color: inherit; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0 12px; }
+.library-preview .preview-filter-date button, .library-preview .filters select { display: block; margin-top: 4px; width: 100%; max-width: 100%; height: 36px; text-align: left; font: 14px/20px var(--font-ui); color: inherit; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 0 12px; }
 .library-preview .preview-filter-clear { height: 36px; padding: 0 12px; color: #a8c5ff; background: transparent; border: 1px solid var(--border-subtle); border-radius: 6px; }
 .library-preview .card { background: var(--surface-elevated); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 18px; }
 .library-preview .toolbar { display: flex; justify-content: space-between; align-items: center; min-height: 44px; gap: 12px; color: var(--muted); font-size: 12px; margin-bottom: 16px; }
@@ -65,7 +65,7 @@
 .library-preview .preview-shell-nav button:not([aria-disabled]):hover { background-color: var(--surface-hover); }
 .library-preview .preview-shell-nav button:not([aria-disabled]):active { background-color: var(--surface-hover); }
 .library-preview #practice-stats-heading:focus { outline: none; }
-.library-preview .practice-stats-pending { position: fixed; z-index: 5; bottom: 18px; right: 24px; padding: 8px 16px; background: var(--surface-elevated); border: 1px solid var(--border-subtle); border-radius: 6px; pointer-events: none; }
+.library-preview .practice-stats-pending { position: fixed; z-index: var(--z-local-notice); bottom: 18px; right: 24px; padding: 8px 16px; background: var(--surface-elevated); border: 1px solid var(--border-subtle); border-radius: 6px; pointer-events: none; }
 @media (min-width: 1160px) and (max-width: 1260px) {
   .library-preview .filters:has(.practice-list-actions) { column-gap: 12px; }
   .library-preview .filters:has(.practice-list-actions) .preview-filter-market { width: 116px; }

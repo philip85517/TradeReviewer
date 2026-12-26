@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+import JSZip from "jszip";
 import * as XLSX from "xlsx";
 import * as workbookWorker from "./hkex-workbook-worker";
 
@@ -683,6 +684,40 @@ describe("official catalog providers", () => {
       name: "TENCENT HOLDINGS",
       assetType: "stock",
     });
+  });
+
+  it("reads rows beyond a stale worksheet dimension", async () => {
+    const workbook = XLSX.utils.book_new();
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ["Stock Code", "Name of Securities", "Category", "Sub-Category"],
+      ...Array.from({ length: 12 }, (_, index) => [
+        String(100 + index),
+        `SECURITY ${index}`,
+        "Equity",
+        "Equity Securities (Main Board)",
+      ]),
+    ]);
+    XLSX.utils.book_append_sheet(workbook, sheet, "ListOfSecurities");
+    const zip = await JSZip.loadAsync(
+      XLSX.write(workbook, { type: "array", bookType: "xlsx" }),
+    );
+    const worksheet = zip.file("xl/worksheets/sheet1.xml");
+    if (!worksheet) throw new Error("missing worksheet XML");
+    const xml = await worksheet.async("string");
+    zip.file(
+      "xl/worksheets/sheet1.xml",
+      xml.replace(/<dimension ref="[^"]+"/u, '<dimension ref="A1:R8"'),
+    );
+    const bytes = await zip.generateAsync({ type: "arraybuffer" });
+
+    const rows = await workbookWorker.workbookRows(bytes, [
+      "Stock Code",
+      "Name of Securities",
+      "Category",
+      "Sub-Category",
+    ]);
+    expect(rows).toHaveLength(12);
+    expect(rows.at(-1)).toMatchObject({ "Stock Code": "111", "Name of Securities": "SECURITY 11" });
   });
 
   it("falls back to the official HKEX ETP directory when the securities workbook omits a fund", async () => {

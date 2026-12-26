@@ -280,6 +280,18 @@
   font-weight: 500;
 }
 
+@media (min-width: 1040px) {
+  /* Keep the OHLC values anchored when the crosshair replaces the short label
+     with the full timestamp. The minimum is font-relative (17 mono characters
+     plus 3.125 CJK glyphs); max-content still lets longer timestamps expand. */
+  .chart-ohlc:has(> b) > span {
+    flex: 0 0 max-content;
+    min-width: calc(17ch + 3.125em);
+    text-align: right;
+    white-space: nowrap;
+  }
+}
+
 .chart-footer {
   min-height: 46px;
   flex: 0 0 46px;

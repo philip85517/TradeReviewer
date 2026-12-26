@@ -3,7 +3,77 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  position: relative;
 }
+
+.practice-import-preview {
+  position: absolute;
+  z-index: var(--z-popover);
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(390px, calc(100vw - 32px));
+  padding: 14px 16px 15px;
+  border: 1px solid #55759a;
+  border-radius: 8px;
+  background: #162332;
+  box-shadow: 0 12px 32px rgb(5 10 18 / 28%);
+  color: #e4f0ff;
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: min(420px, calc(100vh - 120px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.practice-import-preview-heading,
+.practice-import-preview-actions,
+.practice-import-preview dl > div {
+  display: flex;
+  align-items: center;
+}
+
+.practice-import-preview-heading { justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.practice-import-preview-heading strong { font-size: 13px; font-weight: 600; }
+.practice-import-preview-close {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #a9bed8;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+}
+.practice-import-preview-close:hover { color: #fff; }
+.practice-import-preview-close:focus-visible,
+.practice-import-preview-actions button:focus-visible {
+  outline: 2px solid #9ecaff;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.practice-import-preview dl { margin: 0; }
+.practice-import-preview dl > div { min-width: 0; gap: 12px; padding: 4px 0; }
+.practice-import-preview dt { width: 68px; flex: 0 0 68px; color: #9fb2ca; }
+.practice-import-preview dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: #f1f6fd; }
+.practice-import-preview-count-note { color: #9fb2ca; white-space: nowrap; }
+.practice-import-preview-warning { margin: 9px 0 0; color: #ffd99b; }
+.practice-import-preview-note { margin: 10px 0 0; color: #a9bed8; }
+.practice-import-preview-actions { justify-content: flex-end; gap: 8px; margin-top: 13px; }
+.practice-import-preview-actions button {
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid #526b88;
+  border-radius: 5px;
+  background: #1b2e45;
+  color: #e4f0ff;
+  cursor: pointer;
+}
+.practice-import-preview-actions button:hover { background: #294463; }
+.practice-import-preview-actions button.primary { border-color: #77a5d5; background: #315680; }
+.practice-import-preview-actions button.primary:hover { background: #3d6795; }
+.practice-import-preview-actions button:disabled,
+.practice-import-preview-actions button[aria-disabled="true"] { cursor: wait; opacity: .65; }
 
 .practice-import-feedback {
   position: fixed;
@@ -12,12 +82,12 @@
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  max-height: 100px;
+  max-height: 180px;
   overflow: auto;
   overflow-wrap: anywhere;
   white-space: normal;
-  z-index: 20;
-  max-width: min(420px, calc(100vw - 48px));
+  z-index: var(--z-popover);
+  max-width: min(520px, calc(100vw - 48px));
   margin: 0;
   padding: 10px 12px;
   border: 1px solid #40566d;
@@ -26,13 +96,16 @@
   box-shadow: 0 8px 24px rgb(16 24 40 / 12%);
   color: #e4f0ff;
   font-size: 12px;
+  line-height: 1.5;
 }
 
 .practice-import-feedback.error {
   color: #ffc7ba;
 }
 
-.practice-import-feedback button { background:none; border:0; color:inherit; cursor:pointer; min-width:36px; height:36px; }
+.practice-import-feedback > span { min-width: 0; }
+.practice-import-feedback button { background:none; border:0; color:inherit; cursor:pointer; min-width:36px; min-height:36px; padding: 4px 8px; }
+.practice-import-feedback button:focus-visible { outline: 2px solid #9ecaff; outline-offset: 1px; border-radius: 4px; }
 
 .library-preview .practice-import #simulation-import-button {
   height:36px; padding:0 12px; color:#e4f0ff; border:1px solid #5075a0;
@@ -41,4 +114,15 @@
 .library-preview .practice-import #simulation-import-button:hover { background:#2d4869; }
 @media (min-width: 1080px) and (max-width: 1160px) {
   .library-preview .filters:has(.practice-import) { column-gap: 12px; }
+}
+
+@media (min-width: 1080px) {
+  .library-preview .practice-import #simulation-import-button { min-width: 114px; }
+  .practice-import-feedback { max-height: 116px; overflow: visible; }
+  .practice-import-feedback > span { max-height: 94px; overflow: auto; }
+  .practice-import-feedback > span:focus-visible { outline: 2px solid #9ecaff; outline-offset: 2px; }
+}
+
+@media (max-width: 600px) {
+  .practice-import-preview { right: -8px; width: min(390px, calc(100vw - 24px)); }
 }

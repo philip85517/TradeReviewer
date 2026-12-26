@@ -545,8 +545,15 @@ describe("TradeLibrary", () => {
     setup();
 
     const trigger = screen.getByRole("button", { name: "高级筛选" });
-    await user.click(trigger);
+    trigger.focus();
+    await user.keyboard("{Enter}");
     const drawer = screen.getByRole("dialog", { name: "高级筛选" });
+    expect(within(drawer).getByRole("button", { name: "关闭高级筛选" })).toHaveFocus();
+    await user.tab();
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    await user.keyboard("{Enter}");
     await user.selectOptions(within(drawer).getByRole("combobox", { name: "年份" }), "2025");
     await user.click(within(drawer).getByRole("button", { name: "关闭高级筛选" }));
 

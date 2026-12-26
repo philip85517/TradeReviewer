@@ -1,7 +1,7 @@
 .hp-full-contrib-market>span:first-child{color:#71829b;font-size:12px;line-height:16px}
 .hp-full-contrib-market>span:last-child{position:relative;display:block;width:120px;height:36px}
 .hp-full-contrib-market>span:last-child:before{content:'';position:absolute;inset:4px;border:1px solid #283448;border-radius:6px;background:#111a26;pointer-events:none}
-.hp-full-contrib-market select{appearance:none;position:relative;z-index:1;width:120px;height:36px;border:0;background:transparent;color:#e6edf7;padding:0 30px 0 14px;font-size:14px;cursor:pointer;outline-offset:1px}
+.hp-full-contrib-market select{appearance:none;position:relative;z-index: var(--z-content);width:120px;height:36px;border:0;background:transparent;color:#e6edf7;padding:0 30px 0 14px;font-size:14px;cursor:pointer;outline-offset:1px}
 .hp-full-contrib-market option{color:#e6edf7;background:#162233}
 .hp-full-contrib-market svg{position:absolute;right:14px;top:10px;color:#a8b6cb;pointer-events:none}
 /* Approved panel anchors: label x712 / select x760, toolbar starts at x32.
@@ -15,11 +15,11 @@
 .hp-contrib-feedback{min-height:36px;height:auto;overflow-wrap:anywhere}
 /* Contribution geometry stays 14px while the native button owns a 36px hit area. */
 .hp-contrib-range{position:absolute;top:calc(50% - 18px);height:36px;container:contribution-bar / inline-size}
-button.hp-contrib-segment{inset:0;width:100%;height:36px;padding:0;border:0;border-radius:2px;background:transparent;box-shadow:none;appearance:none;z-index:1;overflow:visible}
+button.hp-contrib-segment{inset:0;width:100%;height:36px;padding:0;border:0;border-radius:2px;background:transparent;box-shadow:none;appearance:none;z-index: var(--z-content);overflow:visible}
 button.hp-contrib-segment::before{content:'';position:absolute;left:0;right:0;top:11px;height:14px;border-radius:1px;background:currentColor;pointer-events:none}
 button.hp-contrib-segment.hp-contrib-hollow{box-shadow:none}
 button.hp-contrib-segment.hp-contrib-hollow::before{background:transparent;box-shadow:inset 0 0 0 2px currentColor}
-.hp-contrib-range:focus-within{z-index:2}
+.hp-contrib-range:focus-within{z-index: var(--z-local-raised)}
 .hp-contribution button.hp-contrib-segment:focus-visible{outline:none}
 button.hp-contrib-segment:focus-visible::before{outline:2px solid #6ca8ff;outline-offset:1px}
 button.hp-contrib-segment:hover::before{filter:brightness(1.08)}
@@ -38,6 +38,9 @@ button.hp-contrib-segment:hover::before{filter:brightness(1.08)}
 .hp-contrib-category{min-width:264px;flex:none}
 .hp-contribution .hp-contrib-category button{min-width:60px;flex:1}
 .hp-contrib-crumb button{height:36px;min-height:36px;padding:0 8px}
+@media(min-width:1040px){
+  .hp-contribution[data-contribution-mode] :is(.hp-contrib-category>span,.hp-contrib-sort>span:first-child,.hp-full-contrib-market>span:first-child,.hp-contrib-bar-head>span){color:var(--faint)}
+}
 @media(max-width:1100px){.hp-contrib-controls{flex-wrap:wrap}}
 @media(max-width:600px){
   .hp-contribution .hp-contrib-heading{flex-direction:column;gap:8px}

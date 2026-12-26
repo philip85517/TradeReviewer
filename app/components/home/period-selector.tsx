@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarDays } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { lastThreeMonthsStart, type Period as HomepagePeriod } from "./display-contract";
 import "./period-selector.css";
@@ -18,10 +18,21 @@ export type PeriodSelectorProps = {
   today: string;
   /** Actual inclusive boundaries for all; null means unavailable, not an inferred range. */
   allRange: PeriodDraft | null;
+  /** Latest published business date, kept separate from Shanghai's civil date. */
+  effectiveCutoff?: string | null;
   onDraftChange: (draft: PeriodDraft) => void;
   onOpenChange: (open: boolean) => void;
   onApply: (period: HomepagePeriod) => void;
 };
+
+/** Return the current civil date in the product's fixed Shanghai timezone. */
+export function shanghaiCivilDate(now = Date.now()): string {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date(now));
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
 
 const SHORTCUTS = [
   { preset: "ytd", label: "本年" },
@@ -60,8 +71,10 @@ function focusableControls(panel: HTMLElement | null): HTMLElement[] {
   return panel ? Array.from(panel.querySelectorAll<HTMLElement>("input:not(:disabled), button:not(:disabled), [tabindex='0']")) : [];
 }
 
+const subscribeToHydration = () => () => {};
+
 export function PeriodSelector({
-  applied, draft, open, pending, error, showLastThreeMonths = false, today, allRange, onDraftChange, onOpenChange, onApply,
+  applied, draft, open, pending, error, showLastThreeMonths = false, today, allRange, effectiveCutoff = null, onDraftChange, onOpenChange, onApply,
 }: PeriodSelectorProps) {
   const id = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -77,8 +90,10 @@ export function PeriodSelector({
   const rangeError = !fromError && !toError && draft.from > draft.to ? "开始日期不能晚于结束日期" : null;
   const validDraft = !fromError && !toError && !rangeError;
   const validToday = civilDate(today) !== null;
+  // The client and the server can be on different civil days at hydration.
+  const hydrated = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const range = applied.preset === "all" ? allRange : applied;
-  const validRange = range && civilDate(range.from) && civilDate(range.to) && range.from <= range.to;
+  const validRange = hydrated && range && civilDate(range.from) && civilDate(range.to) && range.from <= range.to;
   const rangeDescription = validRange ? `${range.from} 至 ${range.to}`
     : applied.preset === "all" ? "全部期间，起止日期暂不可用" : "起止日期暂不可用";
   const rangeLabel = validRange ? `${range.from} — ${range.from.slice(0, 4) === range.to.slice(0, 4) ? range.to.slice(5) : range.to}`
@@ -210,6 +225,9 @@ export function PeriodSelector({
           }}
         >{label}</button>)}
       </div>
+      {effectiveCutoff && range && range.to > effectiveCutoff && (
+        <span className="hp-period-selector__cutoff" role="note">数据有效截止 {effectiveCutoff}</span>
+      )}
       <button type="button" className="hp-period-selector__trigger" ref={triggerRef}
         aria-label={`自定义日期，当前期间 ${rangeDescription}`} title={rangeDescription}
         aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? `${id}-dialog` : undefined}

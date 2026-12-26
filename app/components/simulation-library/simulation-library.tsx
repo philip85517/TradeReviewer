@@ -19,7 +19,7 @@ export function SimulationLibrary({ port, initialLocation, returnPath = '/trades
   port: LibraryReadPort; initialLocation?: PreviewLocation | string; returnPath?: LibraryReturnPath; dateNow?: () => Date; liveHref?: string }) {
  const initial = typeof initialLocation === 'string' ? decodePreviewLocation(initialLocation) : initialLocation;
  const beforePopRef = useRef<() => boolean>(() => false);
- const { historyRevision, page, statistics, changeStatistics, error, listReadError, refresh, retry, pending, returningIdentity, options, appliedLocation, desiredLocation, detail, pairs, detailStatus, detailError, pairPending, pairError, openDetail, backToList, changePairPage, retryDetail, retryPairs, notice, changeQuery } = useSimulationLibrary(port, initial, () => beforePopRef.current());
+ const { historyRevision, page, statistics, changeStatistics, error, listReadError, confirmedImportReadFailure, refresh, retry, pending, returningIdentity, options, appliedLocation, desiredLocation, detail, pairs, detailStatus, detailError, pairPending, pairError, openDetail, backToList, changePairPage, retryDetail, retryPairs, notice, changeQuery } = useSimulationLibrary(port, initial, () => beforePopRef.current());
  const host = useRef<HTMLDivElement>(null);
  const retryFocus = useRef(false);
  useLayoutEffect(() => {
@@ -132,11 +132,12 @@ export function SimulationLibrary({ port, initialLocation, returnPath = '/trades
      homeHref={homeHref(encodePreviewLocation({ ...appliedLocation, detail: desiredLocation.detail }), returnPath)}
      onHome={save} onLive={save} query={isDetail ? desiredLocation.query : appliedLocation.query}
      statistics={showStats} onView={port.readStatistics ? switchView : undefined}
-     search={showStats && !isDetail && <PracticeSearch key={historyRevision} query={appliedLocation.query} onQueryChange={change} onRefresh={refresh} />}
+     search={showStats && !isDetail && <PracticeSearch key={historyRevision} query={appliedLocation.query} onQueryChange={change} onRefresh={() => refresh()} />}
      importAction={liveHref && (isDetail || !showStats) && <PracticeImport onImported={symbol => {
-       if (!symbol) { refresh(); return; }
+       if (!symbol) { refresh(true); return; }
        if (showStats) { backToList(); return; }
-       change({ ...appliedLocation.query, market: 'all', accountId: 'all', from: '', to: '', search: symbol, pageIndex: 1 });
+       save();
+       changeQuery({ ...appliedLocation.query, market: 'all', accountId: 'all', from: '', to: '', search: symbol, pageIndex: 1 }, true);
      }} />}
      options={options} detailIdentity={detail ? { market: detail.practice.instrument.market, account: detail.practice.account } : returningIdentity}
      detailState={detailStatus === 'idle' ? 'loading' : detailStatus} onQueryChange={isDetail ? undefined : change} isDetail={isDetail}>
@@ -171,8 +172,11 @@ export function SimulationLibrary({ port, initialLocation, returnPath = '/trades
          </div>}
          {statistics && <StatisticsPanel report={statistics} searching={!!appliedLocation.query.search.trim()} onSelect={changeStatistics}
            onOpen={(member, button) => { if (member.practiceKey) open(member.practiceKey, button); }} />}
-       </section> : <PracticeList historyRevision={historyRevision} page={page} error={error} onRefresh={refresh}
-         onRetry={listReadError?.retryable === false ? undefined : retry} pending={pending} notice={notice}
+       </section> : <PracticeList historyRevision={historyRevision} page={page} error={error} onRefresh={() => refresh()}
+         onRetry={listReadError?.retryable === false ? undefined : () => {
+           host.current?.querySelector<HTMLElement>('#practice-list-heading')?.focus();
+           retry();
+         }} pending={pending} notice={notice} confirmedImportReadFailure={confirmedImportReadFailure}
          options={options} appliedQuery={appliedLocation.query} onQueryChange={change} onOpen={open} />}
    </SimulationShell>
  </div>;

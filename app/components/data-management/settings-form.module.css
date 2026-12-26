@@ -1,0 +1,45 @@
+.settingsTier {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--faint, #8fa2ba);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.maintenanceCard {
+  border-color: #304a68;
+}
+
+@media (min-width: 1040px) {
+  :global(.settings-page-grid) .fields select {
+    border-color: var(--scope-control-border, #34445b);
+    border-radius: var(--scope-control-radius, 6px);
+    background-color: var(--scope-control-background, #111a2b);
+    font-size: 14px;
+  }
+
+  :global(.settings-page-grid) .fields select:disabled {
+    cursor: not-allowed;
+    opacity: .55;
+  }
+
+  :global(.settings-page-grid) .actions button:first-of-type {
+    min-height: 37px;
+    border-color: #4b76aa;
+    border-radius: var(--scope-control-radius, 6px);
+    color: #f2f7ff;
+    background: #1e4c80;
+    font: var(--settings-action-font);
+  }
+
+  :global(.settings-page-grid) .actions button:first-of-type:hover:not(:disabled) {
+    background: #2a619e;
+  }
+
+  :global(.settings-page-grid) .fields select:focus-visible {
+    outline: 2px solid var(--scope-control-focus, #9ecaff);
+    outline-offset: 1px;
+  }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "TradeReview 磁盘清理"
+  short_description: "盘点当前 TradeReview 工作树的临时测试资源，按授权安全回收并复测可用空间"
+  default_prompt: "请使用 $tradereview-cleanup 只读检查当前工作树的磁盘占用，列出可回收项、保留项和理由。"

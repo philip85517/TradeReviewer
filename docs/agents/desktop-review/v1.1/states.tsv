@@ -1,0 +1,52 @@
+id	page	module	scenario	evidence
+A01.1	首页	范围和期间	近三月与自定义日期选择	main quarter range
+A02.1	首页	当前表现	指标和口径说明含未知值	main metric
+A03.1	首页	盈亏趋势与日历	近三月切日历后点击年	quarter calendar year
+A03.2	首页	盈亏趋势与日历	四套配色刷新首帧、正负柱、日历及零值	matrix
+A04.1	首页	持仓	搜索无匹配及持仓详情	holding stock
+A05.1	首页	期间贡献与历史	市场钻取和历史已平仓	contribution history
+A06.1	首页	筛选与搜索	附加筛选及全局标的搜索	filter search
+B01.1	交易库	成交列表和分页	列表翻页往返	main next back
+B02.1	交易库	筛选与日期	高级筛选及搜索空态	filters empty
+B03.1	交易库	标的与回合	切换浏览模式和方向键	按标的浏览 按回合浏览 focus
+B04.1	交易库	统计	切到统计并返回列表	统计 列表
+B05.1	交易库	回合展开与复盘入口	展开收起与返回定位	expand close returned
+B06.1	交易库	复盘队列	队列启动和候选筛选	queue
+C01.1	复盘	行情与图表	首回合买前、图表设置和全屏	main pref full
+C02.1	复盘	绘图与快捷键	更多工具和帮助	tools help
+C03.1	复盘	导航与列表	导航、股票列表与交易列表	nav list trades
+C04.1	复盘	回放与阶段	买前至下一根K线及持仓信息	main step
+C05.1	复盘	计划草稿	修改入场价后退出并重进	plan returnPlan restore
+C06.1	复盘	记录与留存	更多记录入口及面板	more
+C06.2	复盘	记录与留存	实际快照保存、绘图复原、事后评价及导出	snapshot
+D01.1	分析	阶段总结	编辑和切换返回	edit 阶段总结
+D02.1	分析	总结证据	选取证据后切换返回	check again
+D03.1	分析	模式与诊断	模式概览和分布	模式分析 patterns
+D04.1	分析	IPO与市场	切换IPO与市场拆解	ipo 市场
+D05.1	分析	归因与标签	滚动至归因和标签区域	tail
+E01.1	策略	策略管理	空列表、新建及取消	main create esc
+E02.1	策略	定义编辑	键盘切换与保存策略	key saved
+E03.1	策略	组合与回放	开始回放、下一日、净值与标的图	run next symbol
+E04.1	策略	调仓与指标	查看记录、统计及刷新	record metrics reload
+E05.1	策略	关联复盘	查看绑定关系与跳转	linked
+F01.1	模拟盘	练习列表	搜索空态及清除	main empty clear
+F02.1	模拟盘	练习详情	详情往返和费用说明	detail cost return
+F03.1	模拟盘	练习统计	切换统计再返回列表	stats list
+F04.1	模拟盘	日期与本金	打开更正及本金表单不提交	correction capital
+F05.1	模拟盘	CSV导入	导入文件选择与预览	csv
+G01.1	数据	导入及记录	选择器与导入历史	chooser history
+G02.1	数据	行情恢复	部分成功、未完成及待重试明细	main pending help
+G03.1	数据	交易库索引	读取状态与禁用按钮	main import
+G04.1	数据	数据健康	右键切换、展开与返回	quality open 导入记录
+G04.2	数据	数据健康	加载期间早按键	earlykey
+H01.1	设置	账户迁移	只读预览、回退预检	readonly preview rollback
+H01.2	设置	账户迁移	别名读取失败重试刷新	recovery
+H01.3	设置	账户迁移	实际提交和回退维护写入	commit
+H02.1	设置	参考资本	本金表单及旧类别展开	capital legacy
+H03.1	设置	汇率	汇率状态与刷新入口	fx
+H04.1	设置	现金基准	余额编辑与草稿重置	cash draft reset
+H05.1	设置	加载框架	首次加载到就绪	loading
+X01.1	共享	主导航	键盘跳转设置与浏览器返回	nav back
+X02.1	共享	身份账户和计价	切换报告计价后刷新	identity pageReload
+X03.1	共享	搜索弹层	方向键、退出和无匹配	search down escape empty
+X04.1	共享	通知及用户菜单	通知开关及用户菜单退出	bell dismiss user dismissUser

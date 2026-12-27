@@ -502,6 +502,57 @@ describe("recall chart Text review", () => {
     }));
   });
 
+  it.each(["move", "up", "cancel", "lostpointercapture"] as const)(
+    "keeps a captured drag owned when another pointer emits %s",
+    (foreignEvent) => {
+      const onCommand = vi.fn();
+      const drawing = savedDrawing({
+        id: `foreign-${foreignEvent}-line`,
+        tool: "trend-line",
+        anchors: [
+          { time: candles[0].time, price: 100 },
+          { time: candles[1].time, price: 120 },
+        ],
+      });
+      const { stage } = renderCanvas({
+        activeTool: "cursor",
+        drawings: [drawing],
+        selectedDrawingId: drawing.id,
+        onCommand,
+      });
+
+      fireEvent.pointerDown(stage, { pointerId: 31, clientX: 10, clientY: 100 });
+      fireEvent.pointerMove(stage, { pointerId: 31, clientX: 20, clientY: 90 });
+      if (foreignEvent === "move") {
+        fireEvent.pointerMove(stage, { pointerId: 32, clientX: 80, clientY: 20 });
+        fireEvent.pointerUp(stage, { pointerId: 31, clientX: 20, clientY: 90 });
+        expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+          type: "replace",
+          drawing: expect.objectContaining({
+            id: drawing.id,
+            anchors: [
+              { time: candles[0].time, price: 110 },
+              { time: candles[1].time, price: 120 },
+            ],
+          }),
+        }));
+        return;
+      }
+      if (foreignEvent === "up") {
+        fireEvent.pointerUp(stage, { pointerId: 32, clientX: 80, clientY: 20 });
+        expect(onCommand).not.toHaveBeenCalled();
+      } else if (foreignEvent === "cancel") {
+        fireEvent.pointerCancel(stage, { pointerId: 32 });
+      } else {
+        const lost = new Event("lostpointercapture", { bubbles: true });
+        Object.defineProperty(lost, "pointerId", { value: 32 });
+        fireEvent(stage, lost);
+      }
+      fireEvent.pointerUp(stage, { pointerId: 31, clientX: 20, clientY: 90 });
+      expect(onCommand).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("keeps a real pointer click on the style bar inside the live editor", async () => {
     const user = userEvent.setup();
     const { canvas } = renderCanvas();

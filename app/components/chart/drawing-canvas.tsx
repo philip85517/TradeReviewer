@@ -1481,6 +1481,18 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
         cache.set(item, box);
         return box;
       }
+      // Axis lines span one dimension only. Cover the full backing store
+      // on that axis and the stroke and selection handle on the other.
+      if ((item.tool === "horizontal-line" || item.tool === "vertical-line") && item.anchors.length === 1) {
+        const { x, y } = pointFor(item.anchors[0]);
+        const pad = 8 + item.style.lineWidth;
+        if (![x, y, pad].every(Number.isFinite)) return;
+        const box = item.tool === "horizontal-line"
+          ? { left: 0, right: size.width, top: y - pad, bottom: y + pad }
+          : { left: x - pad, right: x + pad, top: 0, bottom: size.height };
+        cache.set(item, box);
+        return box;
+      }
       // A displaced price box can move its neighbours. Include all prices
       // in partial scenes and repaint the full layer when a price moves.
       if (!["trend-line", "arrow", "rectangle"].includes(item.tool) || item.anchors.length !== 2) return;
@@ -1500,7 +1512,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   // The adapter mutates its projection in place on zoom/pan, so the version
   // must invalidate the bounds even when pointFor keeps its identity.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pointFor, coordinateVersion, textCardGeometries, numbers]);
+  }, [pointFor, coordinateVersion, textCardGeometries, numbers, size.width, size.height]);
 
   const renderDrawings = useCallback((
     context: CanvasRenderingContext2D, width: number, height: number,
@@ -2157,6 +2169,10 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     captureTarget.releasePointerCapture?.(captured.pointerId);
   }
 
+  function ownsPointer(pointerId: number) {
+    return capturedPointerRef.current?.pointerId === pointerId && capturedPointerRef.current !== null;
+  }
+
   useLayoutEffect(() => {
     gestureHandlersRef.current = {
       activeTool,
@@ -2201,6 +2217,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const handlers = gestureHandlersRef.current;
       if (handlers?.activeTool !== "cursor") return;
       const pointer = event as PointerEvent;
+      if (capturedPointerRef.current && !ownsPointer(pointer.pointerId)) return;
       const owned = handlers.pointerDown(
         pointer.clientX,
         pointer.clientY,
@@ -2221,7 +2238,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const handlers = gestureHandlersRef.current;
       if (
         handlers?.activeTool !== "cursor" ||
-        !capturedPointerRef.current
+        !ownsPointer((event as PointerEvent).pointerId)
       ) {
         return;
       }
@@ -2235,7 +2252,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const handlers = gestureHandlersRef.current;
       if (
         handlers?.activeTool !== "cursor" ||
-        !capturedPointerRef.current
+        !ownsPointer((event as PointerEvent).pointerId)
       ) {
         return;
       }
@@ -2246,15 +2263,17 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       releaseCapturedPointer(pointer.pointerId);
     };
     const onPointerCancel = (event: Event) => {
-      if (!capturedPointerRef.current) return;
+      if (!ownsPointer((event as PointerEvent).pointerId)) return;
       const pointer = event as PointerEvent;
       pointer.preventDefault();
       pointer.stopPropagation();
       gestureHandlersRef.current?.pointerCancel();
       releaseCapturedPointer(pointer.pointerId);
     };
-    const onLostPointerCapture = () => {
-      if (!capturedPointerRef.current) return;
+    const onLostPointerCapture = (event: Event) => {
+      // A plain lost-capture notification has no ID. Cancel conservatively.
+      const id = (event as PointerEvent).pointerId;
+      if (!capturedPointerRef.current || (id !== undefined && !ownsPointer(id))) return;
       gestureHandlersRef.current?.pointerCancel();
       capturedPointerRef.current = null;
     };
@@ -2372,6 +2391,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
         role="img"
         aria-label="绘图画布"
         onPointerDown={(event) => {
+          if (capturedPointerRef.current && !ownsPointer(event.pointerId)) return;
           if (!handlePointerDown(event.clientX, event.clientY)) return;
           event.preventDefault();
           event.stopPropagation();
@@ -2379,31 +2399,33 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
             capturePointer(event.currentTarget, event.pointerId);
           }
         }}
-        onPointerLeave={() => {
+        onPointerLeave={(event) => {
+          if (capturedPointerRef.current && !ownsPointer(event.pointerId)) return;
           if (activeTool === "price-label") cancelGesture();
         }}
         onPointerMove={(event) => {
+          if (capturedPointerRef.current && !ownsPointer(event.pointerId)) return;
           if (activeTool !== "price-label" && !capturedPointerRef.current && !pendingCreationRef.current && !parallelDraftRef.current && !rotatedRectangleDraftRef.current) return;
           event.preventDefault();
           event.stopPropagation();
           handlePointerMove(event.clientX, event.clientY);
         }}
         onPointerUp={(event) => {
-          if (!capturedPointerRef.current) return;
+          if (!ownsPointer(event.pointerId)) return;
           event.preventDefault();
           event.stopPropagation();
           handlePointerUp(event.clientX, event.clientY);
           releaseCapturedPointer(event.pointerId);
         }}
         onPointerCancel={(event) => {
-          if (!capturedPointerRef.current) return;
+          if (!ownsPointer(event.pointerId)) return;
           event.preventDefault();
           event.stopPropagation();
           cancelGesture();
           releaseCapturedPointer(event.pointerId);
         }}
-        onLostPointerCapture={() => {
-          if (!capturedPointerRef.current) return;
+        onLostPointerCapture={(event) => {
+          if (!ownsPointer(event.pointerId)) return;
           cancelGesture();
           capturedPointerRef.current = null;
         }}

@@ -1,8 +1,10 @@
+import { regularSessionRanges } from "./verified-nontrading";
 import type { SupportedMarket } from "./contracts";
 import { marketCalendarDateOffset } from "./trading-date";
 import type { IntradayTimeRange } from "./intraday-sync-service";
 import { requiredMarketDataRange } from "./sync-range";
 import type { TradeEpisode } from "../trades/types";
+import { eligibleVerifiedListingIntradayRange } from "./verified-listing-window";
 
 const INTRADAY_BAR_MILLISECONDS = 60 * 60 * 1000;
 const INTRADAY_PRE_ENTRY_CONTEXT_DAYS = 7;
@@ -37,10 +39,10 @@ function intradayContextStart(timestamp: string, market: string) {
   );
 }
 
-function episodeIntradaySyncRange(
+export function episodeIntradaySyncRange(
   episode: TradeEpisode,
   market: SupportedMarket,
-): IntradayTimeRange {
+): IntradayTimeRange | undefined {
   const lastExecutionAt = latestIso(
     episode.executions.map((execution) => execution.executedAt),
     episode.startedAt,
@@ -50,22 +52,22 @@ function episodeIntradaySyncRange(
     episode.instrument.market,
   );
   if (episode.status === "closed") {
-    return {
+    return eligibleVerifiedListingIntradayRange(episode.instrument, {
       startTime,
       endTime: containingIntradayBarEnd(
         episode.endedAt ?? lastExecutionAt,
       ),
-    };
+    });
   }
   const latestCompletedSession = requiredMarketDataRange(
     episode.startedAt,
     lastExecutionAt,
     { open: true, market },
   ).endDate;
-  return {
+  return eligibleVerifiedListingIntradayRange(episode.instrument, {
     startTime,
     endTime: endOfIsoDate(latestCompletedSession),
-  };
+  });
 }
 
 export function mergeIntradayTimeRanges(
@@ -93,6 +95,9 @@ export function buildIntradaySyncRanges(
   market: SupportedMarket,
 ) {
   return mergeIntradayTimeRanges(
-    episodes.map((episode) => episodeIntradaySyncRange(episode, market)),
+    episodes.flatMap(episode => {
+      const range = episodeIntradaySyncRange(episode, market);
+      return range ? regularSessionRanges(episode.instrument, range) : [];
+    }),
   );
 }

@@ -1,3 +1,4 @@
+import { episodeIntradaySyncRange } from "../../lib/market/intraday-sync-ranges";
 import { providerLabel } from "../../lib/market/provider-label";
 import { aggregateCandles } from "../../lib/market/aggregate";
 import {
@@ -288,6 +289,15 @@ export function resolveEpisodeTimeframeAvailability(
             ? "该交易回合没有可用的 1 小时行情"
             : "该交易回合没有可用的 15 分钟行情",
       };
+    }
+  }
+  // A disclosed IPO boundary is more informative than a pending download.
+  // Never mask a storage failure or change the precision gate below.
+  const market = supportedMarket(episode.instrument.market);
+  if (market && episode.status === "closed" && !state.intradayReadIssue &&
+      intradayCandles.length === 0 && !episodeIntradaySyncRange(episode, market)) {
+    for (const tf of ["15m", "1h", "4h"] as const) {
+      availability[tf] = { enabled: false, reason: "该回合早于上市，无正盘分时行情" };
     }
   }
   const precisionRestriction = intradayReplayRestriction(episode);

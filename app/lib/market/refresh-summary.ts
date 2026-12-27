@@ -1,3 +1,4 @@
+import { noEligibleHours } from "../storage/market-job-contract";
 import type { NativeMarketInterval } from "./contracts";
 import type { MarketDataSyncStatus } from "./sync-status";
 import type {
@@ -173,7 +174,7 @@ function isUnfinishedStatus(status: MarketDataSyncStatus) {
 function isUnfinishedJob(job: MarketDataJob) {
   return (
     isUnfinishedStatus(job.status) ||
-    job.intervals.some((interval) => isUnfinishedStatus(interval.status))
+    job.intervals.some((interval) => !noEligibleHours(interval) && isUnfinishedStatus(interval.status))
   );
 }
 

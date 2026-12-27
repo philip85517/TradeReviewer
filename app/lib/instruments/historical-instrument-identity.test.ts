@@ -31,6 +31,14 @@ describe("historical instrument identity", () => {
     ).toBeUndefined();
   });
 
+  it("requests Trip.com history only for the verified former Ctrip identity", () => {
+    const input = { market: "US", symbol: "CTRP", name: "携程网", executedAt: ["2019-10-25"] };
+    expect(resolveHistoricalInstrumentIdentity(input)?.marketDataSymbol).toBe("TCOM");
+    for (const overrides of [{ name: "Other" }, { executedAt: [] }, { executedAt: ["2019-10-25", "2019-11-05"] }, { executedAt: ["invalid"] }]) {
+      expect(resolveHistoricalInstrumentIdentity({ ...input, ...overrides })).toBeUndefined();
+    }
+  });
+
   it("does not remap unrelated symbols", () => {
     expect(
       resolveHistoricalInstrumentIdentity({

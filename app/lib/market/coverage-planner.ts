@@ -1,4 +1,6 @@
-import type { CoverageSegment } from "./contracts";
+import type { CoverageSegment, SupportedMarket } from "./contracts";
+import { CalendarOutOfRangeError, expectedTradingDates } from "./calendar";
+import type { SessionExclusion } from "./verified-nontrading";
 
 export type DateRange = {
   startDate: string;
@@ -8,12 +10,26 @@ export type DateRange = {
 export type CoverageGapPlanOptions = {
   /** Retry a provider-latest tail during an explicit user-triggered update. */
   retryLatestAvailable?: boolean;
+  /**
+   * Allow named gaps to join across dates only when the caller has proved
+   * every intervening date is a non-trading date.
+   */
+  mergeAcrossNonTradingDates?: (leftEndDate: string, rightStartDate: string) => boolean;
+  /** Dates confirmed to have no trading session for this instrument. */
+  excludeSession?: SessionExclusion;
+  /** Market calendar used to recognize a wholly excluded natural-date gap. */
+  market?: SupportedMarket;
 };
 
 function shiftDate(date: string, days: number) {
   const value = new Date(`${date}T00:00:00Z`);
   value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
+}
+
+function isWeekday(date: string) {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return day !== 0 && day !== 6;
 }
 
 function mergeCoverageRanges(
@@ -86,6 +102,7 @@ export function planCoverageGaps(
       (date) =>
         date >= required.startDate &&
         date <= required.endDate &&
+        !options.excludeSession?.(date) &&
         !completeCoverage.some(
           (segment) =>
             date >= segment.startDate && date <= segment.endDate,
@@ -98,7 +115,11 @@ export function planCoverageGaps(
     a.startDate.localeCompare(b.startDate),
   )) {
     const previous = mergedGaps.at(-1);
-    if (previous && gap.startDate <= shiftDate(previous.endDate, 1)) {
+    const adjacent = previous && gap.startDate <= shiftDate(previous.endDate, 1);
+    const bridgedByCalendar = previous &&
+      gap.startDate <= shiftDate(previous.endDate, 500) &&
+      options.mergeAcrossNonTradingDates?.(previous.endDate, gap.startDate);
+    if (previous && (adjacent || bridgedByCalendar)) {
       if (gap.endDate > previous.endDate) previous.endDate = gap.endDate;
     } else {
       mergedGaps.push({ ...gap });
@@ -106,6 +127,33 @@ export function planCoverageGaps(
   }
 
   return mergedGaps.flatMap((gap) => {
+    if (options.excludeSession && options.market) {
+      try {
+        const expected = expectedTradingDates(
+          options.market,
+          gap.startDate,
+          gap.endDate,
+        );
+        if (expected.length > 0 && expected.every(options.excludeSession)) {
+          return [];
+        }
+      } catch (error) {
+        if (!(error instanceof CalendarOutOfRangeError)) throw error;
+      }
+    }
+    if (options.excludeSession && !options.market) {
+      const weekdays: string[] = [];
+      for (
+        let date = gap.startDate;
+        date <= gap.endDate;
+        date = shiftDate(date, 1)
+      ) {
+        if (isWeekday(date)) weekdays.push(date);
+      }
+      if (weekdays.length > 0 && weekdays.every(options.excludeSession)) {
+        return [];
+      }
+    }
     const chunks: DateRange[] = [];
     let startDate = gap.startDate;
     while (startDate <= gap.endDate) {

@@ -17,7 +17,7 @@ type CancelledSnapshotArgs = {
   marketDataJobsRef: MutableRefObject<Record<string, MarketDataJob>>;
   setMarketStates: Dispatch<SetStateAction<Record<string, InstrumentMarketState>>>;
   setMarketDataJobs: Dispatch<SetStateAction<Record<string, MarketDataJob>>>;
-  setImportError: Dispatch<SetStateAction<string | null>>;
+  setImportError?: Dispatch<SetStateAction<string | null>>;
 };
 
 export function createCancelledSnapshotRestorer(args: CancelledSnapshotArgs) {
@@ -123,7 +123,7 @@ export function createCancelledSnapshotRestorer(args: CancelledSnapshotArgs) {
         if (marketDataRequestSequences.current[instrumentId] !== snapshot.sequence) {
           return;
         }
-        const message = "取消状态未保存，原有行情缓存已保留。请点击“恢复未完成”。";
+        const message = "取消状态未保存，原有行情缓存已保留。请重新读取名单后核对恢复范围。";
         // The last acknowledged job is still in progress. Project the failed
         // cancellation locally without putting this item into provider retry.
         const failedJob: MarketDataJob = {
@@ -152,7 +152,7 @@ export function createCancelledSnapshotRestorer(args: CancelledSnapshotArgs) {
             },
           };
         });
-        setImportError(message);
+        setImportError?.(message);
       }
     };
     cancelledRestoreWrites.push(persistRestore());

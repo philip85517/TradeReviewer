@@ -119,6 +119,26 @@ export function parseEastmoneyIntraday(
   });
 }
 
+// klt=60 quotes on the mainland use session end labels, including the
+// two bars after lunch. Reject unknown buckets instead of guessing an offset.
+const MAINLAND_HOURLY_STARTS = new Map([
+  ["02:30", "01:30"], ["03:30", "02:30"],
+  ["06:00", "05:00"], ["07:00", "06:00"],
+]);
+
+function mainlandHourlyBar(candle: ProviderMarketCandle): ProviderMarketCandle {
+  const end = candle.timestamp;
+  const start = MAINLAND_HOURLY_STARTS.get(end.slice(11, 16));
+  if (!start || !end.endsWith(":00.000Z")) {
+    throw new Error("东方财富沪深小时线收盘时刻无效");
+  }
+  return {
+    ...candle,
+    timestamp: end.slice(0, 11) + start + ":00.000Z",
+    knowledgeAt: end,
+  };
+}
+
 export class EastmoneyProvider implements MarketDataProvider {
   readonly id = "eastmoney" as const;
 
@@ -233,7 +253,10 @@ export class EastmoneyProvider implements MarketDataProvider {
     }
     try {
       validateEastmoneyIdentity(value, providerSymbol);
-      const parsed = parseEastmoneyIntraday(value, timeZone);
+      const bars = parseEastmoneyIntraday(value, timeZone);
+      const parsed = hourly && (request.market === "CN-SH" || request.market === "CN-SZ")
+        ? bars.map(mainlandHourlyBar)
+        : bars;
       const candles = parsed.filter(
         (candle) =>
           candle.timestamp >= request.startTime && candle.timestamp <= request.endTime,

@@ -81,4 +81,40 @@ describe("intraday sync ranges", () => {
       },
     ]);
   });
+
+  it("clips verified Hong Kong listing context at regular-market open", () => {
+    const item = episode("episode-2677", "2026-02-06T00:10:00.000Z", "2026-02-09T02:00:00.000Z");
+    item.instrument = { id: "HK:2677", symbol: "2677", name: "卓正医疗", market: "HK", currency: "HKD" };
+    expect(buildIntradaySyncRanges([item], "HK")[0]).toEqual({
+      startTime: "2026-02-06T01:30:00.000Z",
+      endTime: "2026-02-09T02:59:59.999Z",
+    });
+  });
+
+  it("drops a verified MF episode wholly before its regular listing", () => {
+    const item = episode("episode-mf-prelisting", "2021-06-20T14:00:00.000Z", "2021-06-24T14:00:00.000Z");
+    item.instrument = {
+      id: "US:MF",
+      symbol: "MF",
+      name: "MindForge Inc. - Class A Ordinary Shares",
+      market: "US",
+      currency: "USD",
+    };
+    expect(buildIntradaySyncRanges([item], "US")).toEqual([]);
+  });
+
+  it("clips a mixed MF episode without widening its historical window", () => {
+    const item = episode("episode-mf-mixed", "2021-06-20T14:00:00.000Z", "2021-06-30T14:00:00.000Z");
+    item.instrument = {
+      id: "US:MF",
+      symbol: "MF",
+      name: "MindForge Inc. - Class A Ordinary Shares",
+      market: "US",
+      currency: "USD",
+    };
+    expect(buildIntradaySyncRanges([item], "US")).toEqual([{
+      startTime: "2021-06-25T13:30:00.000Z",
+      endTime: "2021-06-30T14:59:59.999Z",
+    }]);
+  });
 });

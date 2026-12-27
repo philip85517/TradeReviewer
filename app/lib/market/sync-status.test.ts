@@ -86,6 +86,64 @@ describe("coverageStatusForDateRange", () => {
     ).toBe("complete");
   });
 
+  it("treats explicit historical misses outside the requested window as window-complete", () => {
+    const segments: CoverageSegment[] = [
+      {
+        startDate: "2021-05-09",
+        endDate: "2022-09-20",
+        status: "partial",
+        provider: "yahoo",
+        missingTradingDates: ["2021-05-10", "2021-06-29"],
+      },
+      {
+        startDate: "2022-09-21",
+        endDate: "2024-07-03",
+        status: "complete",
+        missingTradingDates: [],
+      },
+    ];
+
+    expect(
+      coverageStatusForDateRange(
+        { startDate: "2021-06-30", endDate: "2024-07-03" },
+        segments,
+      ),
+    ).toBe("complete");
+    expect(
+      coverageStatusForDateRange(
+        { startDate: "2021-05-09", endDate: "2024-07-03" },
+        segments,
+      ),
+    ).toBe("partial");
+  });
+
+  it("keeps ambiguous partial segments conservative", () => {
+    const base: CoverageSegment = {
+      startDate: "2021-05-09",
+      endDate: "2024-07-03",
+      status: "partial",
+      missingTradingDates: ["2021-06-29"],
+    };
+    const required = { startDate: "2021-06-30", endDate: "2024-07-03" };
+
+    expect(coverageStatusForDateRange(required, [{ ...base, missingTradingDates: [] }])).toBe("partial");
+    expect(coverageStatusForDateRange(required, [{ ...base, reason: "source-unavailable" }])).toBe("partial");
+    expect(
+      coverageStatusForDateRange(required, [{
+        ...base,
+        reason: "provider-latest-available",
+        actualEndDate: "2021-06-28",
+      }]),
+    ).toBe("complete");
+    expect(
+      coverageStatusForDateRange(required, [{
+        ...base,
+        reason: "provider-latest-available",
+        actualEndDate: "2021-06-30",
+      }]),
+    ).toBe("partial");
+  });
+
   it("reports a contiguous provider-latest tail separately from a real partial gap", () => {
     expect(
       coverageStatusForDateRange(
@@ -118,6 +176,17 @@ describe("coverageStatusForDateRange", () => {
         ],
       ),
     ).toBe("partial");
+  });
+
+  it("accepts adjacent inclusive hourly chunks in any order but keeps a one-millisecond gap", () => {
+    const startTime = "2023-02-28T07:00:00.000Z";
+    const endTime = "2023-03-16T07:59:59.999Z";
+    const check = (requestedStart: string) => coverageStatusForTimeRanges([{ startTime, endTime }], [
+      { requestedStart, requestedEnd: endTime, status: "complete" },
+      { requestedStart: startTime, requestedEnd: "2023-03-13T23:59:59.999Z", status: "complete" },
+    ]);
+    expect(check("2023-03-14T00:00:00.000Z")).toBe("complete");
+    expect(check("2023-03-14T00:00:00.001Z")).toBe("stale");
   });
 
   it("reports an hourly tail as stale when a complete segment covers only its prefix", () => {

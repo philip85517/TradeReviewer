@@ -1,3 +1,4 @@
+import { verifiedSessionExclusion } from "../market/verified-nontrading";
 import type { DatabaseSync } from "node:sqlite";
 import type { CoverageStatus, DailyCandleRecord, SupportedMarket } from "../market/contracts";
 import { normalizeProviderLatestTails, reconcileDailyCoverage } from "../market/coverage-tail";
@@ -88,8 +89,9 @@ export function readLibraryMarket(db: DatabaseSync, items: readonly LibraryMarke
           calendar = daily;
           picked = selectTradeLibraryMarket(instrument, daily);
         }
+        const exclude = verifiedSessionExclusion(instrument, request);
         const normalized = normalizeProviderLatestTails(exchange,
-          reconcileDailyCoverage(exchange, request, coverage, calendar), calendar);
+          reconcileDailyCoverage(exchange, request, coverage, calendar, exclude), calendar, exclude);
         return {
           ...request,
           dailyStatus: coverageStatusForDateRange(request, normalized),

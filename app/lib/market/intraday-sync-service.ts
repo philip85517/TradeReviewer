@@ -21,6 +21,7 @@ import { validateProviderMarketCandles } from "./validation";
 import { canonicalInstrumentId } from "../instruments/display-name";
 import type { MarketDataRepository } from "../storage/market-data-repository";
 import { mergeIntradayTimeRanges } from "./intraday-sync-ranges";
+import { marketSessionClose } from "./sync-range";
 import type {
   MarketDataFailedRange,
   MarketDataSyncErrorDetail,
@@ -73,6 +74,8 @@ export type IntradaySyncResult = {
   requestedRanges: IntradayTimeRange[];
   error?: MarketDataSyncErrorDetail;
   failedRanges?: MarketDataFailedRange[];
+  /** Why no provider request was made when the eligible window is empty. */
+  reason?: "no-eligible-hours";
 };
 
 function isProvider(value: unknown): value is MarketDataProviderId {
@@ -207,9 +210,19 @@ function expectedIntradayTimestamps(
   return tradingDates.flatMap((date) =>
     MARKET_SESSIONS[market].flatMap((session) => {
       const timestamps: string[] = [];
+      const close = marketSessionClose(market, date);
+      const closeMinute = Number(close.time.slice(0, 2)) * 60 +
+        Number(close.time.slice(3, 5));
+      const earlyClose = market === "US"
+        ? session.startMinute === 9 * 60 + 30 && closeMinute < session.endMinute
+        : market === "HK" && closeMinute < 16 * 60 + 10;
+      if (earlyClose && market === "HK" && session.startMinute >= 13 * 60) {
+        return [];
+      }
+      const sessionEndMinute = earlyClose ? closeMinute : session.endMinute;
       for (
         let minute = session.startMinute;
-        minute < session.endMinute;
+        minute < sessionEndMinute;
         minute += interval === "1h" ? 60 : 15
       ) {
         const hour = Math.floor(minute / 60);
@@ -425,6 +438,121 @@ function replaceCoverageForRange(
   );
 }
 
+function clearCalendarEmptyRangeCoverage(
+  coverage: IntervalCoverageSegment[],
+  range: IntradayTimeRange,
+) {
+  let changed = false;
+  const next = coverage.flatMap((segment) => {
+    // Keep confirmed candle runs intact. A calendar-empty slice can only
+    // replace a negative/failed marker, never a segment carrying actual bars.
+    if (
+      segment.status !== "partial" ||
+      segment.actualStart ||
+      segment.actualEnd
+    ) {
+      return [segment];
+    }
+    if (
+      segment.requestedEnd < range.startTime ||
+      segment.requestedStart > range.endTime
+    ) {
+      return [segment];
+    }
+    changed = true;
+    const pieces: IntervalCoverageSegment[] = [];
+    if (segment.requestedStart < range.startTime) {
+      pieces.push({
+        ...segment,
+        requestedEnd: shiftTime(range.startTime, -1),
+      });
+    }
+    if (segment.requestedEnd > range.endTime) {
+      pieces.push({
+        ...segment,
+        requestedStart: shiftTime(range.endTime, 1),
+      });
+    }
+    return pieces;
+  });
+  return { coverage: next, changed };
+}
+
+function replaceConfirmedCoverageRange(
+  coverage: IntervalCoverageSegment[],
+  range: IntradayTimeRange,
+  complete: IntervalCoverageSegment,
+) {
+  let changed = false;
+  const next = coverage.flatMap((segment) => {
+    if (
+      segment.requestedEnd < range.startTime ||
+      segment.requestedStart > range.endTime
+    ) {
+      return [segment];
+    }
+    changed = true;
+    const pieces: IntervalCoverageSegment[] = [];
+    if (segment.requestedStart < range.startTime) {
+      pieces.push({
+        ...segment,
+        requestedEnd: shiftTime(range.startTime, -1),
+      });
+    }
+    if (segment.requestedEnd > range.endTime) {
+      pieces.push({
+        ...segment,
+        requestedStart: shiftTime(range.endTime, 1),
+      });
+    }
+    return pieces;
+  });
+  return changed ? [...next, complete] : coverage;
+}
+
+async function reconcileConfirmedHourlyCoverage(
+  repository: MarketDataRepository,
+  instrumentId: string,
+  market: SupportedMarket,
+  required: IntradayTimeRange,
+  coverage: IntervalCoverageSegment[],
+  persisted?: readonly MarketCandleRecord[],
+) {
+  const expected = expectedIntradayTimestamps(required, market, "1h");
+  if (!expected || expected.length === 0) return { coverage, changed: false };
+  const overlapping = coverage.filter(
+    (segment) =>
+      segment.requestedEnd >= required.startTime &&
+      segment.requestedStart <= required.endTime,
+  );
+  if (!overlapping.some((segment) => segment.status === "partial")) {
+    return { coverage, changed: false };
+  }
+  const candles = persisted ?? await repository.getCandles(
+    instrumentId,
+    "1h",
+    required.startTime,
+    required.endTime,
+  );
+  const timestamps = new Set(candles.map((candle) => candle.timestamp));
+  if (!expected.every((timestamp) => timestamps.has(timestamp))) {
+    return { coverage, changed: false };
+  }
+  const complete: IntervalCoverageSegment = {
+    interval: "1h",
+    requestedStart: required.startTime,
+    requestedEnd: required.endTime,
+    actualStart: expected[0],
+    actualEnd: expected.at(-1),
+    status: "complete",
+    fetchedAt: new Date().toISOString(),
+  };
+  return {
+    coverage: replaceConfirmedCoverageRange(coverage, required, complete),
+    changed: true,
+  };
+}
+
 export function splitIntradayRequestRange(
   range: IntradayTimeRange,
   maxDays = 14,
@@ -460,11 +588,68 @@ export async function syncIntradayMarketData({
   };
   throwIfAborted();
   let coverage = await repository.getIntervalCoverage(instrumentId, interval);
-  const plannedRanges = coverageGaps(required, coverage, {
+  if (forceRefresh && interval === "1h") {
+    const reconciled = await reconcileConfirmedHourlyCoverage(
+      repository,
+      instrumentId,
+      market,
+      required,
+      coverage,
+    );
+    if (reconciled.changed) {
+      coverage = reconciled.coverage;
+      throwIfAborted();
+      await repository.commitIntervalSyncResult({
+        instrumentId,
+        interval,
+        candles: [],
+        coverage,
+      });
+    }
+  }
+  const uncoveredRanges = coverageGaps(required, coverage, {
     retryUnavailable: forceRefresh,
-  }).flatMap((range) =>
-    splitIntradayRequestRange(range),
-  );
+  }).flatMap((range) => splitIntradayRequestRange(range));
+
+  // A known trading calendar can prove that a sliced range contains no bar
+  // start at all (for example, US 16:07–16:29Z on 2024-11-27). Treat that
+  // range as covered without contacting a provider. This also replaces an
+  // old source failure marker, so a calendar-empty interval is not reported
+  // as a persistent data-source error. An out-of-range calendar returns
+  // undefined and remains conservative: it is still requested.
+  const plannedRanges: IntradayTimeRange[] = [];
+  let skippedCalendarEmptyRange = false;
+  for (const range of uncoveredRanges) {
+    const expected = expectedIntradayTimestamps(range, market, interval);
+    if (expected?.length === 0) {
+      const cleared = clearCalendarEmptyRangeCoverage(coverage, range);
+      if (cleared.changed) {
+        coverage = [
+          ...cleared.coverage,
+          {
+            interval,
+            requestedStart: range.startTime,
+            requestedEnd: range.endTime,
+            status: "complete",
+            fetchedAt: new Date().toISOString(),
+          },
+        ];
+        skippedCalendarEmptyRange = true;
+      }
+      continue;
+    }
+    plannedRanges.push(range);
+  }
+
+  if (skippedCalendarEmptyRange) {
+    throwIfAborted();
+    await repository.commitIntervalSyncResult({
+      instrumentId,
+      interval,
+      candles: [],
+      coverage,
+    });
+  }
 
   if (plannedRanges.length === 0) {
     return {
@@ -690,6 +875,18 @@ export async function syncIntradayMarketData({
     required.startTime,
     required.endTime,
   );
+  // A newly filled hole can leave an older overlapping partial segment.
+  // Check the actual persisted bars now, without requiring a second refresh.
+  if (forceRefresh && interval === "1h" && !failures.length) {
+    const confirmed = await reconcileConfirmedHourlyCoverage(
+      repository, instrumentId, market, required, coverage, candles,
+    );
+    if (confirmed.changed) {
+      throwIfAborted();
+      coverage = confirmed.coverage;
+      await repository.commitIntervalSyncResult({ instrumentId, interval, candles: [], coverage });
+    }
+  }
   const error = failureDetail(failures);
   const hardFailure = failures.find((failure) => isHardFailure(failure.code));
   const hardStatus: CoverageStatus = hardFailure?.code === "invalid-response" ||
@@ -723,11 +920,9 @@ export async function syncIntradayMarketDataForRanges({
       source: "cache",
       status: "not-requested",
       candles: [],
-      coverage: await options.repository.getIntervalCoverage(
-        options.instrumentId,
-        options.interval ?? "15m",
-      ),
+      coverage: [],
       requestedRanges: [],
+      reason: "no-eligible-hours",
     };
   }
 

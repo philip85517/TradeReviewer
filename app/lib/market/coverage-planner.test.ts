@@ -106,4 +106,54 @@ describe("planCoverageGaps", () => {
       { startDate: "2025-09-27", endDate: "2025-12-31" },
     ]);
   });
+
+  it("bridges named gaps only across a proven non-trading interval", () => {
+    const coverage: CoverageSegment[] = [{
+      startDate: "2024-01-01",
+      endDate: "2024-01-10",
+      status: "partial",
+      missingTradingDates: ["2024-01-02", "2024-01-05"],
+    }];
+
+    expect(planCoverageGaps(
+      { startDate: "2024-01-01", endDate: "2024-01-10" },
+      coverage,
+      {
+        mergeAcrossNonTradingDates: (left, right) =>
+          left === "2024-01-02" && right === "2024-01-05",
+      },
+    )).toEqual([{
+      startDate: "2024-01-02",
+      endDate: "2024-01-05",
+    }]);
+  });
+
+  it("does not bridge a gap across a trading date", () => {
+    const coverage: CoverageSegment[] = [{
+      startDate: "2024-01-01",
+      endDate: "2024-01-10",
+      status: "partial",
+      missingTradingDates: ["2024-01-02", "2024-01-05"],
+    }];
+
+    expect(planCoverageGaps(
+      { startDate: "2024-01-01", endDate: "2024-01-10" },
+      coverage,
+      { mergeAcrossNonTradingDates: () => false },
+    )).toEqual([
+      { startDate: "2024-01-02", endDate: "2024-01-02" },
+      { startDate: "2024-01-05", endDate: "2024-01-05" },
+    ]);
+  });
+
+  it("does not plan a range whose every calendar session is excluded", () => {
+    const excludeSession = (date: string) =>
+      date >= "2026-03-26" && date <= "2026-03-27";
+
+    expect(planCoverageGaps(
+      { startDate: "2026-03-26", endDate: "2026-03-27" },
+      [],
+      { market: "HK", excludeSession },
+    )).toEqual([]);
+  });
 });

@@ -1,3 +1,4 @@
+import { noEligibleHours } from "../../lib/storage/market-job-contract";
 import { useMemo } from "react";
 
 import type { MarketProjection } from "../../lib/market/library-market-client";
@@ -101,6 +102,7 @@ export function useLibraryMarketView({
       Object.fromEntries(
         pageInstruments.map((summary) => {
           const state = listStates[summary.instrument.id];
+          const savedHourly = marketDataJobs[summary.instrument.id]?.intervals.find(item => item.interval === "1h");
           return [
             summary.instrument.id,
             displayMarketDataStatus(
@@ -111,11 +113,9 @@ export function useLibraryMarketView({
                   listQuotes?.get(summary.instrument.id)?.hasDaily ??
                   Boolean(state?.daily.length),
                 hasIntradayData: Boolean(state?.intraday.length),
-                intradayJobStatus: displaySavedMarketDataStatus(
-                  marketDataJobs[summary.instrument.id]?.intervals.find(
-                    (item) => item.interval === "1h",
-                  )?.status ?? "not-requested",
-                ),
+                intradayJobStatus: noEligibleHours(savedHourly)
+                  ? "complete"
+                  : displaySavedMarketDataStatus(savedHourly?.status ?? "not-requested"),
               },
             ),
           ];

@@ -5,11 +5,24 @@ import type {
   SupportedMarket,
 } from "./contracts";
 import type { DateRange } from "./coverage-planner";
+import type { SessionExclusion } from "./verified-nontrading";
+
+function expectedSessions(
+  market: SupportedMarket,
+  startDate: string,
+  endDate: string,
+  excludeSession?: SessionExclusion,
+) {
+  return expectedTradingDates(market, startDate, endDate).filter(
+    (date) => !excludeSession?.(date),
+  );
+}
 
 /** Coverage metadata must not claim a session for which no bar is stored. */
 export function reconcileDailyCoverage(
   market: SupportedMarket, required: DateRange,
   coverage: CoverageSegment[], candles: readonly Pick<DailyCandleRecord, "tradingDate">[],
+  excludeSession?: SessionExclusion,
 ) {
   const dates = new Set(candles.map(c => c.tradingDate));
   return coverage.map(segment => {
@@ -18,7 +31,7 @@ export function reconcileDailyCoverage(
     const end = segment.endDate < required.endDate ? segment.endDate : required.endDate;
     if (start > end) return segment;
     try {
-      const missing = expectedTradingDates(market, start, end).filter(date => !dates.has(date));
+      const missing = expectedSessions(market, start, end, excludeSession).filter(date => !dates.has(date));
       return missing.length ? { ...segment, status: "partial" as const, missingTradingDates: missing, reason: undefined } : segment;
     } catch {
       return segment;
@@ -39,26 +52,99 @@ export function normalizeProviderLatestTails(
   market: SupportedMarket,
   coverage: CoverageSegment[],
   candles: readonly Pick<DailyCandleRecord, "tradingDate">[],
+  excludeSession?: SessionExclusion,
 ) {
   return coverage.map((segment) => {
+    if (excludeSession && segment.status === "partial") {
+      try {
+        const calendarDates = expectedTradingDates(
+          market,
+          segment.startDate,
+          segment.endDate,
+        );
+        if (
+          calendarDates.length > 0 &&
+          calendarDates.every((date) => excludeSession(date))
+        ) {
+          return {
+            ...segment,
+            status: "complete" as const,
+            actualEndDate: undefined,
+            missingTradingDates: [],
+            reason: undefined,
+          };
+        }
+      } catch {
+        // Preserve the existing conservative status when the calendar does
+        // not cover the persisted segment.
+      }
+    }
+    const excludedMissingDates = excludeSession
+      ? segment.missingTradingDates.filter((date) => excludeSession(date))
+      : [];
+    const sanitized = excludedMissingDates.length > 0
+      ? {
+          ...segment,
+          missingTradingDates: segment.missingTradingDates.filter(
+            (date) => !excludeSession!(date),
+          ),
+        }
+      : segment;
     if (
-      segment.status !== "partial" ||
-      segment.reason !== undefined ||
-      segment.missingTradingDates.length === 0 ||
-      segment.missingTradingDates.length > MAX_PROVIDER_LATEST_TAIL_DATES
+      excludedMissingDates.length > 0 &&
+      sanitized.status === "partial" &&
+      sanitized.missingTradingDates.length === 0 &&
+      (sanitized.reason === undefined || sanitized.reason === "provider-latest-available")
     ) {
-      return segment;
+      try {
+        const expected = expectedSessions(
+          market,
+          sanitized.startDate,
+          sanitized.endDate,
+          excludeSession,
+        );
+        const candleDates = new Set(
+          candles
+            .filter(
+              (candle) =>
+                candle.tradingDate >= sanitized.startDate &&
+                candle.tradingDate <= sanitized.endDate,
+            )
+            .map((candle) => candle.tradingDate),
+        );
+        const actualMissing = expected.filter((date) => !candleDates.has(date));
+        if (actualMissing.length > 0) {
+          return { ...sanitized, missingTradingDates: actualMissing };
+        }
+        return {
+          ...sanitized,
+          status: "complete" as const,
+          actualEndDate: undefined,
+          reason: undefined,
+        };
+      } catch {
+        return sanitized;
+      }
+    }
+    if (
+      sanitized.status !== "partial" ||
+      sanitized.reason !== undefined ||
+      sanitized.missingTradingDates.length === 0 ||
+      sanitized.missingTradingDates.length > MAX_PROVIDER_LATEST_TAIL_DATES
+    ) {
+      return sanitized;
     }
 
     let expectedDates: string[];
     try {
-      expectedDates = expectedTradingDates(
+      expectedDates = expectedSessions(
         market,
         segment.startDate,
         segment.endDate,
+        excludeSession,
       );
     } catch {
-      return segment;
+      return sanitized;
     }
 
     const candleDates = new Set(
@@ -80,11 +166,11 @@ export function normalizeProviderLatestTails(
       missingTradingDates.length > MAX_PROVIDER_LATEST_TAIL_DATES ||
       !missingTradingDates.every((date) => date > actualEndDate)
     ) {
-      return segment;
+      return sanitized;
     }
 
     return {
-      ...segment,
+      ...sanitized,
       actualEndDate,
       missingTradingDates,
       reason: "provider-latest-available",

@@ -1,5 +1,7 @@
 # 复盘页 B 版设计 · 看图为主，交易列表停靠在左侧
 
+[32 项新增测试复核](RECHECK-32.md)已逐项通过，整体验收仍有未通过项。
+
 **已选 B，候选版整体验收未通过。** [版本复核与验收边界](RELEASE-REVIEW.md) · [实施记录](implementation/README.md) · [逐项证据](implementation/DESIGN-COVERAGE.md) · [阶段验收](implementation/ACCEPTANCE.md)
 
 设计冻结时，现有 92 项已逐项对照，其中 7 项沿用主要交互、24 项调整、61 项需补齐原型未展示的能力。

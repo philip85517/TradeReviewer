@@ -376,3 +376,16 @@ main 负责操作与数据，依第三期 D04 和原验收表 Q6，隔离 tiny 3
 |R09 D02 / main|P8 §1、.data/b-impl/p8/live/postHold.png、postRelease.png。Esc、出界、松手、撤销重做、重进、只读导出|预览零写入、松手单条历史、原完成版与相邻成交不变。live、reopened、定向测试|保存、取消及只读画布 PASS，系统文件授权暂缓|
 
 [第九期验收与本地证据](p9.md) · 产品源码 ab465b0f642d，独立对图 visual9，主协调对照图表、浏览器、事件与实际持久化。
+
+## 30. P10 合并前拖动复核
+
+触发为用户要求继续优化拖动及合并前修复。范围为 §29 的局部旅程，版本 2d43c2e895，含 master 7e3a199b48。冻结 [P8 §1–2](p8.md) 与 [P9 §2–4](p9.md) 的 FB 第 1 回合、双截止点、后续可见性、密度 200、暗色 1300×703 DPR2、主图 1256×591 与 1440×900 [开栏](../reference/draw-open.png)、[闭栏](../reference/draw.png)。无布局和视觉偏差授权，无阶段、行情、成交、视野变化。主协调负责整页一致性、数据链、整合和验收，独立非实现者对图。仅测本次影响，真人及系统授权项依用户要求保留搁置。证据根目录 .data/replay-merge10。
+
+|依据与 ID|参考图与交互|负责人及可观察结果|证据及初始状态|
+|---|---|---|---|
+|P9 §4 D01 D02 R09|.data/b-impl/p8/live/postHold.png、postRelease.png，选择工具按住、移动、不同指针干扰、松开、丢捕获、Esc 及重进|owner10 负责 DrawingCanvas 指针归属，主协调验证主指针保持预览、编辑条只在释放或真实取消后恢复，撤销重做一致，取消不写|live、指针测试、隔离 SQLite。手势、持久化 PASS，历史异常保留|
+|P8 §2 Q6 D01 D02 D04|.data/drag9/before/sample-0-0.png、sample-1-0.png、sample-2-0.png，线身、文字、端点，空闲与保存中|主协调负责性能实测与定位，显示 P95 ≤50 ms，帧间隔 P95 ≤20 ms，末点准确、无编辑条干扰|first2、final。末点 PASS，时延和帧间隔 FAIL|
+|P9 §2 D04 R09|.data/drag9/denseFixed/text.png、crossFixed 同态图，选中、重叠、分离及取消|主协调检查编号、引线、避让和已保存图形，独立视觉验收|对照图与数据库。拖动回归 PASS，既有左上叠字 FAIL|
+|P9 §2 D01 D02 Q6|.data/replay-merge10/axisOld/{start,body,text,end,rest}.png，趋势线和文字拖动途经水平线与垂直线，单线本身拖动、Esc|主协调负责绘制器合并优化。无关线不描边，相交线、选中手柄和轴裁剪不变。新建绘图保留点击和拖动语义，非所属指针不能抢占|axisOld、axisNew、浏览器和小样本。裁剪与手柄 PASS|
+
+产品 d7ab5808c0 的证据与排除范围见 [P10](p10.md)。

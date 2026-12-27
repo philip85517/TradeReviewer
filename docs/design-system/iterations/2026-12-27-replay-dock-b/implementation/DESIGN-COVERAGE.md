@@ -389,3 +389,15 @@ main 负责操作与数据，依第三期 D04 和原验收表 Q6，隔离 tiny 3
 |P9 §2 D01 D02 Q6|.data/replay-merge10/axisOld/{start,body,text,end,rest}.png，趋势线和文字拖动途经水平线与垂直线，单线本身拖动、Esc|主协调负责绘制器合并优化。无关线不描边，相交线、选中手柄和轴裁剪不变。新建绘图保留点击和拖动语义，非所属指针不能抢占|axisOld、axisNew、浏览器和小样本。裁剪与手柄 PASS|
 
 产品 d7ab5808c0 的证据与排除范围见 [P10](p10.md)。
+
+## 31. P11 拖动与自动保存
+
+触发为 Q6 持续超时及合并前检查。基线 e9286f2fb9。沿用 §30 和 [Q6](../ACCEPTANCE.md) 同一设备、分组与门槛。取证目录为本地 .data/replay-merge11。主协调负责版本、完整数据链及验收。仅改服务端摘要执行路径，复盘交互、视口、原始成交、快照内容、校验时机和存储格式保持不变。无新增或变更的 UI 元素，无整页改版。
+
+|需求与元素|依据及参考|负责人和旅程|证据与初始状态|
+|---|---|---|---|
+|R09 保存及重入，无新增元素|[P10 §1](p10.md) 和 app/lib/recall/retained-bundles.ts 的 assertBoundSnapshot，纯计算无画板|digest11，gpt-5.6-luna high，限 retained-digest.ts 的 Node 原生 SHA-256 路径。主协调核对与浏览器一致、快照变更仍拒绝、草稿和完成版隔离|save-1.profile、save-2.profile 及变更后同请求，UNVERIFIED|
+|D01 D02 Q6 连续编辑|[P10 §1–3](p10.md)、.data/replay-merge10/live/postHold.png、postRelease.png。FB 第 1 回合，已平仓日线，1300×703，DPR 2|主协调负责隔离版线身、文字、端点拖动，保存返回期间继续拖动、取消、重进。沿用 §30 可见性与截止，禁止提前显示、平移视野或取消后多写|composition2、trace1、simultaneous，性能 FAIL，首次长拖丢捕获待复核|
+|D01 D02 R09 视觉回归|[绘图](../reference/draw.png)、[开栏](../reference/draw-open.png) 及 .data/replay-merge10/validation2/ 的 baseline、body、text、end、again、rest、reload 同名图|eye10 独立复核 .data/replay-merge11/validate/ 七对图，主协调独立复验。布局和密度无授权偏移，保留 P10 与设计稿阶段差异|visual.md、validate-pixels，UNVERIFIED|
+
+[第十一期验收](p11.md) 绑定构建输入摘要 f224e91c56。R09 等价写入和拒绝路径 PASS。D01、D02 在 same/ 统一至 1300×703，七对主图与 P10 一致，局部视觉 PASS。原窗口长拖两次意外丢捕获，取消无额外写入，右移窗口 2/2 保持捕获。final/ 短拖 60/60 末点匹配，Q6 性能 FAIL。真人设备未验收。

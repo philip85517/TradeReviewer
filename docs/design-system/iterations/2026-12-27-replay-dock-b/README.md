@@ -1,5 +1,7 @@
 # 复盘页 B 版设计 · 看图为主，交易列表停靠在左侧
 
+[剩余八项及完整历史复核](RECHECK-8.md)已通过，41 个文件 681/681，未捕获异常 0 次。重复查看完整历史不再多写草稿。整体推送仍暂缓。
+
 [32 项新增测试复核](RECHECK-32.md)已逐项通过，整体验收仍有未通过项。
 
 **已选 B，候选版整体验收未通过。** [版本复核与验收边界](RELEASE-REVIEW.md) · [实施记录](implementation/README.md) · [逐项证据](implementation/DESIGN-COVERAGE.md) · [阶段验收](implementation/ACCEPTANCE.md)

@@ -1990,12 +1990,13 @@
   }
 }
 
-/* When More explicitly yields the narrow plan panel, the chart keeps its
+/* The B footer uses a popover and needs the full chart height as its anchor.
+   When the legacy More panel explicitly yields the narrow plan panel, the chart keeps its
    220px trend floor and the replay bar receives the remaining main height.
    Plan visibility itself is stateful (hidden/aria-expanded); this rule only
    prevents a closed plan grid item from consuming the yielded space. */
 @container recall-work (max-width: 1105px) {
-  .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="true"]) > .recall-chart-and-plan {
+  .recall-main:has(> .recall-replay-bar:not(.recall-b-footer) > .recall-replay-more[data-open="true"]) > .recall-chart-and-plan {
     flex: 0 0 220px;
     height: 220px;
     min-height: 220px;
@@ -2003,9 +2004,9 @@
     overflow: hidden;
   }
 
-  .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="true"]) > .recall-chart-and-plan .recall-chart-shell,
-  .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="true"]) > .recall-chart-and-plan .recall-chart-shell .drawing-toolbar,
-  .recall-main:has(> .recall-replay-bar > .recall-replay-more[data-open="true"]) > .recall-chart-and-plan .chart-stage {
+  .recall-main:has(> .recall-replay-bar:not(.recall-b-footer) > .recall-replay-more[data-open="true"]) > .recall-chart-and-plan .recall-chart-shell,
+  .recall-main:has(> .recall-replay-bar:not(.recall-b-footer) > .recall-replay-more[data-open="true"]) > .recall-chart-and-plan .recall-chart-shell .drawing-toolbar,
+  .recall-main:has(> .recall-replay-bar:not(.recall-b-footer) > .recall-replay-more[data-open="true"]) > .recall-chart-and-plan .chart-stage {
     height: 220px;
     min-height: 220px;
     max-height: 220px;

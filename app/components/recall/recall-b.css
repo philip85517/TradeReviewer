@@ -32,6 +32,15 @@
   #recall-room .recall-observation, #recall-room .recall-replay-cutoff { gap: 8px; }
 }
 
+/* Keep the exit visible beside the read-only state without scrolling. */
+@container recall-room (width < 560px) {
+  #recall-room .recall-observation:has(.recall-history-copy) {
+    margin-right: min(180px, 44%);
+    .recall-replay-cutoff svg { display: none; }
+    .recall-history-copy { position: absolute; clip-path: inset(50%); }
+  }
+}
+
 #recall-ledger {
   position: absolute; inset: 0 auto 0 44px; width: 240px; z-index: 8;
   background: var(--surface); color: var(--text); border-right: 1px solid #2c3b50;

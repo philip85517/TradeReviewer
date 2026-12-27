@@ -57,6 +57,7 @@ export function StrategyAttributionPanel({ ids, position: positionRef, open, out
         if (!response.ok) throw new Error();
         const report: StrategyAttributionResponse = await response.json();
         if (controller.signal.aborted) return;
+        if (!Array.isArray(report?.episodes)) throw new Error("Invalid strategy attribution response");
         if (positionRef.current) {
           setFilter(positionRef.current.filter);
           restore(positionRef.current.outcomeView);

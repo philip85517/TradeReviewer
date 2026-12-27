@@ -678,12 +678,28 @@ describe("TradeReviewWorkspace", () => {
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input) => String(input) === "/api/storage/tradingview-account-migration/aliases"
-        ? Response.json({ aliases: [] })
-        : {
-            ok: true,
-            json: async () => nextFrame,
-          }),
+      vi.fn(async (input, init) => {
+        const path = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (path === "/api/storage/tradingview-account-migration/aliases") return Response.json({ aliases: [] });
+        if (method === "GET" && path === "/api/strategy/attribution") {
+          return Response.json({
+            version: 1,
+            generatedAt: "2026-09-20T00:00:00.000Z",
+            episodes: [],
+            groups: [],
+            exclusions: [],
+          });
+        }
+        if (method === "GET" && path === "/api/strategy") return Response.json([]);
+        if (path === "/api/strategy/attribution" || path === "/api/strategy") {
+          return new Response(null, { status: 405 });
+        }
+        return {
+          ok: true,
+          json: async () => nextFrame,
+        };
+      }),
     );
     mockDispatcher.mockReset();
     mockEnrichment.mockReset();
@@ -764,11 +780,12 @@ describe("TradeReviewWorkspace", () => {
     const navigation = await screen.findByRole("navigation", { name: "主导航" });
     const analysis = within(navigation).getByRole("button", { name: "分析" });
     await user.click(await screen.findByRole("tab", { name: "模式分析" }));
+    await settleWorkspaceImports();
     const insights = () => within(screen.getByRole("region", { name: "模式洞察" }));
     await user.selectOptions(insights().getByLabelText("总结日期范围"), "custom");
     fireEvent.change(insights().getByLabelText("开始日期"), { target: { value: "2026-09-08" } });
     fireEvent.change(insights().getByLabelText("结束日期"), { target: { value: "2026-09-11" } });
-    await user.click(screen.getByRole("tab", { name: "市场" }));
+    await user.click(await insights().findByRole("tab", { name: "市场" }));
     const market = () => within(screen.getByRole("article", { name: "美股收益结构" }));
     await user.click(market().getByText("收益桶明细"));
     const point = () => market().getByRole("button", { name: /非持平胜率.*2 个回合/ });
@@ -808,7 +825,8 @@ describe("TradeReviewWorkspace", () => {
     await screen.findByRole("heading", { name: "分析", level: 1 });
     await user.click(screen.getByLabelText("打开待处理事项", { selector: "button" }));
     await user.click(within(screen.getByRole("dialog", { name: "待处理事项" })).getByRole("button", { name: /已平仓待复盘/ }));
-    const backToAnalysis = await screen.findByText("返回分析", { selector: "button" });
+    await settleWorkspaceImports();
+    const backToAnalysis = await screen.findByRole("button", { name: "返回分析" });
     expect(backToAnalysis).toHaveAccessibleName("返回分析");
     expect(within(navigation).getByRole("button", { current: "page" })).toHaveAccessibleName("分析");
     await user.click(backToAnalysis);
@@ -819,10 +837,13 @@ describe("TradeReviewWorkspace", () => {
     await screen.findByRole("heading", { name: "数据", level: 1 });
     await user.click(screen.getByLabelText("打开待处理事项", { selector: "button" }));
     await user.click(within(screen.getByRole("dialog", { name: "待处理事项" })).getByRole("button", { name: /已平仓待复盘/ }));
-    expect(await screen.findByText("返回数据", { selector: "button" })).toHaveAccessibleName("返回数据");
+    await settleWorkspaceImports();
+    const backToData = await screen.findByRole("button", { name: "返回数据" });
+    expect(backToData).toHaveAccessibleName("返回数据");
     expect(within(navigation).getByRole("button", { current: "page" })).toHaveAccessibleName("数据");
     mockRecallRepository.saveError = new Error("review save unavailable");
-    await user.click(await screen.findByLabelText("展开复盘导航，切换到标准布局", { selector: "button" }));
+    await user.click(screen.getByRole("button", { name: "展开交易列表" }));
+    await user.click(screen.getByRole("button", { name: "决策记录" }));
     await user.click(within(screen.getByLabelText("回合与决策导航")).getByRole("button", { name: /全局总结/ }));
     await user.click(within(screen.getByRole("complementary", { name: "主导航" })).getByRole("button", { name: "设置" }));
     expect(await screen.findByText("复盘草稿保存失败 · 未收到服务端确认")).toBeInTheDocument();
@@ -830,8 +851,8 @@ describe("TradeReviewWorkspace", () => {
     expect(within(navigation).getByRole("button", { current: "page" })).toHaveAccessibleName("数据");
     mockRecallRepository.saveError = undefined;
     await user.click(screen.getByLabelText("重试保存复盘草稿", { selector: "button" }));
-    expect(await screen.findByText("已保存")).toBeInTheDocument();
-    await user.click(screen.getByText("返回数据", { selector: "button" }));
+    expect(await screen.findByRole("status", { name: "已保存" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "返回数据" }));
     expect(await screen.findByRole("heading", { name: "数据", level: 1 })).toBeInTheDocument();
     expect(screen.getByLabelText("打开待处理事项", { selector: "button" })).toHaveFocus();
   });
@@ -5294,7 +5315,10 @@ describe("TradeReviewWorkspace", () => {
     for (const tool of screen.getAllByRole("button", { name: "趋势线" })) expect(tool).toBeEnabled();
     expect(screen.getByLabelText("阶段快照")).toBeInTheDocument();
     expect(screen.queryByText("当前决策首笔成交")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "持仓过程" }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "复盘阶段" }),
+      "holding",
+    );
     expect(await screen.findByText("当前决策首笔成交")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "切换到 15m" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "切换到 15m" })).toHaveClass("active"));
@@ -5304,7 +5328,7 @@ describe("TradeReviewWorkspace", () => {
     expect(
       screen.queryByLabelText("导入股票成交详情"),
     ).not.toBeInTheDocument();
-    const cursorBefore = screen.getByText(/行情时间/).textContent;
+    const cursorBefore = screen.getByLabelText(/行情时间/).getAttribute("aria-label");
 
     await user.click(
       screen.getByRole("button", { name: "下一根 K 线" }),
@@ -5312,8 +5336,11 @@ describe("TradeReviewWorkspace", () => {
 
     // A cached imported candle becomes visible at its completed-bar boundary;
     // the first step moves from the daily session cutoff to that boundary.
-    expect(screen.getByText(/行情时间/).textContent).toContain("01-02 10:15");
-    expect(screen.getByText(/行情时间/).textContent).not.toBe(cursorBefore);
+    expect(screen.getByLabelText(/行情时间/)).toHaveAttribute(
+      "aria-label",
+      expect.stringContaining("2025-01-02 10:15:00"),
+    );
+    expect(screen.getByLabelText(/行情时间/).getAttribute("aria-label")).not.toBe(cursorBefore);
 
     await user.click(
       screen.getByRole("button", { name: "下一根 K 线" }),
@@ -5357,16 +5384,21 @@ describe("TradeReviewWorkspace", () => {
       screen.getByRole("region", { name: "15m 行情详情" }),
     ).toHaveTextContent("15m、1h、4h");
     await user.click(screen.getByRole("button", { name: "图表设置" }));
-    await user.click(screen.getByRole("checkbox", { name: "显示成交量" }));
-    expect(document.querySelector(".chart-stage")).toHaveAttribute(
+    const volumeToggle = screen.getByRole("checkbox", { name: "显示成交量" });
+    expect(volumeToggle).not.toBeChecked();
+    await user.click(volumeToggle);
+    await waitFor(() => expect(document.querySelector(".chart-stage")).toHaveAttribute(
       "data-show-volume",
-      "false",
-    );
-    expect(screen.getByRole("button", { name: "图层" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "图层" })).toHaveAttribute(
-      "title",
-      "当前没有可管理绘图",
-    );
+      "true",
+    ));
+    expect(volumeToggle).toBeChecked();
+    const layersButton = screen.getByRole("button", { name: "打开图层管理" });
+    expect(layersButton).toBeEnabled();
+    await user.click(layersButton);
+    const layersPanel = screen.getByRole("region", { name: "绘图图层面板" });
+    expect(layersPanel).toHaveTextContent("暂无绘图图层");
+    await user.click(within(layersPanel).getByRole("button", { name: "关闭绘图图层" }));
+    expect(screen.queryByRole("region", { name: "绘图图层面板" })).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "进入全屏" }),
     ).toHaveAttribute("title", "浏览器不支持全屏");
@@ -5459,9 +5491,9 @@ describe("TradeReviewWorkspace", () => {
     // snapshot controls; detailed autosave/finalization is covered by the
     // dedicated RecallWorkspace tests.
     expect(screen.getByLabelText("阶段快照")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "留存当前快照" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "保存快照" })).toBeEnabled();
     openMoreRecords();
-    expect(screen.getByRole("button", { name: "保存并完成回合复盘" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "完成本次复盘…" })).toBeEnabled();
     expectOnlyLocalFxFetches();
   });
 
@@ -6985,18 +7017,20 @@ describe("TradeReviewWorkspace", () => {
     render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
     await user.click(screen.getByRole("button", { name: "交易库" }));
+    await settleWorkspaceImports();
     await user.click(screen.getByRole("tab", { name: "按标的浏览" }));
     const xpevStock = await screen.findByRole("button", { name: /^(展开|收起)小鹏汽车交易回合（[^，]+，[^）]+）$/ });
     if (xpevStock.getAttribute("aria-expanded") !== "true") await user.click(xpevStock);
     await user.click(
       await screen.findByRole("button", { name: /^打开小鹏汽车第\d+次交易/ }),
     );
+    await settleWorkspaceImports();
 
     expect(await screen.findByLabelText("图表工具栏")).toBeInTheDocument();
     expect(screen.getByLabelText("阶段快照")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "交易回合" })).toHaveValue(episode.id);
     expect(screen.queryByText(/有成交找不到对应 K 线/)).not.toBeInTheDocument();
-    const retainButton = screen.getByRole("button", { name: "留存当前快照" });
+    const retainButton = screen.getByRole("button", { name: "保存快照" });
     expect(retainButton).toBeEnabled();
     expectOnlyLocalFxFetches();
   });

@@ -1822,6 +1822,28 @@ it("leaves explicit full history when a chart execution is selected", async () =
   expect(screen.getByTestId("review-chart")).not.toHaveAttribute("data-execution-cursor");
 });
 
+it("persists the first full-history exposure once and keeps repeated views read-only", async () => {
+  const initial = createRecallDocument(episode);
+  const repository = repositoryFor(initial);
+  renderRecall(episode, initial, repository);
+  await settleLoad();
+
+  await openFullHistory();
+  await waitFor(() => expect(repository.save).toHaveBeenCalledTimes(1), { timeout: 3000 });
+  const firstSaved = repository.save.mock.calls[0]![0] as RecallDocument;
+  expect(firstSaved.working.hasSeenFuture).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "返回回放" }));
+  await settleLoad();
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
+  expect(repository.save).toHaveBeenCalledTimes(1);
+
+  await openFullHistory();
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
+  expect(repository.save).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("完整历史")).toBeInTheDocument();
+});
+
 it("marks future exposure when an early view opens a later holding snapshot", async () => {
   const episode = episodeWithExecutions("holding-exposure");
   const initial = documentWithLaterHoldingSnapshot(episode);

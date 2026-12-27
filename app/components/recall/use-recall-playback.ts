@@ -165,8 +165,13 @@ export function useRecallPlayback({
       historyReplayBackupRef.current = null;
       return;
     }
-    setDocument(current => current ? { ...current, working: { ...current.working, hasSeenFuture: true } } : current);
-    markDirty();
+    if (document && !document.working.hasSeenFuture) {
+      setDocument(current => {
+        if (!current || current.working.hasSeenFuture) return current;
+        return { ...current, working: { ...current.working, hasSeenFuture: true } };
+      });
+      markDirty();
+    }
     // Keep the actual zoom from just before opening history, including
     // windows for other periods if the user navigates away inside history.
     const viewport = readWorkingViewport();

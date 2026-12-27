@@ -1083,7 +1083,7 @@ describe("TradeReviewWorkspace", () => {
         showDemo={false}
       />,
     );
-    const library = await screen.findByRole("region", { name: "交易库" });
+    const library = await screen.findByRole("region", { name: "交易库" }, { timeout: 10000 });
     await user.click(within(library).getByRole("tab", { name: "按标的浏览" }));
     await user.click(
       within(library).getByRole("button", { name: /^展开名称待行情源补充交易回合（[^，]+，[^）]+）$/ }),
@@ -1092,6 +1092,7 @@ describe("TradeReviewWorkspace", () => {
       within(library).getByRole("button", { name: /^打开名称待行情源补充第\d+次交易/ }),
     );
     await screen.findByLabelText("图表工具栏", {}, { timeout: 10000 });
+    await user.click(screen.getByRole("button", { name: "复盘工具" }));
     await user.click(screen.getByRole("button", { name: "检查/修复数据" }));
     const repairDialog = await screen.findByRole("dialog", { name: "检查与修复当前股票数据" });
     await user.click(within(repairDialog).getByRole("button", { name: "查看完整数据并暂停复盘" }));
@@ -1666,7 +1667,8 @@ describe("TradeReviewWorkspace", () => {
       }),
     );
 
-    await user.click(await screen.findByRole("button", { name: "打开股票列表" }));
+    await user.click(await screen.findByRole("button", { name: "复盘工具" }, { timeout: 10000 }));
+    await user.click(screen.getByRole("button", { name: "打开股票列表" }));
     const stockSidebar = screen.getByRole("heading", { name: "我的交易" }).closest("aside");
     expect(stockSidebar).not.toBeNull();
     await waitFor(() => expect(storage.mergeExecutions).toHaveBeenCalledWith({
@@ -1856,7 +1858,7 @@ describe("TradeReviewWorkspace", () => {
     );
     expect(await screen.findByLabelText("图表工具栏")).toBeInTheDocument();
     expect(screen.queryByText("当前决策首笔成交")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "持仓过程" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "复盘阶段" }), "holding");
     expect(await screen.findByText("当前决策首笔成交")).toBeInTheDocument();
     expect(document.querySelector(".recall-selected-fill")).toHaveTextContent(
       "买 100 @ 11",
@@ -2027,7 +2029,7 @@ describe("TradeReviewWorkspace", () => {
 
     expect(await screen.findByLabelText("图表工具栏")).toBeInTheDocument();
     expect(screen.queryByText("当前决策首笔成交")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "持仓过程" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "复盘阶段" }), "holding");
     expect(await screen.findByText("当前决策首笔成交")).toBeInTheDocument();
     expect(document.querySelector(".recall-selected-fill")).toHaveTextContent(
       "买 100 @ 10",
@@ -2162,7 +2164,7 @@ describe("TradeReviewWorkspace", () => {
       await screen.findByLabelText("图表工具栏"),
     ).toBeInTheDocument();
     expect(screen.queryByText("当前决策首笔成交")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "持仓过程" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "复盘阶段" }), "holding");
     expect(await screen.findByText("当前决策首笔成交")).toBeInTheDocument();
     expect(document.querySelector(".recall-selected-fill")).toHaveTextContent(
       "买 50 @ 10",

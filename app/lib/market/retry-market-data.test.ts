@@ -1,3 +1,4 @@
+import { summarizePersistedMarketDataJobs } from "./refresh-summary";
 import { describe, expect, it } from "vitest";
 
 import type { MarketDataJob } from "../storage/market-data-jobs";
@@ -101,4 +102,21 @@ describe("retry-market-data", () => {
     })).rejects.toThrow("行情更新未开始");
     expect(jobRead).toBe(false);
   });
+});
+
+it("only treats deliberately inapplicable hourly intervals as terminal", () => {
+  const saved = job({ status: "complete", intervals: [
+    { interval: "1D", status: "complete" },
+    { interval: "1h", status: "not-requested", reason: "no-eligible-hours" },
+  ] });
+  expect(checkMarketDataRetryJob(saved, "historical").status).toBe("ready");
+  expect(summarizePersistedMarketDataJobs([saved]).unfinished).toBe(0);
+  for (const interval of [
+    { interval: "1h", status: "not-requested" },
+    { ...saved.intervals[1], coverageStart: "2021-06-25T13:30:00.000Z" },
+  ] as const) {
+    const interrupted = { ...saved, intervals: [saved.intervals[0]!, interval] };
+    expect(checkMarketDataRetryJob(interrupted, "historical").status).toBe("unfinished");
+    expect(summarizePersistedMarketDataJobs([interrupted]).unfinished).toBe(1);
+  }
 });

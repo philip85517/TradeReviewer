@@ -1,3 +1,5 @@
+import { noEligibleHours } from "../../lib/storage/market-job-contract";
+import { verifiedSessionExclusion } from "../../lib/market/verified-nontrading";
 import type { LiveDirectoryBootstrap } from "../../lib/storage/sqlite-contracts";
 import { createImmutableDailyCandles } from "../../lib/market/immutable-daily-candles";
 import { checkedHoldingQuotes, type MarketProjection } from "../../lib/market/library-market-client";
@@ -21,6 +23,7 @@ import {
 import { requiredMarketDataRange } from "../../lib/market/sync-range";
 import { CalendarOutOfRangeError } from "../../lib/market/calendar";
 import { statementReplayBounds } from "../../lib/market/statement-range";
+import { clipVerifiedListingDailyRange, clipVerifiedListingIntradayRange } from "../../lib/market/verified-listing-window";
 import type {
   HomeMarketReadPriority,
   HomeMarketReadScheduler,
@@ -100,6 +103,9 @@ export function liveLibraryMarketLabel(
       : quote?.hasCoverage && quote.dailyStatus === "complete";
     if (!verified) dailyLabel = dailyRead || quote ? "覆盖未确认" : "正在核对行情";
   }
+  if (hourly === "not-requested" && noEligibleHours(job?.intervals.find(item => item.interval === "1h"))) {
+    hourlyLabel = "不适用（无正盘时段）";
+  }
   const hourlyComplete = hourly === "complete" || hourly === "ready";
   if (state?.intradayInterval === "15m" &&
       (hourlyComplete || hourly === "partial" || hourly === "stale" || hourly === "latest-available")) {
@@ -122,7 +128,7 @@ export function isUnfinishedMarketDataJob(job: MarketDataJob | undefined) {
         job.intervals.some(
           (interval) =>
             interval.status === "syncing" ||
-            interval.status === "not-requested",
+            (interval.status === "not-requested" && !noEligibleHours(interval)),
         )),
   );
 }
@@ -255,20 +261,20 @@ export function initialHoldingBatch(page: LiveDirectoryBootstrap, now: Date) {
 export function marketRanges(summary: MarketHistorySource, openHint?: boolean) {
   const market = supportedMarket(summary.instrument.market);
   const bounds = "executions" in summary ? statementReplayBounds(summary, openHint) : summary;
-  const daily = requiredMarketDataRange(
+  const daily = clipVerifiedListingDailyRange(summary.instrument, requiredMarketDataRange(
     bounds.firstAt,
     bounds.lastAt,
     {
       open: bounds.open,
       market,
     },
-  );
+  ));
   return {
     daily,
-    intraday: {
+    intraday: clipVerifiedListingIntradayRange(summary.instrument, {
       startTime: `${daily.startDate}T00:00:00.000Z`,
       endTime: `${daily.endDate}T23:59:59.999Z`,
-    } satisfies IntradayTimeRange,
+    } satisfies IntradayTimeRange),
   };
 }
 
@@ -341,8 +347,9 @@ export async function readInstrumentMarketState(
         ]).then(([candles, coverage]) => ({ candles, coverage }));
     const { candles: daily, coverage: dailyCoverage } = dailyResult;
     if (signal?.aborted) throw signal.reason ?? new DOMException("行情读取已取消", "AbortError");
+    const exclude = verifiedSessionExclusion(summary.instrument, ranges.daily);
     const normalizedDailyCoverage = market
-      ? normalizeProviderLatestTails(market, reconcileDailyCoverage(market, ranges.daily, dailyCoverage, daily), daily)
+      ? normalizeProviderLatestTails(market, reconcileDailyCoverage(market, ranges.daily, dailyCoverage, daily, exclude), daily, exclude)
       : dailyCoverage;
     return {
       ...emptyMarketState(),
@@ -362,12 +369,26 @@ export async function readInstrumentMarketState(
     const readInterval = async (
       interval: NativeIntradayInterval,
     ): Promise<{ candles: MarketCandleRecord[]; coverage: IntervalCoverageSegment[] }> => {
+      // No eligible regular-market window is a real result for a verified
+      // prelisting episode. Do not widen it back to ranges.intraday and do
+      // not trigger a misleading 15m fallback request.
+      if (intradayRanges.length === 0) return { candles: [], coverage: [] };
+      // Keep one historical envelope read for chart context even when the
+      // eligible plan contains disjoint episode windows.
+      const startTime = intradayRanges.reduce(
+        (earliest, range) => range.startTime < earliest ? range.startTime : earliest,
+        intradayRanges[0]!.startTime,
+      );
+      const endTime = intradayRanges.reduce(
+        (latest, range) => range.endTime > latest ? range.endTime : latest,
+        intradayRanges[0]!.endTime,
+      );
       const intervalKey = [
         "intraday",
         summary.instrument.id,
         interval,
-        ranges.intraday.startTime,
-        ranges.intraday.endTime,
+        startTime,
+        endTime,
       ].join(":");
       if (repository.getIntervalMarketData) {
         return scheduleRead(
@@ -375,8 +396,8 @@ export async function readInstrumentMarketState(
           (readSignal) => repository.getIntervalMarketData!(
             summary.instrument.id,
             interval,
-            ranges.intraday.startTime,
-            ranges.intraday.endTime,
+            startTime,
+            endTime,
             readSignal,
           ),
           signal,
@@ -388,8 +409,8 @@ export async function readInstrumentMarketState(
           (readSignal) => repository.getCandles(
             summary.instrument.id,
             interval,
-            ranges.intraday.startTime,
-            ranges.intraday.endTime,
+            startTime,
+            endTime,
             readSignal,
           ),
           signal,
@@ -415,6 +436,9 @@ export async function readInstrumentMarketState(
         selected.coverage,
       ),
       intradayCoverage: selected.coverage,
+      ...(intradayRanges.length === 0
+        ? { intradayMessage: "1 小时行情无可核实的正盘时段（未请求）" }
+        : {}),
     };
   };
 

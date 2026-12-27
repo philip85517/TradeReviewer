@@ -23,6 +23,11 @@ const REGULAR_MARKET_SESSION_CLOSES = {
  * early-close coverage beyond its sources.
  *
  * Sources:
+ * - NYSE Group 2017 and 2020–2022 early closes:
+ *   https://ir.theice.com/press/news-details/2016/NYSE-Group-Announces-2017-Holiday-and-Early-Closings-Calendar/default.aspx
+ *   https://ir.theice.com/press/news-details/2019/NYSE-Group-Announces-2020-2021-and-2022-Holiday-and-Early-Closings-Calendar/default.aspx
+ * - NYSE Group 2023–2025 holiday and early-closing calendar:
+ *   https://ir.theice.com/press/news-details/2022/NYSE-Group-Announces-2023-2024-and-2025-Holiday-and-Early-Closings-Calendar/default.aspx
  * - NYSE 2026 calendar:
  *   https://www.nyse.com/trade/hours-calendars?ecid=psgonsgcgaen1n
  * - HKEX 2026 securities calendar (CE_SEHK_CT_075_2025, p. 2):
@@ -38,6 +43,20 @@ const EARLY_MARKET_SESSION_CLOSES: Partial<
   Record<SupportedMarket, Record<string, string>>
 > = {
   US: {
+    "2017-07-03": "13:00:00",
+    "2017-11-24": "13:00:00",
+    "2020-11-27": "13:00:00",
+    "2020-12-24": "13:00:00",
+    "2021-11-26": "13:00:00",
+    "2022-11-25": "13:00:00",
+    "2023-07-03": "13:00:00",
+    "2023-11-24": "13:00:00",
+    "2024-07-03": "13:00:00",
+    "2024-11-29": "13:00:00",
+    "2024-12-24": "13:00:00",
+    "2025-07-03": "13:00:00",
+    "2025-11-28": "13:00:00",
+    "2025-12-24": "13:00:00",
     "2026-11-27": "13:00:00",
     "2026-12-24": "13:00:00",
     "2027-11-26": "13:00:00",
@@ -73,7 +92,7 @@ function hasVerifiedSessionSchedule(
   );
 }
 
-function marketSessionClose(
+export function marketSessionClose(
   market: SupportedMarket,
   date: string,
 ) {

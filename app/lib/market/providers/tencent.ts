@@ -38,6 +38,18 @@ type TencentEnvelope = {
   data?: unknown;
 };
 
+const TENCENT_DAILY_ENDPOINTS = [
+  "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+  "https://ifzq.gtimg.cn/appstock/app/fqkline/get",
+] as const;
+
+function isCancellationError(error: unknown) {
+  return error instanceof DOMException
+    ? error.name === "AbortError" || error.name === "TimeoutError"
+    : error instanceof Error &&
+        (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
 function tencentSymbolData(value: unknown, providerSymbol: string) {
   const data = (value as TencentEnvelope)?.data;
   if (!data || typeof data !== "object" || Array.isArray(data)) {
@@ -90,6 +102,29 @@ function normalizeTencentLocalTimestamp(value: string) {
   return value;
 }
 
+function tencentIntradayEnd(
+  request: IntradayCandleRequest,
+  timeZone: string,
+) {
+  if (request.interval !== "1h" ||
+      (request.market !== "CN-SH" && request.market !== "CN-SZ")) {
+    return "";
+  }
+  // Tencent treats the m60 date argument as an exclusive local-time upper
+  // bound. Add one full bar and one minute so a bar starting at endTime is
+  // included without changing the request contract for other markets.
+  const exclusiveEnd = new Date(
+    Date.parse(request.endTime) + 61 * 60 * 1000,
+  );
+  return utcIsoToMarketLocal(exclusiveEnd.toISOString(), timeZone)
+    .replace(/[-: ]/g, "")
+    .slice(0, 12);
+}
+
+function shiftUtc(timestamp: string, milliseconds: number) {
+  return new Date(Date.parse(timestamp) + milliseconds).toISOString();
+}
+
 export function parseTencentDaily(
   value: unknown,
   providerSymbol: string,
@@ -123,6 +158,19 @@ export function parseTencentIntraday(
     throw new Error("腾讯行情响应格式已变化");
   }
 
+  const closeLabels = new Set(
+    rows.flatMap((row) =>
+      Array.isArray(row) && typeof row[0] === "string"
+        ? [normalizeTencentLocalTimestamp(row[0]).slice(11, 16)]
+        : [],
+    ),
+  );
+  const confirmedMainlandCloseLabels = interval === "1h" &&
+    timeZone === "Asia/Shanghai" &&
+    ["10:30", "11:30", "14:00", "15:00"].every((label) =>
+      closeLabels.has(label),
+    );
+
   return rows.map((row) => {
     if (
       !Array.isArray(row) ||
@@ -132,11 +180,15 @@ export function parseTencentIntraday(
       throw new Error("腾讯行情响应格式已变化");
     }
     const [localTimestamp, open, close, high, low, volume] = row as string[];
-    return {
-      timestamp: marketLocalTimestampToIso(
+    const sourceTimestamp = marketLocalTimestampToIso(
         normalizeTencentLocalTimestamp(localTimestamp),
         timeZone,
-      ),
+      );
+    return {
+      timestamp: confirmedMainlandCloseLabels
+        ? shiftUtc(sourceTimestamp, -60 * 60 * 1000)
+        : sourceTimestamp,
+      ...(confirmedMainlandCloseLabels ? { knowledgeAt: sourceTimestamp } : {}),
       open,
       high,
       low,
@@ -170,33 +222,43 @@ export class TencentProvider implements MarketDataProvider {
         "500",
         "",
       ].join(",");
-      const response = await fetcher(
-        `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${encodeURIComponent(params)}`,
-      );
-      const value = await readProviderJson(response, "腾讯行情");
-      let candles: ProviderDailyCandle[];
-      try {
-        candles = parseTencentDaily(value, providerSymbol);
-        validateProviderCandles(
+      for (const [endpointIndex, endpoint] of TENCENT_DAILY_ENDPOINTS.entries()) {
+        let response: Response;
+        try {
+          response = await fetcher(
+            `${endpoint}?param=${encodeURIComponent(params)}`,
+          );
+        } catch (error) {
+          if (isCancellationError(error)) throw error;
+          if (endpointIndex === 0 && error instanceof TypeError) continue;
+          throw error;
+        }
+        if (endpointIndex === 0 && response.status === 501) continue;
+        const value = await readProviderJson(response, "腾讯行情");
+        let candles: ProviderDailyCandle[];
+        try {
+          candles = parseTencentDaily(value, providerSymbol);
+          validateProviderCandles(
+            candles,
+            request.startDate,
+            request.endDate,
+          );
+        } catch (error) {
+          throw new MarketDataProviderError(
+            "invalid-response",
+            error instanceof Error ? error.message : "腾讯行情响应无效",
+          );
+        }
+        if (candles.length === 0) break;
+        return {
+          provider: this.id,
+          providerSymbol,
+          fetchedAt: new Date().toISOString(),
           candles,
-          request.startDate,
-          request.endDate,
-        );
-      } catch (error) {
-        throw new MarketDataProviderError(
-          "invalid-response",
-          error instanceof Error ? error.message : "腾讯行情响应无效",
-        );
+          warnings:
+            candles.length >= 500 ? ["provider-history-limit"] : [],
+        };
       }
-      if (candles.length === 0) continue;
-      return {
-        provider: this.id,
-        providerSymbol,
-        fetchedAt: new Date().toISOString(),
-        candles,
-        warnings:
-          candles.length >= 500 ? ["provider-history-limit"] : [],
-      };
     }
     throw new MarketDataProviderError(
       "no-data",
@@ -212,7 +274,7 @@ export class TencentProvider implements MarketDataProvider {
     let noDataReason: string | undefined;
     const timeZone = marketTimeZone(request.market);
     utcIsoToMarketLocal(request.startTime, timeZone);
-    utcIsoToMarketLocal(request.endTime, timeZone);
+    const end = tencentIntradayEnd(request, timeZone);
     for (const providerSymbol of providerSymbolCandidates(
       this.id,
       request.market,
@@ -221,12 +283,24 @@ export class TencentProvider implements MarketDataProvider {
       const params = [
         providerSymbol,
         intradayKey(request.interval),
-        "",
-        "500",
+        end,
+        request.interval === "1h" &&
+            (request.market === "CN-SH" || request.market === "CN-SZ")
+          ? "320"
+          : "500",
       ].join(",");
-      const response = await fetcher(
-        `https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=${encodeURIComponent(params)}`,
-      );
+      const url = `https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=${encodeURIComponent(params)}`;
+      const retryTransientMainlandHourly = request.interval === "1h" &&
+        (request.market === "CN-SH" || request.market === "CN-SZ");
+      let response: Response;
+      try {
+        response = await fetcher(url);
+      } catch (error) {
+        if (!retryTransientMainlandHourly || !(error instanceof TypeError)) throw error;
+        // Only a transport TypeError is retryable. HTTP errors, rate limits,
+        // and abort/timeout errors retain their original semantics.
+        response = await fetcher(url);
+      }
       const value = await readProviderJson(response, "腾讯行情");
       if (isEmptyTencentData(value)) {
         if (isTencentUnsupportedMarketResponse(value, request.market)) {

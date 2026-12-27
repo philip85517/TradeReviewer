@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { putMarketBadge } from "../live-market-badges";
-import type { MarketDataJob } from "../market-data-jobs";
+import { noEligibleHours, type MarketDataJob } from "../market-data-jobs";
 import type {
   CoverageSegment,
   DailyCandleRecord,
@@ -90,6 +90,7 @@ function validateJobInterval(value: unknown): void {
     ["message", "coverageStart", "coverageEnd"],
     "market data job",
   );
+  if (interval.reason !== undefined && !noEligibleHours(interval)) throw new Error("Invalid market data job");
   if (interval.error !== undefined && !isStoredMarketDataErrorDetail(interval.error)) {
     throw new Error("Invalid market data job");
   }

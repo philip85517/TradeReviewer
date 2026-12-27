@@ -53,10 +53,32 @@ type ProviderRouterOptions = {
   baostockProvider?: MarketDataProvider;
 };
 
-function shouldFallBackOnEmptyTigerResult(
-  result: ProviderCandleResult,
+// The intraday endpoint has a 12 second request budget.  Keep a slow, but
+// known-good source such as Yahoo useful while bounding the legacy sources
+// that otherwise consume the whole route budget before fallback can run.
+const INTRADAY_PROVIDER_TIMEOUTS_MS: Partial<Record<MarketDataProvider["id"], number>> = {
+  tencent: 4_500,
+  eastmoney: 1_500,
+  sina: 2_500,
+  baidu: 2_500,
+  baostock: 5_000,
+  tiger: 6_000,
+  yahoo: 6_000,
+};
+const INTRADAY_ROUTE_BUDGET_MS = 11_000;
+
+function intradayProviderTimeout(
+  provider: MarketDataProvider,
+  request: { market: string; interval?: string },
 ) {
-  return result.provider === "tiger" && result.candles.length === 0;
+  if (
+    provider.id === "tencent" &&
+    request.interval === "1h" &&
+    (request.market === "CN-SH" || request.market === "CN-SZ")
+  ) {
+    return 3_000;
+  }
+  return INTRADAY_PROVIDER_TIMEOUTS_MS[provider.id] ?? 2_000;
 }
 
 function likelySparseHourlyResult(
@@ -74,51 +96,94 @@ function likelySparseHourlyResult(
   return spanDays >= 3 && result.candles.length < Math.ceil(spanDays * 2);
 }
 
-async function fetchWithProviderFallback<
+export async function fetchWithProviderFallback<
   Request extends { market: string },
   Result extends ProviderCandleResult,
 >(
   providers: MarketDataProvider[],
   request: Request,
-  run: (provider: MarketDataProvider, request: Request) => Promise<Result>,
+  fetcher: typeof fetch,
+  run: (
+    provider: MarketDataProvider,
+    request: Request,
+    fetcher: typeof fetch,
+    signal?: AbortSignal,
+  ) => Promise<Result>,
   signal?: AbortSignal,
   shouldTryNext?: (result: Result, request: Request) => boolean,
 ) {
   const failures: string[] = [];
   const providerErrors: MarketDataProviderError[] = [];
   let bestPartial: Result | undefined;
-  for (const [index, provider] of providers.entries()) {
+  const routeDeadline = Date.now() + INTRADAY_ROUTE_BUDGET_MS;
+  for (const provider of providers) {
     signal?.throwIfAborted();
+    const remainingBudget = routeDeadline - Date.now();
+    if (remainingBudget <= 0) break;
     if (!provider.supports(request.market as DailyCandleRequest["market"])) {
       continue;
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onCallerAbort: (() => void) | undefined;
     try {
-      const result = await run(provider, request);
+      const controller = new AbortController();
+      const attempt = signal
+        ? AbortSignal.any([controller.signal, signal])
+        : controller.signal;
+      // Provider adapters historically do not all pass their signal to
+      // fetch(). Wrapping the fetcher here makes the per-source deadline
+      // effective without changing the provider API, including for Yahoo's
+      // two-host retry.
+      const boundedFetch: typeof fetch = (input, init) => {
+        attempt.throwIfAborted();
+        return fetcher(input, {
+          ...init,
+          signal: init?.signal
+            ? AbortSignal.any([init.signal, attempt])
+            : attempt,
+        });
+      };
+      const callerAbort = signal
+        ? new Promise<never>((_, reject) => {
+            onCallerAbort = () => reject(signal.reason);
+            signal.addEventListener("abort", onCallerAbort, { once: true });
+            if (signal.aborted) onCallerAbort();
+          })
+        : undefined;
+      const result = await Promise.race([
+        run(provider, request, boundedFetch, attempt),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort(new DOMException("source timeout", "TimeoutError"));
+            reject(
+              new MarketDataProviderError(
+                "source-timeout",
+                `${provider.id}响应超时`,
+              ),
+            );
+          }, Math.min(intradayProviderTimeout(provider, request), remainingBudget));
+        }),
+        ...(callerAbort ? [callerAbort] : []),
+      ]);
       signal?.throwIfAborted();
-      const hasNextProvider = providers
-        .slice(index + 1)
-        .some((candidate) =>
-          candidate.supports(request.market as DailyCandleRequest["market"]),
-        );
-      if (shouldTryNext?.(result, request) && hasNextProvider) {
-        if (result.provider === "tiger" && result.candles.length === 0) {
+      if (result.candles.length === 0 || shouldTryNext?.(result, request)) {
+        if (result.candles.length === 0) {
           const noDataError = new MarketDataProviderError(
             "no-data",
             `${provider.id}未返回该股票数据`,
           );
-          providerErrors.push(noDataError);
-          failures.push(noDataError.message);
+          throw noDataError;
         }
-        if (!bestPartial || result.candles.length > bestPartial.candles.length) {
+        if (!bestPartial || result.candles.length >= bestPartial.candles.length) {
           bestPartial = result;
         }
+        // A sparse final source must not replace a fuller partial collected
+        // earlier. It is retained as a candidate, then resolved after all
+        // eligible sources have had their chance.
         continue;
       }
-      if (shouldTryNext?.(result, request) && result.candles.length === 0) {
-        throw new MarketDataProviderError(
-          "no-data",
-          `${provider.id}未返回该股票数据`,
-        );
+      if (bestPartial && result.candles.length < bestPartial.candles.length) {
+        continue;
       }
       return result;
     } catch (error) {
@@ -132,8 +197,13 @@ async function fetchWithProviderFallback<
             ),
       );
       failures.push(
-        error instanceof Error ? error.message : `${provider.id}失败`,
+        `${provider.id}: ${error instanceof Error ? error.message : `${provider.id}失败`}`,
       );
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal && onCallerAbort) {
+        signal.removeEventListener("abort", onCallerAbort);
+      }
     }
   }
   if (bestPartial && bestPartial.candles.length > 0) return bestPartial;
@@ -197,11 +267,11 @@ export function createProviderRouter(
               ]
           : providers,
         request,
-        (provider, nextRequest) =>
-          provider.fetchIntraday(nextRequest, fetcher, options.signal),
+        fetcher,
+        (provider, nextRequest, boundedFetch, attempt) =>
+          provider.fetchIntraday(nextRequest, boundedFetch, attempt),
         options.signal,
         (result, nextRequest) =>
-          shouldFallBackOnEmptyTigerResult(result) ||
           likelySparseHourlyResult(nextRequest, result),
       ),
   };

@@ -19,7 +19,7 @@ import { FULL_CONTEXT_KEY } from "../home/full-library";
 import { useWorkspaceHistory } from "./use-workspace-history";
 import type { ReviewReturnView } from "./workspace-review-routing";
 
-export type WorkspaceDataTab = "import" | "quality";
+export type WorkspaceDataTab = "market" | "import" | "quality" | "index";
 const labels = {
   home: "首页", library: "交易库", insights: "分析", strategy: "策略", data: "数据", settings: "设置",
 } as const;
@@ -70,7 +70,7 @@ export function useWorkspaceRoomState({
   const [dashboardOpened, setDashboardOpened] = useState(initialDashboardOpened);
   const [settingsOpened, setSettingsOpened] = useState(initialWorkspaceView === "settings");
   const [reviewReturnView, setReviewReturnView] = useState<ReviewReturnView>(initialReviewReturnView);
-  const [dataTab, setDataTab] = useState<WorkspaceDataTab>("import");
+  const [dataTab, setDataTab] = useState<WorkspaceDataTab>();
 
   const recallLeaveGuardRef = useRef<RecallLeaveGuard | null>(null);
   const dataCheckAliveRef = useRef(false);

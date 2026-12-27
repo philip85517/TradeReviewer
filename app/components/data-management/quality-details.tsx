@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type Ref, type ReactNode } from "react";
 
 import { sharedScopeMatchesEntry, type SharedScope } from "../../lib/reviews/shared-scope";
 import { buildTradingRoomModel, createDefaultRoomScope, type RoomScope, type TradingRoomMetadataInput } from "../../lib/reviews/trading-room-scope";
@@ -126,7 +126,7 @@ export function ScopedQualityDetails({
   if (!report) return <div ref={regionRef} className={[styles.panel, styles.waiting, reading && reserveSpace].filter(Boolean).join(" ")}>
     <h2>数据质量明细</h2>
     <p role={accountState === "error" ? "alert" : "status"}>{notice}</p>
-    {reading && <QualityPendingRows includeDetails={sharedScope.nature === "live"} />}
+    {reading && <QualityPendingRows />}
   </div>;
   const { model, heldInstrumentCount, excludedSymbols } = report;
   const unavailable = failed.length ? new Set(failed.map(entry => entry.instrument.id)) : null;
@@ -177,16 +177,38 @@ function idsForIssue(dimension: QualityDetailsProps["model"]["dimensions"][numbe
   return [...dimension.affectedInstrumentIds];
 }
 
+function issueAccountLabel(
+  issue: QualityDetailsProps["model"]["dimensions"][number]["issues"][number],
+  accountLabelsByEpisode?: ReadonlyMap<string, string>,
+): string | undefined {
+  const canonical = issue.episodeId && accountLabelsByEpisode?.get(issue.episodeId);
+  if (canonical) return canonical;
+  return issue.accountSuffix ? `账户尾号${issue.accountSuffix}` : undefined;
+}
+
+function issueScopeLabel(
+  issue: QualityDetailsProps["model"]["dimensions"][number]["issues"][number],
+  accountLabel?: string,
+): string | undefined {
+  if (!accountLabel || !issue.instrumentId) return undefined;
+  return `${issue.instrumentId} · ${accountLabel}`;
+}
+
 function issueActionName(
   dimension: QualityDetailsProps["model"]["dimensions"][number],
   issue: QualityDetailsProps["model"]["dimensions"][number]["issues"][number],
+  scope?: string,
 ): string {
-  if (issue.action === "retry") return `重试${dimension.label}`;
-  if (issue.action === "source-unsupported") return "查看数据源";
-  if (issue.action === "supplement") return dimension.id === "transaction" ? "补充交易数据" : `补充${dimension.label}`;
-  if (issue.action === "open-data-management") return "打开数据管理";
-  const target = issue.instrumentId ?? issue.label;
-  return `查看数据 ${target}`;
+  let action: string;
+  if (issue.action === "retry") action = `重试${dimension.label}`;
+  else if (issue.action === "source-unsupported") action = "查看数据源";
+  else if (issue.action === "supplement") action = dimension.id === "transaction" ? "补充交易数据" : `补充${dimension.label}`;
+  else if (issue.action === "open-data-management") action = "打开数据管理";
+  else action = `查看数据 ${issue.instrumentId ?? issue.label}`;
+  const scopeSuffix = scope && issue.action === "open-data-check" && issue.instrumentId
+    ? scope.replace(`${issue.instrumentId} · `, "")
+    : scope;
+  return scopeSuffix ? `${action} · ${scopeSuffix}` : action;
 }
 
 function hasIssueAction(
@@ -197,8 +219,131 @@ function hasIssueAction(
 }
 
 function denominatorUnit(dimension: QualityDetailsProps["model"]["dimensions"][number]): string {
+  if (dimension.id === "transaction") return "已平仓回合";
   if (dimension.id === "holdings") return "未平仓回合";
+  if (dimension.id === "fx") return "外币回合";
+  return "标的";
+}
+
+function issueUnit(dimension: QualityDetailsProps["model"]["dimensions"][number]): string {
   return dimension.id === "historical" ? "标的" : "回合";
+}
+
+type IssueRange = { first: number; last: number };
+
+/**
+ * Return rows that are completely readable in the list's intersection with
+ * the viewport.  A partially visible row is intentionally left out of the
+ * label, so the next/previous controls will include it in the next group.
+ */
+function visibleIssueRange(node: HTMLUListElement): IssueRange | null {
+  const rows = Array.from(node.children);
+  if (!rows.length) return null;
+  const listRect = node.getBoundingClientRect();
+  const viewportHeight = typeof window === "undefined" ? Number.POSITIVE_INFINITY : window.innerHeight;
+  const clipTop = Math.max(listRect.top, 0);
+  const clipBottom = Math.min(listRect.bottom, viewportHeight);
+  const full = rows.map((row, index) => {
+    const rect = row.getBoundingClientRect();
+    const hasSize = rect.height > 0 || row.getClientRects().length > 0;
+    return hasSize && rect.top >= clipTop - 0.5 && rect.bottom <= clipBottom + 0.5 ? index : -1;
+  }).filter(index => index >= 0);
+  if (full.length) return { first: full[0], last: full[full.length - 1] };
+
+  // A zero-sized DOM (for example during a test render) has no meaningful
+  // viewport range.  Keep the indicator useful without pretending all rows
+  // are visible; the native scrollport still owns actual Home/End behavior.
+  const intersecting = rows.map((row, index) => {
+    const rect = row.getBoundingClientRect();
+    return rect.height > 0 && rect.bottom > clipTop && rect.top < clipBottom ? index : -1;
+  }).filter(index => index >= 0);
+  return intersecting.length ? { first: intersecting[0], last: intersecting[intersecting.length - 1] } : null;
+}
+
+function scrollIssueRow(node: HTMLUListElement, row: Element, align: "start" | "end") {
+  const listRect = node.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+  const viewportHeight = node.clientHeight || listRect.height;
+  if (rowRect.height > 0 && viewportHeight > 0) {
+    const rowTop = node.scrollTop + rowRect.top - listRect.top - node.clientTop;
+    const target = align === "end"
+      ? rowTop - Math.max(0, viewportHeight - rowRect.height)
+      : rowTop;
+    node.scrollTop = Math.max(0, target);
+    return;
+  }
+  // Keep the fallback for test DOMs and browsers with an unusual layout
+  // implementation.  `nearest` avoids moving the outer workspace more than
+  // needed when the list itself is partially clipped.
+  (row as HTMLElement).scrollIntoView?.({ block: align === "end" ? "end" : "start", inline: "nearest" });
+}
+
+function IssueList({ dimension, children }: { dimension: Dimension; children: ReactNode }) {
+  const list = useRef<HTMLUListElement>(null);
+  const total = dimension.issues.length;
+  const [range, setRange] = useState<IssueRange | null>(null);
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!node) return;
+    const syncRange = () => setRange(visibleIssueRange(node));
+    syncRange();
+    const rows = Array.from(node.children);
+    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(syncRange, {
+      threshold: [0, 0.001, 1],
+    });
+    rows.forEach(row => observer?.observe(row));
+    node.addEventListener("scroll", syncRange, { passive: true });
+    window.addEventListener("scroll", syncRange, { passive: true });
+    window.addEventListener("resize", syncRange);
+    return () => {
+      observer?.disconnect();
+      node.removeEventListener("scroll", syncRange);
+      window.removeEventListener("scroll", syncRange);
+      window.removeEventListener("resize", syncRange);
+    };
+  }, [dimension.issues]);
+
+  const count = `${total} 个${issueUnit(dimension)}`;
+  const rangeLabel = range ? `当前所见 ${range.first + 1}–${range.last + 1} / ${count}` : `当前所见 — / ${count}`;
+  const moveGroup = (direction: -1 | 1) => {
+    const node = list.current;
+    if (!node || !total) return;
+    const current = visibleIssueRange(node) ?? range;
+    if (!current) return;
+    const targetIndex = direction > 0 ? current.last + 1 : current.first - 1;
+    if (targetIndex < 0 || targetIndex >= total) return;
+    const target = node.children[targetIndex];
+    if (!target) return;
+    node.scrollIntoView?.({ block: "nearest" });
+    scrollIssueRow(node, target, direction > 0 ? "start" : "end");
+    setRange(visibleIssueRange(node) ?? { first: targetIndex, last: targetIndex });
+  };
+  return (
+    <>
+      <div className={styles.issueHeading}>
+        <span>待处理明细</span>
+        <div className={styles.issueNavigation} aria-label={`${dimension.label}明细浏览`}>
+          <span data-quality-range aria-live="polite">{rangeLabel}</span>
+          <button type="button" className={styles.issueNavButton} aria-label={`上一组，${dimension.label}明细`}
+            aria-controls={`quality-issues-${dimension.id}`} disabled={!range || range.first === 0} onClick={() => moveGroup(-1)}>上一组</button>
+          <button type="button" className={styles.issueNavButton} aria-label={`下一组，${dimension.label}明细`}
+            aria-controls={`quality-issues-${dimension.id}`} disabled={!range || range.last >= total - 1} onClick={() => moveGroup(1)}>下一组</button>
+        </div>
+      </div>
+      <div className={styles.issueListHeader} aria-hidden="true">
+        <span>对象</span><span>账户</span><span>原因 · 数据时点</span><span>操作</span>
+      </div>
+      <ul ref={list} id={`quality-issues-${dimension.id}`} className={styles.issues} data-quality-issue-list
+        data-quality-dimension={dimension.id} tabIndex={0} aria-label={`待处理明细，${count}`}>
+        {children}
+      </ul>
+    </>
+  );
+}
+
+function countSummary(dimension: Dimension, stale: boolean): string {
+  if (stale) return `已核实 ${dimension.availableCount} / ${dimension.totalCount} 个外币回合；全部沿用上次汇率估算`;
+  return `已核实 ${dimension.availableCount} / ${dimension.totalCount} 个${denominatorUnit(dimension)}；待核实 ${dimension.affectedCount} 个`;
 }
 
 type Dimension = TradingRoomQualityModel["dimensions"][number];
@@ -211,11 +356,11 @@ function usesPreviousRates(dimension: Dimension): boolean {
 function impactLabel(dimension: Dimension, heldInstrumentCount?: number): string {
   if (!dimension.totalCount) return dimension.reason;
   if (dimension.id === "holdings" && heldInstrumentCount !== undefined) {
-    return dimension.totalCount + " 个未平仓回合涉及 " + heldInstrumentCount + " 个标的。" +
+    return "涉及 " + heldInstrumentCount + " 个持仓标的。" +
       (dimension.affectedCount ? "暂不显示受影响回合的浮盈亏。" : "持仓浮盈亏可用。");
   }
   if (dimension.id === "transaction" && dimension.affectedCount) {
-    return dimension.affectedCount + " 个已平仓回合的盈亏待核实。缺少历史 K 线不影响其余回合的已确认盈亏。";
+    return dimension.affectedCount + " 个已平仓回合的盈亏待核实。";
   }
   if (dimension.id === "historical" && dimension.affectedCount) {
     return "影响历史 K 线复盘，不影响已确认的交易盈亏。";
@@ -278,97 +423,58 @@ export function QualityDetails({
 
       <div className={styles.dimensions}>
         <div className={styles.tableWrap}>
-          <table className={styles.coverageTable}><caption className={styles.srOnly}>数据覆盖摘要</caption><thead><tr><th>检查项</th><th>覆盖</th><th>业务影响</th><th>数据时点</th><th>展开明细后操作</th></tr></thead><tbody>
-            {model.dimensions.map(dimension => <tr key={dimension.id}>
-              <th scope="row">{dimension.label}（摘要）</th>
-              <td>{dimension.totalCount ? <>
-                <span className={`${styles.status} ${styles[`status-${dimension.status}`]}`}>{coverageLabel(dimension)}</span>
-                <small>{dimension.availableCount}/{dimension.totalCount} {denominatorUnit(dimension)}</small>
-              </> : "不适用"}</td>
-              <td>{impactLabel(dimension, heldInstrumentCount)}</td>
-              <td>{dimension.totalCount && dimension.asOf ? formatAsOf(dimension.asOf) : "—"}</td>
-              <td>{dimension.actionLabel || "无需处理"}</td>
-            </tr>)}
-          </tbody></table>
-        </div>
-        {model.dimensions.filter(dimension => dimension.totalCount > 0).map(dimension => {
-          const stale = usesPreviousRates(dimension);
-          const status = stale ? "沿用旧汇率" : statusLabel[dimension.status];
-          const dimensionAction = dimension.action;
-          const renderDimensionAction = dimensionAction !== "none" && !hasIssueAction(dimension, dimensionAction);
-          return (
-            <article className={styles.dimension} key={dimension.id} aria-label={dimension.label} data-quality-dimension={dimension.id}>
-              <div className={styles.dimensionHeading}>
-                <div>
-                  <h3>{dimension.label}</h3>
-                  <span className={`${styles.status} ${styles[`status-${dimension.status}`]}`}>{status}</span>
-                </div>
-                <strong>{stale ? dimension.totalCount + " 个外币回合使用上次汇率估算" :
-                  <>已用 {dimension.availableCount} / {dimension.totalCount} 个{denominatorUnit(dimension)}；受影响 {dimension.affectedCount} 个</>}</strong>
-              </div>
-              <details className={styles.technical} data-quality-detail={dimension.id}><summary aria-label={dimension.label + "详情，查看原因与受影响对象"}>查看原因与受影响对象</summary>
-              <dl className={styles.meta}>
-                <div><dt>原因</dt><dd>{stale && ratePublicationDate ? "本次更新失败，沿用 " + ratePublicationDate + " 汇率" : dimension.reason}</dd></div>
-                {dimension.asOf && <div><dt>数据时点</dt><dd>{formatAsOf(dimension.asOf) ?? dimension.asOf}</dd></div>}
-              </dl>
-
-              {renderDimensionAction && dimensionAction === "retry" && (
-                <div className={styles.retryControl}>
-                  {(() => {
-                    const retryState = retryStates[`dimension:${dimension.id}`];
-                    return (
-                      <>
-                        <button
-                          type="button"
-                          className={styles.action}
-                          disabled={retryState === "running"}
-                          onClick={() => { void runRetry(`dimension:${dimension.id}`, dimension.id as QualityDimensionId, dimension.retryableInstrumentIds); }}
-                        >
-                          {retryState === "running" ? `重试${dimension.label}（进行中）` : `重试${dimension.label}`}
-                        </button>
-                        {retryState && <span className={styles.retryFeedback} role={retryState === "failed" ? "alert" : "status"}>{retryStatusMessage(retryState)}</span>}
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-              {renderDimensionAction && (dimensionAction === "open-data-management" || dimensionAction === "supplement" || dimensionAction === "source-unsupported") && (
-                <button type="button" className={styles.action} onClick={() => onOpenDataManagement?.(model)}>
-                  {dimensionAction === "open-data-management" ? "打开数据管理" : dimensionAction === "supplement" ? dimension.id === "transaction" ? "补充交易数据" : `补充${dimension.label}` : "查看数据源"}
-                </button>
-              )}
-              {renderDimensionAction && dimensionAction === "open-data-check" && (
-                <button type="button" className={styles.action} onClick={() => onOpenDataCheck?.(dimension.id as QualityDimensionId, dimension.affectedInstrumentIds)}>
-                  查看数据
-                </button>
-              )}
-
-              {dimension.issues.length > 0 && (
-                <ul className={styles.issues} data-quality-issue-list data-quality-dimension={dimension.id}>
-                  {dimension.issues.map(issue => {
-                    const issueIds = idsForIssue(dimension, issue);
-                    const accountLabel = issue.episodeId && accountLabelsByEpisode?.get(issue.episodeId);
-                    return (
-                      <li key={issue.id} data-quality-row-key={issue.id}>
-                        <div>
-                          <strong>{issue.label}</strong>
-                          {accountLabel && <span>账户 · {accountLabel}</span>}
-                          <small>{issue.reason}{issue.at ? ` · ${formatAsOf(issue.at) ?? issue.at}` : ""}</small>
+          <table className={styles.coverageTable}><caption className={styles.srOnly}>数据覆盖摘要</caption><thead><tr><th>检查项</th><th>覆盖</th><th>业务影响</th><th>数据时点</th><th>明细</th></tr></thead><tbody>
+            {model.dimensions.map(dimension => {
+              const stale = usesPreviousRates(dimension);
+              const status = stale ? "沿用旧汇率" : statusLabel[dimension.status];
+              const dimensionAction = dimension.action;
+              const renderDimensionAction = dimensionAction !== "none" && !hasIssueAction(dimension, dimensionAction);
+              return (
+                <tr key={dimension.id} className={styles.dimensionRow} data-quality-dimension={dimension.id}>
+                  <td colSpan={5} className={styles.dimensionCell}>
+                    <details className={styles.inlineDetail} data-quality-detail={dimension.id} onToggle={event => {
+                      const detail = event.currentTarget;
+                      if (detail.open) detail.querySelector<HTMLElement>("[data-quality-issue-list]")?.scrollIntoView?.({ block: "nearest" });
+                    }}>
+                      <summary className={styles.dimensionSummary} aria-label={dimension.label + "详情，查看原因与受影响对象"}>
+                        <span className={styles.summaryLabel}>{dimension.label}</span>
+                        <span className={styles.summaryCoverage}>{dimension.totalCount ? <>
+                          <span className={`${styles.status} ${styles[`status-${dimension.status}`]}`}>{coverageLabel(dimension)}</span>
+                          <small>{dimension.availableCount} / {dimension.totalCount} 个{denominatorUnit(dimension)}</small>
+                        </> : "不适用"}</span>
+                        <span className={styles.summaryImpact}>{impactLabel(dimension, heldInstrumentCount)}</span>
+                        <span className={styles.summaryAsOf}>{dimension.totalCount && dimension.asOf ? formatAsOf(dimension.asOf) : "—"}</span>
+                        <span className={styles.summaryAction}>
+                          <span className={styles.closedAction}>{dimension.totalCount ? "查看原因 ›" : "查看说明 ›"}</span>
+                          <span className={styles.openAction}>收起 ↑</span>
+                        </span>
+                      </summary>
+                      <div className={styles.detailContent}>
+                        <div className={styles.dimensionHeading}>
+                          <div>
+                            <h3>{dimension.label}明细</h3>
+                            <span className={`${styles.status} ${styles[`status-${dimension.status}`]}`}>{status}</span>
+                          </div>
+                          <strong>{countSummary(dimension, stale)}</strong>
                         </div>
-                        {issue.action === "retry" && (
+                        {dimension.issues.length === 0 && <dl className={styles.meta}>
+                          <div><dt>原因</dt><dd>{stale && ratePublicationDate ? "本次更新失败，沿用 " + ratePublicationDate + " 汇率" : dimension.reason}</dd></div>
+                          {dimension.asOf && <div><dt>数据时点</dt><dd>{formatAsOf(dimension.asOf) ?? dimension.asOf}</dd></div>}
+                        </dl>}
+
+                        {renderDimensionAction && dimensionAction === "retry" && (
                           <div className={styles.retryControl}>
                             {(() => {
-                              const retryState = retryStates[`issue:${issue.id}`];
-                              const actionName = issueActionName(dimension, issue);
+                              const retryState = retryStates[`dimension:${dimension.id}`];
                               return (
                                 <>
                                   <button
                                     type="button"
-                                    className={styles.issueAction}
+                                    className={styles.action}
                                     disabled={retryState === "running"}
-                                    onClick={() => { void runRetry(`issue:${issue.id}`, dimension.id as QualityDimensionId, issueIds); }}
+                                    onClick={() => { void runRetry(`dimension:${dimension.id}`, dimension.id as QualityDimensionId, dimension.retryableInstrumentIds); }}
                                   >
-                                    {retryState === "running" ? `${actionName}（进行中）` : actionName}
+                                    {retryState === "running" ? `重试${dimension.label}（进行中）` : `重试${dimension.label}`}
                                   </button>
                                   {retryState && <span className={styles.retryFeedback} role={retryState === "failed" ? "alert" : "status"}>{retryStatusMessage(retryState)}</span>}
                                 </>
@@ -376,27 +482,103 @@ export function QualityDetails({
                             })()}
                           </div>
                         )}
-                        {(issue.action === "source-unsupported" || issue.action === "open-data-management" || issue.action === "supplement") && (
-                          <button type="button" className={styles.issueAction} onClick={() => {
-                            if (issue.instrumentId && onOpenDataCheck) onOpenDataCheck(dimension.id as QualityDimensionId, issueIds, issue.episodeId);
-                            else onOpenDataManagement?.(model);
-                          }}>
-                            {issueActionName(dimension, issue)}
+                        {renderDimensionAction && (dimensionAction === "open-data-management" || dimensionAction === "supplement" || dimensionAction === "source-unsupported") && (
+                          <button type="button" className={styles.action} onClick={() => onOpenDataManagement?.(model)}>
+                            {dimensionAction === "open-data-management" ? "打开数据管理" : dimensionAction === "supplement" ? dimension.id === "transaction" ? "补充交易数据" : `补充${dimension.label}` : "查看数据源"}
                           </button>
                         )}
-                        {issue.action === "open-data-check" && (
-                          <button type="button" className={styles.issueAction} onClick={() => onOpenDataCheck?.(dimension.id as QualityDimensionId, issueIds, issue.episodeId)}>
-                            {issueActionName(dimension, issue)}
+                        {renderDimensionAction && dimensionAction === "open-data-check" && (
+                          <button type="button" className={styles.action} onClick={() => onOpenDataCheck?.(dimension.id as QualityDimensionId, dimension.affectedInstrumentIds)}>
+                            查看数据
                           </button>
                         )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}</details>
-            </article>
-          );
-        })}
+
+                        {dimension.issues.length > 0 && (
+                          <IssueList dimension={dimension}>
+                            {dimension.issues.map(issue => {
+                              const issueIds = idsForIssue(dimension, issue);
+                              const accountLabel = issueAccountLabel(issue, accountLabelsByEpisode);
+                              const scopeLabel = issueScopeLabel(issue, accountLabel);
+                              return (
+                                <li key={issue.id} data-quality-row-key={issue.id}>
+                                  <div className={styles.issueObject}>
+                                    <strong>{issue.label}</strong>
+                                    {issue.instrumentId && <span>{issue.instrumentId}</span>}
+                                  </div>
+                                  <div className={styles.issueAccount}>{accountLabel ? `账户 · ${accountLabel}` : "账户未标识"}</div>
+                                  <div className={styles.issueEvidence}>
+                                    <span>{issue.reason}</span>
+                                    <small>{issue.at ? (formatAsOf(issue.at) ?? issue.at) : "未提供时点"}</small>
+                                  </div>
+                                  <div className={styles.issueActionCell}>
+                                    {issue.action === "retry" && (
+                                      <div className={styles.retryControl}>
+                                        {(() => {
+                                          const retryState = retryStates[`issue:${issue.id}`];
+                                          const actionName = issueActionName(dimension, issue, scopeLabel);
+                                          return (
+                                            <>
+                                              <button
+                                                type="button"
+                                                className={styles.issueAction}
+                                                aria-label={retryState === "running" ? `${actionName}（进行中）` : actionName}
+                                                disabled={retryState === "running"}
+                                                onClick={() => { void runRetry(`issue:${issue.id}`, dimension.id as QualityDimensionId, issueIds); }}
+                                              >
+                                                {issueActionName(dimension, issue)}
+                                              </button>
+                                              {retryState && <span className={styles.retryFeedback} role={retryState === "failed" ? "alert" : "status"}>{retryStatusMessage(retryState)}</span>}
+                                            </>
+                                          );
+                                        })()}
+                                      </div>
+                                    )}
+                                    {(issue.action === "source-unsupported" || issue.action === "open-data-management" || issue.action === "supplement") && (
+                                      <button type="button" className={styles.issueAction} aria-label={issueActionName(dimension, issue, scopeLabel)} onClick={() => {
+                                        if (issue.instrumentId && onOpenDataCheck) onOpenDataCheck(dimension.id as QualityDimensionId, issueIds, issue.episodeId);
+                                        else onOpenDataManagement?.(model);
+                                      }}>
+                                        {issueActionName(dimension, issue)}
+                                      </button>
+                                    )}
+                                    {issue.action === "open-data-check" && (
+                                      <button type="button" className={styles.issueAction} aria-label={issueActionName(dimension, issue, scopeLabel)} onClick={() => onOpenDataCheck?.(dimension.id as QualityDimensionId, issueIds, issue.episodeId)}>
+                                        查看数据
+                                      </button>
+                                    )}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </IssueList>
+                        )}
+                      </div>
+                    </details>
+                  </td>
+                </tr>
+              );
+            })}
+            {model.unknownAssetEpisodeCount > 0 && (
+              <tr className={styles.dimensionRow} data-quality-dimension="unknown-assets">
+                <td colSpan={5} className={styles.dimensionCell}>
+                  <details className={styles.inlineDetail} data-quality-detail="unknown-assets">
+                    <summary className={styles.dimensionSummary} aria-label="未纳入统计详情，查看原因与受影响对象">
+                      <span className={styles.summaryLabel}>未纳入统计</span>
+                      <span className={styles.summaryCoverage}><span className={`${styles.status} ${styles["status-needs-check"]}`}>待核实</span><small>{model.unknownAssetEpisodeCount} 个回合</small></span>
+                      <span className={styles.summaryImpact}>{model.unknownAssetCount} 个标的的资产类型待核实，不计入上述覆盖率。</span>
+                      <span className={styles.summaryAsOf}>—</span>
+                      <span className={styles.summaryAction}><span className={styles.closedAction}>查看说明 ›</span><span className={styles.openAction}>收起 ↑</span></span>
+                    </summary>
+                    <div className={styles.detailContent}>
+                      <div className={styles.dimensionHeading}><div><h3>未纳入统计明细</h3><span className={`${styles.status} ${styles["status-needs-check"]}`}>待核实</span></div><strong>{model.unknownAssetEpisodeCount} 个交易回合未纳入四项覆盖率</strong></div>
+                      <p className={styles.detailNote}>资产类型尚未核实，暂不判断交易盈亏、持仓估值、历史 K 线或汇率。{excludedSymbols?.length ? `涉及：${excludedSymbols.join("、")}` : ""}</p>
+                    </div>
+                  </details>
+                </td>
+              </tr>
+            )}
+          </tbody></table>
+        </div>
       </div>
     </section>
   );

@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { verifiedSessionExclusion } from "../../lib/market/verified-nontrading";
+import { useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import type { LiveDirectoryBootstrap } from "../../lib/storage/sqlite-contracts";
 import type { RecallEvidencePublication } from "../../lib/recall/evidence-publication";
 import type { HomeMarketReadPriority } from "../../lib/market/home-market-read-scheduler";
@@ -29,7 +30,15 @@ import { resolveHistoricalInstrumentIdentity } from "../../lib/instruments/histo
 import { type HomeMarketReadScheduler } from "../../lib/market/home-market-read-scheduler";
 import { marketRanges, sortedEpisodes, readInstrumentMarketState, emptyMarketState, marketReadFailure, supportedMarket, isHardMarketDataFailure, isAbortError } from "./market-read";
 import { createCancelledSnapshotRestorer } from "./market-refresh-cancellation";
-import { duplicateRefreshNotice, recoverUnfinishedMarketData as recoverUnfinishedMarketDataFromStorage } from "./market-refresh-recovery";
+import {
+  duplicateRefreshNotice,
+  marketRecoveryJobIdentity,
+  readUnfinishedMarketData,
+  recoverySnapshotMatches,
+  type MarketRecoveryActions,
+  type MarketRecoveryPhase,
+  type MarketRecoverySnapshot,
+} from "./market-refresh-recovery";
 
 const EMPTY_MARKET_DATA_REFRESH: GlobalMarketRefreshState = EMPTY_GLOBAL_MARKET_REFRESH;
 
@@ -46,6 +55,7 @@ export type MarketDataUpdateOptions = {
   executions?: TradeExecution[];
   refreshMetadata?: boolean;
   batch?: boolean;
+  fromDataPage?: boolean;
   automaticImport?: boolean;
   /** Homepage quote retry only refreshes the current holding's daily data. */
   includeIntraday?: boolean;
@@ -84,7 +94,6 @@ type UseMarketRefreshControllerArgs = {
   setImportError: Dispatch<SetStateAction<string | null>>;
   setStoredInstruments: Dispatch<SetStateAction<StoredInstrument[]>>;
   notify: (message: string) => void;
-  setNavigationNotice: Dispatch<SetStateAction<string | null>>;
   quotedEntry?: RecallEvidencePublication | LiveDirectoryBootstrap;
   evidencePublicationRef: RefObject<RecallEvidencePublication | undefined>;
   marketDataRequestSequences: MutableRefObject<Record<string, number>>;
@@ -93,6 +102,8 @@ type UseMarketRefreshControllerArgs = {
   refreshCancellation: MutableRefObject<RefreshCancellationService>;
   marketHydrationKeys: MutableRefObject<Map<string, string>>;
   marketHydrationInFlight: MutableRefObject<Map<string, MarketHydrationInFlight>>;
+  /** Stable account/data-source identity used to invalidate a stale recovery. */
+  resumeScopeKey?: string;
 };
 
 export function useMarketRefreshController({
@@ -110,7 +121,6 @@ export function useMarketRefreshController({
   setImportError,
   setStoredInstruments,
   notify,
-  setNavigationNotice,
   quotedEntry,
   evidencePublicationRef,
   marketDataRequestSequences,
@@ -119,6 +129,7 @@ export function useMarketRefreshController({
   refreshCancellation,
   marketHydrationKeys,
   marketHydrationInFlight,
+  resumeScopeKey = "",
 }: UseMarketRefreshControllerArgs) {
   // These registries belong to this queue. The cancellation service and
   // per-instrument request identities are shared with hydration and unmount.
@@ -128,6 +139,16 @@ export function useMarketRefreshController({
   // early marker a fast second click can be reported as a different page's
   // lock contention before the first run has registered itself below.
   const pendingRefreshRequest = useRef(false);
+  const recoverySnapshotRef = useRef<MarketRecoverySnapshot | undefined>(undefined);
+  const recoveryConfirmingRef = useRef(false);
+  const recoveryOutcomeRef = useRef<"cancelled" | "completed" | undefined>(undefined);
+  const lastCancellationIdsRef = useRef<readonly string[]>([]);
+  const lastCancellationScopeRef = useRef<string>(resumeScopeKey);
+  const [recoveryView, setRecoveryView] = useState<{
+    phase: MarketRecoveryPhase;
+    snapshot?: MarketRecoverySnapshot;
+    error?: string;
+  }>({ phase: "idle" });
 
   function refreshSavedGlobalMarketSummary() {
     const inventory: GlobalMarketRefreshInventoryItem[] =
@@ -183,6 +204,7 @@ export function useMarketRefreshController({
       (candidate) => candidate.globalRefresh,
     );
     if (!run) return;
+    setRecoveryView({ phase: "cancelling" });
     refreshCancellation.current.cancel(run.key);
     for (const instrumentId of run.snapshotIds) {
       marketDataAbortControllers.current[instrumentId]?.abort();
@@ -197,7 +219,11 @@ export function useMarketRefreshController({
       pendingRefreshRequest.current ||
       activeMarketRefreshRuns.current.size > 0
     ) {
-      notify(duplicateRefreshNotice);
+      if (options.fromDataPage) {
+        setMarketDataRefresh(view => ({ ...view, duplicate: true }));
+      } else {
+        notify(duplicateRefreshNotice);
+      }
       return false;
     }
     pendingRefreshRequest.current = true;
@@ -205,6 +231,8 @@ export function useMarketRefreshController({
     try {
       await withGlobalMarketRefreshLock(
         async () => {
+          exitRecovery();
+          lastCancellationIdsRef.current = [];
           started = true;
           await runMarketDataUpdate(instrumentIds, options);
         },
@@ -217,6 +245,7 @@ export function useMarketRefreshController({
       return started;
     } finally {
       pendingRefreshRequest.current = false;
+      setRecoveryView(view => view.phase === "cancelling" ? { phase: "idle" } : view);
     }
   }
 
@@ -279,6 +308,9 @@ export function useMarketRefreshController({
       globalRefresh,
       includeIntraday,
     });
+    if (recoveryConfirmingRef.current && globalRefresh) {
+      recoveryOutcomeRef.current = undefined;
+    }
     try {
       const executions = snapshotExecutions;
       const summariesById = new Map(
@@ -301,6 +333,7 @@ export function useMarketRefreshController({
         setMarketDataRefresh({
           ...EMPTY_MARKET_DATA_REFRESH,
           running: true,
+          recovering: recoveryConfirmingRef.current,
           total: uniqueInstrumentIds.length,
         });
       }
@@ -313,7 +346,7 @@ export function useMarketRefreshController({
         marketDataJobsRef,
         setMarketStates,
         setMarketDataJobs,
-        setImportError,
+        setImportError: globalRefresh ? undefined : setImportError,
       });
 
       const results = await runRefreshQueue<string, MarketDataRefreshOutcome>(
@@ -470,6 +503,7 @@ export function useMarketRefreshController({
             };
           }
           let metadataPersistenceFailed = false;
+          let noEligibleHourly = false;
           const persistInstrumentName = async (name: string) => {
             if (
               marketDataRequestSequences.current[instrumentId] !==
@@ -575,7 +609,12 @@ export function useMarketRefreshController({
               market,
               currency: instrument.currency,
               dailyRange: ranges.daily,
-              hourlyRanges: intradayRanges.length ? intradayRanges : [ranges.intraday],
+              excludeSession: verifiedSessionExclusion(instrument, ranges.daily),
+              // An empty set is meaningful: every episode may be wholly before
+              // a verified regular listing. Never turn that into a full-date
+              // request; the synchronizer records a deliberate no-eligible
+              // result and the UI explains it below.
+              hourlyRanges: intradayRanges,
               repository,
               fetcher: marketDataFetcher,
               signal: requestSignal,
@@ -590,6 +629,7 @@ export function useMarketRefreshController({
                 intradayInterval: next.intradayInterval,
               },
             });
+            noEligibleHourly = summaryEpisodes.length > 0 && refreshed.hourly.reason === "no-eligible-hours";
             dailySaved = refreshed.daily.dailySaved === true;
             next.daily = refreshed.daily.candles;
             dailyReturnedBeforeCoverageFailure = refreshed.daily.refreshErrorSource === "coverage-read" &&
@@ -625,6 +665,8 @@ export function useMarketRefreshController({
                 ? `1 小时：${refreshed.hourly.error.message}`
                 : refreshed.hourly.refreshError
                   ? `1 小时：${refreshed.hourly.refreshError.message}`
+                  : refreshed.hourly.reason === "no-eligible-hours"
+                  ? "1 小时行情无可核实的正盘时段（未请求）"
                   : refreshed.hourly.source === "cache"
                   ? "1 小时行情已使用本地缓存"
                   : `1 小时行情已请求 ${refreshed.hourly.requestedRanges.length} 个区间`;
@@ -655,6 +697,12 @@ export function useMarketRefreshController({
               hasIntradayData: Boolean(
                 next.intraday.length,
               ),
+              // A deliberate no-eligible-hours result is complete at the
+              // instrument aggregate level when daily data is complete; the
+              // interval itself remains not-requested with its reason.
+              intradayJobStatus: noEligibleHourly
+                ? "complete"
+                : undefined,
             },
           );
           const completedJob: MarketDataJob = {
@@ -682,10 +730,13 @@ export function useMarketRefreshController({
                 interval: "1h",
                 status: next.intradayStatus,
                 message: next.intradayMessage,
-                coverageStart:
-                  intradayRanges[0]?.startTime ?? ranges.intraday.startTime,
-                coverageEnd:
-                  intradayRanges.at(-1)?.endTime ?? ranges.intraday.endTime,
+                ...(noEligibleHourly ? { reason: "no-eligible-hours" as const } : {}),
+                ...(intradayRanges[0]
+                  ? {
+                      coverageStart: intradayRanges[0].startTime,
+                      coverageEnd: intradayRanges.at(-1)!.endTime,
+                    }
+                  : {}),
                 ...(next.intradayError ? { error: next.intradayError } : {}),
               },
             ],
@@ -725,6 +776,9 @@ export function useMarketRefreshController({
                 hasIntradayData: Boolean(
                   next.intraday.length,
                 ),
+                intradayJobStatus: noEligibleHourly
+                  ? "complete"
+                  : undefined,
               },
             );
             next.dailyMessage = terminalPersistenceMessage;
@@ -866,6 +920,9 @@ export function useMarketRefreshController({
           ]),
         ];
         const cancelled = results.filter((result) => result.status === "cancelled").length;
+        if (recoveryConfirmingRef.current) {
+          recoveryOutcomeRef.current = cancelled > 0 ? "cancelled" : "completed";
+        }
         const currentIds = new Set(
           buildInstrumentTradeSummaries(currentExecutionSnapshot()).map(
             (summary) => summary.instrument.id,
@@ -938,6 +995,14 @@ export function useMarketRefreshController({
           Object.values(marketDataJobsRef.current),
           finalInventory,
         );
+        if (cancelled > 0) {
+          // Preserve the complete set that remained unfinished after the
+          // cancellation writes settled (for example, the temporary 8), not
+          // the original 119-item batch. Bootstrap remains authoritative for
+          // what may execute after a later read.
+          lastCancellationIdsRef.current = finalSummary.unfinishedInstrumentIds;
+          lastCancellationScopeRef.current = resumeScopeKey;
+        }
         const unfinishedDetails = finalSummary.unfinishedDetails.map((detail) =>
           dailySavedJobs.has(marketDataJobsRef.current[detail.instrumentId])
             ? { ...detail, dailySaved: true }
@@ -1001,20 +1066,135 @@ export function useMarketRefreshController({
     }
   }
 
-  const recoverUnfinishedMarketData = () => recoverUnfinishedMarketDataFromStorage({
-    storageClient,
-    currentExecutionSnapshot,
-    activeMarketRefreshRuns,
-    pendingRefreshRequest,
-    marketDataJobsRef,
-    setMarketDataJobs,
-    setFailedMarketDataIds,
-    setMarketDataRefresh,
-    notify,
-    setNavigationNotice,
-    emptyMarketDataRefresh: EMPTY_MARKET_DATA_REFRESH,
-    runMarketDataUpdate,
-  });
+  const [lastScope, setLastScope] = useState(resumeScopeKey);
+  if (lastScope !== resumeScopeKey) {
+    setLastScope(resumeScopeKey);
+    setRecoveryView({ phase: "idle" });
+  }
+  const scopeGeneration = useRef(0);
+  useLayoutEffect(() => {
+    scopeGeneration.current++;
+    recoverySnapshotRef.current = undefined;
+    lastCancellationIdsRef.current = [];
+  }, [resumeScopeKey]);
 
-  return { startMarketDataUpdate, cancelMarketDataUpdate, recoverUnfinishedMarketData };
+  function readQueue() {
+    return readUnfinishedMarketData({
+      storageClient, currentExecutionSnapshot, resumeScopeKey,
+      temporaryIds: lastCancellationScopeRef.current === resumeScopeKey ? lastCancellationIdsRef.current : [],
+    });
+  }
+
+  function projectQueue({ jobs }: Awaited<ReturnType<typeof readQueue>>) {
+    marketDataJobsRef.current = jobs;
+    setMarketDataJobs(jobs);
+    refreshSavedGlobalMarketSummary();
+  }
+
+  const lockBusy = "其他页面正在更新行情，请稍后再试。";
+  const unreadable = "上次已知名单仍可查阅，当前范围尚未核实。请重新读取。";
+
+  async function startRecovery() {
+    if (activeMarketRefreshRuns.current.size || pendingRefreshRequest.current) return;
+    pendingRefreshRequest.current = true;
+    recoverySnapshotRef.current = undefined;
+    const generation = scopeGeneration.current;
+    setRecoveryView({ phase: "reading" });
+    try {
+      const result = await withGlobalMarketRefreshLock(readQueue);
+      if (scopeGeneration.current !== generation) return;
+      if (!result) {
+        setRecoveryView({ phase: "read-failed", error: lockBusy });
+        return;
+      }
+      const { snapshot } = result;
+      if (snapshot.unfinishedIds.length) {
+        recoverySnapshotRef.current = snapshot;
+        setRecoveryView({ phase: "verified", snapshot });
+      } else {
+        projectQueue(result);
+        setRecoveryView({ phase: "completed", snapshot });
+      }
+      return snapshot;
+    } catch {
+      if (scopeGeneration.current === generation) setRecoveryView({ phase: "read-failed", error: unreadable });
+    } finally {
+      pendingRefreshRequest.current = false;
+    }
+  }
+
+  async function confirmRecovery() {
+    const snapshot = recoverySnapshotRef.current;
+    if (!snapshot || activeMarketRefreshRuns.current.size || pendingRefreshRequest.current) return false;
+    const generation = scopeGeneration.current;
+    recoverySnapshotRef.current = undefined;
+    recoveryConfirmingRef.current = true;
+    recoveryOutcomeRef.current = undefined;
+    pendingRefreshRequest.current = true;
+    setRecoveryView({ phase: "confirming", snapshot });
+    let executing = false;
+    try {
+      const started = await withGlobalMarketRefreshLock(async () => {
+        const fresh = await readQueue();
+        if (scopeGeneration.current !== generation) return false;
+        if (!recoverySnapshotMatches(snapshot, fresh.snapshot)) {
+          setRecoveryView({ phase: "stale", error: "已保存的任务或当前账本已变化，请重新读取名单后再恢复。" });
+          return false;
+        }
+        projectQueue(fresh);
+        executing = true;
+        setRecoveryView({ phase: "running", snapshot });
+        await runMarketDataUpdate(snapshot.unfinishedIds, { refreshMetadata: true, batch: true });
+        if (scopeGeneration.current !== generation) return true;
+        if (recoveryOutcomeRef.current === "cancelled") {
+          setRecoveryView({ phase: "cancelled" });
+          return true;
+        }
+        const targets = snapshot.unfinishedIds;
+        const expected = targets.map(id => marketDataJobsRef.current[id]);
+        if (expected.some(job => !job || job.status === "syncing")) {
+          setRecoveryView({ phase: "unconfirmed", error: "部分更新结果未保存，请重新读取名单。" });
+          return true;
+        }
+        setRecoveryView({ phase: "checking-result", snapshot });
+        const result = await readQueue();
+        if (scopeGeneration.current !== generation) return true;
+        const verified = expected.every(job => {
+          const stored = result.jobs[job.instrumentId];
+          return stored && JSON.stringify(marketRecoveryJobIdentity(stored)) === JSON.stringify(marketRecoveryJobIdentity(job));
+        });
+        if (!verified || result.snapshot.unfinishedIds.some(id => targets.includes(id))) {
+          setRecoveryView({ phase: "unconfirmed", error: "本批结果与回读记录不一致，请重新读取名单。" });
+        } else {
+          projectQueue(result);
+          setRecoveryView({ phase: "completed", snapshot });
+        }
+        return true;
+      });
+      if (started === undefined && scopeGeneration.current === generation) {
+        setRecoveryView({ phase: "read-failed", error: lockBusy });
+      }
+      return started === true;
+    } catch {
+      if (scopeGeneration.current === generation) setRecoveryView(executing
+        ? { phase: "unconfirmed", error: "本次执行结果未能回读确认，请重新读取名单。" }
+        : { phase: "read-failed", error: unreadable });
+      return false;
+    } finally {
+      recoveryConfirmingRef.current = false;
+      pendingRefreshRequest.current = false;
+    }
+  }
+
+  function exitRecovery() {
+    recoverySnapshotRef.current = undefined;
+    setRecoveryView({ phase: "idle" });
+  }
+
+  const recovery: MarketRecoveryActions = {
+    ...recoveryView, scopeKey: resumeScopeKey, start: startRecovery,
+    confirm: confirmRecovery, cancel: cancelMarketDataUpdate, exit: exitRecovery,
+  };
+
+  return { startMarketDataUpdate, cancelMarketDataUpdate, recovery };
 }

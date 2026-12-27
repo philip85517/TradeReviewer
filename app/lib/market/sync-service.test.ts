@@ -47,6 +47,123 @@ afterEach(async () => {
 });
 
 describe("syncMarketData", () => {
+  it("rejects a short Yahoo gap whose price scale disagrees with both raw neighbors", async () => {
+    const repo = repository();
+    const neighbor = (tradingDate: string, close: string): DailyCandleRecord => ({
+      instrumentId: "US:UVXY",
+      tradingDate,
+      open: close,
+      high: close,
+      low: close,
+      close,
+      volume: "100",
+      currency: "USD",
+      provider: "tencent",
+      providerSymbol: "uvxy",
+      adjustmentMode: "raw",
+      fetchedAt: "2025-01-01T00:00:00.000Z",
+    });
+    await repo.commitSyncResult({
+      instrumentId: "US:UVXY",
+      candles: [neighbor("2025-01-02", "15.01"), neighbor("2025-01-06", "13.94")],
+      coverage: [
+        {
+          startDate: "2025-01-02",
+          endDate: "2025-01-02",
+          status: "complete",
+          missingTradingDates: [],
+        },
+        {
+          startDate: "2025-01-03",
+          endDate: "2025-01-03",
+          status: "partial",
+          provider: "yahoo",
+          missingTradingDates: ["2025-01-03"],
+        },
+        {
+          startDate: "2025-01-06",
+          endDate: "2025-01-06",
+          status: "complete",
+          missingTradingDates: [],
+        },
+      ],
+    });
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), "http://localhost");
+      return Response.json({
+        provider: "yahoo",
+        providerSymbol: "UVXY",
+        fetchedAt: "2025-02-01T00:00:00.000Z",
+        adjustmentMode: "raw",
+        warnings: [],
+        request: {
+          instrumentId: "US:UVXY",
+          symbol: "UVXY",
+          market: "US",
+          startDate: url.searchParams.get("start"),
+          endDate: url.searchParams.get("end"),
+        },
+        candles: [{
+          tradingDate: "2025-01-03",
+          open: "18412500",
+          high: "18412500",
+          low: "18412500",
+          close: "18412500",
+          volume: "100",
+        }],
+      });
+    });
+
+    const result = await syncMarketData({
+      instrumentId: "US:UVXY",
+      symbol: "UVXY",
+      market: "US",
+      currency: "USD",
+      required: { startDate: "2025-01-02", endDate: "2025-01-06" },
+      repository: repo,
+      fetcher,
+    });
+
+    expect(result).toMatchObject({ source: "network", status: "partial" });
+    expect(result).toMatchObject({ error: { code: "invalid-response" } });
+    expect(result.candles).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ tradingDate: "2025-01-03" })]),
+    );
+    expect(await repo.getCoverage("US:UVXY")).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        startDate: "2025-01-03",
+        endDate: "2025-01-05",
+        status: "partial",
+        reason: "invalid-response",
+      }),
+    ]));
+  });
+
+  it("does not request a known weekend with no expected daily trading date", async () => {
+    const repo = repository();
+    const fetcher = vi.fn<typeof fetch>();
+
+    const result = await syncMarketData({
+      instrumentId: "CN-SZ:002602",
+      symbol: "002602",
+      market: "CN-SZ",
+      currency: "CNY",
+      required: {
+        startDate: "2026-01-10",
+        endDate: "2026-01-11",
+      },
+      repository: repo,
+      fetcher,
+    });
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      source: "cache",
+      status: "complete",
+      requestedRanges: [],
+    });
+  });
+
   it("continues after an unavailable historical gap and retains both outcomes", async () => {
     const repo = repository();
     const cachedCandles = expectedTradingDates(
@@ -352,8 +469,8 @@ describe("syncMarketData", () => {
       instrumentId: "HK:1810",
       candles: [],
       coverage: [{
-        startDate: "2026-04-19",
-        endDate: "2026-04-19",
+        startDate: "2026-04-20",
+        endDate: "2026-04-20",
         status: "partial",
         reason: "no-data",
         missingTradingDates: [],
@@ -370,11 +487,11 @@ describe("syncMarketData", () => {
           instrumentId: "HK:1810",
           symbol: "1810",
           market: "HK",
-          startDate: "2026-04-19",
-          endDate: "2026-04-19",
+          startDate: "2026-04-20",
+          endDate: "2026-04-20",
         },
         candles: [{
-          tradingDate: "2026-04-19",
+          tradingDate: "2026-04-20",
           open: "100",
           high: "101",
           low: "99",
@@ -389,7 +506,7 @@ describe("syncMarketData", () => {
       symbol: "1810",
       market: "HK",
       currency: "HKD",
-      required: { startDate: "2026-04-19", endDate: "2026-04-19" },
+      required: { startDate: "2026-04-20", endDate: "2026-04-20" },
       repository: repo,
       fetcher,
       retryUnavailable: true,
@@ -508,9 +625,8 @@ describe("syncMarketData", () => {
       expect.objectContaining({
         startDate: "2025-01-04",
         endDate: "2025-01-04",
-        status: "partial",
+        status: "complete",
         missingTradingDates: [],
-        reason: "no-data",
       }),
     );
   });

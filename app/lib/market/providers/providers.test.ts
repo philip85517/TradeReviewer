@@ -1412,6 +1412,23 @@ describe("intraday provider requests", () => {
     expect(requestedUrl?.searchParams.get("end")).toBe("20250103001500");
   });
 
+  it("aligns mainland Eastmoney hourly close labels before filtering across lunch", async () => {
+    const request = {
+      instrumentId: "CN-SH:512400", market: "CN-SH", symbol: "512400",
+      interval: "1h", startTime: "2026-09-28T01:30:00.000Z", endTime: "2026-09-28T06:00:00.000Z",
+    } as const;
+    const fetchLabels = (times: string[]) => new EastmoneyProvider().fetchIntraday(
+      request,
+      async () => Response.json({ data: {
+        code: "512400",
+        klines: times.map((time) => `2026-09-28 ${time},1.630,1.601,1.633,1.600,2888899`),
+      } }),
+    );
+    const result = await fetchLabels(["10:30", "11:30", "14:00", "15:00"]);
+    expect(result.candles.map((bar) => bar.timestamp.slice(11, 16))).toEqual(["01:30", "02:30", "05:00", "06:00"]);
+    await expect(fetchLabels(["13:30"])).rejects.toMatchObject({ code: "invalid-response" });
+  });
+
   it("requests native hourly candles from Eastmoney for HK stocks", async () => {
     let requestedUrl: URL | undefined;
     const result = await new EastmoneyProvider().fetchIntraday(
@@ -1482,7 +1499,7 @@ describe("intraday provider requests", () => {
     expect(requestedUrl?.host).toBe("ifzq.gtimg.cn");
     expect(requestedUrl?.pathname).toBe("/appstock/app/kline/mkline");
     expect(requestedUrl?.searchParams.get("param")).toBe(
-      "sh600519,m60,,500",
+      "sh600519,m60,202501021031,320",
     );
     expect(result).toMatchObject({
       provider: "tencent",

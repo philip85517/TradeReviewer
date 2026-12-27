@@ -1,135 +1,187 @@
 "use client";
 
-import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { MarketDataJob } from "../../lib/storage/market-data-jobs";
 import type { SqliteHttpClient } from "../../lib/storage/sqlite-http-client";
 import type { TradeExecution } from "../../lib/trades/types";
-import type { GlobalMarketRefreshState } from "../global-market-refresh";
 import type { GlobalMarketRefreshInventoryItem } from "../../lib/market/refresh-summary";
-import type { ActiveMarketRefreshRun, MarketDataUpdateOptions } from "./use-market-refresh-controller";
-import { withGlobalMarketRefreshLock } from "../../lib/market/refresh-lock";
 import { buildInstrumentTradeSummaries } from "../../lib/trades/instruments";
 import { summarizePersistedMarketDataJobs } from "../../lib/market/refresh-summary";
 
-type RecoverUnfinishedMarketDataArgs = {
-  storageClient: SqliteHttpClient;
-  currentExecutionSnapshot: () => TradeExecution[];
-  activeMarketRefreshRuns: MutableRefObject<Map<string, ActiveMarketRefreshRun>>;
-  pendingRefreshRequest: MutableRefObject<boolean>;
-  marketDataJobsRef: MutableRefObject<Record<string, MarketDataJob>>;
-  setMarketDataJobs: (jobs: Record<string, MarketDataJob>) => void;
-  setFailedMarketDataIds: Dispatch<SetStateAction<string[]>>;
-  setMarketDataRefresh: Dispatch<SetStateAction<GlobalMarketRefreshState>>;
-  notify: (message: string) => void;
-  setNavigationNotice: Dispatch<SetStateAction<string | null>>;
-  emptyMarketDataRefresh: GlobalMarketRefreshState;
-  runMarketDataUpdate: (instrumentIds?: readonly string[], options?: MarketDataUpdateOptions) => Promise<unknown>;
+/** The recovery state is intentionally separate from the worker state. */
+export type MarketRecoveryPhase =
+  | "idle"
+  | "preparing"
+  | "reading"
+  | "read-failed"
+  | "verified"
+  | "stale"
+  | "confirming"
+  | "running"
+  | "cancelling"
+  | "cancelled"
+  | "checking-result"
+  | "unconfirmed"
+  | "completed";
+
+export type MarketRecoveryJobIdentity = {
+  instrumentId: string;
+  symbol: string;
+  market: string;
+  requestedAt: string;
+  status: MarketDataJob["status"];
+  errorCode?: string;
+  errorMessage?: string;
+  intervals: ReadonlyArray<{
+    interval: string;
+    status: string;
+    message?: string;
+    errorCode?: string;
+    errorMessage?: string;
+  }>;
+};
+
+export type MarketRecoverySnapshot = {
+  /** The data/account scope that was visible when the list was read. */
+  scopeKey: string;
+  readAt: string;
+  /** Deterministic version of the saved jobs and inventory identities. */
+  jobVersion: string;
+  taskIdentity: string;
+  ledgerIdentity: string;
+  inventoryIds: readonly string[];
+  unfinishedIds: readonly string[];
+  savedIds: readonly string[];
+  unsavedIds: readonly string[];
+  retryableCount?: number;
+  /** Full in-memory cancellation batch, retained for set comparison only. */
+  temporaryIds: readonly string[];
+  temporaryOnlyIds: readonly string[];
+  currentOnlyIds: readonly string[];
+  jobs: readonly MarketRecoveryJobIdentity[];
+};
+
+export type MarketRecoveryActions = {
+  phase: MarketRecoveryPhase;
+  scopeKey: string;
+  snapshot?: MarketRecoverySnapshot;
+  error?: string;
+  start: () => Promise<MarketRecoverySnapshot | undefined>;
+  /** Revalidates the snapshot under the global lock before starting work. */
+  confirm: () => Promise<boolean>;
+  cancel: () => void;
+  exit: () => void;
 };
 
 export const duplicateRefreshNotice = "本页已请求更新行情，本次操作未重复提交。";
-const recoveryError = "上次恢复未完成行情时无法读取已保存的行情状态，请稍后重试恢复。";
+function jobIdentity(job: MarketDataJob): MarketRecoveryJobIdentity {
+  return {
+    instrumentId: job.instrumentId,
+    symbol: job.symbol,
+    market: job.market,
+    requestedAt: job.requestedAt,
+    status: job.status,
+    ...(job.error?.code === undefined ? {} : { errorCode: job.error.code }),
+    ...(job.error?.message === undefined ? {} : { errorMessage: job.error.message }),
+    intervals: job.intervals.map(interval => ({
+      interval: interval.interval,
+      status: interval.status,
+      ...(interval.message === undefined ? {} : { message: interval.message }),
+      ...(interval.error?.code === undefined ? {} : { errorCode: interval.error.code }),
+      ...(interval.error?.message === undefined ? {} : { errorMessage: interval.error.message }),
+    })),
+  };
+}
 
-export async function recoverUnfinishedMarketData({
-  storageClient,
-  currentExecutionSnapshot,
-  activeMarketRefreshRuns,
-  marketDataJobsRef,
-  setMarketDataJobs,
-  setFailedMarketDataIds,
-  setMarketDataRefresh,
-  notify,
-  setNavigationNotice,
-  emptyMarketDataRefresh,
-  runMarketDataUpdate,
-  pendingRefreshRequest,
-}: RecoverUnfinishedMarketDataArgs) {
-  if (
-    activeMarketRefreshRuns.current.size > 0 ||
-    pendingRefreshRequest.current
-  ) {
-    notify(duplicateRefreshNotice);
-    return;
-  }
-  pendingRefreshRequest.current = true;
-  // Show the pre-read phase immediately. The durable bootstrap can wait on
-  // storage or the cross-page lock, and the recovery action must not look
-  // available during that interval.
-  setMarketDataRefresh((current) =>
-    current.running ? current : { ...current, preparing: true },
+function identityKey(value: unknown) {
+  return JSON.stringify(value);
+}
+
+export function marketRecoveryJobIdentity(job: MarketDataJob) {
+  return jobIdentity(job);
+}
+
+export function marketRecoveryVersion(
+  scopeKey: string,
+  inventoryIds: readonly string[],
+  unfinishedIds: readonly string[],
+  jobs: readonly MarketRecoveryJobIdentity[],
+) {
+  return identityKey({
+    scopeKey,
+    inventoryIds: [...inventoryIds].sort(),
+    unfinishedIds: [...unfinishedIds].sort(),
+    jobs: [...jobs].sort((a, b) => a.instrumentId.localeCompare(b.instrumentId)),
+  });
+}
+
+export function recoverySnapshotMatches(
+  snapshot: MarketRecoverySnapshot,
+  next: MarketRecoverySnapshot,
+) {
+  return snapshot.scopeKey === next.scopeKey &&
+    snapshot.jobVersion === next.jobVersion &&
+    snapshot.taskIdentity === next.taskIdentity &&
+    snapshot.ledgerIdentity === next.ledgerIdentity &&
+    identityKey(snapshot.unfinishedIds) === identityKey(next.unfinishedIds);
+}
+
+export type ReadMarketRecoveryArgs = {
+  storageClient: Pick<SqliteHttpClient, "getBootstrap">;
+  currentExecutionSnapshot: () => TradeExecution[];
+  resumeScopeKey: string;
+  temporaryIds?: readonly string[];
+};
+
+/** Never project a preflight read into the visible queue before confirmation. */
+export async function readUnfinishedMarketData({
+  storageClient, currentExecutionSnapshot, resumeScopeKey, temporaryIds = [],
+}: ReadMarketRecoveryArgs) {
+  const bootstrap = await storageClient.getBootstrap();
+  const inventory: GlobalMarketRefreshInventoryItem[] =
+    buildInstrumentTradeSummaries(currentExecutionSnapshot()).map(({ instrument }) => ({
+      instrumentId: instrument.id,
+      symbol: instrument.symbol,
+      market: instrument.market,
+    }));
+  const jobs = Object.fromEntries(
+    bootstrap.marketDataJobs.map(job => [job.instrumentId, job]),
+  );
+  const summary = summarizePersistedMarketDataJobs(bootstrap.marketDataJobs, inventory);
+  const unfinishedIds = summary.unfinishedInstrumentIds;
+  const selectedJobs = unfinishedIds
+    .map(id => jobs[id])
+    .filter((job): job is MarketDataJob => Boolean(job));
+  const inventoryIds = inventory.map(item => item.instrumentId);
+  const identities = selectedJobs.map(jobIdentity);
+  const savedIds = selectedJobs.map(job => job.instrumentId);
+  const unsavedIds = unfinishedIds.filter(id => !jobs[id]);
+  const temporary = [...new Set(temporaryIds)];
+  const temporarySet = new Set(temporary);
+  const currentSet = new Set(unfinishedIds);
+  const taskIdentity = identityKey([...unfinishedIds].sort());
+  const ledgerIdentity = identityKey([...inventoryIds].sort());
+  const jobVersion = marketRecoveryVersion(
+    resumeScopeKey,
+    inventoryIds,
+    unfinishedIds,
+    identities,
   );
 
-  try {
-    await withGlobalMarketRefreshLock(
-      async () => {
-        if (activeMarketRefreshRuns.current.size > 0) {
-          notify(duplicateRefreshNotice);
-          return;
-        }
-        let bootstrap;
-        try {
-          bootstrap = await storageClient.getBootstrap();
-        } catch {
-          setNavigationNotice(recoveryError);
-          return;
-        }
-        setNavigationNotice(current => current === recoveryError ? null : current);
-        const inventory: GlobalMarketRefreshInventoryItem[] =
-          buildInstrumentTradeSummaries(currentExecutionSnapshot()).map(
-            ({ instrument }) => ({
-              instrumentId: instrument.id,
-              symbol: instrument.symbol,
-              market: instrument.market,
-            }),
-          );
-        const jobs = Object.fromEntries(
-          bootstrap.marketDataJobs.map((job) => [job.instrumentId, job]),
-        );
-        const summary = summarizePersistedMarketDataJobs(
-          bootstrap.marketDataJobs,
-          inventory,
-        );
-        marketDataJobsRef.current = jobs;
-        setMarketDataJobs(jobs);
-        setFailedMarketDataIds(summary.retryableInstrumentIds);
-        if (summary.unfinishedInstrumentIds.length === 0) {
-          setMarketDataRefresh((current) =>
-            current.running
-              ? current
-              : {
-                  ...emptyMarketDataRefresh,
-                  preparing: false,
-                  total: summary.total,
-                  processed: summary.processed,
-                  completed: summary.completed,
-                  partial: summary.partial,
-                  failed: summary.failed,
-                  retryable: summary.retryable,
-                  partialInstrumentIds: summary.partialInstrumentIds,
-                  retryableInstrumentIds: summary.retryableInstrumentIds,
-                  failureDetails: summary.failureDetails,
-                  unfinishedInstrumentIds: summary.unfinishedInstrumentIds,
-                  unfinishedDetails: summary.unfinishedDetails,
-                  restored: true,
-                },
-          );
-          notify("没有仍未完成的行情任务，已刷新已保存状态。");
-          return;
-        }
-        await runMarketDataUpdate(summary.unfinishedInstrumentIds, {
-          refreshMetadata: true,
-          batch: true,
-        });
-      },
-      () => notify(
-        activeMarketRefreshRuns.current.size > 0
-          ? duplicateRefreshNotice
-          : "其他页面正在更新行情，请稍后再试。",
-      ),
-    );
-  } finally {
-    pendingRefreshRequest.current = false;
-    setMarketDataRefresh((current) =>
-      current.running ? current : { ...current, preparing: false },
-    );
-  }
+  const snapshot: MarketRecoverySnapshot = {
+    scopeKey: resumeScopeKey,
+    readAt: new Date().toISOString(),
+    jobVersion,
+    taskIdentity,
+    ledgerIdentity,
+    inventoryIds,
+    unfinishedIds,
+    savedIds,
+    unsavedIds,
+    retryableCount: summary.retryable,
+    temporaryIds: temporary,
+    temporaryOnlyIds: temporary.filter(id => !currentSet.has(id)),
+    currentOnlyIds: unfinishedIds.filter(id => !temporarySet.has(id)),
+    jobs: identities,
+  };
+  return { snapshot, jobs, summary };
 }

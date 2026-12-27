@@ -2,12 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   hasOpenPosition,
+  marketSessionClose,
   requiredMarketDataRange,
   requiredRangeExpanded,
 } from "./sync-range";
 import { CalendarOutOfRangeError, expectedTradingDates } from "./calendar";
 
 describe("requiredMarketDataRange", () => {
+  it("uses verified historical US early closes across daylight-saving boundaries", () => {
+    for (const date of ["2017-11-24", "2020-11-27", "2022-11-25", "2023-07-03", "2024-07-03", "2025-07-03", "2024-12-24", "2025-12-24"]) {
+      expect(marketSessionClose("US", date).time).toBe("13:00:00");
+    }
+    expect(marketSessionClose("US", "2023-11-24").time).toBe("13:00:00");
+    expect(marketSessionClose("US", "2024-11-29").time).toBe("13:00:00");
+    expect(marketSessionClose("US", "2025-11-28").time).toBe("13:00:00");
+    expect(marketSessionClose("US", "2024-11-27").time).toBe("16:00:00");
+  });
   it("requests 400 calendar days before the first trade and 35 after the last", () => {
     expect(
       requiredMarketDataRange(

@@ -218,7 +218,7 @@ export function TradeReviewWorkspace({
     librarySourceSnapshot, setLibrarySourceSnapshot, dashboardRestoreContext, setDashboardRestoreContext,
     reviewQueueIds, setReviewQueueIds, navigationNotice, setNavigationNotice, activeView,
     libraryQueueSelection, setLibraryQueueSelection,
-    dashboardOpened, settingsOpened, reviewReturnView, setReviewReturnView, dataTab, setDataTab,
+    dashboardOpened, settingsOpened, reviewReturnView, setReviewReturnView, dataTab: selectedDataTab, setDataTab,
     recallLeaveGuardRef, dataCheckAliveRef, fullDataRevealHandlerRef, navigationAttemptRef,
     liveRevision, reloadForNavigation, workspaceRoot, notificationOrigin,
     registerFullDataRevealHandler, registerRecallLeaveGuard,
@@ -339,6 +339,7 @@ export function TradeReviewWorkspace({
 
   const quotedEntry = directoryPage ?? (quoteOwner && quoteOwner === currentPublication ? quoteOwner : undefined);
   const marketRefreshController = useMarketRefreshController({
+    resumeScopeKey: JSON.stringify([sharedScope.nature, sharedScope.simulationRunId, [...sharedScope.accountIds].sort()]),
     storageClient,
     marketDataRepository,
     metadataRepository,
@@ -352,7 +353,6 @@ export function TradeReviewWorkspace({
     setHydratedMarketIds,
     setImportError,
     setStoredInstruments,
-    setNavigationNotice,
     notify,
     quotedEntry,
     evidencePublicationRef,
@@ -389,7 +389,7 @@ export function TradeReviewWorkspace({
     startMarketDataUpdate,
   });
   const {
-    beginSupplement, pendingImport, importing, importHistory, setImportHistory, setShowImportHistory,
+    beginSupplement, pendingImport, importing, importHistory, setImportHistory,
   } = importOrchestrator;
 
   const listBatch = quotedEntry && quotedEntry === quoteBatch?.owner ? quoteBatch : undefined;
@@ -405,6 +405,7 @@ export function TradeReviewWorkspace({
     listBatch,
     showLiveCoverage: activeView === "library" && liveLibrary,
   });
+  const dataTab = selectedDataTab ?? (importedInstruments.length ? "market" : "import");
   const directory = useLiveDirectory(directoryPage, {
     metadata: storedInstruments, reviews: episodeReviews, recalls: recallSummariesByEpisode,
     fx: libraryFxSnapshot ?? undefined, projections: listQuotes, candles: marketDataCandles,
@@ -841,7 +842,7 @@ export function TradeReviewWorkspace({
               retainedInstruments: storedInstruments,
               activeInstrumentIds: importedInstruments.map(item => item.instrument.id),
               onOpenDataCheck: instrumentId => openDataCheck(instrumentId, ""),
-              onOpenImportHistory: () => setShowImportHistory(true),
+              onOpenLibrary: returnToLibrary,
               importError, pendingImport: Boolean(pendingImport), navigationNotice, setImportError, setNavigationNotice,
             }}
             market={{

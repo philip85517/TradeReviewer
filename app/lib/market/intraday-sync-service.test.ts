@@ -137,6 +137,257 @@ describe("syncIntradayMarketData cache policy", () => {
       forceRefresh: true,
     });
   });
+
+  it("reconciles a force-refreshed hourly window from every stored legal bar", async () => {
+    const repo = repository();
+    const candles: MarketCandleRecord[] = [
+      "2025-01-02T14:30:00.000Z",
+      "2025-01-02T15:30:00.000Z",
+    ].map((timestamp) => ({
+      instrumentId: "US:F",
+      interval: "1h",
+      timestamp,
+      open: "10",
+      high: "11",
+      low: "9",
+      close: "10.5",
+      volume: "100",
+      currency: "USD",
+      provider: "yahoo",
+      providerSymbol: "F",
+      adjustmentMode: "raw",
+      fetchedAt: "2025-02-01T00:00:00.000Z",
+    }));
+    await repo.commitIntervalSyncResult({
+      instrumentId: "US:F",
+      interval: "1h",
+      candles,
+      coverage: [{
+        interval: "1h",
+        requestedStart: "2025-01-02T14:00:00.000Z",
+        requestedEnd: "2025-01-02T16:00:00.000Z",
+        status: "partial",
+        reason: "source-unavailable",
+        fetchedAt: "2025-02-01T00:00:00.000Z",
+      }],
+    });
+    const fetcher = vi.fn<typeof fetch>();
+
+    const result = await syncIntradayMarketData({
+      instrumentId: "US:F",
+      symbol: "F",
+      market: "US",
+      currency: "USD",
+      required: {
+        startTime: "2025-01-02T14:30:00.000Z",
+        endTime: "2025-01-02T15:30:00.000Z",
+      },
+      interval: "1h",
+      repository: repo,
+      fetcher,
+      forceRefresh: true,
+    });
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ source: "cache", status: "complete" });
+    expect(result.coverage).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        requestedStart: "2025-01-02T14:30:00.000Z",
+        requestedEnd: "2025-01-02T15:30:00.000Z",
+        status: "complete",
+      }),
+    ]));
+    expect(result.coverage).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        requestedStart: "2025-01-02T14:00:00.000Z",
+        requestedEnd: "2025-01-02T14:29:59.999Z",
+        status: "partial",
+      }),
+      expect.objectContaining({
+        requestedStart: "2025-01-02T15:30:00.001Z",
+        requestedEnd: "2025-01-02T16:00:00.000Z",
+        status: "partial",
+      }),
+    ]));
+  });
+
+  it("uses the verified Hong Kong half-day close when reconciling hourly bars", async () => {
+    const repo = repository();
+    const candles: MarketCandleRecord[] = [
+      "2026-02-16T01:30:00.000Z",
+      "2026-02-16T02:30:00.000Z",
+      "2026-02-16T03:30:00.000Z",
+    ].map((timestamp) => ({
+      instrumentId: "HK:1810",
+      interval: "1h",
+      timestamp,
+      open: "10",
+      high: "11",
+      low: "9",
+      close: "10.5",
+      volume: "100",
+      currency: "HKD",
+      provider: "tencent",
+      providerSymbol: "hk01810",
+      adjustmentMode: "raw",
+      fetchedAt: "2026-03-01T00:00:00.000Z",
+    }));
+    await repo.commitIntervalSyncResult({
+      instrumentId: "HK:1810",
+      interval: "1h",
+      candles,
+      coverage: [{
+        interval: "1h",
+        requestedStart: "2026-02-16T01:30:00.000Z",
+        requestedEnd: "2026-02-16T08:00:00.000Z",
+        status: "partial",
+        reason: "source-unavailable",
+      }],
+    });
+
+    const result = await syncIntradayMarketData({
+      instrumentId: "HK:1810",
+      symbol: "1810",
+      market: "HK",
+      currency: "HKD",
+      required: {
+        startTime: "2026-02-16T01:30:00.000Z",
+        endTime: "2026-02-16T08:00:00.000Z",
+      },
+      interval: "1h",
+      repository: repo,
+      fetcher: vi.fn<typeof fetch>(),
+      forceRefresh: true,
+    });
+
+    expect(result).toMatchObject({ source: "cache", status: "complete" });
+  });
+
+  it("does not request a known calendar range with no expected bar start", async () => {
+    const repo = repository();
+    const fetcher = vi.fn<typeof fetch>();
+
+    const result = await syncIntradayMarketData({
+      instrumentId: "US:ZM",
+      symbol: "ZM",
+      market: "US",
+      currency: "USD",
+      required: {
+        startTime: "2024-11-27T16:07:00.000Z",
+        endTime: "2024-11-27T16:29:59.999Z",
+      },
+      interval: "1h",
+      repository: repo,
+      fetcher,
+    });
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      source: "cache",
+      status: "not-requested",
+      requestedRanges: [],
+    });
+    expect(result.coverage).toEqual([]);
+  });
+
+  it("clears an old failure for a known empty range but keeps a real intraday gap retryable", async () => {
+    const repo = repository();
+    await repo.commitIntervalSyncResult({
+      instrumentId: "US:ZM",
+      interval: "1h",
+      candles: [],
+      coverage: [{
+        interval: "1h",
+        requestedStart: "2024-11-27T16:07:00.000Z",
+        requestedEnd: "2024-11-27T16:29:59.999Z",
+        status: "partial",
+        reason: "source-unavailable",
+        fetchedAt: "2024-11-28T00:00:00.000Z",
+      }],
+    });
+    const fetcher = vi.fn<typeof fetch>();
+
+    const empty = await syncIntradayMarketData({
+      instrumentId: "US:ZM",
+      symbol: "ZM",
+      market: "US",
+      currency: "USD",
+      required: {
+        startTime: "2024-11-27T16:07:00.000Z",
+        endTime: "2024-11-27T16:29:59.999Z",
+      },
+      interval: "1h",
+      repository: repo,
+      fetcher,
+    });
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(empty.coverage).toEqual([
+      expect.objectContaining({ status: "complete" }),
+    ]);
+
+    const realGapFetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), "http://localhost");
+      return Response.json({
+        provider: "baidu",
+        providerSymbol: "ZM",
+        fetchedAt: "2024-11-28T00:00:00.000Z",
+        interval: "1h",
+        adjustmentMode: "raw",
+        warnings: [],
+        request: {
+          instrumentId: "US:ZM",
+          symbol: "ZM",
+          market: "US",
+          interval: "1h",
+          startTime: url.searchParams.get("start"),
+          endTime: url.searchParams.get("end"),
+        },
+        candles: [],
+      });
+    });
+    const realGap = await syncIntradayMarketData({
+      instrumentId: "US:ZM",
+      symbol: "ZM",
+      market: "US",
+      currency: "USD",
+      required: {
+        startTime: "2024-11-27T16:30:00.000Z",
+        endTime: "2024-11-27T16:59:59.999Z",
+      },
+      interval: "1h",
+      repository: repo,
+      fetcher: realGapFetcher,
+    });
+
+    expect(realGapFetcher).toHaveBeenCalledTimes(1);
+    expect(realGap.requestedRanges).toEqual([{
+      startTime: "2024-11-27T16:30:00.000Z",
+      endTime: "2024-11-27T16:59:59.999Z",
+    }]);
+  });
+
+  it("does not invent US hourly bars after the verified 2024-11-29 early close", async () => {
+    const repo = repository();
+    const fetcher = vi.fn<typeof fetch>();
+
+    const result = await syncIntradayMarketData({
+      instrumentId: "US:ZM",
+      symbol: "ZM",
+      market: "US",
+      currency: "USD",
+      required: {
+        startTime: "2024-11-29T18:00:00.000Z",
+        endTime: "2024-12-02T14:29:59.999Z",
+      },
+      interval: "1h",
+      repository: repo,
+      fetcher,
+    });
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(result.requestedRanges).toEqual([]);
+  });
 });
 
 describe("syncIntradayMarketData", () => {

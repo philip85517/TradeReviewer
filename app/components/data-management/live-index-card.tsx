@@ -6,6 +6,9 @@ import styles from "./live-index-card.module.css";
 
 export type LiveIndexCardProps = {
   active: boolean;
+  compact?: boolean;
+  onManage?: () => void;
+  onOpenLibrary?: () => void;
   executions: readonly unknown[];
   history: readonly unknown[];
 };
@@ -53,12 +56,16 @@ function successTime(value?: string) {
   });
 }
 
-export function LiveIndexCard({ active, executions, history }: LiveIndexCardProps) {
+export function LiveIndexCard({ active, executions, history, compact, onManage, onOpenLibrary }: LiveIndexCardProps) {
   const statusId = useId();
   // A return to the tab and a statement-only import both need a fresh server read.
   const scope = useMemo(() => ({ active, executions, history }), [active, executions, history]);
   const [snapshot, setSnapshot] = useState<{ scope: LiveIndexCardProps; result: LiveIndexStatus | null }>();
+  const [previousSuccess, setPreviousSuccess] = useState<string>();
   const result = snapshot?.scope === scope ? snapshot.result : undefined;
+  // A transport error says nothing about the timestamp of the last successful job.
+  const timestamp = result?.state === "empty" || result?.state === "missing" ? undefined : result?.updatedAt ?? previousSuccess;
+  if (previousSuccess !== timestamp) setPreviousSuccess(timestamp);
   const [submitting, setSubmitting] = useState(false);
   const pending = useRef(false);
 
@@ -82,12 +89,13 @@ export function LiveIndexCard({ active, executions, history }: LiveIndexCardProp
   const state = result?.state;
   const running = submitting || state === "running";
   const disabled = result === undefined || running || state === "empty" || state === "ready";
-  const lastSuccess = successTime(result?.updatedAt);
+  const lastSuccess = successTime(timestamp);
   const action = running ? "更新中" : result === null ? "重试读取"
     : state === "failed" ? "重试" : state === "stale" ? "再次更新" : "更新交易库索引";
 
   async function update() {
     if (disabled || pending.current) return;
+    document.getElementById(statusId)?.focus({ preventScroll: true });
     if (result === null) {
       setSnapshot(undefined);
       return;
@@ -103,21 +111,39 @@ export function LiveIndexCard({ active, executions, history }: LiveIndexCardProp
     setSubmitting(false);
   }
 
+  const message = submitting ? "正在提交更新…" : describe(result);
+  const attention = result === null || state === "failed" || state === "dirty" || state === "stale";
+  const summaryTone = result === null || state === "failed"
+    ? styles.summaryFailure
+    : attention ? styles.summaryAttention : undefined;
+  const title = <h2>交易库索引</h2>;
+  const time = lastSuccess && <time dateTime={timestamp}>交易索引上次成功更新于 {lastSuccess}</time>;
+  if (compact) return (
+    <section className={styles.summary} aria-label="交易库索引">
+      <span className={styles.summaryTitle}>{title}</span>
+      <span role="status" className={`${styles.summaryStatus} ${summaryTone ?? ""}`}>
+        {state === "dirty" && !result?.marketBadgesOnly && !submitting ? "需要更新" : message}
+      </span>
+      <span className={styles.summaryScope}>实盘 · 全部账户</span>
+      {time && <span className={styles.summaryTime}>{time}</span>}
+      <button type="button" onClick={onManage}>管理索引 ›</button>
+    </section>
+  );
+
   return (
-    <section className={`data-management-card ${styles.card}`} aria-label="交易库索引">
-      <div className={styles.copy}>
-        <div className={styles.heading}>
-          <h2>交易库索引</h2>
-          <span>实盘 · 全部账户</span>
+    <section className={styles.card} aria-label="交易库索引">
+      <div className={styles.heading}>{title}<span>实盘 · 全部账户</span></div>
+      <div className={styles.body}>
+        <div id={statusId} tabIndex={-1} className={styles.status} role="status" aria-atomic="true">
+          <strong className={result === null || state === "failed" ? styles.failure : attention ? styles.attention : undefined}>{message}</strong>
+          <p>仅整理已导入交易，不下载行情，不修改成交。</p>
+          {time}
         </div>
-        <p>仅整理已导入交易，不下载行情，不修改成交。</p>
-        <div id={statusId} className={styles.status} role="status" aria-atomic="true">
-          <span>{submitting ? "正在提交更新…" : describe(result)}</span>
-          {lastSuccess && <time dateTime={result?.updatedAt}>交易索引上次成功更新于 {lastSuccess}</time>}
-        </div>
+        {state === "ready" && onOpenLibrary
+          ? <button type="button" className={styles.action} onClick={onOpenLibrary}>返回交易库 ›</button>
+          : <button type="button" disabled={disabled} aria-describedby={statusId}
+            className={styles.action} onClick={update}>{action}</button>}
       </div>
-      <button type="button" disabled={disabled} aria-describedby={statusId}
-        className={styles.action} onClick={update}>{action}</button>
     </section>
   );
 }

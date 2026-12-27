@@ -10,6 +10,130 @@ import {
 afterEach(cleanup);
 
 describe("GlobalMarketRefresh", () => {
+  it("requires a durable re-read before exposing a recovery execution range", async () => {
+    const user = userEvent.setup();
+    const start = vi.fn(async () => undefined);
+    const confirm = vi.fn(async () => true);
+    const legacyRecover = vi.fn();
+    const recovery = {
+      phase: "cancelled" as const,
+      scopeKey: "scope-a",
+      start,
+      confirm,
+      cancel: vi.fn(),
+      exit: vi.fn(),
+      snapshot: {
+        scopeKey: "scope-a",
+        readAt: "2026-12-26T09:00:00.000Z",
+        jobVersion: "v1",
+        taskIdentity: "tasks",
+        ledgerIdentity: "ledger",
+        inventoryIds: ["CN-SZ:002610"],
+        unfinishedIds: ["CN-SZ:002610", "HK:100", "HK:1021", "US:ZM", "US:QQQ"],
+        savedIds: ["CN-SZ:002610", "HK:100", "HK:1021", "US:ZM"],
+        unsavedIds: ["US:QQQ"],
+        temporaryIds: ["CN-SZ:002610", "HK:100", "HK:1021", "US:ZM", "US:QQQ", "US:USO"],
+        temporaryOnlyIds: ["US:USO"],
+        currentOnlyIds: ["US:QQQ"],
+        jobs: [],
+      },
+    };
+
+    render(
+      <GlobalMarketRefresh
+        instrumentCount={8}
+        state={{ ...EMPTY_GLOBAL_MARKET_REFRESH, total: 8, cancelled: 8, unfinishedDetails: [] }}
+        onRefresh={vi.fn()}
+        onRecoverUnfinished={legacyRecover}
+        recovery={recovery}
+      />,
+    );
+
+    expect(screen.getByText("已停止本次更新")).toBeVisible();
+    expect(screen.getByText(/本次画面仅供查阅/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "重新读取名单" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /恢复已核对/ })).not.toBeInTheDocument();
+
+    const disclosure = screen.getByText("查看停止时的明细");
+    expect(disclosure.closest("details")).not.toHaveAttribute("open");
+    await user.click(disclosure);
+    expect(disclosure.closest("details")).toHaveAttribute("open");
+    expect(start).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "重新读取名单" }));
+    expect(start).toHaveBeenCalledOnce();
+    expect(legacyRecover).not.toHaveBeenCalled();
+  });
+
+  it("shows the verified saved range and starts only after explicit confirmation", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.fn(async () => true);
+    const recovery = {
+      phase: "verified" as const,
+      scopeKey: "scope-a",
+      start: vi.fn(async () => undefined),
+      confirm,
+      cancel: vi.fn(),
+      exit: vi.fn(),
+      snapshot: {
+        scopeKey: "scope-a",
+        readAt: "2026-12-26T09:00:00.000Z",
+        jobVersion: "v1",
+        taskIdentity: "tasks",
+        ledgerIdentity: "ledger",
+        inventoryIds: [],
+        unfinishedIds: ["CN-SZ:002610", "HK:100", "HK:1021", "US:ZM", "US:QQQ"],
+        savedIds: ["CN-SZ:002610", "HK:1021", "US:ZM", "US:QQQ"],
+        unsavedIds: ["HK:100"],
+        temporaryIds: ["CN-SZ:002610", "HK:1021", "HK:101", "HK:1022"],
+        temporaryOnlyIds: ["HK:101", "HK:1022"],
+        currentOnlyIds: ["HK:100", "US:ZM", "US:QQQ"],
+        jobs: [],
+      },
+    };
+    render(
+      <GlobalMarketRefresh
+        instrumentCount={8}
+        state={{ ...EMPTY_GLOBAL_MARKET_REFRESH, total: 8, cancelled: 1 }}
+        onRefresh={vi.fn()}
+        recovery={recovery}
+      />,
+    );
+
+    expect(screen.getByText("已核实恢复范围")).toBeVisible();
+    expect(screen.getByText(/重读名单确认 5 只未完成/)).toBeVisible();
+    expect(screen.getByText(/排除（2）/).parentElement).toHaveTextContent("HK:101HK:1022");
+    const confirmButton = screen.getByRole("button", { name: "恢复已核对的 5 只" });
+    await user.click(confirmButton);
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a failed or stale read recoverable without starting work", async () => {
+    const user = userEvent.setup();
+    const start = vi.fn(async () => undefined);
+    const recovery = {
+      phase: "stale" as const,
+      scopeKey: "scope-a",
+      error: "已保存的行情任务或当前账本已变化，请重新读取名单后再恢复。",
+      start,
+      confirm: vi.fn(async () => true),
+      cancel: vi.fn(),
+      exit: vi.fn(),
+    };
+    render(
+      <GlobalMarketRefresh
+        instrumentCount={2}
+        state={EMPTY_GLOBAL_MARKET_REFRESH}
+        onRefresh={vi.fn()}
+        recovery={recovery}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("名单已变化，不能按旧范围恢复");
+    expect(screen.getByRole("button", { name: "重试读取名单" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /恢复已核对/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重试读取名单" }));
+    expect(start).toHaveBeenCalledOnce();
+  });
+
   it("exposes one update action with the snapshot scope in every idle view", async () => {
     const onRefresh = vi.fn();
     const user = userEvent.setup();
@@ -162,9 +286,9 @@ describe("GlobalMarketRefresh", () => {
     // A partial result can be retryable, but it must remain in the usable
     // category. The failed category is the remaining four instruments; the
     // retry count is an independent action count and may overlap partial.
-    expect(screen.getByText("更新完成 81 个标的")).toBeVisible();
-    expect(screen.getByText("部分可用 151 个标的")).toBeVisible();
-    expect(screen.getByText("更新失败 4 个标的")).toBeVisible();
+    expect(screen.getByLabelText("更新完成 81 个标的")).toBeVisible();
+    expect(screen.getByLabelText("部分可用 151 个标的")).toBeVisible();
+    expect(screen.getByLabelText("更新失败 4 个标的")).toBeVisible();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(screen.getByText(/名单不全，暂时无法确认两组有多少相同标的/)).toBeVisible();
     expect(screen.getByText("待重试 155 个标的")).toBeVisible();
@@ -282,6 +406,63 @@ describe("GlobalMarketRefresh", () => {
     expect(screen.getByText(/两组中有 1 个相同标的/)).toBeVisible();
     await user.click(screen.getByText("查看待重试明细（2 个标的）"));
     expect(screen.getByText(/已收到 1\/2 条待重试明细；其余 1 条原文暂未提供/)).toBeVisible();
+  });
+
+  it("keeps an empty, verified pair distinct from an unknown identity pair", () => {
+    const { rerender } = render(
+      <GlobalMarketRefresh
+        instrumentCount={0}
+        state={{
+          ...EMPTY_GLOBAL_MARKET_REFRESH,
+          total: 0,
+          processed: 0,
+          retryable: 0,
+          partial: 0,
+          retryableInstrumentIds: [],
+          partialInstrumentIds: [],
+        }}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText(/名单不全/)).not.toBeInTheDocument();
+
+    rerender(
+      <GlobalMarketRefresh
+        instrumentCount={4}
+        state={{
+          ...EMPTY_GLOBAL_MARKET_REFRESH,
+          total: 4,
+          processed: 4,
+          partial: 2,
+          retryable: 2,
+          failureDetails: [],
+        }}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/名单不全，暂时无法确认两组有多少相同标的/)).toBeVisible();
+  });
+
+  it("reports disjoint verified identities without inventing an overlap", () => {
+    render(
+      <GlobalMarketRefresh
+        instrumentCount={4}
+        state={{
+          ...EMPTY_GLOBAL_MARKET_REFRESH,
+          total: 4,
+          processed: 4,
+          partial: 2,
+          retryable: 2,
+          retryableInstrumentIds: ["US:AAA", "US:BBB"],
+          partialInstrumentIds: ["US:CCC", "US:DDD"],
+        }}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/两组中有 0 个相同标的；待重试独有 2 个，部分可用独有 2 个/)).toBeVisible();
   });
 
   it("names each side's unique instruments when complete 119-item identities prove a 116-item overlap", async () => {
@@ -457,7 +638,7 @@ describe("GlobalMarketRefresh", () => {
                 status: "source-unavailable" as const,
                 coverageStart: "2024-11-27T16:07:00.000Z",
                 coverageEnd: "2024-12-04T20:30:00.000Z",
-                reason: "行情源暂不可用；原始供应商响应包含很长的诊断文本，必须保持原文可查。",
+                reason: "行情源暂不可用；原始供应商响应包含很长的诊断文本，必须保持原文可查。2024-11-29T17:30:00.001Z 至 2024-12-02T14:29:59.999Z、2024-12-02T20:30:00.001Z 至 2024-12-03T14:29:59.999Z",
               },
               {
                 interval: "1D" as const,
@@ -481,9 +662,18 @@ describe("GlobalMarketRefresh", () => {
     const rawSummary = screen.getByText("查看 ZM 的完整原文");
     expect(rawSummary).toBeVisible();
     expect(screen.getAllByRole("button", { name: /重试队列中的 119/ })).toHaveLength(1);
-    await user.click(rawSummary);
+    expect(rawSummary.closest("details")).toHaveAttribute("open");
     expect(screen.getByText(/2024-11-27T16:07:00.000Z/)).toBeVisible();
     expect(screen.getByText(/原始供应商响应包含很长的诊断文本/)).toBeVisible();
+    const original = screen.getByRole("region", { name: /US:ZM 原文/ });
+    const ranges = "2024-11-29T17:30:00.001Z 至 2024-12-02T14:29:59.999Z、2024-12-02T20:30:00.001Z 至 2024-12-03T14:29:59.999Z";
+    expect(original).toHaveTextContent("2024 年 · UTC");
+    expect(original).toHaveTextContent("11-29 17:30:00.001 → 12-02 14:29:59.999");
+    await user.click(screen.getByRole("button", { name: "逐字原文" }));
+    expect(screen.getByRole("region", { name: /US:ZM 原文/ }).textContent).toContain(ranges);
+    await user.click(screen.getByRole("button", { name: "复制完整原文" }));
+    expect(await navigator.clipboard.readText()).toContain(ranges);
+    expect(screen.getByText("已复制")).toBeVisible();
 
     await user.clear(screen.getByRole("searchbox", { name: "按代码查找待重试明细" }));
     expect(screen.queryByText(/2024-11-27T16:07:00.000Z/)).not.toBeInTheDocument();
@@ -540,15 +730,16 @@ describe("GlobalMarketRefresh", () => {
     expect(screen.getAllByRole("option").every(option => !option.hasAttribute("tabindex"))).toBe(true);
 
     await user.click(screen.getByRole("option", { name: /^ZM/ }));
-    expect(screen.getByText(/行情源暂不可用：ZM 原始供应商响应/)).toBeVisible();
+    expect(screen.getByRole("region", { name: /US:ZM 原文/ })).toHaveTextContent("行情源暂不可用");
+    expect(screen.getByText(/ZM 原始供应商响应/)).toBeVisible();
     await user.click(screen.getByText("查看 ZM 的完整原文"));
-    expect(screen.queryByText(/行情源暂不可用：ZM 原始供应商响应/)).not.toBeVisible();
+    expect(screen.queryByText(/ZM 原始供应商响应/)).not.toBeVisible();
     await user.click(screen.getByRole("option", { name: /^ZM/ }));
-    expect(screen.getByText(/行情源暂不可用：ZM 原始供应商响应/)).toBeVisible();
+    expect(screen.getByText(/ZM 原始供应商响应/)).toBeVisible();
 
     retryList.focus();
     await user.keyboard("{ArrowDown}{Enter}");
-    expect(screen.getByText(/行情源暂不可用：US1 原始供应商响应/)).toBeVisible();
+    expect(screen.getByText(/US1 原始供应商响应/)).toBeVisible();
 
     await user.click(screen.getByText("查看未完成明细（5 个标的）"));
     const unfinishedList = screen.getByRole("listbox", { name: /未完成明细列表/ });
@@ -581,15 +772,15 @@ describe("GlobalMarketRefresh", () => {
     );
 
     await user.click(screen.getByText("查看未完成明细（5 个标的）"));
-    expect(screen.getByText("仅筛选明细展示。恢复按钮范围仍为全部 5 个标的。")).toBeVisible();
-    expect(screen.getByText(/点选一行或聚焦列表后用方向键选择，再按 Enter 查看尝试记录/)).toBeVisible();
+    expect(screen.getByText("仅筛选明细展示。恢复范围以重新读取后核对的名单为准。")).toBeVisible();
+    expect(screen.getByText(/选择一行查看尝试记录/)).toBeVisible();
     expect(screen.queryByText(/原始服务响应很长/)).not.toBeInTheDocument();
     await user.type(screen.getByRole("searchbox", { name: "按代码查找未完成明细" }), "USO");
     expect(screen.queryByText("查看 USO 的完整原文")).not.toBeInTheDocument();
     const search = screen.getByRole("searchbox", { name: "按代码查找未完成明细" });
     await user.clear(search);
     await user.type(search, "us:uso");
-    await user.click(screen.getByText("查看 USO 的完整原文"));
+    expect(screen.getByText("查看 USO 的完整原文").closest("details")).toHaveAttribute("open");
     expect(screen.getByText(/原始服务响应很长，保留完整记录供恢复核对/)).toBeVisible();
   });
 
@@ -671,7 +862,7 @@ describe("GlobalMarketRefresh", () => {
       />,
     );
 
-    expect(screen.getByText("未完成 2 个标的")).toBeVisible();
+    expect(screen.getByLabelText("未完成 2 个标的")).toBeVisible();
     const unfinishedSummary = screen.getByText("查看未完成明细（2 个标的）");
     expect(unfinishedSummary.closest("details")).not.toHaveAttribute("open");
     await user.click(unfinishedSummary);

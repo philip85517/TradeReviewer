@@ -1,3 +1,4 @@
+import type { SessionExclusion } from "./verified-nontrading";
 import type {
   CoverageSegment,
   DailyCandleRecord,
@@ -35,6 +36,7 @@ export type MarketDataRefreshRequest = {
   market: SupportedMarket;
   currency: string;
   dailyRange: DateRange;
+  excludeSession?: SessionExclusion;
   hourlyRanges: ReadonlyArray<IntradayTimeRange>;
   previous: MarketDataRefreshSnapshot;
   repository: MarketDataRepository;
@@ -64,6 +66,8 @@ type MarketDataRefreshIntervalResult<T, R, Ranges> = {
   refreshError?: MarketDataRefreshError;
   /** Stage that produced refreshError, when present. */
   refreshErrorSource?: "sync" | "coverage-read";
+  /** Explicitly explains a deliberately skipped interval. */
+  reason?: "no-eligible-hours";
   /** Whether candles and coverage came from the previous snapshot. */
   retainedPrevious: boolean;
   interval: "15m" | "1h" | "1D";
@@ -135,6 +139,7 @@ export async function refreshMarketData(
     market: request.market,
     currency: request.currency,
     required: request.dailyRange,
+    excludeSession: request.excludeSession,
     repository: request.repository,
     fetcher: request.fetcher,
     signal: request.signal,
@@ -206,11 +211,14 @@ export async function refreshMarketData(
     };
   } else if (hourlyResult.status === "fulfilled") {
     const value: IntradaySyncResult = hourlyResult.value;
-    const retainLegacy = value.candles.length === 0 && request.previous.intradayInterval === "15m" && request.previous.intraday.length > 0;
+    const retainLegacy = value.reason !== "no-eligible-hours" &&
+      value.candles.length === 0 && request.previous.intradayInterval === "15m" &&
+      request.previous.intraday.length > 0;
     hourly = {
       candles: retainLegacy ? [...request.previous.intraday] : [...value.candles],
       coverage: retainLegacy ? [...request.previous.intradayCoverage] : [...value.coverage],
       status: value.status, source: value.source, requestedRanges: [...value.requestedRanges],
+      ...(value.reason ? { reason: value.reason } : {}),
       ...(value.error ? { error: value.error } : {}), retainedPrevious: retainLegacy,
       interval: retainLegacy ? "15m" : "1h",
     };

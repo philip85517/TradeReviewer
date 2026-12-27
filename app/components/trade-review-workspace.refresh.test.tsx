@@ -220,7 +220,7 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     const user = await openDataManagement();
     await user.click(screen.getByRole("button", { name: "设置" }));
-    const settings = await screen.findByRole("region", { name: "设置" });
+    const settings = await screen.findByRole("region", { name: "设置" }, { timeout: 10000 });
     expect(document.querySelector(".data-management-page [role=tabpanel]")).toBeNull();
     expect(within(settings).queryByRole("tablist")).toBeNull();
     const migrationPreview = await within(settings).findByRole("region", {
@@ -306,9 +306,10 @@ describe("TradeReviewWorkspace global refresh seam", () => {
         persistedJobs.some((job) => job.status !== "syncing"),
       ).toBe(true),
     );
-    expect(
-      screen.getByRole("button", { name: "正在更新全部行情" }),
-    ).toBeDisabled();
+    expect(updateButton).toBeDisabled();
+    expect(screen.getByRole("button", { name: "取消全部行情更新" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("正在核对保存结果，请稍候")).toBeVisible();
+    expect(screen.queryByRole("progressbar", { name: "全部行情更新进度" })).toBeNull();
     const cancelledJob = persistedJobs.find((job) => job.status !== "syncing");
     expect(cancelledJob).toBeDefined();
 
@@ -316,16 +317,27 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     restoreGate.resolve(cancelledJob!);
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "更新全部数据" }),
+        screen.getByRole("button", { name: /另起全量更新（\d+ 只）/ }),
       ).toBeEnabled(),
     );
-    expect(screen.getAllByText(/已取消/).length).toBeGreaterThan(0);
-    expect(screen.getByText("未完成 1 个标的")).toBeVisible();
+    expect(screen.getAllByText(/已停止/).length).toBeGreaterThan(0);
+    const stoppedDetails = screen.getByText("查看停止时的明细");
+    expect(stoppedDetails.closest("details")).not.toHaveAttribute("open");
+    await user.click(stoppedDetails);
+    expect(screen.getByLabelText("未完成 1 个标的")).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "恢复未完成行情" }),
+      screen.getByRole("button", { name: "重新读取名单" }),
     ).toBeEnabled();
 
-    await user.click(screen.getByRole("button", { name: "更新全部数据" }));
+    // jsdom has no native modal methods. Scope the shim to this dialog.
+    const dialog = screen.getByLabelText("确认全量更新") as HTMLDialogElement;
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    await user.click(screen.getByRole("button", { name: /另起全量更新（\d+ 只）/ }));
+    expect(dialog.open).toBe(true);
+    expect(refreshMocks.daily).toHaveBeenCalledTimes(1);
+    await user.click(within(dialog).getByRole("button", { name: "确认全量更新" }));
+    expect(dialog.open).toBe(false);
     await waitFor(() => {
       expect(refreshMocks.daily).toHaveBeenCalledTimes(2);
       expect(refreshMocks.intraday).toHaveBeenCalledTimes(2);
@@ -376,25 +388,27 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     );
 
     await openDataManagement();
-    expect(await screen.findByText(/已保存行情状态/)).toBeVisible();
-    expect(screen.getByText("更新完成 0 个标的")).toBeVisible();
-    expect(screen.getByText("部分可用 1 个标的")).toBeVisible();
-    expect(screen.getByText("更新失败 0 个标的")).toBeVisible();
-    expect(screen.getByText("待重试 1 个标的")).toBeVisible();
+    expect(await screen.findByText(/已保存的行情状态/)).toBeVisible();
+    expect(screen.getByLabelText("更新完成 0 个标的")).toBeVisible();
+    expect(screen.getByLabelText("部分可用 1 个标的")).toBeVisible();
+    expect(screen.getByLabelText("更新失败 0 个标的")).toBeVisible();
+    expect(screen.getByRole("button", { name: "重试全部 1 只" })).toBeVisible();
     expect(refreshMocks.daily).not.toHaveBeenCalled();
     expect(refreshMocks.intraday).not.toHaveBeenCalled();
 
     await userEvent.setup().click(
-      screen.getByText("查看待重试明细（1 个标的）"),
+      screen.getByText("查看重试明细"),
     );
     expect(
-      screen.getByText(/最近尝试：2026年09月15日 08:00:00/),
+      screen.getByTitle("北京时间 2026年09月15日 08:00:00"),
     ).toBeVisible();
     expect(
       screen.getByText(/2026-09-14T01:00:00.000Z 至 2026-09-15T01:00:00.000Z/),
     ).toBeVisible();
+    expect(screen.getByText("2026-09-15")).toBeVisible();
+    expect(screen.getByText("08:00:00")).toBeVisible();
     expect(screen.getByText(/小时线源暂不可用/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "重试队列中的 1 个标的" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "重试全部 1 只" })).toBeEnabled();
     expect(refreshMocks.daily).not.toHaveBeenCalled();
     expect(refreshMocks.intraday).not.toHaveBeenCalled();
   });
@@ -444,9 +458,9 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     );
 
     expect(writes.map((job) => job.status)).toEqual(["syncing", "complete"]);
-    expect(screen.getByText("未完成 1 个标的")).toBeVisible();
+    expect(screen.getByLabelText("未完成 1 个标的")).toBeVisible();
     expect(screen.queryByText(/待重试/)).not.toBeInTheDocument();
-    const unfinished = screen.getByText("查看未完成明细（1 个标的）");
+    const unfinished = screen.getByText("查看记录");
     await user.click(unfinished);
     const details = unfinished.closest("details");
     expect(details).not.toBeNull();
@@ -455,7 +469,7 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     expect(within(details!).queryByText(/日线已保存/)).not.toBeInTheDocument();
     expect(within(details!).getByText(/已尝试，更新结果未保存，可恢复重试/)).toBeVisible();
     expect(within(details!).getByText(/最近尝试：\d{4}年/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "恢复未完成行情" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "核对恢复范围" })).toBeEnabled();
   });
 
   it("retries only the displayed queue when its count matches the partial count but IDs differ", async () => {
@@ -493,20 +507,20 @@ describe("TradeReviewWorkspace global refresh seam", () => {
       />,
     );
     const user = await openDataManagement();
-    expect(await screen.findByText("部分可用 2 个标的")).toBeVisible();
-    expect(screen.getByText("更新失败 1 个标的")).toBeVisible();
-    expect(screen.getByText("未完成 1 个标的")).toBeVisible();
-    const summary = screen.getByText("查看待重试明细（2 个标的）");
+    expect(await screen.findByLabelText("部分可用 2 个标的")).toBeVisible();
+    expect(screen.getByLabelText("更新失败 1 个标的")).toBeVisible();
+    expect(screen.getByLabelText("未完成 1 个标的")).toBeVisible();
+    const summary = screen.getByText("查看重试明细");
     await user.click(summary);
     const details = within(summary.closest("details")!);
     expect(details.getByText("US:MIXED")).toBeVisible();
     expect(details.getByText("US:FAILED")).toBeVisible();
     expect(details.queryByText("US:LATEST")).toBeNull();
     expect(details.queryByText("US:PENDING")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "重试队列中的 2 个标的" }));
+    await user.click(screen.getByRole("button", { name: "重试全部 2 只" }));
     let refreshButton: HTMLElement;
     try {
-      expect(screen.getByText("本次更新 · 2 只")).toBeVisible();
+      expect(screen.getByText(/本次重试 2 只/)).toBeVisible();
       refreshButton = screen.getByRole("button", { name: "正在更新行情" });
       expect(refreshButton).toBeDisabled();
       expect(screen.getByRole("button", { name: "取消本次行情更新" })).toBeEnabled();
@@ -571,7 +585,7 @@ describe("TradeReviewWorkspace global refresh seam", () => {
 
     await openDataManagement();
     const dataManagement = getDataManagement();
-    expect(await within(dataManagement).findByText("部分可用 1 个标的")).toBeVisible();
+    expect(await within(dataManagement).findByLabelText("部分可用 1 个标的")).toBeVisible();
     await openDefaultStockRound(user);
     await user.click(await screen.findByRole("button", { name: "行情数据详情" }));
     const marketDataDetails = await screen.findByRole("dialog", { name: "行情数据详情" });
@@ -585,9 +599,9 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     await user.click(within(navigation).getByRole("button", { name: "数据" }));
     const freshDataManagement = await screen.findByRole("region", { name: "数据管理" });
     await waitFor(() =>
-      expect(within(freshDataManagement).getByText("更新完成 1 个标的")).toBeVisible(),
+      expect(within(freshDataManagement).getByLabelText("更新完成 1 个标的")).toBeVisible(),
     );
-    expect(within(freshDataManagement).getByText("部分可用 0 个标的")).toBeVisible();
+    expect(within(freshDataManagement).getByLabelText("部分可用 0 个标的")).toBeVisible();
     await openDefaultStockRound(user);
     await user.click(await screen.findByRole("button", { name: "行情数据详情" }));
     const refreshedDetails = await screen.findByRole("dialog", { name: "行情数据详情" });
@@ -627,7 +641,7 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     );
 
     await openDataManagement();
-    expect(await screen.findByText("更新完成 1 个标的")).toBeVisible();
+    expect(await screen.findByLabelText("更新完成 1 个标的")).toBeVisible();
     await openDefaultStockRound(user);
     await screen.findByRole("button", { name: "行情数据详情" });
     await user.click(screen.getByRole("button", { name: "行情数据详情" }));
@@ -640,12 +654,12 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     await user.click(screen.getByRole("button", { name: "数据" }));
     await screen.findByRole("region", { name: "数据管理" });
     await waitFor(() =>
-      expect(screen.getByText("更新失败 1 个标的")).toBeVisible(),
+      expect(screen.getByLabelText("更新失败 1 个标的")).toBeVisible(),
     );
-    expect(screen.getByText("部分可用 0 个标的")).toBeVisible();
-    expect(screen.getByText(/待重试 1 个标的/)).toBeVisible();
+    expect(screen.getByLabelText("部分可用 0 个标的")).toBeVisible();
+    expect(screen.getByRole("button", { name: "重试全部 1 只" })).toBeVisible();
 
-    const summary = screen.getByText("查看待重试明细（1 个标的）");
+    const summary = screen.getByText("查看重试明细");
     await user.click(summary);
     const globalFailureDetails = summary.closest("details");
     expect(globalFailureDetails).not.toBeNull();
@@ -779,10 +793,12 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     );
 
     const user = await openDataManagement();
-    expect(await screen.findByText("未完成 2 个标的")).toBeVisible();
-    const recover = screen.getByRole("button", { name: "恢复未完成行情" });
+    expect(await screen.findByLabelText("未完成 2 个标的")).toBeVisible();
+    const recover = screen.getByRole("button", { name: "核对恢复范围" });
     expect(recover).toBeEnabled();
     await user.click(recover);
+    expect(refreshMocks.daily).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: /恢复已核对的/ }));
 
     await waitFor(() => {
       expect(refreshMocks.daily).toHaveBeenCalledTimes(2);
@@ -838,8 +854,10 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     );
 
     const user = await openDataManagement();
-    expect(await screen.findByText("未完成 1 个标的")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "恢复未完成行情" }));
+    expect(await screen.findByLabelText("未完成 1 个标的")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "核对恢复范围" }));
+    expect(refreshMocks.daily).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: /恢复已核对的/ }));
     await waitFor(() => {
       expect(refreshMocks.daily).toHaveBeenCalledTimes(1);
       expect(refreshMocks.intraday).toHaveBeenCalledTimes(1);

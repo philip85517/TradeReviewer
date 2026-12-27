@@ -1,7 +1,7 @@
 "use client";
 
 import { FileClock, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { auditCount, maskSensitive, useImportHistory } from "./use-import-history";
 
 import type { ImportHistoryEntry } from "../../lib/storage/import-history";
 import { formatBeijingDate } from "../../lib/replay/format-time";
@@ -17,25 +17,8 @@ function date(value?: string) {
   if (!value) return "—";
   return formatBeijingDate(value);
 }
-function auditCount(value: unknown): number | string {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : "—";
-}
-function maskSensitive(value: string): string {
-  return value.replace(/\d{4,}/g, match => `••••${match.slice(-4)}`);
-}
-
 export function ImportHistoryDialog({ entries, onClose }: Props) {
-  const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(entries[0]?.id ?? null);
-  const [sort, setSort] = useState<"importedAt" | "tradeCount">("importedAt");
-  const [descending, setDescending] = useState(true);
-  const filtered = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    const matched = normalized ? entries.filter(entry => [entry.fileName, entry.sourceLabel, entry.sourceKind, entry.tradeNature].filter(Boolean).join(" ").toLowerCase().includes(normalized)) : entries;
-    return [...matched].sort((a,b) => { const left = sort === "tradeCount" ? a.tradeCount : a.importedAt; const right = sort === "tradeCount" ? b.tradeCount : b.importedAt; const result = left < right ? -1 : left > right ? 1 : 0; return descending ? -result : result; });
-  }, [entries, query, sort, descending]);
-  const changeSort = (next: "importedAt" | "tradeCount") => { if (sort === next) setDescending(value => !value); else { setSort(next); setDescending(true); } };
-  const selected = filtered.find(entry => entry.id === selectedId) ?? filtered[0];
+  const { query, setQuery, filtered, sort, descending, changeSort, selected, setSelectedId } = useImportHistory(entries);
   const dialogRef = useModalFocus(onClose);
   return (
     <div className="modal-backdrop">

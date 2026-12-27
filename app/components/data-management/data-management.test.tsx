@@ -47,7 +47,7 @@ function renderSettings(overrides: Partial<ComponentProps<typeof SettingsPage>> 
 }
 
 describe("DataManagement", () => {
-  it("places the two data tabs and shared tools in the page header", () => {
+  it("places the four data tabs and shared tools in the page header", () => {
     renderPage({
       unifiedHeader: true,
       scopeControls: <div data-testid="shared-scope-controls">共享范围</div>,
@@ -56,14 +56,39 @@ describe("DataManagement", () => {
     });
 
     expect(screen.getByRole("heading", { name: "数据" })).toBeInTheDocument();
-    expect(screen.getByText("导入与数据健康")).toBeInTheDocument();
-    expect(screen.getByText("1 个已导入标的")).toBeInTheDocument();
+    expect(screen.getByText("行情、导入与数据健康")).toBeInTheDocument();
+    expect(screen.getByText("全部已导入标的 · 不受账户筛选影响")).toBeInTheDocument();
     expect(screen.getByTestId("shared-scope-controls")).toBeInTheDocument();
     expect(screen.getByTestId("shared-search")).toBeInTheDocument();
     expect(screen.getByTestId("shared-tools")).toBeInTheDocument();
     expect(screen.getByRole("tablist", { name: "数据管理分组" })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getAllByRole("tab")).toHaveLength(4);
     expect(screen.queryByRole("tab", { name: "账户与计价" })).not.toBeInTheDocument();
+  });
+
+  it("collapses shared scope into a market-only global filter and restores focus on Escape", async () => {
+    const user = userEvent.setup();
+    renderPage({
+      unifiedHeader: true,
+      scopeControls: (
+        <div className="library-scope-controls">
+          <label data-scope-field="nature">性质<select aria-label="交易性质"><option>实盘</option></select></label>
+          <label data-scope-field="account">账户<select aria-label="共享账户"><option>全部账户</option></select></label>
+          <label data-scope-field="currency">计价<select aria-label="报告计价"><option>原币</option></select></label>
+        </div>
+      ),
+    });
+
+    const toggle = screen.getByRole("button", { name: "全局筛选" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("combobox", { name: "共享账户" })).toBeInTheDocument();
+
+    screen.getByRole("combobox", { name: "共享账户" }).focus();
+    await user.keyboard("{Escape}");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
   });
 
   it("mounts only the active panel and switches without writing business data", async () => {
@@ -71,12 +96,13 @@ describe("DataManagement", () => {
     const onTabChange = vi.fn();
 
     renderPage({
+      marketRefresh: { ...propsForRefresh(), instrumentCount: 0 },
       onTabChange,
       qualitySlot: <output aria-label="数据健康内容">数据健康明细内容</output>,
     });
 
-    expect(screen.getByRole("tab", { name: "导入记录" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tabpanel", { name: "导入记录" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "导入与记录" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "导入与记录" })).toBeVisible();
     expect(screen.queryByRole("tabpanel", { name: "数据健康" })).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: "导入交易数据" })).toBeVisible();
     expect(screen.queryByRole("region", { name: "数据健康明细" })).not.toBeInTheDocument();
@@ -86,16 +112,16 @@ describe("DataManagement", () => {
     expect(onTabChange).toHaveBeenCalledWith("quality");
     expect(screen.getByRole("tab", { name: "数据健康" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "数据健康" })).toBeVisible();
-    expect(screen.queryByRole("tabpanel", { name: "导入记录" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tabpanel", { name: "导入与记录" })).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: "数据健康明细" })).toBeVisible();
     expect(screen.queryByRole("region", { name: "导入交易数据" })).not.toBeInTheDocument();
   });
 
-  it("moves the two data tabs with arrow, Home, and End keys", async () => {
+  it("moves the four data tabs with arrow, Home, and End keys", async () => {
     const user = userEvent.setup();
     renderPage();
 
-    const importTab = screen.getByRole("tab", { name: "导入记录" });
+    const importTab = screen.getByRole("tab", { name: "导入与记录" });
     const qualityTab = screen.getByRole("tab", { name: "数据健康" });
     importTab.focus();
 
@@ -104,16 +130,16 @@ describe("DataManagement", () => {
     expect(qualityTab).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("region", { name: "导入交易数据" })).not.toBeInTheDocument();
 
-    await user.keyboard("{ArrowRight}");
+    await user.keyboard("{ArrowLeft}");
     expect(importTab).toHaveFocus();
     expect(importTab).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{End}");
-    expect(qualityTab).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "交易库索引" })).toHaveFocus();
     await user.keyboard("{Home}");
-    expect(importTab).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "行情维护" })).toHaveFocus();
   });
 
-  it("restores the import queue query, selection, raw disclosure, and tab focus", async () => {
+  it("restores the market queue query, selection, raw disclosure, and tab focus", async () => {
     const user = userEvent.setup();
     const { rerender, props } = renderPage({
       qualitySlot: <output aria-label="数据健康内容">数据健康明细内容</output>,
@@ -141,17 +167,18 @@ describe("DataManagement", () => {
     await user.type(search, "002610");
     await user.click(screen.getByRole("option", { name: /^002610/ }));
     await user.click(screen.getByRole("tab", { name: "数据健康" }));
-    await user.click(screen.getByRole("tab", { name: "导入记录" }));
+    await user.click(screen.getByRole("tab", { name: "行情维护" }));
 
-    expect(screen.getByRole("tab", { name: "导入记录" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "行情维护" })).toHaveFocus();
     expect(screen.getByRole("searchbox", { name: "按代码查找待重试明细" })).toHaveValue("002610");
     expect(screen.getByRole("option", { name: /^002610/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText(/002610 · CN:002610/)).toBeVisible();
+    expect(screen.getByText("查看 002610 的完整原文")).toBeVisible();
 
-    const raw = () => screen.getByText(/002610 · CN:002610/).closest("details")!;
+    const raw = () => screen.getByText("查看 002610 的完整原文").closest("details")!;
+    expect(raw()).toHaveTextContent("CN:002610");
     await user.click(raw().querySelector("summary")!);
     await user.click(screen.getByRole("tab", { name: "数据健康" }));
-    await user.click(screen.getByRole("tab", { name: "导入记录" }));
+    await user.click(screen.getByRole("tab", { name: "行情维护" }));
     expect(raw().open).toBe(false);
     await user.click(screen.getByRole("button", { name: "清空待重试明细筛选" }));
     const running = { ...props.marketRefresh, state: { ...props.marketRefresh.state!, running: true } };
@@ -207,7 +234,7 @@ describe("DataManagement", () => {
     const draft = screen.getByRole("textbox", { name: "质量草稿" });
     await user.clear(draft);
     await user.type(draft, "离开后应卸载");
-    await user.click(screen.getByRole("tab", { name: "导入记录" }));
+    await user.click(screen.getByRole("tab", { name: "导入与记录" }));
     expect(screen.queryByRole("textbox", { name: "质量草稿" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "数据健康" }));
@@ -225,10 +252,10 @@ describe("DataManagement", () => {
     });
 
     expect(screen.getByRole("tabpanel", { name: "数据健康" })).toBeVisible();
-    await user.click(screen.getByRole("tab", { name: "导入记录" }));
+    await user.click(screen.getByRole("tab", { name: "导入与记录" }));
     expect(onTabChange).toHaveBeenCalledWith("import");
     expect(screen.getByRole("tabpanel", { name: "数据健康" })).toBeVisible();
-    expect(screen.queryByRole("tabpanel", { name: "导入记录" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tabpanel", { name: "导入与记录" })).not.toBeInTheDocument();
   });
 
   it("keeps import notifications on the data page", async () => {
@@ -251,8 +278,9 @@ describe("DataManagement", () => {
     await user.click(screen.getByRole("button", { name: "更新全部数据" }));
     expect(props.marketRefresh.onRefresh).toHaveBeenCalledOnce();
 
-    await user.click(screen.getByRole("button", { name: "导入交易记录" }));
-    await user.click(screen.getByRole("button", { name: "导入记录 · PDF / Excel" }));
+    await user.click(screen.getByRole("tab", { name: "导入与记录" }));
+    await user.click(screen.getByRole("button", { name: "导入新文件或截图" }));
+    await user.click(screen.getByRole("menuitem", { name: "导入记录 · PDF / Excel" }));
     expect(props.importActions.onFile).toHaveBeenCalledOnce();
 
     await user.click(screen.getByRole("tab", { name: "数据健康" }));

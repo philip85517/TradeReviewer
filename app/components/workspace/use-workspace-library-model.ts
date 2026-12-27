@@ -34,7 +34,7 @@ type WorkspaceDirectoryEntry = {
   label: string;
   natures: readonly SharedScope["nature"][];
 };
-type WorkspaceDataTab = "import" | "quality";
+import type { WorkspaceDataTab } from "./use-workspace-rooms";
 
 export type WorkspaceLibraryModelInput = {
   importedInstruments: readonly InstrumentTradeSummary[];

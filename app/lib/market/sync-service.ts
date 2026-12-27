@@ -23,6 +23,7 @@ import { validateProviderCandles } from "./validation";
 import type { MarketDataSyncStatus } from "./sync-status";
 import { canonicalInstrumentId } from "../instruments/display-name";
 import type { MarketDataRepository } from "../storage/market-data-repository";
+import type { SessionExclusion } from "./verified-nontrading";
 
 export type SyncMarketDataOptions = {
   instrumentId: string;
@@ -34,6 +35,7 @@ export type SyncMarketDataOptions = {
   fetcher?: typeof fetch;
   signal?: AbortSignal;
   retryUnavailable?: boolean;
+  excludeSession?: SessionExclusion;
 };
 
 type RouteResult = ProviderResult & {
@@ -124,9 +126,12 @@ function isHardFailure(code: string) {
 function missingTradingDatesForRange(
   market: SupportedMarket,
   range: DateRange,
+  excludeSession?: SessionExclusion,
 ) {
   try {
-    return expectedTradingDates(market, range.startDate, range.endDate);
+    return expectedTradingDates(market, range.startDate, range.endDate).filter(
+      (date) => !excludeSession?.(date),
+    );
   } catch (error) {
     if (error instanceof CalendarOutOfRangeError) return [];
     throw error;
@@ -137,12 +142,13 @@ function failedCoverageSegment(
   market: SupportedMarket,
   range: DateRange,
   code: string,
+  excludeSession?: SessionExclusion,
 ) {
   return {
     ...range,
     status: "partial" as const,
     fetchedAt: new Date().toISOString(),
-    missingTradingDates: missingTradingDatesForRange(market, range),
+    missingTradingDates: missingTradingDatesForRange(market, range, excludeSession),
     reason: code,
   };
 }
@@ -171,6 +177,48 @@ function shiftDate(date: string, days: number) {
   const value = new Date(`${date}T00:00:00Z`);
   value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
+}
+
+function nonTradingDateBridge(
+  market: SupportedMarket,
+  required: DateRange,
+  excludeSession?: SessionExclusion,
+) {
+  let tradingDates: Set<string>;
+  try {
+    tradingDates = new Set(
+      expectedTradingDates(market, required.startDate, required.endDate).filter(
+        (date) => !excludeSession?.(date),
+      ),
+    );
+  } catch (error) {
+    if (error instanceof CalendarOutOfRangeError) return undefined;
+    throw error;
+  }
+  return (leftEndDate: string, rightStartDate: string) => {
+    for (
+      let date = shiftDate(leftEndDate, 1);
+      date < rightStartDate;
+      date = shiftDate(date, 1)
+    ) {
+      if (tradingDates.has(date)) return false;
+    }
+    return true;
+  };
+}
+
+function hasCoverageFailureInRange(
+  coverage: Awaited<ReturnType<MarketDataRepository["getCoverage"]>>,
+  required: DateRange,
+) {
+  return coverage.some(
+    (segment) =>
+      segment.status === "partial" &&
+      segment.startDate <= required.endDate &&
+      segment.endDate >= required.startDate &&
+      segment.reason !== undefined &&
+      segment.reason !== "provider-latest-available",
+  );
 }
 
 export function retainCoveragePart(
@@ -243,6 +291,80 @@ export function preserveCoverageOutsideGap(
     }
     return retained;
   });
+}
+
+const MAX_SCALE_CHECK_GAP_DAYS = 14;
+
+function isScaleOutlier(value: number, reference: number) {
+  return value > reference * 3 || value < reference / 3;
+}
+
+async function hasYahooScaleOutlier(
+  repository: Pick<MarketDataRepository, "getDailyCandles">,
+  instrumentId: string,
+  market: SupportedMarket,
+  gap: DateRange,
+  result: RouteResult,
+) {
+  if (
+    result.provider !== "yahoo" ||
+    Date.parse(`${gap.endDate}T00:00:00Z`) - Date.parse(`${gap.startDate}T00:00:00Z`) >
+      MAX_SCALE_CHECK_GAP_DAYS * 24 * 60 * 60 * 1000
+  ) {
+    return false;
+  }
+  let before: string[];
+  let after: string[];
+  try {
+    before = expectedTradingDates(
+      market,
+      shiftDate(gap.startDate, -(MAX_SCALE_CHECK_GAP_DAYS + 1)),
+      shiftDate(gap.startDate, -1),
+    );
+    after = expectedTradingDates(
+      market,
+      shiftDate(gap.endDate, 1),
+      shiftDate(gap.endDate, MAX_SCALE_CHECK_GAP_DAYS + 1),
+    );
+  } catch (error) {
+    if (error instanceof CalendarOutOfRangeError) return false;
+    throw error;
+  }
+  const leftDate = before.at(-1);
+  const rightDate = after[0];
+  if (!leftDate || !rightDate) return false;
+  const [leftCandles, rightCandles] = await Promise.all([
+    repository.getDailyCandles(instrumentId, leftDate, leftDate),
+    repository.getDailyCandles(instrumentId, rightDate, rightDate),
+  ]);
+  const left = leftCandles.find(
+    (candle) => candle.provider !== "yahoo" && candle.adjustmentMode === "raw",
+  );
+  const right = rightCandles.find(
+    (candle) => candle.provider !== "yahoo" && candle.adjustmentMode === "raw",
+  );
+  if (!left || !right) return false;
+  const leftClose = Number(left.close);
+  const rightClose = Number(right.close);
+  if (!Number.isFinite(leftClose) || !Number.isFinite(rightClose) || leftClose <= 0 || rightClose <= 0) {
+    return false;
+  }
+  if (isScaleOutlier(leftClose, rightClose) || isScaleOutlier(rightClose, leftClose)) {
+    return false;
+  }
+  const yahooCandles = result.candles.filter((candle) => {
+    const source = result.candleSources?.[candle.tradingDate]?.provider ?? result.provider;
+    return source === "yahoo";
+  });
+  const yahooCloses = yahooCandles.map((candle) => Number(candle.close));
+  if (yahooCloses.some((close) => !Number.isFinite(close) || close <= 0)) return false;
+  return yahooCloses.some(
+    (close) =>
+      isScaleOutlier(close, leftClose) &&
+      isScaleOutlier(close, rightClose) &&
+      ((close > leftClose && close > rightClose) ||
+        (close < leftClose && close < rightClose)),
+  );
 }
 
 function isKnownMissingGapOutsideCandleHistory(
@@ -333,6 +455,7 @@ export async function syncMarketData({
   fetcher = fetch,
   signal,
   retryUnavailable = false,
+  excludeSession,
 }: SyncMarketDataOptions) {
   const throwIfAborted = () => {
     if (signal?.aborted) {
@@ -348,8 +471,9 @@ export async function syncMarketData({
   );
   const normalizedCoverage = normalizeProviderLatestTails(
     market,
-    reconcileDailyCoverage(market, required, coverage, knownCandles),
+    reconcileDailyCoverage(market, required, coverage, knownCandles, excludeSession),
     knownCandles,
+    excludeSession,
   );
   const coverageWasNormalized =
     JSON.stringify(normalizedCoverage) !== JSON.stringify(coverage);
@@ -401,9 +525,74 @@ export async function syncMarketData({
     }
     return true;
   });
+  let skippedCalendarEmptyRange = false;
+  let skippedExcludedRange = false;
+  if (excludeSession && !hasCoverageFailureInRange(coverage, required)) {
+    try {
+      const expected = expectedTradingDates(
+        market,
+        required.startDate,
+        required.endDate,
+      );
+      if (expected.length > 0 && expected.every(excludeSession)) {
+        coverage = [
+          ...preserveCoverageOutsideGap(coverage, required),
+          {
+            ...required,
+            status: "complete" as const,
+            fetchedAt: new Date().toISOString(),
+            missingTradingDates: [],
+          },
+        ];
+        skippedExcludedRange = true;
+      }
+    } catch (error) {
+      if (!(error instanceof CalendarOutOfRangeError)) throw error;
+    }
+  }
   const gaps = planCoverageGaps(required, planningCoverage, {
     retryLatestAvailable: true,
+    ...(retryUnavailable
+      ? { mergeAcrossNonTradingDates: nonTradingDateBridge(market, required, excludeSession) }
+      : {}),
+    ...(excludeSession ? { excludeSession, market } : {}),
+  }).flatMap((gap) => {
+    try {
+      // A calendar-confirmed weekend/holiday has no daily bar to fetch and
+      // must not become a fabricated partial or source failure. Unknown
+      // calendar ranges remain eligible for a conservative provider request.
+      if (
+        expectedTradingDates(market, gap.startDate, gap.endDate).filter(
+          (date) => !excludeSession?.(date),
+        ).length > 0
+      ) {
+        return [gap];
+      }
+      coverage = [
+        ...preserveCoverageOutsideGap(coverage, gap),
+        {
+          ...gap,
+          status: "complete" as const,
+          fetchedAt: new Date().toISOString(),
+          missingTradingDates: [],
+        },
+      ];
+      skippedCalendarEmptyRange = true;
+      return [];
+    } catch (error) {
+      if (error instanceof CalendarOutOfRangeError) return [gap];
+      throw error;
+    }
   });
+
+  if (skippedCalendarEmptyRange || skippedExcludedRange) {
+    throwIfAborted();
+    await repository.commitSyncResult({
+      instrumentId,
+      candles: [],
+      coverage,
+    });
+  }
 
   if (gaps.length === 0) {
     return {
@@ -470,7 +659,7 @@ export async function syncMarketData({
       failures.push(failedRange(gap, code, message));
       coverage = [
         ...preserveCoverageOutsideGap(coverage, gap),
-        failedCoverageSegment(market, gap, code),
+        failedCoverageSegment(market, gap, code, excludeSession),
       ];
       throwIfAborted();
       await repository.commitSyncResult({
@@ -512,7 +701,9 @@ export async function syncMarketData({
             status: "partial",
             fetchedAt: new Date().toISOString(),
             missingTradingDates: previousTail
-              ? expectedTradingDates(market, gap.startDate, gap.endDate) : [],
+              ? expectedTradingDates(market, gap.startDate, gap.endDate).filter(
+                  (date) => !excludeSession?.(date),
+                ) : [],
             actualEndDate: previousTail?.actualEndDate,
             reason: previousTail ? "provider-latest-available" : reason,
           },
@@ -527,7 +718,7 @@ export async function syncMarketData({
       }
       coverage = [
         ...preserveCoverageOutsideGap(coverage, gap),
-        failedCoverageSegment(market, gap, code),
+        failedCoverageSegment(market, gap, code, excludeSession),
       ];
       throwIfAborted();
       await repository.commitSyncResult({
@@ -553,7 +744,23 @@ export async function syncMarketData({
       failures.push(failedRange(gap, code, message));
       coverage = [
         ...preserveCoverageOutsideGap(coverage, gap),
-        failedCoverageSegment(market, gap, code),
+        failedCoverageSegment(market, gap, code, excludeSession),
+      ];
+      throwIfAborted();
+      await repository.commitSyncResult({
+        instrumentId,
+        candles: [],
+        coverage,
+      });
+      continue;
+    }
+    if (await hasYahooScaleOutlier(repository, instrumentId, market, gap, result)) {
+      const error = new Error("Yahoo 日线价格与缺口两侧原始行情尺度不一致");
+      const code = "invalid-response";
+      failures.push(failedRange(gap, code, error.message));
+      coverage = [
+        ...preserveCoverageOutsideGap(coverage, gap),
+        failedCoverageSegment(market, gap, code, excludeSession),
       ];
       throwIfAborted();
       await repository.commitSyncResult({
@@ -602,7 +809,9 @@ export async function syncMarketData({
         market,
         gap.startDate,
         gap.endDate,
-      ).filter((date) => !returnedDates.has(date));
+      ).filter(
+        (date) => !excludeSession?.(date) && !returnedDates.has(date),
+      );
       const isProviderLatestTail =
         missingTradingDates.length > 0 &&
         missingTradingDates.length <= MAX_PROVIDER_LATEST_TAIL_DATES &&

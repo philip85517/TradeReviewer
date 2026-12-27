@@ -67,21 +67,26 @@ export function coverageStatusForDateRange(
       segment.startDate <= required.endDate,
   );
   if (relevant.length === 0) return "stale";
-  const status = coverageStatusForSegments(relevant);
+  const windowRelevant = relevant.map((segment) =>
+    partialSegmentCompleteForWindow(required, segment)
+      ? { ...segment, status: "complete" as const }
+      : segment,
+  );
+  const status = coverageStatusForSegments(windowRelevant);
   if (status !== "complete" && status !== "partial") return status;
-  const partials = relevant.filter(segment => segment.status === "partial");
+  const partials = windowRelevant.filter(segment => segment.status === "partial");
   const tailOnly = partials.length > 0 && partials.every(segment =>
     segment.reason === "provider-latest-available" &&
     typeof segment.actualEndDate === "string" &&
     segment.missingTradingDates.length > 0 &&
     segment.missingTradingDates.every(date => date > segment.actualEndDate!),
   );
-  const planning = tailOnly ? relevant.map(segment => segment.status === "partial"
-    ? { ...segment, status: "complete" as const, missingTradingDates: [] } : segment) : relevant;
+  const planning = tailOnly ? windowRelevant.map(segment => segment.status === "partial"
+    ? { ...segment, status: "complete" as const, missingTradingDates: [] } : segment) : windowRelevant;
   if (planCoverageGaps(required, [...planning]).length > 0) {
     return status === "partial" ? "partial" : "stale";
   }
-  const hasProviderLatestTail = relevant.some(
+  const hasProviderLatestTail = windowRelevant.some(
     (segment) =>
       segment.status === "partial" &&
       segment.reason === "provider-latest-available" &&
@@ -98,6 +103,28 @@ export function coverageStatusForDateRange(
   );
   if (hasProviderLatestTail && tailOnly) return "latest-available";
   return status === "complete" ? "complete" : "partial";
+}
+
+function partialSegmentCompleteForWindow(
+  required: DateRange,
+  segment: CoverageSegment,
+) {
+  if (segment.status !== "partial" || segment.missingTradingDates.length === 0) {
+    return false;
+  }
+  if (segment.reason !== undefined && segment.reason !== "provider-latest-available") {
+    return false;
+  }
+  if (
+    segment.reason === "provider-latest-available" &&
+    (typeof segment.actualEndDate !== "string" ||
+      !segment.missingTradingDates.every((date) => date > segment.actualEndDate!))
+  ) {
+    return false;
+  }
+  return segment.missingTradingDates.every(
+    (date) => date < required.startDate || date > required.endDate,
+  );
 }
 
 type TimeCoverageSegment = {
@@ -122,14 +149,24 @@ export function coverageStatusForTimeRanges(
   if (relevant.length === 0) return "stale";
   const status = coverageStatusForSegments(relevant);
   if (status !== "complete") return status;
-  const covered = required.every((range) =>
-    relevant.some(
-      (segment) =>
-        segment.status === "complete" &&
-        segment.requestedStart <= range.startTime &&
-        segment.requestedEnd >= range.endTime,
-    ),
-  );
+  // Provider requests are split into inclusive chunks. Adjacent chunks
+  // together cover a window even when no individual request spans it.
+  const complete = relevant
+    .filter(segment => segment.status === "complete")
+    .map(segment => [Date.parse(segment.requestedStart), Date.parse(segment.requestedEnd)] as const)
+    .filter(([start, end]) => start <= end)
+    .sort(([a], [b]) => a - b);
+  const covered = required.every(range => {
+    let next = Date.parse(range.startTime);
+    const end = Date.parse(range.endTime);
+    if (!(next <= end)) return false;
+    for (const [from, through] of complete) {
+      if (from > next) break;
+      if (through >= end) return true;
+      next = Math.max(next, through + 1);
+    }
+    return false;
+  });
   return covered ? status : "stale";
 }
 

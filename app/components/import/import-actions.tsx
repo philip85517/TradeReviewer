@@ -1,18 +1,19 @@
 "use client";
 
-import { ImageUp, Upload } from "lucide-react";
+import { ChevronDown, ImageUp, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
 export type ImportActionsProps = {
   disabled?: boolean;
   compact?: boolean;
+  menuLabel?: string;
   onTradingView?: () => void;
   onFile: () => void;
   onScreenshot: () => void;
 };
 
 /** All entry points open the workspace's one pair of file inputs. */
-export function ImportActions({ disabled, compact, onFile, onScreenshot, onTradingView }: ImportActionsProps) {
+export function ImportActions({ disabled, compact, menuLabel, onFile, onScreenshot, onTradingView }: ImportActionsProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -26,7 +27,8 @@ export function ImportActions({ disabled, compact, onFile, onScreenshot, onTradi
 
   if (compact) return (
     <div
-      className="import-menu"
+      className="import-menu import-menu-inline"
+      data-open={open ? "true" : "false"}
       onKeyDown={event => {
         if (open && event.key === "Escape") closeMenu();
       }}
@@ -39,18 +41,29 @@ export function ImportActions({ disabled, compact, onFile, onScreenshot, onTradi
         type="button"
         className="primary-action"
         aria-disabled={disabled || undefined}
+        aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => {
-          if (!disabled) setOpen(!open);
+          if (disabled) return;
+          setOpen(!open);
         }}
       >
-        <Upload size={16} />导入交易记录
+        {menuLabel ? <>{menuLabel}<ChevronDown size={15} /></> : <><Upload size={16} />导入交易记录</>}
       </button>
       {open && (
-        <div className="import-menu-options" aria-label="导入方式">
-          <button type="button" onClick={() => closeMenu(onFile)}>导入记录 · PDF / Excel</button>
-          <button type="button" onClick={() => closeMenu(onScreenshot)}>截图恢复</button>
-          {onTradingView && <button type="button" onClick={() => closeMenu(onTradingView)}>导入 TradingView 模拟交易</button>}
+        <div className="import-menu-options" data-inline="true" role="menu" aria-label="导入方式">
+          <div className="import-menu-heading">
+            <div>
+              <span className="import-menu-kicker">当前操作</span>
+              <strong>选择导入来源</strong>
+            </div>
+            <span className="import-menu-scope">下方为历史记录，选择来源不会修改历史批次</span>
+          </div>
+          <div className="import-menu-items">
+            <button type="button" role="menuitem" onClick={() => closeMenu(onFile)}>导入记录 · PDF / Excel</button>
+            <button type="button" role="menuitem" onClick={() => closeMenu(onScreenshot)}>截图恢复</button>
+            {onTradingView && <button type="button" role="menuitem" onClick={() => closeMenu(onTradingView)}>导入 TradingView 模拟交易</button>}
+          </div>
         </div>
       )}
     </div>

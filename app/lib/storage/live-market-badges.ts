@@ -34,7 +34,7 @@ function parseJob(value: unknown): MarketDataJob {
 
 function project({ instrumentId, symbol, market, requestedAt, status, intervals }: MarketDataJob): MarketDataJob {
   return { instrumentId, symbol, market, requestedAt, status,
-    intervals: intervals.map(({ interval, status }) => ({ interval, status })) };
+    intervals: intervals.map(({ interval, status, reason }) => ({ interval, status, ...(reason ? { reason } : {}) })) };
 }
 
 function digest(id: string, stamp: string, body: string) {

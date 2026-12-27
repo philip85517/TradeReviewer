@@ -24,9 +24,17 @@ export type MarketDataIntervalJob = {
   status: MarketDataSyncStatus;
   message?: string;
   error?: MarketDataErrorDetail;
+  /** A verified plan with zero regular sessions is terminal, unlike cancellation. */
+  reason?: "no-eligible-hours";
   coverageStart?: string;
   coverageEnd?: string;
 };
+
+export function noEligibleHours(item: Partial<MarketDataIntervalJob> | undefined) {
+  return item?.interval === "1h" && item.status === "not-requested" &&
+    item.reason === "no-eligible-hours" && !item.error &&
+    item.coverageStart === undefined && item.coverageEnd === undefined;
+}
 
 export type MarketDataJob = {
   instrumentId: string;
@@ -69,6 +77,7 @@ export function isLegacyMarketDataIntervalJob(value: unknown): value is MarketDa
     VALID_STATUSES.includes(candidate.status) &&
     (candidate.message === undefined || typeof candidate.message === "string") &&
     (candidate.error === undefined || isMarketDataErrorDetail(candidate.error)) &&
+    (candidate.reason === undefined || noEligibleHours(candidate)) &&
     (candidate.coverageStart === undefined ||
       typeof candidate.coverageStart === "string") &&
     (candidate.coverageEnd === undefined ||

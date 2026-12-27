@@ -26,12 +26,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("only reads on the active import tab and rejects an older read after a statement-only change", async () => {
+it("only reads in the active workspace and rejects an older read after a statement-only change", async () => {
   const late = Promise.withResolvers<Response>();
   const fetch = vi.fn().mockResolvedValueOnce(response("empty")).mockReturnValueOnce(late.promise)
     .mockResolvedValueOnce(response("dirty", previous));
   vi.stubGlobal("fetch", fetch);
   const { rerender } = render(page(false));
+  await userEvent.click(screen.getByRole("tab", { name: "交易库索引" }));
   expect(fetch).not.toHaveBeenCalled();
   const executions = [{}], history: unknown[] = [];
   rerender(page(true, [], history));
@@ -56,6 +57,7 @@ it("submits once by keyboard, leaves the job running, reads on return and polls 
     } }));
   vi.stubGlobal("fetch", fetch);
   render(page());
+  await userEvent.click(screen.getByRole("tab", { name: "交易库索引" }));
   await card().findByText(/尚未生成索引/);
   const button = card().getByRole("button", { name: "更新交易库索引" });
   button.focus();
@@ -68,7 +70,7 @@ it("submits once by keyboard, leaves the job running, reads on return and polls 
   expect(card().getByText(/正在计算交易回合/)).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "数据健康" }));
   expect(fetch).toHaveBeenCalledTimes(2);
-  await user.click(screen.getByRole("tab", { name: "导入记录" }));
+  await user.click(screen.getByRole("tab", { name: "交易库索引" }));
   await card().findByText(/正在校验结果/);
   await card().findByText(/已是最新 · 7 个标的 · 18 个回合 · 3 个持仓标的/, {}, { timeout: 2200 });
   expect(card().getByRole("button")).toBeDisabled();
@@ -86,6 +88,7 @@ it("keeps the trade index timestamp through market summary submission, polling, 
     .mockResolvedValueOnce(response("ready", previous));
   vi.stubGlobal("fetch", fetch);
   render(page());
+  await userEvent.click(screen.getByRole("tab", { name: "交易库索引" }));
   await card().findByText("行情状态摘要待更新。");
   const status = card().getByRole("status");
   const checkTime = () => expect(card().getByText(/交易索引上次成功更新于 .*10:30/))
@@ -115,6 +118,7 @@ it("rechecks an uncertain submission before retrying a failed job and allows a s
     .mockResolvedValueOnce(response("failed", previous)).mockResolvedValueOnce(response("stale"));
   vi.stubGlobal("fetch", fetch);
   render(page());
+  await userEvent.click(screen.getByRole("tab", { name: "交易库索引" }));
   await card().findByText("当前索引需要更新。更新后可加快下次打开。");
   await user.click(card().getByRole("button"));
   await user.click(card().getByRole("button", { name: "重试读取" }));
@@ -124,4 +128,28 @@ it("rechecks an uncertain submission before retrying a failed job and allows a s
   await user.click(card().getByRole("button", { name: "重试" }));
   expect(card().getByText("上次更新未生效，请再次更新索引。")).toBeVisible();
   expect(card().getByRole("button", { name: "再次更新" })).toBeEnabled();
+});
+
+it("renders the compact index strip in proposal order and keeps failed and empty states readable", async () => {
+  const user = userEvent.setup();
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(response("failed", previous))
+    .mockResolvedValueOnce(response("empty"));
+  vi.stubGlobal("fetch", fetch);
+  render(page());
+
+  await user.click(screen.getByRole("tab", { name: "行情维护" }));
+  const strip = card();
+  expect(strip.getByRole("status")).toHaveTextContent("更新未完成");
+  expect(strip.getByText("实盘 · 全部账户")).toBeVisible();
+  expect(strip.getByText(/交易索引上次成功更新于 .*10:30/)).toBeVisible();
+  expect(strip.getByRole("button", { name: "管理索引 ›" })).toBeVisible();
+  const stripText = screen.getByRole("region", { name: "交易库索引" }).textContent ?? "";
+  expect(stripText.indexOf("更新未完成")).toBeLessThan(stripText.indexOf("实盘 · 全部账户"));
+
+  cleanup();
+  render(page());
+  await user.click(screen.getByRole("tab", { name: "交易库索引" }));
+  await card().findByText("暂无实盘成交");
+  expect(card().getByRole("status")).toHaveTextContent("暂无实盘成交");
 });

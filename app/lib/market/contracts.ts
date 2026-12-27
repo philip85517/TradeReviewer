@@ -1,6 +1,21 @@
 export type SupportedMarket = "US" | "HK" | "CN-SH" | "CN-SZ";
 
+/** Providers that may be contacted by the online market-data routes. */
 export type MarketDataProviderId = "tencent" | "eastmoney" | "yahoo" | "sina" | "baidu" | "tiger" | "baostock";
+
+/**
+ * Sources that can only appear on persisted intraday archive records.
+ * They are deliberately not part of the online provider route contract.
+ */
+export type MarketDataArchiveSourceId =
+  | "tradingview"
+  | "neigezhu"
+  | "finnhub-archive"
+  | "sina-cn-archive"
+  | "ths-cn-archive"
+  | "syncster-archive";
+
+export type MarketDataSourceId = MarketDataProviderId | MarketDataArchiveSourceId;
 
 export type AdjustmentMode = "raw";
 
@@ -34,7 +49,7 @@ export type MarketCandleRecord = {
   close: string;
   volume: string;
   currency: string;
-  provider: MarketDataProviderId;
+  provider: MarketDataSourceId;
   providerSymbol: string;
   adjustmentMode: AdjustmentMode;
   fetchedAt: string;
@@ -95,7 +110,7 @@ export type IntervalCoverageSegment = {
   actualStart?: string;
   actualEnd?: string;
   status: CoverageStatus;
-  provider?: MarketDataProviderId;
+  provider?: MarketDataSourceId;
   fetchedAt?: string;
   reason?: string;
 };

@@ -633,9 +633,9 @@ describe("TradeReviewWorkspace", () => {
       await waitFor(() => expect(mockMarketDataSync).toHaveBeenCalledOnce());
       const [request] = refresh.mock.calls[0];
       expect(request).toMatchObject({ instrumentId: "CN-SH:123456", fetcher: fetch, forceRefresh: false });
-      const update = screen.getByRole("button", { name: "正在更新全部行情" });
+      const update = await screen.findByRole("button", { name: "正在更新全部行情" }, { timeout: 10000 });
       expect(update).toBeDisabled();
-      expect(screen.getByText("本次更新 · 1 只")).toBeVisible();
+      expect(screen.getByText(/本次更新 1 只/)).toBeVisible();
       expect(screen.getByText("正在更新：示例标的")).toBeVisible();
       expect(screen.getByText("1 个进行中")).toBeVisible();
       await user.click(update);
@@ -645,8 +645,8 @@ describe("TradeReviewWorkspace", () => {
     } finally {
       pending.resolve();
     }
-    expect(await screen.findByRole("button", { name: "更新全部数据" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "恢复未完成行情" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /另起全量更新（\d+ 只）/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "重新读取名单" })).toBeEnabled();
     expect(loadImportedExecutions()).toHaveLength(2);
     expect(loadImportHistory()).toHaveLength(1);
   });

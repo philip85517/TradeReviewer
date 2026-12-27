@@ -17,12 +17,12 @@ type QualityProps = ComponentProps<typeof ScopedQualityDetails>;
 function QualityLoadingFallback({ live }: { live: boolean }) {
   return (
     <div
-      className={[qualityStyles.panel, live ? qualityStyles.liveReport : undefined].filter(Boolean).join(" ")}
+      className={[qualityStyles.panel, qualityStyles.waiting, live ? qualityStyles.liveReport : undefined].filter(Boolean).join(" ")}
       aria-busy="true"
     >
       <h2>数据质量明细</h2>
       <p role="status">正在加载数据健康明细…</p>
-      <QualityPendingRows includeDetails={live} />
+      <QualityPendingRows />
     </div>
   );
 }
@@ -31,14 +31,14 @@ type WorkspaceDataPageProps = {
   fallback: ReactNode;
   data: Pick<DataManagementProps,
     | "scopeControls" | "globalTools" | "scopeTools" | "importActions" | "importStatus"
-    | "retainedInstruments" | "onOpenDataCheck" | "onOpenImportHistory" | "navigationNotice"
+    | "retainedInstruments" | "onOpenDataCheck" | "onOpenLibrary" | "navigationNotice"
   > & {
     activeTab: NonNullable<DataManagementProps["activeTab"]>;
     onTabChange: NonNullable<DataManagementProps["onTabChange"]>;
     showDemo: boolean;
     ownsDecodedBootstrap: boolean;
     importedExecutions: IndexProps["executions"];
-    importHistory: IndexProps["history"];
+    importHistory: NonNullable<DataManagementProps["importHistory"]>;
     activeInstrumentIds: readonly string[];
     importError: string | null;
     pendingImport: boolean;
@@ -71,7 +71,7 @@ export function WorkspaceDataPage({ data, quality, market, fallback }: Workspace
           market.setHydratedMarketIds(current => new Set([...current].filter(id => !retry.has(id))));
           market.setMarketReadAttempt(attempt => attempt + 1);
         }}
-        onOpenDataManagement={() => data.onTabChange("import")}
+        onOpenDataManagement={() => data.onTabChange("market")}
       />
     </Suspense>
   );
@@ -79,10 +79,10 @@ export function WorkspaceDataPage({ data, quality, market, fallback }: Workspace
   const marketRefresh: DataManagementProps["marketRefresh"] = {
     instrumentCount: data.activeInstrumentIds.length,
     state: market.marketDataRefresh,
-    onRefresh: () => void controller.startMarketDataUpdate(undefined, { refreshMetadata: true, batch: true }),
+    recovery: controller.recovery,
+    onRefresh: () => void controller.startMarketDataUpdate(undefined, { refreshMetadata: true, batch: true, fromDataPage: true }),
     onCancel: controller.cancelMarketDataUpdate,
-    onRetryFailed: () => void controller.startMarketDataUpdate(market.failedMarketDataIds, { refreshMetadata: true, batch: true }),
-    onRecoverUnfinished: () => void controller.recoverUnfinishedMarketData(),
+    onRetryFailed: () => void controller.startMarketDataUpdate(market.failedMarketDataIds, { refreshMetadata: true, batch: true, fromDataPage: true }),
   };
 
   return (
@@ -106,8 +106,8 @@ export function WorkspaceDataPage({ data, quality, market, fallback }: Workspace
           retainedInstruments={data.retainedInstruments}
           activeInstrumentIds={data.activeInstrumentIds}
           onOpenDataCheck={data.onOpenDataCheck}
-          importHistoryCount={data.importHistory.length}
-          onOpenImportHistory={data.onOpenImportHistory}
+          importHistory={data.importHistory}
+          onOpenLibrary={data.onOpenLibrary}
           importError={data.pendingImport ? null : data.importError}
           navigationNotice={data.navigationNotice}
           resumeScopeKey={resumeScopeKey}

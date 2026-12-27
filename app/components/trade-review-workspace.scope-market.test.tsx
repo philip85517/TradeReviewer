@@ -18,6 +18,7 @@ import { sharedScopeV2StorageKey } from "../lib/reviews/shared-scope";
 import { readLiveBrowse } from "./library/live-browse-url";
 import { fullLibraryEntry } from "./home/full-library";
 import * as libraryCache from "../lib/reviews/trade-library-entry-cache";
+import { clearLibraryHistoryTransient } from "./library/library-history-transient";
 
 // Keep the real selection, bootstrap and market hydration chain; inspect the
 // exact candles delivered to the downstream chart consumer.
@@ -31,7 +32,13 @@ vi.mock("./recall/recall-workspace", () => ({
 const execution: TradeExecution = { id:"a-buy",source:{platform:"futu",row:2,tradeNature:"live"},accountId:"acct",accountLabel:"账户 A",instrument:{id:"US:A",symbol:"A",name:"Alpha",market:"US",currency:"USD"},side:"buy",executedAt:"2016-01-04T14:30:00.000Z",quantity:"1",price:"10",fee:"0" };
 const bootstrap: StorageBootstrap={schemaVersion:1,migration:null,executions:[execution],importHistory:[],instruments:[],reviews:[],reviewStates:[],tagSuggestions:[],marketDataJobs:[],settings:{}};
 const scoped: LibraryScopeBootstrap={scope:{accountId:"acct",instrumentId:"US:A"},revision:"scope",effectiveExecutions:[execution],evidenceEpisodes:buildTradeEpisodes([execution]),bootstrap,accountDirectory:[{id:"acct",label:"账户 A",natures:["live"]}],accountAliases:[],recallSummaries:[]};
-afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
+afterEach(() => {
+  cleanup();
+  clearLibraryHistoryTransient();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 it.each([false, true])("publishes a delayed recall summary without restarting market reads (round trip: %s)", async roundTrip => {
   vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
   window.localStorage.clear();
@@ -233,10 +240,11 @@ it("keeps a successfully hydrated target daily cache through scoped-to-full revi
   fireEvent.click(screen.getByRole("button",{name:"交易库"}));
   fireEvent.click(await screen.findByRole("button",{name:/打开.*第.*次交易/}));
   await waitFor(()=>expect(screen.getByTestId("recall-daily")).toHaveTextContent("1"));
+  // The 1D request keeps its long historical window; intraday requests start seven calendar days before entry.
   expect(getMarketData.mock.calls.map(([input])=>input)).toEqual([
     {instrumentId:"US:A",interval:"1D",dailyOnly:true,start:"2014-11-30T00:00:00.000Z",end:"2026-11-30T23:59:59.999Z"},
-    {instrumentId:"US:A",interval:"1h",start:"2014-11-30T00:00:00.000Z",end:"2026-11-30T23:59:59.999Z"},
-    {instrumentId:"US:A",interval:"15m",start:"2014-11-30T00:00:00.000Z",end:"2026-11-30T23:59:59.999Z"},
+    {instrumentId:"US:A",interval:"1h",start:"2015-12-28T14:30:00.000Z",end:"2026-11-30T23:59:59.999Z"},
+    {instrumentId:"US:A",interval:"15m",start:"2015-12-28T14:30:00.000Z",end:"2026-11-30T23:59:59.999Z"},
   ]);
   expect(getMarketData.mock.calls.filter(([input])=>input.dailyOnly)).toHaveLength(1);
 });

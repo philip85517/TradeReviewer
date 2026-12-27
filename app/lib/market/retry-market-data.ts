@@ -1,3 +1,4 @@
+import { noEligibleHours } from "../storage/market-job-contract";
 import type { MarketDataJob } from "../storage/market-data-jobs";
 import type { MarketDataSyncStatus } from "./sync-status";
 
@@ -47,7 +48,7 @@ function checkInterval(
       ? { status: "unfinished", message: "行情更新未完成或未开始，请查看数据状态后重试" }
       : { status: "failed", message: "行情更新缺少日线终态，请查看数据状态后重试" };
   }
-  const unfinished = relevant.find(item => item.status === "syncing" || item.status === "not-requested");
+  const unfinished = relevant.find(item => item.status === "syncing" || (item.status === "not-requested" && !noEligibleHours(item)));
   if (unfinished) {
     return { status: "unfinished", message: unfinished.message ?? "行情更新未完成或未开始，请查看数据状态后重试" };
   }

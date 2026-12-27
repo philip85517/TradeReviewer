@@ -6,7 +6,12 @@
 
 以当前 [AGENTS.md](AGENTS.md) 与[开发流程](docs/agents/development-workflow.md)为准，历史交付记录不替代当前要求。前端控件测试、点击/交互检查、视觉跳动、布局/对齐、无响应等同义请求，以及影响前端交互、布局或状态接线的开发后验收，默认应用[前端控件与视觉空间诊断规范](docs/agents/frontend-control-audit.md)，记录实际范围、控件覆盖、问题和分项证据；一次任务的用户排除不沿用为全项目默认。
 
+桌面设计判断见[整页视觉判断规范 1.0](docs/agents/desktop-review/visual-v1/README.md)，与[产品体验](docs/agents/desktop-review/product-v1/ACCEPTANCE.md)、[功能验收](docs/agents/desktop-review/v1.1/ACCEPTANCE.md)并列记录。
+
 ## Language
+
+**整页视觉设计质量**：桌面页面在指定视口和业务状态下，整体构图、阅读层次与视觉表达呈现的质量。它独立于任务体验和功能可靠性，后两者的高分不能抵消视觉缺陷。
+_Avoid_: 页面综合分、模块体验均分（指整页视觉设计质量时）
 
 **部署版本数据库**：位于公共目录、供部署版本使用的数据库，也是各 worktree 测试版本数据库的初始化基准。
 _Avoid_: 公共在线库、共享业务源库（用作版本角色名称时统一使用“部署版本数据库”）

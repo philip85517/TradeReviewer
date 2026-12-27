@@ -5,13 +5,16 @@ import type { Timeframe } from "../market/types";
 export type DrawingTool =
   | "cursor"
   | "trend-line"
+  | "ray"
   | "horizontal-line"
   | "vertical-line"
   | "rectangle"
+  | "rotated-rectangle"
   | "arrow"
   | "parallel-channel"
   | "fibonacci"
   | "price-label"
+  | "price-note"
   | "text"
   | "measure"
   | "long-risk-reward"
@@ -50,6 +53,8 @@ export type LegacyDrawing = {
     color: string;
     lineWidth: number;
     opacity: number;
+    /** Additive style metadata; missing values retain each tool's legacy dash behavior. */
+    lineStyle?: "solid" | "dashed";
   };
   text?: string;
   zIndex?: number;
@@ -66,7 +71,7 @@ export type LegacyDrawing = {
   canvasX?: number;
   canvasY?: number;
   textWidth?: number;
-  fontSize?: 12 | 14 | 16 | 18 | 24 | 32;
+  fontSize?: 12 | 14 | 16 | 18 | 20 | 24 | 32;
   background?: string;
   recallHasSeenFuture?: boolean;
   recallOwnerId?: string;
@@ -90,7 +95,7 @@ export type NormalizedDrawing = Omit<
   canvasY?: number;
   /** Text dimensions/styles are CSS values and survive viewport changes. */
   textWidth?: number;
-  fontSize?: 12 | 14 | 16 | 18 | 24 | 32;
+  fontSize?: 12 | 14 | 16 | 18 | 20 | 24 | 32;
   background?: string;
   /** Recall metadata is optional so chart callers remain independent. */
   recallHasSeenFuture?: boolean;
@@ -123,13 +128,16 @@ function number(value: Decimal) {
 const anchorCounts: Record<DrawingTool | "risk-reward", number> = {
   cursor: 0,
   "trend-line": 2,
+  ray: 2,
   "horizontal-line": 1,
   "vertical-line": 1,
   rectangle: 2,
+  "rotated-rectangle": 3,
   arrow: 2,
   "parallel-channel": 3,
   fibonacci: 2,
   "price-label": 1,
+  "price-note": 2,
   text: 1,
   measure: 2,
   "long-risk-reward": 3,

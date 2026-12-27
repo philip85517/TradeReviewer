@@ -12,8 +12,11 @@ import type { NormalizedDrawing } from "../../lib/chart/drawings";
 import {
   DrawingCanvas,
   formatRiskRewardLabel,
+  paintDrawingScene,
 } from "./drawing-canvas";
 import { DrawingToolbar } from "./drawing-toolbar";
+import { crossesInterior } from "./leader-geometry";
+import { fits, placeBox, resolvePriceBoxes } from "./price-boxes";
 
 afterEach(() => {
   cleanup();
@@ -81,6 +84,216 @@ function renderCanvas(overrides: Record<string, unknown> = {}, focusableWorkspac
 }
 
 describe("drawing interactions", () => {
+  it("points arrowheads at the second anchor and keeps short reversed arrows within their length", () => {
+    const context = {
+      beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), setLineDash: vi.fn(),
+      stroke: vi.fn(), fill: vi.fn(), arc: vi.fn(),
+    };
+    for (const [start, end] of [[10, 80], [45, 41], [30, 30]]) {
+      vi.clearAllMocks();
+      const anchors = [start, end].map((price, i) => ({ time: candles[i].time, price }));
+      paintDrawingScene(context as unknown as CanvasRenderingContext2D, {
+        width: 100, height: 80, currency: "USD",
+        drawings: [savedDrawing({ id: "direction", tool: "arrow", anchors })],
+        pointFor: anchor => ({ x: anchor.price, y: 40 }),
+        pointForDrawing: () => ({ x: start, y: 40 }),
+      });
+      if (start === end) {
+        expect(context.fill).not.toHaveBeenCalled();
+        continue;
+      }
+      expect(context.fill).toHaveBeenCalledOnce();
+      expect(context.moveTo).toHaveBeenLastCalledWith(end, 40);
+      const [[x1, y1], [x2, y2]] = context.lineTo.mock.calls.slice(-2);
+      expect(x1).toEqual(x2);
+      expect((end - x1) / (end - start)).toBeGreaterThan(0);
+      expect((end - x1) / (end - start)).toBeLessThanOrEqual(1);
+      expect((y1 - 40) * (y2 - 40)).toBeLessThan(0);
+    }
+  });
+
+  it("clips drawings and keeps only the horizontal line full-width, with a local price tag", () => {
+    const context = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      setLineDash: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      roundRect: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      fillRect: vi.fn(),
+      fillText: vi.fn(),
+      globalAlpha: 1,
+      strokeStyle: "",
+      fillStyle: "",
+      lineWidth: 1,
+      font: "",
+    } as unknown as CanvasRenderingContext2D;
+    const drawings = [
+      savedDrawing({ id: "horizontal", tool: "horizontal-line", anchors: [{ time: candles[0].time, price: 100 }] }),
+      savedDrawing({ id: "vertical", tool: "vertical-line", anchors: [{ time: candles[0].time, price: 100 }] }),
+      savedDrawing({ id: "price", tool: "price-label", anchors: [{ time: candles[0].time, price: 100 }] }),
+      savedDrawing({ id: "text-card", tool: "text", text: "旧文字卡", anchors: [{ time: candles[0].time, price: 100 }], placement: "anchor", canvasX: 0.2, canvasY: 0.2 }),
+    ];
+
+    paintDrawingScene(context, {
+      width: 200,
+      height: 140,
+      plotWidth: 120,
+      plotHeight: 80,
+      drawings,
+      pointFor: () => ({ x: 30, y: 40 }),
+      pointForDrawing: () => ({ x: 30, y: 40 }),
+      currency: "HKD",
+    });
+
+    expect(context.clip).toHaveBeenCalledTimes(3);
+    expect(context.rect).toHaveBeenCalledWith(0, 0, 120, 80);
+    expect(context.lineTo).toHaveBeenCalledWith(120, 40);
+    expect(context.lineTo).toHaveBeenCalledWith(30, 140);
+    expect(vi.mocked(context.lineTo).mock.calls.filter(([x, y]) => x === 120 && y === 40)).toHaveLength(1);
+    expect(context.moveTo).toHaveBeenCalledWith(30, 40);
+    expect(context.roundRect).toHaveBeenCalledWith(34, 8, 61, 22, 4);
+    expect(context.fillText).toHaveBeenCalledWith("100.00", 64.5, 23);
+  });
+
+  it("keeps legacy no-plot painting unclipped", () => {
+    const context = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      setLineDash: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      globalAlpha: 1,
+      strokeStyle: "",
+      fillStyle: "",
+      lineWidth: 1,
+      font: "",
+    } as unknown as CanvasRenderingContext2D;
+
+    paintDrawingScene(context, {
+      width: 200,
+      height: 140,
+      drawings: [savedDrawing({ id: "legacy-horizontal", tool: "horizontal-line", anchors: [{ time: candles[0].time, price: 100 }] })],
+      pointFor: () => ({ x: 30, y: 40 }),
+      pointForDrawing: () => ({ x: 30, y: 40 }),
+      currency: "HKD",
+    });
+
+    expect(context.save).not.toHaveBeenCalled();
+    expect(context.lineTo).toHaveBeenCalledWith(200, 40);
+  });
+
+  function measurePlot() {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          this.callback(
+            [{ target, contentRect: { width: 200, height: 140 } } as ResizeObserverEntry],
+            this as unknown as ResizeObserver,
+          );
+        }
+        disconnect() {}
+      },
+    );
+  }
+
+  it("keeps the leader on the same clear side of a fill across a small pan", () => {
+    const note = savedDrawing({
+      id: "avoid", tool: "price-note",
+      anchors: [{ time: candles[0].time, price: 150 }, { time: candles[1].time, price: 50 }],
+    });
+    const badge = { x: 70, y: 83, w: 100, h: 24 };
+    const layout = (x: number, previous?: ReturnType<typeof resolvePriceBoxes>) =>
+      resolvePriceBoxes([note], a => ({ x, y: a.price }), { width: 240, height: 200 }, [badge], previous);
+    const first = layout(121);
+    const next = layout(119, first);
+    for (const boxes of [first, next]) {
+      const path = boxes.get(note.id)!.leader;
+      expect(path.length).toBeGreaterThan(2);
+      expect(path[1].x).toBeGreaterThan(badge.x + badge.w);
+      expect(path.slice(1).some((end, i) => crossesInterior(path[i], end, badge))).toBe(false);
+    }
+  });
+
+  it("slides a note around a fill without switching sides at the corner", () => {
+    const plot = { width: 400, height: 300 };
+    const start = { x: 40, y: 174, w: 92, h: 48 };
+    const pins = [{ x: 104, y: 150, w: 12, h: 12 }];
+    let previous = start;
+    for (let i = 1; i <= 30; i++) {
+      const d = Math.min(i, 30 - i);
+      const target = { ...start, x: start.x + 7 * d, y: start.y - 6 * d };
+      const next = placeBox(target, plot, pins, start);
+      expect(fits(next, pins)).toBe(true);
+      expect(Math.hypot(next.x - previous.x, next.y - previous.y)).toBeLessThan(24);
+      previous = next;
+    }
+    expect(previous).toEqual(start);
+    const free = { ...start, x: 265, y: 48 };
+    expect(placeBox(free, plot, pins, start)).toEqual(free);
+  });
+
+  it("edits the displaced note in place, leaving the fill badge and both anchors intact", () => {
+    measurePlot();
+    const note = savedDrawing({
+      id: "intent", tool: "price-note",
+      anchors: [{ time: candles[0].time, price: 100 }, { time: candles[1].time, price: 130 }],
+    });
+    const { stage, props } = renderCanvas({
+      activeTool: "cursor", drawings: [note], plotBounds: { width: 200, height: 140 },
+      executionBadges: [{ x: 30, y: 58, w: 100, h: 24 }],
+    });
+    fireEvent.doubleClick(stage, { clientX: 80, clientY: 70 });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.doubleClick(stage, { clientX: 80, clientY: 41 });
+    const input = screen.getByRole("textbox", { name: "当时的判断" });
+    fireEvent.change(input, { target: { value: "回踩确认" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(props.onCommand).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(props.onCommand).toHaveBeenCalledExactlyOnceWith({
+      type: "replace", drawing: { ...note, text: "回踩确认" },
+    });
+  });
+
+  it("excludes the axes and only picks a price label locally, not across the price row", () => {
+    measurePlot();
+    const onSelectDrawing = vi.fn();
+    const drawing = savedDrawing({
+      id: "axis-horizontal",
+      tool: "horizontal-line",
+      anchors: [{ time: candles[0].time, price: 160 }],
+    });
+    const { stage } = renderCanvas({
+      activeTool: "cursor",
+      drawings: [drawing, savedDrawing({
+        id: "local", tool: "price-label", anchors: [{ time: candles[0].time, price: 130 }],
+      })],
+      onSelectDrawing,
+      plotBounds: { width: 120, height: 80 },
+    });
+
+    fireEvent.pointerDown(stage, { pointerId: 52, clientX: 160, clientY: 40 });
+
+    expect(onSelectDrawing).not.toHaveBeenCalled();
+    fireEvent.pointerDown(stage, { pointerId: 53, clientX: 108, clientY: 70 });
+    expect(onSelectDrawing).toHaveBeenLastCalledWith(null);
+    fireEvent.pointerDown(stage, { pointerId: 54, clientX: 44, clientY: 50 });
+    expect(onSelectDrawing).toHaveBeenLastCalledWith("local");
+  });
+
   it("enables pointer interaction for creation tools but leaves cursor mode to the chart", () => {
     const { canvas } = renderCanvas({ activeTool: "rectangle" });
 
@@ -132,6 +345,46 @@ describe("drawing interactions", () => {
         ],
       }),
     }));
+  });
+
+  it("does not persist a zero-length click and supports a two-click trend line", () => {
+    const onCommand = vi.fn();
+    const { canvas } = renderCanvas({ activeTool: "trend-line", onCommand });
+
+    fireEvent.pointerDown(canvas, { pointerId: 31, clientX: 10, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 31, clientX: 10, clientY: 100 });
+    expect(onCommand).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(canvas, { pointerId: 32, clientX: 10, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 32, clientX: 10, clientY: 100 });
+    expect(onCommand).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(canvas, { pointerId: 33, clientX: 80, clientY: 80 });
+    fireEvent.pointerUp(canvas, { pointerId: 33, clientX: 80, clientY: 80 });
+    expect(onCommand).toHaveBeenCalledTimes(1);
+    expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      type: "add",
+      drawing: expect.objectContaining({
+        tool: "trend-line",
+        anchors: [
+          { time: candles[0].time, price: 100 },
+          { time: candles[1].time, price: 120 },
+        ],
+      }),
+    }));
+  });
+
+  it("clears an unfinished two-click anchor on Escape", () => {
+    const onCommand = vi.fn();
+    const { canvas } = renderCanvas({ activeTool: "trend-line", onCommand });
+
+    fireEvent.pointerDown(canvas, { pointerId: 34, clientX: 10, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 34, clientX: 10, clientY: 100 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerDown(canvas, { pointerId: 35, clientX: 80, clientY: 80 });
+    fireEvent.pointerUp(canvas, { pointerId: 35, clientX: 80, clientY: 80 });
+
+    expect(onCommand).not.toHaveBeenCalled();
   });
 
   it("opens an inline editor and commits placed text", () => {
@@ -230,6 +483,36 @@ describe("drawing interactions", () => {
       drawing: expect.objectContaining({ anchors: [
         { time: candles[0].time, price: 110 }, { time: candles[1].time, price: 120 },
       ] }),
+    }));
+  });
+
+  it("shows one local style bar for a selected line", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          this.callback([{ target, contentRect: { width: 360, height: 220 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+        }
+        disconnect() {}
+      },
+    );
+    const onCommand = vi.fn();
+    const drawing = savedDrawing({
+      id: "style-line",
+      tool: "trend-line",
+      anchors: [
+        { time: candles[0].time, price: 100 },
+        { time: candles[1].time, price: 120 },
+      ],
+    });
+    renderCanvas({ activeTool: "cursor", drawings: [drawing], selectedDrawingId: drawing.id, onCommand });
+
+    await waitFor(() => expect(screen.getByRole("toolbar", { name: "编辑趋势线" })).toBeInTheDocument());
+    await fireEvent.click(screen.getByRole("button", { name: "虚线" }));
+    expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      type: "replace",
+      drawing: expect.objectContaining({ style: expect.objectContaining({ lineStyle: "dashed" }) }),
     }));
   });
 
@@ -567,6 +850,35 @@ describe("drawing interactions", () => {
     }));
   });
 
+  it.each([
+    ["long-risk-reward", "risk", 108],
+    ["long-risk-reward", "reward", 90],
+    ["short-risk-reward", "risk", 92],
+    ["short-risk-reward", "reward", 115],
+  ] as const)("selects the painted %s %s fill beyond its anchor line", (tool, _fill, y) => {
+    const onSelectDrawing = vi.fn();
+    const drawing = savedDrawing({
+      id: `${tool}-fill-hit`,
+      tool,
+      anchors: [
+        { time: candles[0].time, price: 100 },
+        { time: candles[1].time, price: tool === "long-risk-reward" ? 90 : 110 },
+        { time: candles[1].time, price: tool === "long-risk-reward" ? 120 : 80 },
+      ],
+    });
+    const { stage } = renderCanvas({
+      activeTool: "cursor",
+      drawings: [drawing],
+      onSelectDrawing,
+    });
+
+    // x=90 is past both anchor x coordinates (80), but remains inside the
+    // renderer's minimum 110px fill width from x=10 to x=120.
+    fireEvent.pointerDown(stage, { pointerId: 41, clientX: 90, clientY: y });
+
+    expect(onSelectDrawing).toHaveBeenCalledWith(drawing.id);
+  });
+
   it("rejects a zero-risk creation without changing tools or emitting a command", () => {
     const onCommand = vi.fn();
     const { canvas } = renderCanvas({
@@ -581,7 +893,7 @@ describe("drawing interactions", () => {
     });
     fireEvent.pointerUp(canvas, {
       pointerId: 12,
-      clientX: 40,
+      clientX: 80,
       clientY: 100,
     });
 

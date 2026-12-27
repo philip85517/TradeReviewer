@@ -23,6 +23,21 @@ function SearchHarness({ onSelect = vi.fn() }: { onSelect?: (id: string) => void
 }
 
 describe("InstrumentSearchPopover", () => {
+  it("keeps the two exact symbols ahead of a name hit and selects by market ID", async () => {
+    const user = userEvent.setup();
+    const select = vi.fn();
+    render(<InstrumentSearchPopover open onClose={vi.fn()} onSelectInstrument={select} instruments={[
+      { id: "HK:6603", name: "IFBH", symbol: "6603", market: "HK" },
+      { id: "US:FB", name: "Meta", symbol: "FB", market: "US" },
+      { id: "HK:FB", name: "同码样本", symbol: "FB", market: "HK" },
+    ]} />);
+    await user.type(screen.getByRole("searchbox"), "fb");
+    expect(screen.getAllByRole("option").map(option => option.textContent))
+      .toEqual(["Meta FB US", "同码样本 FB HK", "IFBH 6603 HK"]);
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(select).toHaveBeenCalledWith("HK:FB");
+  });
+
   it("selects a local instrument by its symbol match", async () => {
     const user = userEvent.setup();
     const onSelectInstrument = vi.fn();

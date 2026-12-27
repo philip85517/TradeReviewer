@@ -57,9 +57,12 @@ it('reloads stale facts once and reports callback failures', async () => {
  const pub=createScopedRecallEvidencePublication({effectiveExecutions:[fill],evidenceEpisodes:[episode],tokens:[token]});
  const client={getRecallEvidence:vi.fn().mockResolvedValue({status:'updating',reason:'stale-facts',token:{...token,version:2}}),retryRecallEvidence:vi.fn()};
  const reload=vi.fn().mockRejectedValue(new Error('reload failed'));
- const {result}=renderHook(()=>useEvidenceSummary(pub,episode,client,reload));
+ const {result,rerender}=renderHook(source=>useEvidenceSummary(source,episode,client,reload),{initialProps:pub});
  await waitFor(()=>expect(result.current).toMatchObject({status:'failed',reason:'Error: reload failed'}));
  expect(reload).toHaveBeenCalledOnce(); expect(client.getRecallEvidence).toHaveBeenCalledOnce();
+ rerender(createScopedRecallEvidencePublication({effectiveExecutions:[fill],evidenceEpisodes:[episode],tokens:[token]}));
+ await waitFor(()=>expect(result.current).toMatchObject({status:'failed',reason:'stale-facts'}));
+ expect(reload).toHaveBeenCalledOnce();
 });
 
 it('ignores a pending response after revocation and unmount even if abort is ignored', async () => {

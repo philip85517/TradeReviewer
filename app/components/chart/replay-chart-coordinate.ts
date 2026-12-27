@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { IChartApi, ISeriesApi, Logical } from "lightweight-charts";
+import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import type { Candle } from "../../lib/market/types";
-import { chartTime } from "./replay-chart-time";
+import { chartTime, projectLogicalX } from "./replay-chart-time";
 import type { PlanPriceLine } from "./replay-chart-plan-lines";
 import type { ChartCoordinateAdapter } from "./drawing-canvas";
 
@@ -23,6 +23,15 @@ export function createReplayChartCoordinateAdapter(
   refs: ReplayChartCoordinateAccessors,
   candles: readonly Candle[],
 ): ChartCoordinateAdapter {
+  // Match canonical capture between bars. Only extrapolate outside the
+  // actual series, using the closest edge interval in both directions.
+  const at = (index: number) => Date.parse(candles[index].time);
+  const interval = (index: number) => {
+    const start = Math.max(0, Math.min(index, candles.length - 2));
+    const base = at(start);
+    const span = at(start + 1) - base;
+    return Number.isFinite(span) && span > 0 ? { start, base, span } : null;
+  };
   return {
     timeToX: (time) => {
       const timestamp = chartTime(time);
@@ -31,11 +40,18 @@ export function createReplayChartCoordinateAdapter(
       const projected = timeScale?.timeToCoordinate(timestamp);
       if (projected !== null && projected !== undefined) return projected;
       if (candles.length < 2) return null;
-      const first = Date.parse(candles[0].time);
-      const delta = Date.parse(candles[1].time) - first;
       const target = Date.parse(time);
-      if (!Number.isFinite(first) || !Number.isFinite(delta) || delta <= 0 || !Number.isFinite(target)) return null;
-      return timeScale?.logicalToCoordinate(((target - first) / delta) as Logical) ?? null;
+      let low = 0;
+      let high = candles.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (at(mid) < target) low = mid + 1;
+        else high = mid;
+      }
+      const range = interval(low - 1);
+      if (!range) return null;
+      const logical = range.start + (target - range.base) / range.span;
+      return timeScale ? projectLogicalX(timeScale, logical) : null;
     },
     priceToY: (price) => refs.series()?.priceToCoordinate(price) ?? null,
     xToTime: (x) => {
@@ -44,10 +60,11 @@ export function createReplayChartCoordinateAdapter(
       if (typeof time === "number") return new Date(time * 1000).toISOString();
       const logical = timeScale?.coordinateToLogical(x);
       if (logical === null || logical === undefined || candles.length < 2) return null;
-      const first = Date.parse(candles[0].time);
-      const delta = Date.parse(candles[1].time) - first;
-      if (!Number.isFinite(first) || !Number.isFinite(delta) || delta <= 0) return null;
-      return new Date(first + Number(logical) * delta).toISOString();
+      if (!Number.isFinite(logical)) return null;
+      const range = interval(Math.floor(logical));
+      if (!range) return null;
+      const target = new Date(range.base + (logical - range.start) * range.span);
+      return Number.isFinite(target.getTime()) ? target.toISOString() : null;
     },
     yToPrice: (y) => refs.series()?.coordinateToPrice(y) ?? null,
   };

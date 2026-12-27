@@ -88,6 +88,8 @@ export type RecallFileHandle = {
 export type RecallWritable = {
   write(data: Blob | BufferSource | string): Promise<void>;
   close(): Promise<void>;
+  /** Best-effort rollback for a write that did not commit. Older handles may omit it. */
+  abort?: () => Promise<void>;
 };
 
 export type RecallDirectoryExportResult = {

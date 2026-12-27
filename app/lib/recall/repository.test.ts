@@ -28,11 +28,20 @@ describe("Recall browser repository", () => {
     await expect(fetchRecallDocument("episode", missing)).resolves.toBeNull();
   });
 
+  it("rejects a valid document that does not acknowledge this episode and revision", async () => {
+    for (const result of [document, { ...document, revision: 2 }, { ...document, episodeId: "other", revision: 1 }]) {
+      const fetcher = async () => Response.json(result);
+      await expect(saveRecallDocument(document, { fetcher })).rejects.toMatchObject({ code: "invalid-response" });
+    }
+    const other = async () => Response.json({ ...document, episodeId: "other" });
+    await expect(fetchRecallDocument("episode", other)).rejects.toMatchObject({ code: "invalid-response" });
+  });
+
   it("sends an explicit CAS save envelope and maps conflict responses", async () => {
     let request: RequestInit | undefined;
     const fetcher = async (_input: string, init?: RequestInit) => {
       request = init;
-      return new Response(JSON.stringify(document), { status: 200 });
+      return new Response(JSON.stringify({ ...document, revision: 1 }), { status: 200 });
     };
     await saveRecallDocument(document, { expectedRevision: 0, finalize: false, fetcher });
     expect(request?.method).toBe("PUT");

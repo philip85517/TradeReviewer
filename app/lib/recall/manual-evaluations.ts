@@ -279,6 +279,10 @@ export function getRecallManualEvaluationEvidenceChoices(document: RecallDocumen
 }[] {
   const choices: { pointer: RecallManualEvaluationEvidence; label: string }[] = [];
   const seen = new Set<string>();
+  const textSummary = (text: string) => {
+    const summary = text.replace(/\s+/g, ' ').trim() || '无内容摘要';
+    return summary.length > 48 ? `${summary.slice(0, 48)}…` : summary;
+  };
   for (const drawing of currentDrawingRecords(document)) {
     const textRevision = drawing.textRevision;
     if (drawing.tool !== 'text' || typeof drawing.text !== 'string' || typeof textRevision !== 'number' || !Number.isInteger(textRevision) || textRevision < 1) continue;
@@ -287,13 +291,13 @@ export function getRecallManualEvaluationEvidenceChoices(document: RecallDocumen
     };
     if (seen.has(evidenceKey(pointer))) continue;
     seen.add(evidenceKey(pointer));
-    choices.push({ pointer, label: `Text · ${drawing.text.slice(0, 48)}` });
+    choices.push({ pointer, label: `图上文字 · 第 ${textRevision} 版 · ${textSummary(drawing.text)}` });
   }
-  for (const snapshot of document.snapshots) {
+  for (const [index, snapshot] of document.snapshots.entries()) {
     const pointer: RecallManualEvaluationEvidence = { kind: 'snapshot', snapshotId: snapshot.id };
     if (seen.has(evidenceKey(pointer))) continue;
     seen.add(evidenceKey(pointer));
-    choices.push({ pointer, label: `快照 · ${snapshot.id}` });
+    choices.push({ pointer, label: `留存快照 ${index + 1} · ${snapshot.createdAt.slice(0, 10)}` });
   }
   return choices;
 }

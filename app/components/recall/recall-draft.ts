@@ -107,6 +107,28 @@ export function markRecallNeedsConfirmation<T extends RecallDocument>(document: 
   return next;
 }
 
+function formalWorkingFields(working: RecallDocument["working"]) {
+  return {
+    notes: working.notes,
+    drawings: working.drawings,
+    timeframe: working.timeframe,
+    cursor: working.cursor,
+    executionCursor: working.executionCursor,
+    editingContext: working.editingContext,
+    decisionDrafts: working.decisionDrafts,
+    phase: working.phase,
+    phaseContexts: working.phaseContexts,
+    hasSeenFuture: working.hasSeenFuture,
+  };
+}
+
+export function differsFromFormal(document: RecallDocument, baseline: RecallDocument) {
+  // A replay or drawing edit usually differs in this small subset. Defer
+  // comparing the retained images until the working state matches exactly.
+  if (JSON.stringify(formalWorkingFields(document.working)) !== JSON.stringify(formalWorkingFields(baseline.working))) return true;
+  return formalContentKey(document) !== formalContentKey(baseline);
+}
+
 export function formalContentKey(document: RecallDocument): string {
   // Revisions, timestamps, reconciliation bookkeeping, and the nested formal
   // copy are persistence metadata. The remaining aggregate is what the user
@@ -121,17 +143,7 @@ export function formalContentKey(document: RecallDocument): string {
     planAssociations: document.planAssociations,
     storyboard: document.storyboard,
     snapshots,
-    working: {
-      drawings: working.drawings,
-      timeframe: working.timeframe,
-      cursor: working.cursor,
-      executionCursor: working.executionCursor,
-      editingContext: working.editingContext,
-      decisionDrafts: working.decisionDrafts,
-      phase: working.phase,
-      phaseContexts: working.phaseContexts,
-      hasSeenFuture: working.hasSeenFuture,
-    },
+    working: formalWorkingFields(working),
     status,
   });
 }

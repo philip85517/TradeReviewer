@@ -2,6 +2,8 @@
 
 |文档|版本与用途|备注|
 |---|---|---|
+|[复盘 B 版 · 交易列表左侧停靠](iterations/2026-12-27-replay-dock-b/README.md)|**2026-12-27 · 已选 B**|[92 项对照](iterations/2026-12-27-replay-dock-b/DESIGN-COVERAGE.md) · [实施方案](iterations/2026-12-27-replay-dock-b/PLAN.md) · [验收表](iterations/2026-12-27-replay-dock-b/ACCEPTANCE.md)。[候选版复核](iterations/2026-12-27-replay-dock-b/RELEASE-REVIEW.md)，整体验收未通过|
+|[桌面复盘页怎样给 K 线留出更多空间](iterations/2026-12-26-replay-chart-space/README.md)|**2026-12-26 · A 版历史基线**|[详细设计与交互对照](iterations/2026-12-26-replay-chart-space/plan-a/README.md) · [实施方案](../superpowers/plans/2026-12-26-replay-plan-a.md)。已有工作区实现，旧验收已重开。后续按 B 版设计|
 |[11/6最新完整文档与决定](iterations/2026-11-06-current-visual-progress/README.md)|**当前进展总入口**|完整worktree核对；已确认/暂定/历史分开；冲突覆盖表与独立PR记录|
 |[交易库设计规范](trading-library-design-spec.html) · [源文档](trading-library-design-spec.md)|**当前业务逻辑规范**|统一领域词汇、练习与回合、导入保护、日期及统计口径|
 |[全站公共规范与首页完整设计](baselines/2026-10-22-homepage-v2.5/visual-spec.html)|**V2.5 · 当前规范**|全站原则、视觉基础和共享控件统一来源；首页保留完整布局及交易库入口|

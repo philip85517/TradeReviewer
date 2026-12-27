@@ -1,6 +1,9 @@
 // Compact synchronous SHA-256 implementation: Web Crypto is asynchronous, while
 // the migration contract requires the exact fingerprint before posting JSON.
 export function sha256(message: string) {
+    // Keep the module import-free for browser and worker bundles.
+    const crypto = globalThis.process?.getBuiltinModule?.("node:crypto") as typeof import("node:crypto") | undefined;
+    if (crypto?.hash) return crypto.hash("sha256", message, "hex");
     const bytes = new TextEncoder().encode(message);
     const bitLength = bytes.length * 8;
     const words = Array<number>(((bitLength + 64 >> 9) << 4) + 16).fill(0);

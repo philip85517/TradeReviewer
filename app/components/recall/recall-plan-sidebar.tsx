@@ -1,11 +1,22 @@
 "use client";
+import { executionHasExactTime } from "../../lib/import/statement-evidence";
 import Decimal from "decimal.js";
 import type { InputHTMLAttributes, ReactNode } from "react";
 import { useState } from "react";
 import { applyRecallSizing, resolveRecallSizing, switchRecallSizeMode } from "../../lib/recall/sizing";
 import { X } from "lucide-react";
 import type { RecallPhase, RecallPlanInput } from "../../lib/recall/types";
+import type { TradeExecution } from "../../lib/trades/types";
 import { calculateRecallPlan } from "../../lib/recall/plans";
+import { marketTimeLabel } from "../../lib/market/format-market-time";
+import { executionLabel } from "./recall-format";
+import "./recall-record.css";
+
+function recordExecutionTime(execution: TradeExecution): string {
+    if (!executionHasExactTime(execution)) return `${execution.executedAt.slice(0, 10)}（仅日期）`;
+    return marketTimeLabel(execution.executedAt, execution.instrument.market);
+}
+
 type Props = {
     children?: ReactNode;
     /** Content that must remain in the phase's first-screen reading order. */
@@ -25,6 +36,21 @@ type Props = {
     knownQuantity?: string;
     hasSeenFuture?: boolean;
     missingReason?: string;
+    /** The object whose working graph and text are currently being edited. */
+    recordLabel?: string;
+    /** Most recent execution inside the current knowledge boundary. */
+    latestExecution?: TradeExecution;
+    /** Opens the existing chart Text editor; no note is stored by this panel. */
+    onAddText?: () => void;
+    /** Ordinary stage note. Kept before structured plan fields and chart text. */
+    onInspectFill?: (id: string) => void;
+    stageNoteContent?: ReactNode;
+    /** Opens the transaction ledger; the record input remains mounted. */
+    onOpenLedger?: () => void;
+    revealedCount?: number;
+    onSwitchPhase?: (phase: RecallPhase) => void | Promise<void>;
+    recordTitle?: string;
+    saveStatus?: string;
 };
 export function emptyRecallPlanInput(currency: string): RecallPlanInput {
     return {
@@ -238,6 +264,7 @@ export function RecallPlanFields({ input, onChange }: {
           inputMode="text"
           onChange={asOf => changeCapital({asOf})} />
         <p>来源：{input.capital?.source === "account-snapshot" ? "账户快照" : input.capital ? "手填参考资金" : "未提供"}</p>
+        {validCapitalAmount && !input.capital?.asOf && <p role="status">未填写参考资金时点，无法核对当时的可用资金。</p>}
         <PriceField label="参考数量步长" value={input.sizing?.quantityStep ?? null}
           onChange={quantityStep => change({
             sizing: {
@@ -264,27 +291,75 @@ export function RecallPlanFields({ input, onChange }: {
         >{calculation.expectedR.value === null ? "未知" : <><RecallDerivedNumber value={calculation.expectedR.value} suffix="R" /> · <RecallDerivedNumber value={calculation.expectedR.value} suffix=":1" /></>}</dd></div>
       </dl>
       {sizing.reason && <p role="status">{sizing.reason}</p>}
-      {sizing.exceedsCapital && <p role="alert">计划超过参考资金；未自动截断。</p>}
+      {sizing.exceedsCapital && <p role="alert">{input.sizing?.quantityStep
+        ? "取整前的计划金额超过参考资金。数量只按步长取整，未按资金上限调整。"
+        : "计划超过参考资金；未自动截断。"}</p>}
     </div>);
 }
-export function RecallPlanSidebar({ input, phase, entryVerb = "入场", readOnly, compactReadOnly = false, onChange, onClose, error, knownQuantity, hasSeenFuture, retained, missingReason, children, primaryContent, secondaryContent, hidden }: Props) {
+export function RecallPlanSidebar({ input, phase, entryVerb = "入场", readOnly, compactReadOnly = false, onChange, onClose, error, knownQuantity, retained, missingReason, children, primaryContent, secondaryContent, hidden, recordLabel, latestExecution, onInspectFill, onAddText, stageNoteContent, onOpenLedger, revealedCount, onSwitchPhase, recordTitle, saveStatus }: Props) {
     const calculation = input ? calculateRecallPlan(input) : null;
     const compact = compactReadOnly && readOnly && input;
     const [fullPlanOpen, setFullPlanOpen] = useState(false);
-    return (<aside hidden={hidden} style={hidden ? {display:"none"} : undefined} className="recall-plan-sidebar" aria-label="阶段计划" onKeyDown={event => {
+    const recordMode = recordLabel !== undefined || latestExecution !== undefined || Boolean(onAddText);
+    const phaseLabel = phase === "pre-entry" ? `${entryVerb}前判断` : phase === "holding" ? "持仓记录" : "事后复盘";
+    return (<aside hidden={hidden} style={hidden ? {display:"none"} : undefined} className={`recall-plan-sidebar${recordMode ? " recall-record-panel" : ""}`} aria-label="阶段计划" onKeyDown={event => {
             if (event.key === "Escape") {
                 event.stopPropagation();
                 onClose();
             }
         }}>
-      <header>
-        <h2>{phase === "pre-entry" ? `${entryVerb}前计划` : "原计划"}</h2>
+      <div className="recall-record-overview">
+      <header className={recordMode ? "recall-record-header" : undefined}>
+        <div className="recall-record-heading">
+          {recordTitle && <small>{recordTitle}</small>}
+          <h2>{recordMode ? "复盘记录" : phase === "pre-entry" ? `${entryVerb}前计划` : "原计划"}</h2>
+          {recordMode && <small className="recall-record-owner">
+            <span className="recall-record-sr-only">正在编辑对象 </span>
+            正在写 · <span className="recall-record-owner__value">{recordLabel ?? phaseLabel}</span>
+          </small>}
+        </div>
         <button type="button" aria-label="关闭计划侧栏" onClick={onClose}><X size={18}/></button>
       </header>
-      <p className="recall-plan-source">
-        复盘补记{hasSeenFuture ? " · 已看后续补记" : ""}
-        {retained ? " · 原始留存只读" : readOnly && input ? " · 未留存草稿" : ""}
-      </p>
+      </div>
+      {recordMode && <>
+        <nav className="recall-record-stage-index" aria-label="记录阶段导航">
+          {([["pre-entry", "入场前判断"], ["holding", "持仓记录"], ["post-review", "事后复盘"]] as const)
+            .map(([value, label]) => onSwitchPhase && value !== phase
+              ? <button type="button" key={value} aria-label={value === "post-review" ? "进入事后复盘，将展示完整历史" : `切换记录阶段到${label}`}
+                  title={value === "post-review" ? "进入事后复盘，将展示完整历史" : label}
+                  onClick={() => void onSwitchPhase(value)}>{label}</button>
+              : <span key={value} className={phase === value ? "is-current" : ""}>{label}</span>)}
+        </nav>
+        <h3 className="recall-record-stage-sr-heading">{phaseLabel}</h3>
+      </>}
+      {stageNoteContent}
+      {recordMode && <section className="recall-record-context recall-record-context--execution" aria-label="已发生的成交">
+          <div className="recall-record-context__item recall-record-context__item--execution">
+            <span className="recall-record-sr-only">最近可见成交</span>
+            <span>已发生的成交 · 市场时间</span>
+            {latestExecution ? <>
+              {onInspectFill ? <button type="button" className="recall-record-ledger-link" title="定位到该笔成交并写评论"
+                onClick={() => onInspectFill(latestExecution.id)}>
+                <strong data-side={latestExecution.side}>{executionLabel(latestExecution)}</strong>
+              </button> : <strong data-side={latestExecution.side}>{executionLabel(latestExecution)}</strong>}
+              <small>{recordExecutionTime(latestExecution)}</small>
+              {revealedCount && revealedCount > 1 && onOpenLedger && <button type="button" className="recall-record-ledger-link" onClick={onOpenLedger}>查看全部已显示成交（{revealedCount}）</button>}
+            </> : <strong className="recall-record-empty">尚无已揭示成交</strong>}
+          </div>
+        </section>}
+      {recordMode && onAddText && <div className="recall-record-stage-actions">
+        <button type="button" className="recall-record-add-text" onClick={onAddText}>添加图上文字</button>
+      </div>}
+      {recordMode && phase === "holding" && onSwitchPhase && (
+        <section className="recall-original-judgment">
+          <h3>{entryVerb}前判断</h3>
+          <p>{input?.entry ? `入场 ${input.entry} · 止损 ${input.initialStop ?? "未记录"}` : "未记录入场计划"}</p>
+          <button type="button" onClick={() => void onSwitchPhase("pre-entry")}>查看入场前判断</button>
+        </section>
+      )}
+      {(retained || readOnly && input) && <p className="recall-plan-source">
+        {retained ? "原计划已留存，只读" : "未留存草稿"}
+      </p>}
       {!input ? <p>{missingReason ?? "原计划未记录"}</p> : compact ? <>
         <CompactPlanSummary input={input} phase={phase}/>
         <details className="recall-plan-detail-group" onToggle={event => setFullPlanOpen(event.currentTarget.open)}><summary>完整原计划</summary>{fullPlanOpen && <PlanSummary input={input}/>}</details>
@@ -308,7 +383,8 @@ export function RecallPlanSidebar({ input, phase, entryVerb = "入场", readOnly
       {children === undefined && primaryContent === undefined && phase === "post-review" && <section><h3>执行评价</h3><p>尚未记录执行评价。</p></section>}
       {retained && input && <p>原计划已冻结；后续调整需另建修订。</p>}
       {readOnly && input && !retained && <p>未留存草稿；返回{entryVerb}前判断继续编辑。</p>}
-      {input?.priceBasis === "raw" && (input.entry || input.initialStop || input.targets[0]?.price) && <p>计划价格超出当前视野时，可使用图上的“显示计划价格”按钮查看；计划数值仍保留在此栏。</p>}
+      {input?.priceBasis === "raw" && (input.entry || input.initialStop || input.targets[0]?.price) && <p>图上看不到计划线时，打开左侧的“更多绘图工具”，选择“显示计划价格”。</p>}
       {input && input.priceBasis !== "raw" && <p>价格口径尚未与原始行情匹配，计划线暂不显示。</p>}
+    {saveStatus && <div className="recall-record-save">{saveStatus}</div>}
     </aside>);
 }

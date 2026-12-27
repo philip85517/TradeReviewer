@@ -10,16 +10,22 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { Lock, Pencil, Trash2, Unlock } from "lucide-react";
 
 import type { DrawingCommand } from "../../lib/chart/drawing-commands";
 import {
   isPointNearAnchorHandle,
   isPointNearRectangleEdge,
+  isPointNearRotatedRectangleEdge,
   isPointNearSegment,
   fibonacciLevels,
   parallelChannelGeometry,
+  rayEndpoint,
+  rotatedRectangleGeometry,
   type ProjectedPoint,
 } from "../../lib/chart/drawing-geometry";
 import type {
@@ -42,6 +48,12 @@ import {
 } from "../../lib/chart/text-geometry";
 import type { Candle } from "../../lib/market/types";
 import { formatUnsignedLibraryMoney } from "../library/library-money";
+import { routePriceLeaders } from "./price-leaders";
+import { priceEditorFrame } from "./price-editor-frame";
+import { anchorBounds, contains, narrowLegend, placeBox, resolvePriceBoxes, type PriceBox, type ScreenBox } from "./price-boxes";
+
+const NO_BADGES: readonly ScreenBox[] = [];
+const noBadgeSubscription = () => () => {};
 
 type Props = {
   episodeId: string;
@@ -62,6 +74,13 @@ type Props = {
   allowFutureAnchors?: boolean;
   /** ReplayChart enables the v1 multiline editor; legacy embedders keep Enter-to-save. */
   multilineText?: boolean;
+  recallEditor?: boolean;
+  executionBadges?: readonly ScreenBox[];
+  badgeStore?: {
+    getSnapshot: () => readonly ScreenBox[];
+    subscribe: (notify: () => void) => () => void;
+  };
+  drawingsReadOnly?: boolean;
   /** Interactive plot bounds exclude the right price axis and bottom time axis. */
   plotBounds?: ChartPlotBounds;
 };
@@ -72,6 +91,7 @@ type DragState = {
   drawing: NormalizedDrawing;
   anchorIndex: number | null;
   textCard: boolean;
+  clickEditor?: TextEditor;
   originPoint: ProjectedPoint;
 };
 type TextEditor = {
@@ -86,7 +106,7 @@ type TextEditor = {
   canvasX?: number;
   canvasY?: number;
   textWidth: number;
-  fontSize: 12 | 14 | 16 | 18 | 24 | 32;
+  fontSize: 12 | 14 | 16 | 18 | 20 | 24 | 32;
   background: string;
   color: string;
 };
@@ -98,10 +118,11 @@ type DrawingDraft = Omit<
 };
 type GestureHandlers = {
   activeTool: DrawingTool;
-  pointerDown: (clientX: number, clientY: number) => boolean;
+  pointerDown: (clientX: number, clientY: number, pointerType?: string) => boolean;
   pointerMove: (clientX: number, clientY: number) => void;
   pointerUp: (clientX: number, clientY: number) => void;
   pointerCancel: () => void;
+  doubleClick: (event: MouseEvent) => void;
 };
 
 export type ChartCoordinateAdapter = {
@@ -121,6 +142,14 @@ const EDITOR_STYLE_BAR_HEIGHT = 36;
 const EDITOR_TOUCH_STYLE_BAR_HEIGHT = 44;
 const EDITOR_HINT_HEIGHT = 18;
 const EDITOR_VERTICAL_GAP = 2;
+const DRAWING_STYLE_COLORS = [
+  { value: "#2f80ed", label: "蓝" },
+  { value: "#e7edf6", label: "白" },
+  { value: "#f3ba2f", label: "金" },
+  { value: "#ef5350", label: "红" },
+  { value: "#26a69a", label: "青" },
+  { value: "#ab7cf6", label: "紫" },
+] as const;
 // Avoid turning a chart redraw into an unbounded all-pairs layout pass. Real
 // review charts contain only a handful of anchored cards; dense outliers keep
 // their persisted layout and remain fully interactive instead.
@@ -131,10 +160,121 @@ const TEXT_CARD_HANDLE_SIZE = 6;
 // grid row's min-height.
 const EDITOR_TEXTAREA_VERTICAL_INSET = 8;
 
+// A label pinned to the pane edge without its price anchor can be mistaken
+// for the price of another drawing. Use the same rule for paint and picking.
+function isPriceTool(tool: DrawingTool) {
+  return tool === "price-label" || tool === "price-note";
+}
+
+function paintPriceBox(context: CanvasRenderingContext2D, drawing: NormalizedDrawing,
+  anchor: ProjectedPoint, box: PriceBox, legend?: ScreenBox, editor?: ScreenBox) {
+  if (!box.pointed) {
+    // Clip only the leader. The precise anchor can sit in the gap between
+    // the quote and the moving-average legend.
+    const clipLeader = legend && anchor.y < legend.h;
+    if (clipLeader) {
+      context.save();
+      context.beginPath();
+      context.rect(0, legend.h, legend.w, context.canvas.height);
+      context.clip();
+    }
+    context.beginPath();
+    context.moveTo(anchor.x, anchor.y);
+    for (const bend of box.leader.slice(1)) context.lineTo(bend.x, bend.y);
+    // A fine contrast edge separates the leader and the actual price point
+    // from wicks, grid lines and neighbouring execution connectors.
+    const ink = context.strokeStyle, width = context.lineWidth;
+    context.lineJoin = "round";
+    context.strokeStyle = "#0c1420";
+    context.lineWidth = width + 2;
+    context.stroke();
+    context.strokeStyle = ink;
+    context.lineWidth = width;
+    context.stroke();
+    if (clipLeader) context.restore();
+    context.beginPath();
+    context.arc(anchor.x, anchor.y, 3, 0, Math.PI * 2);
+    context.strokeStyle = "#0c1420";
+    context.lineWidth = 2;
+    context.stroke();
+    context.strokeStyle = ink;
+    context.lineWidth = width;
+    context.fill();
+  }
+  if (editor) return;
+  context.beginPath();
+  context.roundRect(box.x, box.y, box.w, box.h, 4);
+  if (box.lines.length) {
+    context.setLineDash([]);
+    context.fillStyle = "#142134";
+    context.fill();
+    context.lineWidth = 1;
+    context.stroke();
+    context.fillStyle = drawing.style.color;
+    context.font = canvasMonoFont(12);
+    context.textAlign = "start";
+    context.fillText(box.label, box.x + 10, box.y + 17);
+    context.fillStyle = "#edf2fa";
+    context.font = canvasTextFont(12, 500);
+    box.lines.forEach((line, i) => context.fillText(line, box.x + 10, box.y + 36 + i * 18, box.w - 20));
+    return;
+  }
+  if (box.pointed) {
+    const base = box.tail;
+    context.moveTo(anchor.x, anchor.y);
+    context.lineTo(base.x, base.y);
+    context.lineTo(base.x + (box.left ? -10 : 10), base.y);
+    context.closePath();
+  }
+  context.fill();
+  const color = parseInt(drawing.style.color.slice(1), 16);
+  const brightness = (color >> 16) * 0.299 + ((color >> 8) & 255) * 0.587 + (color & 255) * 0.114;
+  context.fillStyle = brightness > 142 ? "#101722" : "#ffffff";
+  context.font = canvasMonoFont(12, 500);
+  context.textAlign = "center";
+  context.fillText(box.label, box.center.x, box.center.y + 4);
+  context.textAlign = "start";
+}
+
+function drawingHandles(tool: DrawingTool, points: ProjectedPoint[]) {
+  const [a, b, c] = points;
+  if (tool === "rotated-rectangle" && c) return rotatedRectangleGeometry(a, b, c);
+  if (tool === "rectangle" && b) return [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }];
+  // A price label is itself the second handle, so keep the number legible.
+  if (tool === "price-note") return [a];
+  return points;
+}
+
+function paintArrow(context: CanvasRenderingContext2D, start: ProjectedPoint, tip: ProjectedPoint) {
+  const dx = tip.x - start.x;
+  const dy = tip.y - start.y;
+  const length = Math.hypot(dx, dy);
+  if (!length) return;
+  // Short arrows shrink with their anchors. Stop the shaft inside the filled
+  // head so its stroke never projects beyond the pointed end.
+  const scale = Math.min(1, (8 + 2 * context.lineWidth) / length);
+  const hx = dx * scale;
+  const hy = dy * scale;
+  const base = { x: tip.x - hx, y: tip.y - hy };
+  context.beginPath();
+  context.moveTo(start.x, start.y);
+  context.lineTo(base.x + hx * 0.25, base.y + hy * 0.25);
+  context.stroke();
+  context.beginPath();
+  context.moveTo(tip.x, tip.y);
+  context.lineTo(base.x - hy * 0.42, base.y + hx * 0.42);
+  context.lineTo(base.x + hy * 0.42, base.y - hx * 0.42);
+  context.fill();
+}
+
 export function paintDrawingScene(
   context: CanvasRenderingContext2D,
   { width, height, drawings, pointFor, pointForDrawing, plannedRiskAmount, currency,
-    selectedDrawingId = null, preview = null, expandedTextIds, plotWidth, plotHeight }: {
+    selectedDrawingId = null, preview = null, expandedTextIds, plotWidth, plotHeight, executionBadges = NO_BADGES, priceObstacles = executionBadges, noteEditing, livePrices, clippedText }: {
+    livePrices?: ReadonlyMap<string, PriceBox>;
+    priceObstacles?: readonly ScreenBox[];
+    noteEditing?: { id: string; frame: ScreenBox };
+    executionBadges?: readonly ScreenBox[];
     width: number; height: number; drawings: readonly NormalizedDrawing[];
     pointFor: (anchor: DrawingAnchor) => ProjectedPoint;
     pointForDrawing: (drawing: NormalizedDrawing) => ProjectedPoint;
@@ -143,20 +283,19 @@ export function paintDrawingScene(
     expandedTextIds?: ReadonlySet<string>;
     /** Optional real plot bounds; the backing canvas remains width × height. */
     plotWidth?: number; plotHeight?: number;
+    /** Reuse the full-scene text layout during a clipped drag repaint. */
+    clippedText?: TextScene;
   },
   includeSelection = false,
   renderPreview = false,
 ) {
     const visibleDrawings = renderPreview && preview
-      ? drawings.map((item) => item.id === preview.id ? preview : item)
+      ? drawings.some(item => item.id === preview.id)
+        ? drawings.map((item) => item.id === preview.id ? preview : item)
+        : [...drawings, preview]
       : drawings;
-    const cardNumberById = new Map(
-      [...visibleDrawings]
-        .filter((item) => !item.hidden && item.tool === "text" && item.placement !== "canvas")
-        .sort((left, right) => (left.zIndex ?? 0) - (right.zIndex ?? 0))
-        .map((item, index) => [item.id, index + 1] as const),
-    );
-    const textCardGeometries = resolveTextCardGeometries({
+    const cardNumberById = clippedText?.numbers ?? textCardNumbers(visibleDrawings);
+    const textCardGeometries = clippedText?.cards ?? resolveTextCardGeometries({
       drawings: visibleDrawings,
       width,
       height,
@@ -166,6 +305,22 @@ export function paintDrawingScene(
       pointForDrawing,
       expandedTextIds,
     });
+    const hasPlotClip = Number.isFinite(plotWidth) && Number.isFinite(plotHeight) &&
+      (plotWidth ?? 0) > 0 && (plotHeight ?? 0) > 0 &&
+      typeof context.save === "function" &&
+      typeof context.restore === "function" &&
+      typeof context.beginPath === "function" &&
+      typeof context.rect === "function" &&
+      typeof context.clip === "function";
+    const plot = {
+      width: hasPlotClip ? Math.min(width, plotWidth!) : width,
+      height: hasPlotClip ? Math.min(height, plotHeight!) : height,
+    };
+    const moving = renderPreview && preview && isPriceTool(preview.tool) ? preview.id : undefined;
+    const layout = livePrices && !moving ? livePrices
+      : resolvePriceBoxes(visibleDrawings, pointFor, plot, priceObstacles, livePrices, moving);
+    const prices = includeSelection && noteEditing
+      ? routePriceLeaders(layout, priceObstacles, plot, layout, noteEditing) : layout;
     for (const drawing of visibleDrawings) {
       if (
         drawing.hidden ||
@@ -173,19 +328,49 @@ export function paintDrawingScene(
           !(drawing.tool === "text" && drawing.placement === "canvas"))
       ) continue;
       const points = drawing.anchors.map(pointFor);
-      const primaryPoint = pointForDrawing(drawing);
+      const box = prices.get(drawing.id);
+      if (isPriceTool(drawing.tool) && !box) continue;
+      const primaryPoint = drawing.tool === "text" ? pointForDrawing(drawing) : points[0];
       if (drawing.tool === "text") points[0] = primaryPoint;
+      const clippedNonText = drawing.tool !== "text" && hasPlotClip;
+      if (clippedNonText) {
+        context.save();
+        context.beginPath();
+        context.rect(0, 0, Math.min(width, plotWidth!), Math.min(height, plotHeight!));
+        if (box) {
+          // Keep leaders and selection rings out of other labels as well.
+          for (const b of executionBadges) context.rect(b.x, b.y, b.w, b.h);
+          for (const [id, other] of prices) {
+            if (other === box) continue;
+            const b = includeSelection && id === noteEditing?.id ? noteEditing.frame : other;
+            context.rect(b.x, b.y, b.w, b.h);
+          }
+          context.clip("evenodd");
+        } else context.clip();
+      }
       context.globalAlpha = drawing.style.opacity;
       context.strokeStyle = drawing.style.color;
       context.fillStyle = drawing.style.color;
       context.lineWidth = drawing.style.lineWidth;
-      context.setLineDash([]);
-      if ((drawing.tool === "trend-line" || drawing.tool === "arrow" || drawing.tool === "measure") && points[1]) {
+      context.setLineDash(drawing.style.lineStyle === "dashed" ? [6, 4] : []);
+      if (drawing.tool === "arrow" && points[1]) paintArrow(context, points[0], points[1]);
+      if ((drawing.tool === "trend-line" || drawing.tool === "measure") && points[1]) {
         context.beginPath(); context.moveTo(points[0].x, points[0].y); context.lineTo(points[1].x, points[1].y); context.stroke();
-        if (drawing.tool === "arrow") { context.beginPath(); context.arc(points[1].x, points[1].y, 3, 0, Math.PI * 2); context.fill(); }
         if (drawing.tool === "measure") { context.font = canvasMonoFont(11); context.fillText(`${Math.abs(drawing.anchors[1].price - drawing.anchors[0].price).toFixed(2)}`, points[1].x + 6, points[1].y - 6); }
       }
+      if (drawing.tool === "ray" && points[1]) {
+        const rayEnd = rayEndpoint(points[0], points[1], hasPlotClip ? Math.min(width, plotWidth!) : width, hasPlotClip ? Math.min(height, plotHeight!) : height);
+        context.beginPath(); context.moveTo(points[0].x, points[0].y); context.lineTo(rayEnd.x, rayEnd.y); context.stroke();
+      }
       if (drawing.tool === "rectangle" && points[1]) { context.strokeRect(points[0].x, points[0].y, points[1].x - points[0].x, points[1].y - points[0].y); }
+      if (drawing.tool === "rotated-rectangle" && points[1] && points[2]) {
+        const corners = rotatedRectangleGeometry(points[0], points[1], points[2]);
+        context.beginPath();
+        context.moveTo(corners[0].x, corners[0].y);
+        for (const corner of corners.slice(1)) context.lineTo(corner.x, corner.y);
+        context.closePath?.();
+        context.stroke();
+      }
       if (drawing.tool === "parallel-channel" && points[1] && points[2]) {
         const channel = parallelChannelGeometry(points[0], points[1], points[2]);
         for (const [start, end] of [channel.base, channel.parallel]) {
@@ -202,10 +387,15 @@ export function paintDrawingScene(
           context.setLineDash([5, 4]);
         }
       }
-      if (drawing.tool === "vertical-line") { context.setLineDash([6, 5]); context.beginPath(); context.moveTo(points[0].x, 0); context.lineTo(points[0].x, height); context.stroke(); }
-      if (drawing.tool === "horizontal-line" || drawing.tool === "price-label") {
-        context.setLineDash([6, 5]); context.beginPath(); context.moveTo(0, points[0].y); context.lineTo(width, points[0].y); context.stroke();
-        if (drawing.tool === "price-label") { context.setLineDash([]); context.fillRect(width - 54, points[0].y - 10, 54, 20); context.fillStyle = "#ffffff"; context.font = canvasMonoFont(11, 400); context.fillText(drawing.anchors[0].price.toFixed(2), width - 48, points[0].y + 4); }
+      if (drawing.tool === "vertical-line") { context.setLineDash(drawing.style.lineStyle === "solid" ? [] : [6, 5]); context.beginPath(); context.moveTo(points[0].x, 0); context.lineTo(points[0].x, height); context.stroke(); }
+      if (drawing.tool === "horizontal-line") {
+        const rightBoundary = hasPlotClip ? Math.min(width, plotWidth!) : width;
+        context.setLineDash(drawing.style.lineStyle === "solid" ? [] : [6, 5]); context.beginPath(); context.moveTo(0, points[0].y); context.lineTo(rightBoundary, points[0].y); context.stroke();
+      }
+      if (box) {
+        paintPriceBox(context, drawing, points[0], box,
+          hasPlotClip && priceObstacles !== executionBadges ? narrowLegend(plot)[0] : undefined,
+          includeSelection && drawing.id === noteEditing?.id ? noteEditing.frame : undefined);
       }
       if (drawing.tool === "text") {
         const fontSize = drawing.fontSize ?? 14;
@@ -286,21 +476,43 @@ export function paintDrawingScene(
         context.font = canvasTextFont(fontSize);
         layout.lines.forEach((line, index) => context.fillText(line, geometry.x + textCardLayoutOptions.horizontalPadding, geometry.y + fontSize + index * layout.lineHeight));
       }
-      if ((drawing.tool === "long-risk-reward" || drawing.tool === "short-risk-reward") && points[1] && points[2]) {
-        const left = Math.min(points[0].x, points[1].x, points[2].x); const right = Math.max(points[0].x, points[1].x, points[2].x, left + 110);
-        context.globalAlpha = 0.2; context.fillStyle = "#ef5350"; context.fillRect(left, Math.min(points[0].y, points[1].y), right - left, Math.abs(points[1].y - points[0].y)); context.fillStyle = "#26a69a"; context.fillRect(left, Math.min(points[0].y, points[2].y), right - left, Math.abs(points[2].y - points[0].y));
-        context.globalAlpha = 0.95; context.fillStyle = "#e6edf7"; context.font = canvasMonoFont(10);
-        const lines = riskRewardLabelLines(drawing, plannedRiskAmount, currency);
-        const lineHeight = 13;
-        const widestLine = Math.max(...lines.map((line) => canvasTextMeasure(context, line)), 0);
-        const labelX = Math.min(Math.max(left + 8, 4), Math.max(4, width - widestLine - 4));
-        const labelY = Math.min(Math.max(points[0].y - 8, 12), Math.max(12, height - (lines.length - 1) * lineHeight - 4));
-        lines.forEach((line, index) => context.fillText(line, labelX, labelY + index * lineHeight));
+      if (drawing.tool === "long-risk-reward" || drawing.tool === "short-risk-reward") {
+        const fills = riskRewardFillGeometry(points);
+        if (fills) {
+          context.globalAlpha = 0.2;
+          context.fillStyle = "#ef5350";
+          context.fillRect(fills.risk.left, fills.risk.top, fills.risk.right - fills.risk.left, fills.risk.bottom - fills.risk.top);
+          context.fillStyle = "#26a69a";
+          context.fillRect(fills.reward.left, fills.reward.top, fills.reward.right - fills.reward.left, fills.reward.bottom - fills.reward.top);
+          context.globalAlpha = 0.95; context.fillStyle = "#e6edf7"; context.font = canvasMonoFont(10);
+          const lines = riskRewardLabelLines(drawing, plannedRiskAmount, currency);
+          const lineHeight = 13;
+          const widestLine = Math.max(...lines.map((line) => canvasTextMeasure(context, line)), 0);
+          const labelX = Math.min(Math.max(fills.risk.left + 8, 4), Math.max(4, width - widestLine - 4));
+          const labelY = Math.min(Math.max(points[0].y - 8, 12), Math.max(12, height - (lines.length - 1) * lineHeight - 4));
+          lines.forEach((line, index) => context.fillText(line, labelX, labelY + index * lineHeight));
+        }
       }
-      if (includeSelection && drawing.id === selectedDrawingId) {
+      const circular = Boolean(box) || drawing.tool === "ray";
+      if (includeSelection && (drawing.id === selectedDrawingId || (circular && renderPreview && drawing === preview))) {
         context.fillStyle = "#ffffff";
-        for (const point of points) context.fillRect(point.x - 3, point.y - 3, 6, 6);
+        if (circular) {
+          context.setLineDash([]);
+          context.strokeStyle = "#307ef0";
+          context.lineWidth = 1.75;
+        }
+        for (const point of drawingHandles(drawing.tool, points)) {
+          if (circular) {
+            context.beginPath();
+            context.arc(point.x, point.y, 4.25, 0, Math.PI * 2);
+            context.fill();
+            context.stroke();
+          } else {
+            context.fillRect(point.x - 3, point.y - 3, 6, 6);
+          }
+        }
       }
+      if (clippedNonText) context.restore();
       // Keep compatibility with lightweight test canvases that only expose
       // the drawing primitives used by the legacy renderer.
       context.globalAlpha = 1;
@@ -480,7 +692,23 @@ function nearbyTextCardGeometry(
  * are mutated, so replay anchors, snapshots and undo/redo retain their exact
  * persisted values.
  */
-export function resolveTextCardGeometries({
+function textCardNumbers(drawings: readonly NormalizedDrawing[]) {
+  return new Map(drawings
+    .filter(item => !item.hidden && item.tool === "text" && item.placement !== "canvas")
+    .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
+    .map((item, index) => [item.id, index + 1] as const));
+}
+
+type TextScene = {
+  cards: ReadonlyMap<string, ResolvedTextCardGeometry>;
+  numbers: ReadonlyMap<string, number>;
+};
+
+export function resolveTextCardGeometries(options: TextCardGeometryResolutionOptions) {
+  return resolveTextScene(options).cards;
+}
+
+function resolveTextScene({
   drawings,
   width,
   height,
@@ -552,7 +780,7 @@ export function resolveTextCardGeometries({
 
   const collidingIds = new Set<string>();
   if (compactCandidates.length > MAX_TEXT_CARD_AVOIDANCE_CANDIDATES) {
-    return resolved;
+    return { cards: resolved, avoided: false };
   }
   const orderedCompactCandidates = [...compactCandidates].sort((left, right) =>
     (left.zIndex ?? 0) - (right.zIndex ?? 0) || left.id.localeCompare(right.id),
@@ -570,7 +798,7 @@ export function resolveTextCardGeometries({
       }
     }
   }
-  if (collidingIds.size === 0) return resolved;
+  if (collidingIds.size === 0) return { cards: resolved, avoided: false };
 
   for (const drawing of orderedCompactCandidates) {
     if (!collidingIds.has(drawing.id)) continue;
@@ -619,18 +847,44 @@ export function resolveTextCardGeometries({
     resolved.set(drawing.id, next);
     placedMovingCards.push(next);
   }
-  return resolved;
+  return { cards: resolved, avoided: true };
 }
 
 const names: Record<Exclude<DrawingTool, "cursor">, string> = {
   "trend-line": "趋势线", "horizontal-line": "水平线", "vertical-line": "垂直线",
-  rectangle: "矩形区间", arrow: "箭头", "parallel-channel": "平行通道",
-  fibonacci: "斐波那契回撤", "price-label": "价格标注", text: "文字标注",
+  ray: "射线", rectangle: "矩形区间", "rotated-rectangle": "斜矩形框", arrow: "箭头", "parallel-channel": "平行通道",
+  fibonacci: "斐波那契回撤", "price-label": "价格标注", "price-note": "价格注释", text: "文字标注",
   measure: "区间测量", "long-risk-reward": "做多盈亏比", "short-risk-reward": "做空盈亏比",
 };
 
 function styleFor(tool: DrawingTool) {
-  return { color: tool === "price-label" ? "#f3ba2f" : "#2f80ed", lineWidth: tool === "trend-line" || tool === "arrow" ? 2 : 1.5, opacity: 0.95 };
+  return { color: tool === "price-label" || tool === "price-note" ? "#f3ba2f" : "#2f80ed", lineWidth: tool === "trend-line" || tool === "ray" || tool === "arrow" ? 2 : 1.5, opacity: 0.95 };
+}
+
+type RiskRewardFillRect = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+};
+
+function riskRewardFillGeometry(points: readonly ProjectedPoint[]) {
+  const [entry, stop, target] = points;
+  if (!entry || !stop || !target) return null;
+  const left = Math.min(entry.x, stop.x, target.x);
+  const right = Math.max(entry.x, stop.x, target.x, left + 110);
+  const rectangle = (pricePoint: ProjectedPoint): RiskRewardFillRect => ({
+    left,
+    right,
+    top: Math.min(entry.y, pricePoint.y),
+    bottom: Math.max(entry.y, pricePoint.y),
+  });
+  return { risk: rectangle(stop), reward: rectangle(target) };
+}
+
+function isPointInsideRiskRewardFill(point: ProjectedPoint, rectangle: RiskRewardFillRect) {
+  return point.x >= rectangle.left && point.x <= rectangle.right &&
+    point.y >= rectangle.top && point.y <= rectangle.bottom;
 }
 
 function withCanonicalRiskRewardGeometry(
@@ -763,15 +1017,30 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   defaultTextPlacement = "anchor",
   allowFutureAnchors = false,
   multilineText = false,
+  recallEditor = false,
+  drawingsReadOnly = false,
+  executionBadges: staticBadges = NO_BADGES,
+  badgeStore,
   plotBounds,
 }, forwardedRef) {
+  const executionBadges = useSyncExternalStore(
+    badgeStore?.subscribe ?? noBadgeSubscription,
+    badgeStore?.getSnapshot ?? (() => staticBadges),
+    () => staticBadges,
+  );
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const startAnchorRef = useRef<DrawingAnchor | null>(null);
+  const creationStartPointRef = useRef<ProjectedPoint | null>(null);
+  const creationMovedRef = useRef(false);
+  const creationUsingPendingRef = useRef(false);
+  const pendingCreationRef = useRef<{ tool: DrawingTool; anchor: DrawingAnchor } | null>(null);
   const parallelDraftRef = useRef<{ first: DrawingAnchor; second: DrawingAnchor } | null>(null);
+  const rotatedRectangleDraftRef = useRef<{ first: DrawingAnchor; second: DrawingAnchor } | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const previewRef = useRef<NormalizedDrawing | null>(null);
   const gestureHandlersRef = useRef<GestureHandlers | null>(null);
   const compositionRef = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const cancelEditorRef = useRef(false);
   const editorResetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerMoveFrameRef = useRef<number | null>(null);
@@ -784,6 +1053,8 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   } | null>(null);
   const [size, setSize] = useState<CanvasSize>({ width: 0, height: 0 });
   const [preview, setPreview] = useState<NormalizedDrawing | null>(null);
+  const [noteEditor, setNoteEditor] = useState<{ id: string; value: string; box: PriceBox } | null>(null);
+  const noteOpen = useRef(false);
   const [editor, setEditor] = useState<TextEditor | null>(null);
   const [expandedTextIds, setExpandedTextIds] = useState<Set<string>>(
     () => new Set(),
@@ -791,6 +1062,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   const [validationError, setValidationError] = useState<string | null>(
     null,
   );
+  const [draggingDrawingId, setDraggingDrawingId] = useState<string | null>(null);
   const [coarsePointer, setCoarsePointer] = useState(false);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -873,8 +1145,8 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     return pointFor(drawing.anchors[0] ?? { time: cursor, price: minPrice });
   }, [cursor, minPrice, pointFor, size.height, size.width]);
 
-  const textCardGeometries = useMemo(
-    () => resolveTextCardGeometries({
+  const { cards: textCardGeometries, avoided } = useMemo(
+    () => resolveTextScene({
       drawings,
       width: size.width,
       height: size.height,
@@ -884,7 +1156,10 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       pointForDrawing,
       expandedTextIds,
     }),
+    // The adapter changes projection in place on zoom and pan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      coordinateVersion,
       boundedPlot.height,
       boundedPlot.width,
       drawings,
@@ -911,36 +1186,168 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     }).get(drawing.id)!;
   }
 
-  function textEditorFrame(editorValue: string, editorWidth: number, fontSize: TextEditor["fontSize"], x: number, y: number) {
-    const measuredWidth = textLayout(editorValue, editorWidth, fontSize, Math.max(1, boundedPlot.width - 8)).width;
+  const priceObstacles = useMemo(() => recallEditor
+    ? [...executionBadges, ...narrowLegend(boundedPlot)] : executionBadges,
+  [boundedPlot, executionBadges, recallEditor]);
+  // Only committed frames supply continuity. Reset on a different viewport,
+  // visibility change or replay step; the cache never enters drawing data.
+  const priceHistory = useMemo(() => new Map<string, PriceBox>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [boundedPlot.width, boundedPlot.height, priceObstacles.length, cursor]);
+  const priceBoxes = useMemo(() => resolvePriceBoxes(drawings, pointFor, boundedPlot, priceObstacles, priceHistory),
+    // Adapter coordinates change in place when the user pans or zooms.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [drawings, pointFor, boundedPlot, priceObstacles, coordinateVersion, priceHistory]);
+  useLayoutEffect(() => {
+    priceHistory.clear();
+    priceBoxes.forEach((box, id) => priceHistory.set(id, box));
+  }, [priceBoxes, priceHistory]);
+  const editingNote = !drawingsReadOnly && activeTool === "cursor" && noteEditor
+    ? drawings.find(item => item.id === noteEditor.id && item.tool === "price-note" && !item.locked && !item.hidden)
+    : undefined;
+  if (noteEditor && !editingNote) setNoteEditor(null);
+  // Keep an in-progress draft visible if a resize takes the anchor offscreen.
+  const editingBox = editingNote && (priceBoxes.get(editingNote.id) ?? noteEditor?.box);
+  const noteOverlay = useMemo(() => {
+    if (!editingNote || !editingBox) return;
+    const otherPrices = Array.from(priceBoxes.values()).filter(box => box !== editingBox);
+    const frame = priceEditorFrame(editingBox, pointFor(editingNote.anchors[0]),
+      boundedPlot, [...priceObstacles, ...otherPrices]);
+    return { id: editingNote.id, frame };
+  }, [editingNote, editingBox, pointFor, boundedPlot, priceObstacles, priceBoxes]);
+
+  function openNote(drawing: NormalizedDrawing) {
+    if (drawingsReadOnly || drawing.locked || drawing.hidden || drawing.tool !== "price-note") return;
+    const box = priceBoxes.get(drawing.id);
+    if (!box) return;
+    noteOpen.current = true;
+    setNoteEditor({ id: drawing.id, value: drawing.text ?? "", box });
+  }
+
+  function closeNote(save: boolean) {
+    if (!noteOpen.current) return;
+    noteOpen.current = false;
+    setNoteEditor(null);
+    if (!save || !editingNote || !noteEditor) return;
+    const text = noteEditor.value.trim();
+    if (text !== (editingNote.text ?? "")) {
+      onCommand({ type: "replace", drawing: { ...editingNote, text: text || undefined } });
+    }
+  }
+
+  const floatingEditFrame = useMemo(() => {
+    const drawing = drawings.find((item) => item.id === selectedDrawingId);
+    if (drawingsReadOnly || activeTool !== "cursor" || draggingDrawingId || !drawing || drawing.hidden || drawing.tool === "text" || size.width <= 0 || size.height <= 0) {
+      return null;
+    }
+    const points = drawing.anchors.map(pointFor);
+    if (points.length === 0) return null;
+    if (isPriceTool(drawing.tool)) {
+      const box = priceBoxes.get(drawing.id);
+      if (!box) return null;
+      points.splice(1, 1, { x: box.x, y: box.y }, { x: box.x + box.w, y: box.y + box.h });
+    }
+    const leftEdge = Math.min(...points.map((point) => point.x));
+    const rightEdge = Math.max(...points.map((point) => point.x));
+    const topEdge = Math.min(...points.map((point) => point.y));
+    const bottomEdge = Math.max(...points.map((point) => point.y));
+    // Keep the edit bar inside the real plot. The compact width matches the
+    // approved prototype; very narrow plots use a second row so no action is
+    // hidden behind the edge or an inaccessible horizontal overflow.
+    const compact = drawing.tool === "price-label";
+    const width = Math.max(1, Math.min(compact ? 240 : drawing.tool === "price-note" ? 378 : 344, boundedPlot.width - 16));
+    const autoHeight = isPriceTool(drawing.tool) || drawing.tool === "ray";
+    // Reserve room for 44px targets when deciding which side fits. Align
+    // by the toolbar's actual height so wrapped buttons never cover a grip.
+    const reserve = width < (compact ? 231 : drawing.tool === "price-note" ? 357 : 323) ? 100 : 54;
+    const height = boundedPlot.width < 300 ? 72 : 40;
+    const left = Math.max(8, Math.min(
+      Math.max(8, boundedPlot.width - width - 8),
+      (leftEdge + rightEdge) / 2 - width / 2,
+    ));
+    const required = autoHeight ? reserve : height;
+    const above = topEdge >= required + 18;
+    const top = above
+      ? topEdge - 10 - (autoHeight ? 0 : height)
+      : Math.min(Math.max(8, boundedPlot.height - required - 8), bottomEdge + 10);
+    if (isPriceTool(drawing.tool)) {
+      const frame = placeBox({ x: left, y: above ? top - reserve : top, w: width, h: reserve },
+        boundedPlot, [...priceObstacles, ...priceBoxes.values(), anchorBounds(points[0])]);
+      return { drawing, left: frame.x, top: frame.y + (above ? reserve : 0), width, height: undefined, alignBottom: above };
+    }
+    return { drawing, left, top, width, height: autoHeight ? undefined : height, alignBottom: autoHeight && above };
+  // Pan and zoom can mutate the adapter without changing pointFor.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTool, drawingsReadOnly, priceObstacles, priceBoxes, boundedPlot, coordinateVersion, draggingDrawingId, drawings, pointFor, selectedDrawingId, size.height, size.width]);
+
+  function replaceDrawingStyle(drawing: NormalizedDrawing, style: NormalizedDrawing["style"]) {
+    if (drawing.locked) return;
+    onCommand({ type: "replace", drawing: { ...drawing, style } });
+  }
+
+  function textEditorFrame(
+    editorValue: string,
+    editorWidth: number,
+    fontSize: TextEditor["fontSize"],
+    x: number,
+    y: number,
+    placeBesideOriginal = false,
+  ) {
+    const measuredLayout = textLayout(editorValue, editorWidth, fontSize, Math.max(1, boundedPlot.width - 8));
+    const measuredWidth = measuredLayout.width;
     // The editor is an independent editing surface. A 36px card remains
     // compact on the chart, but its controls get enough room to operate.
-    const width = Math.min(
-      Math.max(measuredWidth, EDITOR_MIN_WIDTH),
-      Math.max(1, boundedPlot.width - 4),
+    const inset = recallEditor ? 8 : 2;
+    let width = Math.min(
+      recallEditor ? 320 : Math.max(measuredWidth, EDITOR_MIN_WIDTH),
+      Math.max(1, boundedPlot.width - inset * 2),
     );
-    const maxLeft = Math.max(2, boundedPlot.width - width - 2);
-    const left = Math.max(2, Math.min(maxLeft, x + 4));
-    const styleBarHeight = coarsePointer
-      ? EDITOR_TOUCH_STYLE_BAR_HEIGHT
-      : EDITOR_STYLE_BAR_HEIGHT;
+    let left: number;
+    let shouldAvoidCardVertically = false;
+    if (recallEditor && placeBesideOriginal) {
+      const originalWidth = measuredLayout.width;
+      const gap = 8;
+      const leftSpace = x - gap - inset;
+      const rightSpace = boundedPlot.width - (x + originalWidth) - gap - inset;
+      if (leftSpace >= width) {
+        left = x - gap - width;
+      } else if (rightSpace >= width) {
+        left = x + originalWidth + gap;
+      } else {
+        // Keep the usable 320px editor when the card leaves no full side
+        // lane. Clamp the chosen side to the plot and move above the card;
+        // only a genuinely narrow plot reduces the editor to its pane width.
+        const maxWidth = Math.max(1, boundedPlot.width - inset * 2);
+        width = Math.min(width, maxWidth);
+        const useLeft = leftSpace >= rightSpace;
+        const preferred = useLeft ? x - gap - width : x + originalWidth + gap;
+        left = Math.max(inset, Math.min(boundedPlot.width - width - inset, preferred));
+        shouldAvoidCardVertically = true;
+      }
+    } else {
+      const maxLeft = Math.max(inset, boundedPlot.width - width - inset);
+      left = Math.max(inset, Math.min(maxLeft, x + 4));
+    }
+    const controlHeight = coarsePointer ? EDITOR_TOUCH_STYLE_BAR_HEIGHT : recallEditor ? 28 : EDITOR_STYLE_BAR_HEIGHT;
+    const styleBarHeight = recallEditor ? controlHeight * (width < 290 ? 3 : 2) + 8 : controlHeight;
+    const hintHeight = recallEditor ? 30 : EDITOR_HINT_HEIGHT;
     const lineHeight = Math.max(18, Math.round(fontSize * 1.5));
-    const measuredLines = textLayout(
-      editorValue,
-      editorWidth,
-      fontSize,
-      Math.max(1, boundedPlot.width - 8),
-    ).lines.length;
-    // Give the textarea one complete line plus its border/padding, and use
-    // the available space for up to three lines. Longer text stays editable
-    // through the textarea's own vertical scroll container.
-    const visibleLines = Math.max(1, Math.min(3, measuredLines));
-    const textareaMinHeight = lineHeight + EDITOR_TEXTAREA_VERTICAL_INSET;
-    const textareaHeight = visibleLines * lineHeight + EDITOR_TEXTAREA_VERTICAL_INSET;
-    const preferredHeight = styleBarHeight + textareaHeight + EDITOR_HINT_HEIGHT + EDITOR_VERTICAL_GAP * 2;
-    const maxTop = Math.max(2, boundedPlot.height - preferredHeight - 2);
-    const top = Math.max(2, Math.min(maxTop, y - 24));
-    const maxHeight = Math.max(1, boundedPlot.height - top - 2);
+    const measuredLines = measuredLayout.lines.length;
+    // Keep recall notes readable at a glance, while allowing long notes to
+    // grow within the pane before the textarea itself becomes scrollable.
+    const visibleLines = Math.max(1, Math.min(recallEditor ? 7 : 3, measuredLines));
+    const textareaMinHeight = recallEditor
+      ? 96
+      : lineHeight + EDITOR_TEXTAREA_VERTICAL_INSET;
+    const textareaHeight = Math.max(
+      recallEditor ? 96 : 0,
+      visibleLines * lineHeight + EDITOR_TEXTAREA_VERTICAL_INSET,
+    );
+    const preferredHeight = styleBarHeight + textareaHeight + hintHeight + EDITOR_VERTICAL_GAP * 2 + (recallEditor ? 16 : 0);
+    const maxTop = Math.max(inset, boundedPlot.height - preferredHeight - inset);
+    const preferredTop = shouldAvoidCardVertically ? y - preferredHeight - 8 : y - 24;
+    const top = Math.max(inset, Math.min(maxTop, preferredTop));
+    const maxHeight = Math.max(1, boundedPlot.height - top - inset);
     const height = Math.min(preferredHeight, maxHeight);
     return {
       style: { width, left, top, maxHeight, height },
@@ -948,7 +1355,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       lineHeight,
       textareaHeight,
       textareaMinHeight,
-      hintHeight: EDITOR_HINT_HEIGHT,
+      hintHeight, controlHeight,
     };
   }
 
@@ -1031,25 +1438,160 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     return () => observer.disconnect();
   }, []);
 
+  // Cache screen bounds for this projection only. Unbounded or complex
+  // tools always participate in a clipped repaint, preserving their z-order.
+  const numbers = useMemo(() => textCardNumbers(drawings), [drawings]);
+  const localBounds = useMemo(() => {
+    const cache = new WeakMap<NormalizedDrawing, { left: number; top: number; right: number; bottom: number }>();
+    const fits = new Map<string, boolean>();
+    return (item: NormalizedDrawing, cards = textCardGeometries) => {
+      const saved = cache.get(item);
+      if (saved) return saved;
+      if (item.tool === "text") {
+        const entry = cards.get(item.id);
+        if (!entry) return;
+        const { geometry: g, handlePoint, layout } = entry;
+        // Estimated widths can be smaller than actual glyph ink. If a card
+        // overflows, always include it and never use it to bound a drag.
+        if (!fits.has(item.id)) {
+          const ctx = canvasRef.current?.getContext("2d");
+          if (!ctx?.measureText || !ctx.save || !ctx.restore) return;
+          const font = item.fontSize ?? 14;
+          ctx.save();
+          ctx.font = canvasTextFont(font);
+          const inside = (line: string, x: number, y: number) => {
+            const ink = ctx.measureText(line);
+            return x - ink.actualBoundingBoxLeft >= -4 && x + ink.actualBoundingBoxRight <= g.width + 4 &&
+              y - ink.actualBoundingBoxAscent >= -4 && y + ink.actualBoundingBoxDescent <= g.height + 4;
+          };
+          const ok = layout.lines.every((line, i) => inside(line, textCardLayoutOptions.horizontalPadding, font + i * layout.lineHeight));
+          ctx.font = canvasMonoFont(12, 600);
+          const number = numbers.get(item.id);
+          fits.set(item.id, ok && (!number || inside(String(number), Math.max(4, g.width - 18), 14)));
+          ctx.restore();
+        }
+        if (!fits.get(item.id)) return;
+        const points = [g.anchor, g.connectorStart, g.connectorEnd, handlePoint];
+        const xs = points.map(point => point.x), ys = points.map(point => point.y);
+        const box = {
+          left: Math.min(g.x, ...xs) - 8, top: Math.min(g.y, ...ys) - 8,
+          right: Math.max(g.x + g.width, ...xs) + 8, bottom: Math.max(g.y + g.height, ...ys) + 8,
+        };
+        if (!Object.values(box).every(Number.isFinite)) return;
+        cache.set(item, box);
+        return box;
+      }
+      // Axis lines span one dimension only. Cover the full backing store
+      // on that axis and the stroke and selection handle on the other.
+      if ((item.tool === "horizontal-line" || item.tool === "vertical-line") && item.anchors.length === 1) {
+        const { x, y } = pointFor(item.anchors[0]);
+        const pad = 8 + item.style.lineWidth;
+        if (![x, y, pad].every(Number.isFinite)) return;
+        const box = item.tool === "horizontal-line"
+          ? { left: 0, right: size.width, top: y - pad, bottom: y + pad }
+          : { left: x - pad, right: x + pad, top: 0, bottom: size.height };
+        cache.set(item, box);
+        return box;
+      }
+      // A displaced price box can move its neighbours. Include all prices
+      // in partial scenes and repaint the full layer when a price moves.
+      if (!["trend-line", "arrow", "rectangle"].includes(item.tool) || item.anchors.length !== 2) return;
+      const points = item.anchors.map(pointFor);
+      const [a, b] = points;
+      const pad = 8 + item.style.lineWidth;
+      const box = {
+        left: Math.min(a.x, b.x) - pad,
+        top: Math.min(a.y, b.y) - pad,
+        right: Math.max(a.x, b.x) + pad,
+        bottom: Math.max(a.y, b.y) + pad,
+      };
+      if (!Object.values(box).every(Number.isFinite)) return;
+      cache.set(item, box);
+      return box;
+    };
+  // The adapter mutates its projection in place on zoom/pan, so the version
+  // must invalidate the bounds even when pointFor keeps its identity.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pointFor, coordinateVersion, textCardGeometries, numbers, size.width, size.height]);
+
   const renderDrawings = useCallback((
     context: CanvasRenderingContext2D, width: number, height: number,
-    includeSelection: boolean, renderPreview = true,
-  ) => paintDrawingScene(context, { width, height, drawings, pointFor, pointForDrawing,
-    plannedRiskAmount, currency, selectedDrawingId, preview, expandedTextIds,
-    plotWidth: boundedPlot.width, plotHeight: boundedPlot.height }, includeSelection, renderPreview),
-  [boundedPlot.height, boundedPlot.width, currency, drawings, expandedTextIds, plannedRiskAmount, pointFor, pointForDrawing, preview, selectedDrawingId]);
+    includeSelection: boolean, renderPreview = true, scene = drawings,
+    clippedText?: TextScene,
+  ) => paintDrawingScene(context, { width, height, drawings: scene, pointFor, pointForDrawing,
+    executionBadges, priceObstacles, livePrices: priceBoxes, noteEditing: noteOverlay, plannedRiskAmount, currency, selectedDrawingId, preview: previewRef.current ?? preview, expandedTextIds,
+    plotWidth: plotBounds ? boundedPlot.width : undefined,
+    plotHeight: plotBounds ? boundedPlot.height : undefined,
+    clippedText,
+  }, includeSelection, renderPreview),
+  [boundedPlot.height, boundedPlot.width, currency, drawings, executionBadges, expandedTextIds, noteOverlay, priceBoxes, priceObstacles, plannedRiskAmount, plotBounds, pointFor, pointForDrawing, preview, selectedDrawingId]);
 
-  useEffect(() => {
+  // Drag samples paint in the current animation frame. Other redraws use the
+  // same live preview, while exports always use the committed drawings.
+  const paintOverlay = useCallback((renderPreview = true, previous?: NormalizedDrawing) => {
     const canvas = canvasRef.current;
-    if (!canvas || size.width === 0 || size.height === 0) return;
+    if (!canvas || size.width <= 0 || size.height <= 0) return;
     const context = canvas.getContext("2d");
     if (!context) return;
     const ratio = window.devicePixelRatio || 1;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, size.width, size.height);
-    renderDrawings(context, size.width, size.height, true);
+    const next = previewRef.current;
+    // A collision can displace neighbours. Check BOTH positions, including
+    // the first frame leaving a collision, so the old arrangement is erased.
+    const movingCard = (item: NormalizedDrawing) => {
+      const base = textCardGeometries.get(item.id);
+      if (avoided || !base || !Number.isFinite(item.canvasX) || !Number.isFinite(item.canvasY)) return;
+      const handlePoint = pointForDrawing(item);
+      const anchor = item.anchors[0] ? pointFor(item.anchors[0]) : handlePoint;
+      const geometry = textCardGeometry(anchor, handlePoint, base.layout, boundedPlot.width, boundedPlot.height);
+      for (const [id, other] of textCardGeometries) {
+        if (id !== item.id && textCardRectanglesOverlap(geometry, other.geometry)) return;
+      }
+      return { layout: base.layout, geometry, handlePoint };
+    };
+    let cards = textCardGeometries;
+    let before;
+    if (previous?.tool === "text" && next?.tool === "text") {
+      const from = movingCard(previous), to = movingCard(next);
+      if (from && to) {
+        cards = new Map(textCardGeometries);
+        cards.set(previous.id, from);
+        before = localBounds(previous, cards);
+        cards.set(next.id, to);
+      }
+    } else if (previous) {
+      before = localBounds(previous);
+    }
+    const after = next && before && localBounds(next, cards);
+    if (before && after && next && typeof context.clip === "function" && typeof context.rect === "function" &&
+        typeof context.save === "function" && typeof context.restore === "function") {
+      // Align both edges to device pixels so repeated repaints never leave a seam.
+      const x = Math.floor(Math.min(before.left, after.left) * ratio) / ratio;
+      const y = Math.floor(Math.min(before.top, after.top) * ratio) / ratio;
+      const right = Math.ceil(Math.max(before.right, after.right) * ratio) / ratio;
+      const bottom = Math.ceil(Math.max(before.bottom, after.bottom) * ratio) / ratio;
+      const scene = drawings.filter(item => {
+        if (item.id === next.id) return true;
+        const b = localBounds(item, cards);
+        return !b || (b.left < right && b.right > x && b.top < bottom && b.bottom > y);
+      });
+      context.save();
+      context.beginPath();
+      context.rect(x, y, right - x, bottom - y);
+      context.clip();
+      context.clearRect(x, y, right - x, bottom - y);
+      renderDrawings(context, size.width, size.height, true, renderPreview, scene, { cards, numbers });
+      context.restore();
+    } else {
+      context.clearRect(0, 0, size.width, size.height);
+      renderDrawings(context, size.width, size.height, true, renderPreview);
+    }
     context.globalAlpha = 1;
-  }, [candles, coordinateAdapter, coordinateVersion, currency, drawings, maxPrice, minPrice, plannedRiskAmount, pointFor, pointForDrawing, preview, priceRange, renderDrawings, selectedDrawingId, size]);
+  }, [drawings, localBounds, renderDrawings, size.height, size.width, textCardGeometries, avoided, boundedPlot.height, boundedPlot.width, pointFor, pointForDrawing, numbers]);
+
+  useLayoutEffect(() => {
+    paintOverlay();
+  }, [candles, coordinateAdapter, coordinateVersion, currency, drawings, maxPrice, minPrice, plannedRiskAmount, pointFor, pointForDrawing, preview, priceRange, paintOverlay, renderDrawings, selectedDrawingId, size]);
 
   // Keep the imperative handle stable while still reading the latest editor
   // closure. A ref also avoids a dependency on the per-render function and
@@ -1072,10 +1614,32 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     getExpandedTextIds: () => [...expandedTextIds],
   }), [expandedTextIds, renderDrawings, size]);
 
+  function handleIndex(drawing: NormalizedDrawing, point: ProjectedPoint, points = drawing.anchors.map(pointFor)) {
+    if (isPriceTool(drawing.tool)) {
+      const box = priceBoxes.get(drawing.id);
+      if (!box) return -1;
+      if (isPointNearAnchorHandle(point, points[0])) return 0;
+      if (contains(box, point)) {
+        return drawing.tool === "price-note" ? 1 : 0;
+      }
+      return -1;
+    }
+    const hit = drawingHandles(drawing.tool, points).findIndex(item => isPointNearAnchorHandle(point, item));
+    if (drawing.tool === "rotated-rectangle" && hit === 3) return 2;
+    return hit;
+  }
+
   function hitDrawing(point: ProjectedPoint) {
+    if (!isInsideInteractivePlot(point) || executionBadges.some(box => contains(box, point))) return undefined;
+    // A visible tag owns its whole body, even if another leader passes behind it.
+    const tag = drawings.find(item => {
+      const box = priceBoxes.get(item.id);
+      return box && contains(box, point);
+    });
+    if (tag) return tag;
     const selected = drawings.find((drawing) => drawing.id === selectedDrawingId);
     if (selected && !selected.hidden && !selected.locked && selected.tool !== "text" &&
-        selected.anchors.some((anchor) => isPointNearAnchorHandle(point, pointFor(anchor)))) {
+        handleIndex(selected, point) >= 0) {
       return selected;
     }
     return [...drawings].sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0)).find((drawing) => {
@@ -1087,10 +1651,24 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
         const anchorPoint = drawing.anchors[0] ? pointFor(drawing.anchors[0]) : null;
         return insideCard || Boolean(anchorPoint && isPointNearAnchorHandle(point, anchorPoint));
       }
-      if (points.some((anchor) => isPointNearAnchorHandle(point, anchor))) return true;
+      if (handleIndex(drawing, point, points) >= 0) return true;
+      if (drawing.tool === "long-risk-reward" || drawing.tool === "short-risk-reward") {
+        const fills = riskRewardFillGeometry(points);
+        if (fills && (isPointInsideRiskRewardFill(point, fills.risk) || isPointInsideRiskRewardFill(point, fills.reward))) {
+          return true;
+        }
+      }
       if (drawing.tool === "rectangle" && points[1]) return isPointNearRectangleEdge(point, points[0], points[1]);
-      if (drawing.tool === "horizontal-line" || drawing.tool === "price-label") return Math.abs(point.y - points[0].y) <= 6;
+      if (drawing.tool === "rotated-rectangle" && points[1] && points[2]) return isPointNearRotatedRectangleEdge(point, rotatedRectangleGeometry(points[0], points[1], points[2]));
+      if (drawing.tool === "horizontal-line") return Math.abs(point.y - points[0].y) <= 6;
+      if (isPriceTool(drawing.tool)) {
+        const box = priceBoxes.get(drawing.id);
+        return box?.leader.some((end, i, path) => i > 0 && isPointNearSegment(point, path[i - 1], end));
+      }
       if (drawing.tool === "vertical-line") return Math.abs(point.x - points[0].x) <= 6;
+      if (drawing.tool === "ray" && points[1]) {
+        return isPointNearSegment(point, points[0], rayEndpoint(points[0], points[1], boundedPlot.width, boundedPlot.height));
+      }
       if (drawing.tool === "parallel-channel" && points[1] && points[2]) {
         const channel = parallelChannelGeometry(points[0], points[1], points[2]);
         return channel.base.concat(channel.parallel).some((_, index, lines) => {
@@ -1106,13 +1684,10 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   }
 
   function beginEdit(drawing: NormalizedDrawing, point: ProjectedPoint) {
-    const points = drawing.anchors.map(pointFor);
-    const anchorIndex = drawing.tool === "text"
-      ? null
-      : points.findIndex((item) => isPointNearAnchorHandle(point, item));
+    const anchorIndex = drawing.tool === "text" ? -1 : handleIndex(drawing, point);
     dragRef.current = {
       drawing,
-      anchorIndex: anchorIndex === null || anchorIndex < 0 ? null : anchorIndex,
+      anchorIndex: anchorIndex < 0 ? null : anchorIndex,
       textCard:
         drawing.tool === "text" &&
         drawing.placement !== "canvas" &&
@@ -1120,12 +1695,14 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
         Number.isFinite(drawing.canvasY),
       originPoint: point,
     };
+    if (!isPriceTool(drawing.tool) && drawing.tool !== "ray") setDraggingDrawingId(drawing.id);
   }
 
-  function createDrawing(first: DrawingAnchor, last: DrawingAnchor) {
+  function creationDraft(first: DrawingAnchor, last: DrawingAnchor, id: string): DrawingDraft | undefined {
     const tool = activeTool;
     if (tool === "cursor" || tool === "text" || tool === "horizontal-line" || tool === "vertical-line" || tool === "price-label") return;
-    const base = { id: drawingId(), tool, anchors: [first, last], style: styleFor(tool), hidden: false, locked: false, visibleOn: "all" as const, stage: "during-replay" as const };
+    if (first.time === last.time && first.price === last.price) return;
+    const base = { id, tool, anchors: [first, last], style: styleFor(tool), hidden: false, locked: false, visibleOn: "all" as const, stage: "during-replay" as const };
     if (tool === "long-risk-reward" || tool === "short-risk-reward") {
       const direction = tool === "short-risk-reward" ? "short" : "long";
       const risk = Math.abs(first.price - last.price);
@@ -1135,7 +1712,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const target = direction === "long"
         ? first.price + risk * 2
         : first.price - risk * 2;
-      emitAdd({
+      return {
         ...base,
         tool,
         anchors: [
@@ -1143,13 +1720,21 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
           { ...last, price: Number(stop.toFixed(2)) },
           { ...last, price: Number(target.toFixed(2)) },
         ],
-      });
-      return;
+      };
     }
-    emitAdd(base);
+    if (tool === "parallel-channel") {
+      const line = parallelDraftRef.current;
+      return line ? { ...base, anchors: [line.first, line.second, last] } : { ...base, tool: "trend-line" };
+    }
+    if (tool === "rotated-rectangle") {
+      const edge = rotatedRectangleDraftRef.current;
+      return edge ? { ...base, anchors: [edge.first, edge.second, last] } : { ...base, tool: "trend-line" };
+    }
+    return base;
   }
 
   function commitText() {
+    if (noteEditor) return closeNote(true);
     if (!editor) return;
     // Prevent the textarea blur caused by closing the editor from committing
     // the same revision a second time.
@@ -1212,10 +1797,46 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     return { x: clientX - rect.left, y: clientY - rect.top };
   }
 
-  function handlePointerDown(clientX: number, clientY: number) {
-    if (candles.length === 0) return false;
+  function isInsideInteractivePlot(point: ProjectedPoint) {
+    // Keep the legacy/test path permissive until the chart has reported its
+    // measured pane. Once boundedPlot is available, the axes belong to the
+    // chart and must not start or complete a drawing gesture.
+    const hasMeasuredBounds = Boolean(
+      plotBounds &&
+      size.width > 0 &&
+      size.height > 0 &&
+      boundedPlot.width > 0 &&
+      boundedPlot.height > 0,
+    );
+    if (!hasMeasuredBounds) return true;
+    return (
+      point.x >= 0 &&
+      point.y >= 0 &&
+      point.x < boundedPlot.width &&
+      point.y < boundedPlot.height
+    );
+  }
+
+  function singlePointDraft(tool: "price-label" | "horizontal-line" | "vertical-line", anchor: DrawingAnchor, id: string): DrawingDraft {
+    return { id, tool, anchors: [anchor], style: styleFor(tool), hidden: false, locked: false,
+      visibleOn: "all", stage: "during-replay" };
+  }
+
+  function handlePointerDown(clientX: number, clientY: number, pointerType?: string) {
+    if (candles.length === 0 || drawingsReadOnly) return false;
+    if (noteEditor) {
+      closeNote(true);
+      onSelectDrawing(null);
+      return false;
+    }
     const point = pointFromClient(clientX, clientY);
     if (!point) return false;
+    if (!isInsideInteractivePlot(point)) {
+      if (dragRef.current || startAnchorRef.current || pendingCreationRef.current || parallelDraftRef.current || rotatedRectangleDraftRef.current) {
+        cancelGesture();
+      }
+      return false;
+    }
     const anchor = anchorFromPoint(point.x, point.y);
     if (activeTool === "cursor") {
       const drawing = hitDrawing(point);
@@ -1225,14 +1846,33 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
         const { geometry: textGeometry } = textGeometryForDrawing(drawing);
         const defaults = textDefaults(drawing);
         beginEdit(drawing, point);
-        setEditor({
+        // A second pointerdown on the same card must keep the draft and
+        // focus. A subsequent move can still turn this gesture into a drag.
+        if (recallEditor && editor?.drawing?.id === drawing.id) {
+          textareaRef.current?.focus({ preventScroll: true });
+          return true;
+        }
+        if (recallEditor) {
+          // Switching cards reuses the textarea, so blur won't save the first draft.
+          if (editor) commitText();
+          cancelEditorRef.current = false;
+          textareaRef.current?.focus({ preventScroll: true });
+        }
+        const nextEditor = {
           anchor: drawing.anchors[0] ?? anchorFromPoint(textGeometry.x, textGeometry.y),
           x: textGeometry.x,
           y: textGeometry.y,
           drawing,
           value: drawing.text ?? "",
           ...defaults,
-        });
+        };
+        // A mouse press may be the start of a drag. Mount and focus the
+        // textarea only for a click. Touch retains its focus gesture.
+        if (pointerType === "mouse" && recallEditor && !editor && dragRef.current) {
+          dragRef.current.clickEditor = nextEditor;
+        } else {
+          setEditor(nextEditor);
+        }
         return true;
       }
       if (drawing && !drawing.locked) beginEdit(drawing, point);
@@ -1256,25 +1896,46 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       activeTool === "vertical-line" ||
       activeTool === "price-label"
     ) {
-      emitAdd({
-        id: drawingId(),
-        tool: activeTool,
-        anchors: [anchor],
-        style: styleFor(activeTool),
-        hidden: false,
-        locked: false,
-        visibleOn: "all",
-        stage: "during-replay",
-      });
+      if (activeTool === "price-label") cancelGesture();
+      emitAdd(singlePointDraft(activeTool, anchor, drawingId()));
       return true;
     }
-    startAnchorRef.current = anchor;
+    const pending = pendingCreationRef.current;
+    if (pending?.tool === activeTool) {
+      startAnchorRef.current = pending.anchor;
+      pendingCreationRef.current = null;
+      creationUsingPendingRef.current = true;
+    } else {
+      pendingCreationRef.current = null;
+      startAnchorRef.current = anchor;
+      creationUsingPendingRef.current = false;
+    }
+    creationStartPointRef.current = point;
+    creationMovedRef.current = false;
     return true;
   }
 
   function applyPointerMove(clientX: number, clientY: number) {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (!drag && activeTool === "price-label") {
+      const point = pointFromClient(clientX, clientY);
+      const previous = previewRef.current;
+      if (!point || !isInsideInteractivePlot(point) || !candles.length) {
+        if (previous) cancelGesture();
+        return;
+      }
+      previewRef.current = normalized(singlePointDraft(activeTool, anchorFromPoint(point.x, point.y), "pending"));
+      paintOverlay(true, previous ?? undefined);
+      return;
+    }
+    if (!drag) {
+      const first = parallelDraftRef.current?.first ?? rotatedRectangleDraftRef.current?.first ?? startAnchorRef.current ?? pendingCreationRef.current?.anchor;
+      const point = first && pointFromClient(clientX, clientY);
+      if (!first || !point) return;
+      const next = creationDraft(first, anchorFromPoint(point.x, point.y), "pending");
+      setPreview(next ? normalized(next) : null);
+      return;
+    }
     if (drag.drawing.tool === "text" && editor?.drawing?.id === drag.drawing.id) {
       // A click opens the editor; movement turns that same gesture into a
       // drag. Closing the editor here prevents its stale draft from replacing
@@ -1284,7 +1945,14 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     }
     const point = pointFromClient(clientX, clientY);
     if (!point) return;
-    const anchor = anchorFromPoint(point.x, point.y);
+    if (!previewRef.current && (isPriceTool(drag.drawing.tool) || drag.drawing.tool === "ray")) {
+      if (Math.hypot(point.x - drag.originPoint.x, point.y - drag.originPoint.y) < 2) return;
+      setDraggingDrawingId(drag.drawing.id);
+    }
+    if (drag.clickEditor) {
+      if (Math.hypot(point.x - drag.originPoint.x, point.y - drag.originPoint.y) < 3) return;
+      drag.clickEditor = undefined;
+    }
     let anchors: DrawingAnchor[];
     if (
       drag.drawing.tool === "text" &&
@@ -1297,15 +1965,31 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const canvasY = size.height > 0
         ? Math.max(0, Math.min(1, (origin.y + point.y - drag.originPoint.y) / size.height))
         : drag.drawing.canvasY;
+      const previous = previewRef.current ?? drag.drawing;
       const nextPreview = { ...drag.drawing, canvasX, canvasY };
       previewRef.current = nextPreview;
-      setPreview(nextPreview);
+      paintOverlay(true, previous);
       return;
     }
     if (drag.anchorIndex !== null) {
-      anchors = drag.drawing.anchors.map((item, index) =>
-        index === drag.anchorIndex ? anchor : item,
-      );
+      // Preserve the grab offset, including a note clamped to the viewport.
+      const { drawing, anchorIndex, originPoint } = drag;
+      const grip = drawing.tool === "price-note" && anchorIndex === 1
+        ? priceBoxes.get(drawing.id)?.center
+        : isPriceTool(drawing.tool) || drawing.tool === "ray" ? pointFor(drawing.anchors[anchorIndex]) : null;
+      const anchor = grip
+        ? anchorFromPoint(grip.x + point.x - originPoint.x, grip.y + point.y - originPoint.y)
+        : anchorFromPoint(point.x, point.y);
+      if (drag.drawing.tool === "rectangle" && drag.anchorIndex >= 2) {
+        // The two derived corners move one time and the opposite price.
+        const timeIndex = drag.anchorIndex - 2;
+        anchors = drag.drawing.anchors.map((item, index) => index === timeIndex
+          ? { ...item, time: anchor.time } : { ...item, price: anchor.price });
+      } else {
+        anchors = drag.drawing.anchors.map((item, index) =>
+          index === drag.anchorIndex ? anchor : item,
+        );
+      }
     } else {
       const requestedX = point.x - drag.originPoint.x;
       const requestedY = point.y - drag.originPoint.y;
@@ -1324,8 +2008,9 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       });
     }
     const nextPreview = { ...drag.drawing, anchors };
+    const previous = previewRef.current ?? drag.drawing;
     previewRef.current = nextPreview;
-    setPreview(nextPreview);
+    paintOverlay(true, previous);
   }
 
   function flushPointerMove() {
@@ -1344,6 +2029,14 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   }
 
   function handlePointerMove(clientX: number, clientY: number) {
+    if (startAnchorRef.current && creationStartPointRef.current) {
+      const point = pointFromClient(clientX, clientY);
+      if (point) {
+        const dx = point.x - creationStartPointRef.current.x;
+        const dy = point.y - creationStartPointRef.current.y;
+        if (dx * dx + dy * dy >= 16) creationMovedRef.current = true;
+      }
+    }
     pendingPointerMoveRef.current = { clientX, clientY };
     if (pointerMoveFrameRef.current !== null) return;
     if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
@@ -1369,41 +2062,60 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
 
   function handlePointerUp(clientX: number, clientY: number) {
     flushPointerMove();
+    const point = pointFromClient(clientX, clientY);
+    if (!point || !isInsideInteractivePlot(point)) {
+      if (dragRef.current || startAnchorRef.current || pendingCreationRef.current || parallelDraftRef.current || rotatedRectangleDraftRef.current) {
+        cancelGesture();
+      }
+      return;
+    }
     const drag = dragRef.current;
     if (drag) {
-      if (previewRef.current) emitReplace(previewRef.current);
+      if (drag.clickEditor && !previewRef.current) setEditor(drag.clickEditor);
+      // A displaced note's visible centre can be far from its stored
+      // position. A round trip to the grab point must leave both anchors intact.
+      const returned = drag.drawing.tool === "price-note" && drag.anchorIndex === 1 &&
+        Math.hypot(point.x - drag.originPoint.x, point.y - drag.originPoint.y) < 2;
+      const released = previewRef.current;
+      if (released && (returned || !emitReplace(released))) paintOverlay(false);
+      else if (released && drag.drawing.tool === "price-note" && drag.anchorIndex === 1) {
+        // Keep the last preview placement on release, without storing a
+        // collision correction in the user's anchors.
+        const scene = drawings.map(d => d.id === released.id ? released : d);
+        const placed = resolvePriceBoxes(scene, pointFor, boundedPlot, priceObstacles, priceBoxes, released.id);
+        const box = placed.get(released.id);
+        if (box) priceHistory.set(released.id, box);
+      }
       dragRef.current = null;
+      setDraggingDrawingId(null);
       previewRef.current = null;
       setPreview(null);
       return;
     }
     const startAnchor = startAnchorRef.current;
     if (!startAnchor) return;
-    const point = pointFromClient(clientX, clientY);
-    if (!point) return;
     const endAnchor = anchorFromPoint(point.x, point.y);
-    if (activeTool === "parallel-channel") {
-      const draft = parallelDraftRef.current;
-      if (!draft) {
-        parallelDraftRef.current = { first: startAnchor, second: endAnchor };
-      } else {
-        const base = {
-          id: drawingId(),
-          tool: "parallel-channel" as const,
-          anchors: [draft.first, draft.second, endAnchor],
-          style: styleFor("parallel-channel"),
-          hidden: false,
-          locked: false,
-          visibleOn: "all" as const,
-          stage: "during-replay" as const,
-        };
-        emitAdd(base);
-        parallelDraftRef.current = null;
-      }
-    } else {
-      createDrawing(startAnchor, endAnchor);
+    const moved = creationMovedRef.current || (creationStartPointRef.current &&
+      Math.hypot(point.x - creationStartPointRef.current.x, point.y - creationStartPointRef.current.y) >= 4);
+    const channel = parallelDraftRef.current ?? rotatedRectangleDraftRef.current;
+    const first = channel?.first ?? startAnchor;
+    const draft = creationDraft(first, endAnchor, drawingId());
+    setPreview(null);
+    if (!channel && ((!moved && !creationUsingPendingRef.current) || !draft)) {
+      pendingCreationRef.current = { tool: activeTool, anchor: first };
+    } else if ((activeTool === "parallel-channel" || activeTool === "rotated-rectangle") && !channel && draft) {
+      // A drag or two distinct clicks define the base. A third point gives the offset.
+      if (activeTool === "parallel-channel") parallelDraftRef.current = { first, second: endAnchor };
+      else rotatedRectangleDraftRef.current = { first, second: endAnchor };
+      setPreview(normalized(draft));
+    } else if (draft && emitAdd(draft)) {
+      parallelDraftRef.current = null;
+      rotatedRectangleDraftRef.current = null;
     }
     startAnchorRef.current = null;
+    creationStartPointRef.current = null;
+    creationMovedRef.current = false;
+    creationUsingPendingRef.current = false;
   }
 
   function cancelGesture() {
@@ -1417,10 +2129,19 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       pointerMoveFrameRef.current = null;
       pointerMoveFrameKindRef.current = null;
     }
+    // No React preview state changes for a drag. Restore the original pixels
+    // even when cancelling does not otherwise cause the overlay to repaint.
+    if (previewRef.current) paintOverlay(false);
     dragRef.current = null;
+    setDraggingDrawingId(null);
     previewRef.current = null;
     startAnchorRef.current = null;
+    creationStartPointRef.current = null;
+    creationMovedRef.current = false;
+    creationUsingPendingRef.current = false;
+    pendingCreationRef.current = null;
     parallelDraftRef.current = null;
+    rotatedRectangleDraftRef.current = null;
     setPreview(null);
   }
 
@@ -1448,6 +2169,10 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     captureTarget.releasePointerCapture?.(captured.pointerId);
   }
 
+  function ownsPointer(pointerId: number) {
+    return capturedPointerRef.current?.pointerId === pointerId && capturedPointerRef.current !== null;
+  }
+
   useLayoutEffect(() => {
     gestureHandlersRef.current = {
       activeTool,
@@ -1455,6 +2180,15 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       pointerMove: handlePointerMove,
       pointerUp: handlePointerUp,
       pointerCancel: cancelGesture,
+      doubleClick(event) {
+        if (activeTool !== "cursor" || drawingsReadOnly || noteEditor || editor) return;
+        const point = pointFromClient(event.clientX, event.clientY);
+        const drawing = point && hitDrawing(point);
+        if (!drawing || drawing.tool !== "price-note" || drawing.locked) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openNote(drawing);
+      },
     };
   });
 
@@ -1483,11 +2217,16 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const handlers = gestureHandlersRef.current;
       if (handlers?.activeTool !== "cursor") return;
       const pointer = event as PointerEvent;
+      if (capturedPointerRef.current && !ownsPointer(pointer.pointerId)) return;
       const owned = handlers.pointerDown(
         pointer.clientX,
         pointer.clientY,
+        pointer.pointerType,
       );
       if (!owned) return;
+      if (dragRef.current?.drawing.tool !== "text") {
+        stage.closest<HTMLElement>("#recall-room")?.focus({ preventScroll: true });
+      }
       pointer.preventDefault();
       pointer.stopPropagation();
       if (dragRef.current) {
@@ -1499,7 +2238,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const handlers = gestureHandlersRef.current;
       if (
         handlers?.activeTool !== "cursor" ||
-        !capturedPointerRef.current
+        !ownsPointer((event as PointerEvent).pointerId)
       ) {
         return;
       }
@@ -1513,7 +2252,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const handlers = gestureHandlersRef.current;
       if (
         handlers?.activeTool !== "cursor" ||
-        !capturedPointerRef.current
+        !ownsPointer((event as PointerEvent).pointerId)
       ) {
         return;
       }
@@ -1524,18 +2263,37 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       releaseCapturedPointer(pointer.pointerId);
     };
     const onPointerCancel = (event: Event) => {
-      if (!capturedPointerRef.current) return;
+      if (!ownsPointer((event as PointerEvent).pointerId)) return;
       const pointer = event as PointerEvent;
       pointer.preventDefault();
       pointer.stopPropagation();
       gestureHandlersRef.current?.pointerCancel();
       releaseCapturedPointer(pointer.pointerId);
     };
-    const onLostPointerCapture = () => {
-      if (!capturedPointerRef.current) return;
+    const onLostPointerCapture = (event: Event) => {
+      // A plain lost-capture notification has no ID. Cancel conservatively.
+      const id = (event as PointerEvent).pointerId;
+      if (!capturedPointerRef.current || (id !== undefined && !ownsPointer(id))) return;
       gestureHandlersRef.current?.pointerCancel();
       capturedPointerRef.current = null;
     };
+    // The focused element can still be the toolbar while the chart owns the drag.
+    const cancelWithEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing ||
+          (!capturedPointerRef.current && !parallelDraftRef.current && !rotatedRectangleDraftRef.current &&
+            !startAnchorRef.current && !pendingCreationRef.current)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      gestureHandlersRef.current?.pointerCancel();
+      releaseCapturedPointer();
+    };
+    window.addEventListener("keydown", cancelWithEscape, true);
+    const onDoubleClick = (event: Event) => {
+      const target = event.target;
+      if (target !== stage && !(target instanceof Element && target.closest(".lightweight-chart, .drawing-canvas"))) return;
+      gestureHandlersRef.current?.doubleClick(event as MouseEvent);
+    };
+    stage.addEventListener("dblclick", onDoubleClick, true);
     stage.addEventListener("pointerdown", onPointerDown, true);
     stage.addEventListener("pointermove", onPointerMove, true);
     stage.addEventListener("pointerup", onPointerUp, true);
@@ -1546,6 +2304,8 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       true,
     );
     return () => {
+      window.removeEventListener("keydown", cancelWithEscape, true);
+      stage.removeEventListener("dblclick", onDoubleClick, true);
       stage.removeEventListener("pointerdown", onPointerDown, true);
       stage.removeEventListener("pointermove", onPointerMove, true);
       stage.removeEventListener("pointerup", onPointerUp, true);
@@ -1563,21 +2323,29 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       previewRef.current = null;
       startAnchorRef.current = null;
       parallelDraftRef.current = null;
+      rotatedRectangleDraftRef.current = null;
       capturedPointerRef.current = null;
       gestureHandlersRef.current = null;
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (previewRef.current?.id === "pending" || pendingCreationRef.current || parallelDraftRef.current || rotatedRectangleDraftRef.current || startAnchorRef.current) {
+      gestureHandlersRef.current?.pointerCancel();
+      releaseCapturedPointer();
+    }
+  }, [activeTool, cursor, episodeId]);
+
   const drawingMode = activeTool !== "cursor";
   const editorFrame = editor
-    ? textEditorFrame(editor.value, editor.textWidth, editor.fontSize, editor.x, editor.y)
+    ? textEditorFrame(editor.value, editor.textWidth, editor.fontSize, editor.x, editor.y, Boolean(editor.drawing))
     : null;
   const editorControlStyle = editorFrame
     ? {
         flex: "0 0 auto",
         flexShrink: 0,
-        minHeight: editorFrame.styleBarHeight,
-        height: editorFrame.styleBarHeight,
+        minHeight: editorFrame.controlHeight,
+        height: editorFrame.controlHeight,
         whiteSpace: "nowrap" as const,
         boxSizing: "border-box" as const,
       }
@@ -1606,7 +2374,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   const editorColorStyle = editorFrame
     ? {
         ...editorControlStyle,
-        width: editorFrame.styleBarHeight,
+        width: editorFrame.controlHeight,
         padding: "2px",
         background: "var(--surface)",
         borderRadius: "4px",
@@ -1616,13 +2384,14 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   return (
     <div
       className={`drawing-canvas ${drawingMode ? "drawing-mode" : ""}`}
-      style={editor ? { zIndex: 9 } : undefined}
+      style={editor || noteEditor ? { zIndex: 9 } : undefined}
     >
       <canvas
         ref={canvasRef}
         role="img"
         aria-label="绘图画布"
         onPointerDown={(event) => {
+          if (capturedPointerRef.current && !ownsPointer(event.pointerId)) return;
           if (!handlePointerDown(event.clientX, event.clientY)) return;
           event.preventDefault();
           event.stopPropagation();
@@ -1630,32 +2399,181 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
             capturePointer(event.currentTarget, event.pointerId);
           }
         }}
+        onPointerLeave={(event) => {
+          if (capturedPointerRef.current && !ownsPointer(event.pointerId)) return;
+          if (activeTool === "price-label") cancelGesture();
+        }}
         onPointerMove={(event) => {
-          if (!capturedPointerRef.current) return;
+          if (capturedPointerRef.current && !ownsPointer(event.pointerId)) return;
+          if (activeTool !== "price-label" && !capturedPointerRef.current && !pendingCreationRef.current && !parallelDraftRef.current && !rotatedRectangleDraftRef.current) return;
           event.preventDefault();
           event.stopPropagation();
           handlePointerMove(event.clientX, event.clientY);
         }}
         onPointerUp={(event) => {
-          if (!capturedPointerRef.current) return;
+          if (!ownsPointer(event.pointerId)) return;
           event.preventDefault();
           event.stopPropagation();
           handlePointerUp(event.clientX, event.clientY);
           releaseCapturedPointer(event.pointerId);
         }}
         onPointerCancel={(event) => {
-          if (!capturedPointerRef.current) return;
+          if (!ownsPointer(event.pointerId)) return;
           event.preventDefault();
           event.stopPropagation();
           cancelGesture();
           releaseCapturedPointer(event.pointerId);
         }}
-        onLostPointerCapture={() => {
-          if (!capturedPointerRef.current) return;
+        onLostPointerCapture={(event) => {
+          if (!ownsPointer(event.pointerId)) return;
           cancelGesture();
           capturedPointerRef.current = null;
         }}
       />
+      {noteEditor && editingNote && editingBox && noteOverlay && (
+        <div
+          className="drawing-text-editor-shell drawing-price-note-editor"
+          data-compact={noteOverlay.frame.h < 152}
+          role="group"
+          aria-label="编辑价格注释文字"
+          style={{
+            left: noteOverlay.frame.x, top: noteOverlay.frame.y,
+            width: noteOverlay.frame.w, height: noteOverlay.frame.h,
+          }}
+          onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) closeNote(true);
+          }}
+          onKeyDown={event => {
+            event.stopPropagation();
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey && event.target instanceof HTMLTextAreaElement)) {
+              event.preventDefault();
+              closeNote(event.key === "Enter");
+            }
+          }}
+        >
+          <strong style={{ color: editingNote.style.color }}>{editingBox.label}</strong>
+          <textarea
+            autoFocus
+            aria-label="当时的判断"
+            placeholder="写下当时的判断…"
+            value={noteEditor.value}
+            onChange={event => setNoteEditor({ ...noteEditor, value: event.target.value })}
+          />
+          <div>
+            <span>Shift + Enter 换行</span>
+            <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => closeNote(false)}>取消</button>
+            <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => closeNote(true)}>完成</button>
+          </div>
+        </div>
+      )}
+      {!editingBox && floatingEditFrame && (
+        <div
+          className="drawing-edit-toolbar"
+          role="toolbar"
+          aria-label={`编辑${names[floatingEditFrame.drawing.tool]}`}
+          style={{
+            position: "absolute",
+            zIndex: 11,
+            left: floatingEditFrame.left,
+            top: floatingEditFrame.top,
+            transform: floatingEditFrame.alignBottom ? "translateY(-100%)" : undefined,
+            width: floatingEditFrame.width,
+            maxWidth: "calc(100% - 16px)",
+            minHeight: floatingEditFrame.height,
+            boxSizing: "border-box",
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <span className="drawing-edit-toolbar-group" aria-label="线条颜色">
+            {DRAWING_STYLE_COLORS.map((color) => (
+              <button
+                key={color.value}
+                type="button"
+                className={`drawing-edit-swatch${floatingEditFrame.drawing.style.color.toLowerCase() === color.value ? " selected" : ""}`}
+                aria-label={`线条颜色 ${color.label}`}
+                aria-pressed={floatingEditFrame.drawing.style.color.toLowerCase() === color.value}
+                title={`线条颜色：${color.label}`}
+                disabled={floatingEditFrame.drawing.locked}
+                style={{ "--drawing-swatch": color.value } as CSSProperties}
+                onClick={() => replaceDrawingStyle(floatingEditFrame.drawing, { ...floatingEditFrame.drawing.style, color: color.value })}
+              />
+            ))}
+            <input type="color" aria-label="自选线条颜色" title="自选线条颜色"
+              disabled={floatingEditFrame.drawing.locked}
+              value={floatingEditFrame.drawing.style.color}
+              style={{ width: 18, height: 20, padding: 0, border: 0, background: "transparent" }}
+              onChange={event => replaceDrawingStyle(floatingEditFrame.drawing, { ...floatingEditFrame.drawing.style, color: event.target.value })}
+            />
+          </span>
+          <span className="drawing-edit-toolbar-separator" aria-hidden="true" />
+          {floatingEditFrame.drawing.tool !== "price-label" && (
+            <>
+              <span className="drawing-edit-toolbar-group" aria-label="线宽">
+                <button
+                  type="button"
+                  className="drawing-edit-width selected"
+                  aria-label={`线宽 ${floatingEditFrame.drawing.style.lineWidth}px`}
+                  title="线宽 · 点击切换"
+                  disabled={floatingEditFrame.drawing.locked}
+                  onClick={() => {
+                    const current = Math.max(1, Math.min(4, Math.round(floatingEditFrame.drawing.style.lineWidth)));
+                    const lineWidth = current === 4 ? 1 : current + 1;
+                    replaceDrawingStyle(floatingEditFrame.drawing, { ...floatingEditFrame.drawing.style, lineWidth });
+                  }}
+                >
+                  <span style={{ height: Math.min(4, floatingEditFrame.drawing.style.lineWidth), width: 14 }} aria-hidden="true" />
+                  <span className="drawing-edit-width-value">{Math.round(floatingEditFrame.drawing.style.lineWidth)} px</span>
+                </button>
+              </span>
+              <span className="drawing-edit-toolbar-separator" aria-hidden="true" />
+              <button
+                type="button"
+                className={`drawing-edit-line-style${floatingEditFrame.drawing.style.lineStyle === "dashed" ? " dashed" : ""}`}
+                aria-label={floatingEditFrame.drawing.style.lineStyle === "dashed" ? "实线" : "虚线"}
+                title={floatingEditFrame.drawing.style.lineStyle === "dashed" ? "切换为实线" : "切换为虚线"}
+                disabled={floatingEditFrame.drawing.locked}
+                onClick={() => replaceDrawingStyle(floatingEditFrame.drawing, { ...floatingEditFrame.drawing.style, lineStyle: floatingEditFrame.drawing.style.lineStyle === "dashed" ? "solid" : "dashed" })}
+              >
+                <span aria-hidden="true" />
+              </button>
+              <span className="drawing-edit-toolbar-separator" aria-hidden="true" />
+            </>
+          )}
+          {floatingEditFrame.drawing.tool === "price-note" && (
+            <button
+              type="button" className="drawing-edit-action drawing-edit-action-icon"
+              aria-label="编辑判断" title="编辑判断（双击价格注释）"
+              disabled={floatingEditFrame.drawing.locked}
+              onClick={() => openNote(floatingEditFrame.drawing)}
+            >
+              <Pencil size={15} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`drawing-edit-action drawing-edit-action-icon${floatingEditFrame.drawing.locked ? " selected" : ""}`}
+            aria-label={floatingEditFrame.drawing.locked ? "解锁图形" : "锁定图形"}
+            aria-pressed={floatingEditFrame.drawing.locked}
+            title={floatingEditFrame.drawing.locked ? "解锁图形" : "锁定图形"}
+            onClick={() => onCommand({ type: "toggle-locked", id: floatingEditFrame.drawing.id })}
+          >
+            {floatingEditFrame.drawing.locked
+              ? <Lock size={14} aria-hidden="true" />
+              : <Unlock size={14} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="drawing-edit-action drawing-edit-action-icon danger"
+            aria-label={`删除${names[floatingEditFrame.drawing.tool]}`}
+            title="删除图形"
+            disabled={floatingEditFrame.drawing.locked}
+            onClick={() => onCommand({ type: "delete", id: floatingEditFrame.drawing.id })}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {validationError && (
         <p className="drawing-validation-error" role="alert">
           {validationError}
@@ -1715,6 +2633,16 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       {editor && editorFrame && (
         <div
           className="drawing-text-editor-shell"
+          data-recall={recallEditor || undefined}
+          onKeyDown={event => {
+            if (!recallEditor || event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              cancelEditorRef.current = true;
+              setEditor(null);
+            }
+          }}
           style={{
             position: "absolute",
             zIndex: 10,
@@ -1736,14 +2664,14 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
             aria-label="文字样式"
             style={{
               display: "flex",
-              flexWrap: "nowrap",
+              flexWrap: recallEditor ? "wrap" : "nowrap",
               gap: 2,
               alignItems: "center",
               minWidth: 0,
               minHeight: editorFrame.styleBarHeight,
               width: "100%",
               maxWidth: "100%",
-              overflowX: "auto",
+              overflowX: recallEditor ? "hidden" : "auto",
               overflowY: "hidden",
               whiteSpace: "nowrap",
               flexShrink: 0,
@@ -1778,7 +2706,8 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
                 };
               })}
             >
-              {editor.placement === "canvas" ? "锚定" : "自由"}
+              {recallEditor ? editor.placement === "canvas" ? "固定在画面" : "跟随 K 线"
+                : editor.placement === "canvas" ? "锚定" : "自由"}
             </button>
             {editor.placement === "canvas" && (
               <button
@@ -1812,9 +2741,23 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
                 style={editorFieldStyle}
                 onChange={(event) => setEditor((current) => current ? { ...current, fontSize: Number(event.target.value) as TextEditor["fontSize"] } : current)}
               >
-                {[12, 14, 16, 18, 24, 32].map((fontSize) => <option key={fontSize} value={fontSize}>{fontSize}px</option>)}
+                {[12, 14, 16, 18, 20, 24, 32].map((fontSize) => <option key={fontSize} value={fontSize}>{fontSize}px</option>)}
               </select>
             </label>
+            <span className="drawing-text-palette" aria-label="文字快捷颜色" style={editorControlStyle}>
+              {DRAWING_STYLE_COLORS.map((color) => (
+                <button
+                  key={color.value}
+                  type="button"
+                  className={`drawing-edit-swatch${editor.color.toLowerCase() === color.value ? " selected" : ""}`}
+                  aria-label={`文字颜色 ${color.label}`}
+                  aria-pressed={editor.color.toLowerCase() === color.value}
+                  title={`文字颜色：${color.label}`}
+                  style={{ "--drawing-swatch": color.value } as CSSProperties}
+                  onClick={() => setEditor((current) => current ? { ...current, color: color.value } : current)}
+                />
+              ))}
+            </span>
             <label style={editorControlStyle}>
               <span className="sr-only">文字颜色</span>
               <input
@@ -1826,6 +2769,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
               />
             </label>
             <label style={editorControlStyle}>
+              <span className="drawing-text-width-label" aria-hidden="true">宽</span>
               <span className="sr-only">文字宽度</span>
               <input
                 type="number"
@@ -1845,20 +2789,24 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
                   ),
                 } : current)}
               />
+              <span className="drawing-text-width-unit" aria-hidden="true">px</span>
             </label>
             <button
               type="button"
               style={editorButtonStyle}
               aria-label="切换文字背景"
+              aria-pressed={editor.background !== "transparent"}
               onClick={() => setEditor((current) => current ? { ...current, background: current.background === "transparent" ? "rgba(16, 23, 34, 0.86)" : "transparent" } : current)}
             >
-              背景
+              背景{recallEditor && (editor.background === "transparent" ? "关" : "开")}
             </button>
           </div>
           <textarea
+            ref={textareaRef}
             autoFocus
             className="drawing-text-editor"
             aria-label="文字标注"
+            placeholder={recallEditor ? "写下你的观察…" : undefined}
             value={editor.value}
             rows={3}
             style={{ position: "static", width: "100%", minWidth: 0, maxWidth: "100%", minHeight: editorFrame.textareaMinHeight, height: "100%", overflowY: "auto", boxSizing: "border-box", pointerEvents: "auto", fontSize: editor.fontSize, lineHeight: `${editorFrame.lineHeight}px`, padding: "3px 6px", background: editor.background === "transparent" ? "#101722" : editor.background }}
@@ -1905,7 +2853,11 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
               }
             }}
           />
-          <span className="drawing-text-editor-hint" style={{ color: "#8392a7", fontSize: 12, lineHeight: `${editorFrame.hintHeight}px`, whiteSpace: "nowrap", overflowX: "auto", overflowY: "hidden", display: "block" }}>Enter 换行 · ⌘/Ctrl+Enter 完成 · Esc 取消</span>
+          {recallEditor ? <div className="drawing-editor-actions">
+            <span>⌘ / Ctrl + Enter 完成</span>
+            <button type="button" onClick={() => { cancelEditorRef.current = true; setEditor(null); }}>取消</button>
+            <button type="button" onClick={commitText}>完成</button>
+          </div> : <span className="drawing-text-editor-hint" style={{ color: "#8392a7", fontSize: 12, lineHeight: `${editorFrame.hintHeight}px`, whiteSpace: "nowrap", overflowX: "auto", overflowY: "hidden", display: "block" }}>Enter 换行 · ⌘/Ctrl+Enter 完成 · Esc 取消</span>}
         </div>
       )}
     </div>

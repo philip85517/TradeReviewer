@@ -1,0 +1,209 @@
+/* P4 record context.  The sidebar remains the only scroll container; all
+   children below are content rows so collapsing a section never unmounts it. */
+.recall-plan-sidebar.recall-record-panel {
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.recall-record-panel .recall-record-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line, #253348);
+}
+
+.recall-record-heading {
+  min-width: 0;
+}
+
+.recall-record-heading h2 {
+  margin: 0;
+  color: var(--text, #e3eaf5);
+  font-size: 17px;
+  line-height: 1.25;
+}
+
+.recall-record-panel .recall-record-header > button {
+  flex: 0 0 32px;
+  width: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+}
+
+.recall-record-context {
+  display: grid;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line, #253348);
+}
+
+.recall-record-context__item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.recall-record-context__item > span {
+  color: var(--muted, #94a7bf);
+  font-size: 12px;
+}
+
+.recall-record-context__item > strong {
+  min-width: 0;
+  color: var(--text, #e3eaf5);
+  font-size: 14px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.recall-record-context__item > small {
+  color: var(--muted, #94a7bf);
+  font-size: 10px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.recall-record-context__item--execution > strong {
+  color: #2bc2ad;
+}
+
+.recall-record-context__item--execution > .recall-record-empty {
+  color: var(--muted, #94a7bf);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.recall-record-ledger-link {
+  width: fit-content;
+  min-height: 26px;
+  padding: 2px 0;
+  border: 0;
+  color: #8dbbff;
+  background: transparent;
+  font-size: 11px;
+  text-align: left;
+}
+
+.recall-record-ledger-link:hover {
+  color: #c3dcff;
+  text-decoration: underline;
+}
+
+.recall-record-add-text {
+  width: 100%;
+  min-height: 32px;
+  margin-top: 8px;
+  border-color: #315a87 !important;
+  color: #afd0ff !important;
+  background: rgba(47, 128, 237, .12) !important;
+  font-size: 13px;
+}
+
+.recall-record-add-text:hover {
+  background: rgba(47, 128, 237, .22) !important;
+}
+
+.recall-record-stage-heading {
+  padding-top: 10px;
+}
+
+.recall-record-stage-heading h3 {
+  margin: 0;
+  color: var(--text, #e3eaf5);
+  font-size: 14px;
+}
+
+.recall-record-stage-index {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding-top: 9px;
+}
+
+.recall-record-stage-index > span {
+  min-width: 0;
+  padding: 5px 4px;
+  border-top: 2px solid var(--line, #253348);
+  color: var(--muted, #94a7bf);
+  font-size: 11px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.recall-record-stage-index > span.is-current {
+  border-top-color: var(--accent, #65a4ff);
+  color: var(--text, #e3eaf5);
+  font-weight: 600;
+}
+
+.recall-record-panel .recall-plan-source {
+  margin-top: 8px;
+}
+
+/* This is deliberately not a nested viewport. Details content stays mounted
+   while the whole right column scrolls as one unit. */
+.recall-record-panel .recall-plan-secondary-content,
+.recall-record-panel .recall-plan-primary-content,
+.recall-record-panel .recall-plan-secondary-group {
+  min-width: 0;
+  overflow: visible;
+}
+
+@media (pointer: coarse) {
+  .recall-record-panel .recall-record-header > button,
+  .recall-record-add-text {
+    min-height: 44px;
+  }
+
+  .recall-record-panel .recall-record-header > button {
+    flex-basis: 44px;
+    width: 44px;
+  }
+}
+
+#recall-room .recall-record-panel {
+  padding: 0 16px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  .recall-record-header, .recall-record-save {
+    position: sticky; background: var(--surface); z-index: 2; padding-block: 12px;
+  }
+  .recall-record-header { top: 0; align-items: center; }
+  .recall-record-heading small { color: var(--muted); letter-spacing: .08em; }
+  .recall-record-save { bottom: 0; border-top: 1px solid var(--edge); margin-top: auto; color: var(--muted); }
+  .recall-record-context { padding-block: 14px; gap: 12px; }
+  .recall-record-stage-heading {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .recall-record-context__item--execution {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    > :is(span, button, .recall-record-empty) { grid-column: 1 / -1; }
+    > small { font-size: 11px; font-variant-numeric: tabular-nums; }
+  }
+  .recall-record-stage-index > :is(button,span) {
+    display: grid; place-items: center; margin: 0; padding: 6px 0; border: none;
+    border-bottom: 2px solid var(--edge); font-size: 12px; border-radius: 0; min-height: 34px;
+    background: transparent; color: var(--muted);
+  }
+  .recall-record-stage-index > :is(.is-current,button:hover) { color: var(--accent); border-color: currentColor; }
+  .recall-record-add-text { width: auto; min-height: 28px; margin: 0; font-size: 12px; }
+  .recall-plan-source { margin: 6px 0 12px; color: var(--muted); }
+}
+.recall-record-overview { display: contents; }
+
+#recall-room .recall-original-judgment {
+  padding: 14px 0;
+  h3 { font-size: 14px; margin-bottom: 6px; }
+  p { color: var(--muted); margin: 0 0 10px; }
+  button { width: 100%; min-height: 36px; color: #b7cde7; border-color: #324864; background: #111e31; }
+}

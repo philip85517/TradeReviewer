@@ -1,17 +1,18 @@
 "use client";
 
 import {
-  BarChart3,
+  BarChart3, ChartNoAxesColumn, ChartSpline, LocateFixed, Ellipsis,
   Download,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
-import type { ComponentProps, ReactNode, Ref } from "react";
+import { useState, useEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react";
 
 import type { Instrument, TradeEpisode, TradeNature } from "../../lib/trades/types";
-import type { RecallDocument, RecallPhase } from "../../lib/recall/types";
+import type { RecallDocument } from "../../lib/recall/types";
 import { ChartToolbar } from "../chart/chart-toolbar";
 import type { useEvidenceSummary } from "./use-evidence-summary";
+import "./recall-b-header.css";
 
 export type RecallHeaderConfirmRequest = {
   message: string;
@@ -20,6 +21,10 @@ export type RecallHeaderConfirmRequest = {
 };
 
 export type RecallHeaderProps = {
+  density: 180 | 200 | 220;
+  onDensity: (density: 180 | 200 | 220) => void;
+  showMA: boolean;
+  onToggleMA: () => void;
   tradeNature: TradeNature;
   instrument: Instrument;
   document: RecallDocument;
@@ -32,10 +37,6 @@ export type RecallHeaderProps = {
   editingSnapshot: boolean;
   blindEpisodeSelection: boolean;
   conflict: boolean;
-  phase: RecallPhase;
-  snapshotPhase?: RecallPhase;
-  preEntryLabel: string;
-  navOpen: boolean;
   focusMode: boolean;
   statsOpen: boolean;
   shortcutsOpen: boolean;
@@ -48,20 +49,19 @@ export type RecallHeaderProps = {
   onReloadEpisode: () => void | Promise<void>;
   onRetryDraft: () => void;
   onRetryReview?: () => void;
-  onPhaseChange: (phase: RecallPhase) => void | Promise<void>;
   onEpisodeChange: (episodeId: string) => void;
   onToggleNavigation: () => void;
   onToggleStats: () => void;
   onOpenExport: () => void;
   onCloseShortcuts: () => void;
-  navToggleRef: Ref<HTMLButtonElement>;
   shortcutCloseRef: Ref<HTMLButtonElement>;
   showHoldingAccount?: boolean;
+  returnAction?: ReactNode;
   headerActions?: ReactNode;
 };
 
 export function RecallHeader({
-  tradeNature,
+  density, onDensity, showMA, onToggleMA, tradeNature,
   instrument,
   document,
   episode,
@@ -73,10 +73,6 @@ export function RecallHeader({
   editingSnapshot,
   blindEpisodeSelection,
   conflict,
-  phase,
-  snapshotPhase,
-  preEntryLabel,
-  navOpen,
   focusMode,
   statsOpen,
   shortcutsOpen,
@@ -89,22 +85,40 @@ export function RecallHeader({
   onReloadEpisode,
   onRetryDraft,
   onRetryReview,
-  onPhaseChange,
   onEpisodeChange,
   onToggleNavigation,
   onToggleStats,
   onOpenExport,
   onCloseShortcuts,
-  navToggleRef,
   shortcutCloseRef,
   showHoldingAccount,
-  headerActions,
+  returnAction, headerActions,
 }: RecallHeaderProps) {
-  const phaseOptions: ReadonlyArray<readonly [RecallPhase, string]> = [
-    ["pre-entry", preEntryLabel],
-    ["holding", "持仓过程"],
-    ["post-review", "事后复盘"],
-  ];
+  const [menu, setMenu] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    function outside(e: Event) {
+      if (!actions.current?.contains(e.target as Node)) setMenu(false);
+    }
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("focusin", outside);
+    return () => {
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("focusin", outside);
+    };
+  }, [menu]);
+  const evidenceStatus = !editingSnapshot && <span className="recall-save-summary" role="status"><span>
+            {evidenceSummary.status === "ready"
+              ? evidenceSummary.executionCount === episode.executions.length ? "交易摘要已就绪" : "交易摘要与当前成交不一致，请重新读取"
+              : evidenceSummary.status === "loading" ? "交易摘要准备中"
+              : evidenceSummary.status === "unavailable" ? "交易摘要不可用"
+              : evidenceSummary.reason === "background-not-ready" ? "交易摘要后台未就绪"
+              : evidenceSummary.reason === "stale-facts" ? "交易事实已变化，请重新读取"
+              : "交易摘要读取失败，请重试或重新读取交易事实"}
+            </span>
+            </span>;
   const hasCurrentDraftChanges = dirty || hasFormalDraft;
   const statusLabel = document.status === "completed"
     ? hasCurrentDraftChanges ? "草稿 · 基于上次完成版" : "已完成"
@@ -124,6 +138,7 @@ export function RecallHeader({
             </h1>
           ) : <h1 title={`${instrument.name} · ${instrument.symbol}`}>{instrument.name} <small>{instrument.symbol}</small></h1>}
           <span className="recall-status" data-status={document.status}>
+            {!menu && <span className="sr-only">{evidenceStatus}</span>}
             {conflict && <span className="recall-save-error" role="alert">
               <span>版本冲突 · 当前编辑已保留</span>
               <button type="button" onClick={() => onOpenConfirm({
@@ -143,46 +158,69 @@ export function RecallHeader({
             <span className="recall-save-context" data-version-state={document.status === "completed" && hasCurrentDraftChanges ? "draft-after-completion" : document.status}>
               {statusLabel}
             </span>
-            {!conflict && !draftFailure && !reviewFailure && <span role="status"> · {saveStatus}</span>}
-            {!editingSnapshot && <span className="recall-save-summary" role="status"> · <span>
-            {evidenceSummary.status === "ready"
-              ? evidenceSummary.executionCount === episode.executions.length ? "交易摘要已就绪" : "交易摘要与当前成交不一致，请重新读取"
-              : evidenceSummary.status === "loading" ? "交易摘要准备中"
-              : evidenceSummary.status === "unavailable" ? "交易摘要不可用"
-              : evidenceSummary.reason === "background-not-ready" ? "交易摘要后台未就绪"
-              : evidenceSummary.reason === "stale-facts" ? "交易事实已变化，请重新读取"
-              : `交易摘要读取失败：${evidenceSummary.reason}`}
-            </span>
-            </span>}
+            {!conflict && !draftFailure && !reviewFailure && <span role="status" aria-label={saveStatus}> · {saveStatus}</span>}
           </span>
         </div>
+        {returnAction}
+        <span className="recall-brand"><b>TR</b> 交易复盘</span>
         <ChartToolbar
           {...toolbar}
+          onFitAll={undefined}
           symbol={instrument.symbol}
           instrumentName={instrument.name}
           market={instrument.market}
+          recallMode
         />
-        <nav className="recall-phases recall-frame-actions" aria-label="复盘阶段">
-          {phaseOptions.map(([value, label]) => <button type="button" key={value} aria-pressed={(snapshotPhase ?? phase) === value} disabled={editingSnapshot} onClick={() => void onPhaseChange(value)}>{label}</button>)}
-        </nav>
+        <div className="recall-indicators">
+          <button type="button" aria-pressed={showMA} onClick={onToggleMA}><ChartSpline size={17}/>均线</button>
+          <button type="button" aria-pressed={toolbar.settings.showVolume}
+            onClick={() => toolbar.onSettingsChange({ ...toolbar.settings, showVolume: !toolbar.settings.showVolume })}>
+            <ChartNoAxesColumn size={17}/>成交量
+          </button>
+        </div>
+        <div className="recall-density" role="group" aria-label="同屏 K 线根数">
+          {([180, 200, 220] as const).map(value =>
+            <button type="button" key={value} aria-pressed={density === value} onClick={() => onDensity(value)}>{value}</button>)}
+        </div>
+        <button type="button" className="recall-locate" aria-label="回到当前" title="回到当前" onClick={() => onDensity(density)}>
+          <LocateFixed size={17}/><span>回到当前</span>
+        </button>
         <div className="recall-header-controls recall-frame-more">
-          {!editingSnapshot && evidenceSummary.status === "failed" && evidenceSummary.reason !== "stale-facts" && <button type="button" className="recall-header-action" onClick={evidenceSummary.retry}>重试交易摘要</button>}
-          {!editingSnapshot && evidencePublicationAvailable && (evidenceSummary.status === "failed" || (evidenceSummary.status === "ready" && evidenceSummary.executionCount !== episode.executions.length)) && <button type="button" className="recall-header-action" onClick={evidenceSummary.reload}>重新读取交易事实</button>}
           <label>
             <span>交易回合</span>
             <select aria-label="交易回合" value={episode.id} onChange={(event) => onEpisodeChange(event.target.value)}>
               {episodes.map((item, index) => {
-                const label = `第 ${roundNumber(item, index)} 次`;
+                const label = `第 ${roundNumber(item, index)} 回合`;
                 return <option key={item.id} value={item.id}>{blindEpisodeSelection ? label : `${label} · ${item.status === "closed" ? "已平仓" : "持仓中"}`}</option>;
               })}
             </select>
           </label>
-          <button type="button" className="recall-icon-button" title={focusMode ? "切换到标准布局" : "切换到专注布局"} aria-label={focusMode ? "展开复盘导航，切换到标准布局" : "收起复盘导航，切换到专注布局"} ref={navToggleRef} aria-expanded={navOpen} onClick={onToggleNavigation}>
-            {navOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+          <div className="recall-actions-menu" ref={actions} onKeyDown={event => {
+            if (event.key !== "Escape" || !menu) return;
+            event.preventDefault();
+            setMenu(false);
+            trigger.current?.focus();
+          }}>
+            <button type="button" ref={trigger} aria-label="复盘工具" title="复盘工具" data-warning={evidenceSummary.status === "failed" || (evidenceSummary.status === "ready" && evidenceSummary.executionCount !== episode.executions.length)} aria-expanded={menu} onClick={() => setMenu(!menu)}><Ellipsis size={19}/></button>
+            <div className="recall-actions-list" hidden={!menu} onClick={event => {
+              if ((event.target as Element).closest("button")) {
+                trigger.current?.focus({ preventScroll: true });
+                setMenu(false);
+              }
+            }}>
+            {menu && evidenceStatus}
+          {!editingSnapshot && evidenceSummary.status === "failed" && evidenceSummary.reason !== "stale-facts" && <button type="button" className="recall-header-action" onClick={evidenceSummary.retry}>重试交易摘要</button>}
+          {!editingSnapshot && evidencePublicationAvailable && (evidenceSummary.status === "failed" || (evidenceSummary.status === "ready" && evidenceSummary.executionCount !== episode.executions.length)) && <button type="button" className="recall-header-action" onClick={evidenceSummary.reload}>重新读取交易事实</button>}
+          {toolbar.onFitAll && <button type="button" className="recall-header-action" onClick={toolbar.onFitAll}>适应全部</button>}
+          <button type="button" className="recall-header-action" onClick={onToggleNavigation}>
+            {focusMode ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            {focusMode ? "标准布局" : "专注图表"}
           </button>
-          <button type="button" className="recall-icon-button" aria-label="统计" aria-pressed={statsOpen} onClick={onToggleStats}><BarChart3 size={17} /></button>
+          <button type="button" className="recall-header-action" aria-label="统计" aria-pressed={statsOpen} onClick={onToggleStats}><BarChart3 size={17} />统计</button>
           <button type="button" className="recall-export-button" title="导出已留存内容" onClick={onOpenExport}><Download size={15} />导出</button>
-          {headerActions}
+              {headerActions}
+            </div>
+          </div>
         </div>
       </header>
 
@@ -195,9 +233,14 @@ export function RecallHeader({
           <dl>
             <div><dt>?</dt><dd>打开或关闭此说明</dd></div>
             <div><dt>← / →</dt><dd>回看或揭示下一根 K 线</dd></div>
+            <div><dt>空格</dt><dd>播放或暂停</dd></div>
+            <div><dt>L</dt><dd>开合交易列表</dd></div>
+            <div><dt>H / P</dt><dd>水平线 / 平行通道</dd></div>
+            <div><dt>R / Esc</dt><dd>开合复盘记录 / 关闭当前面板</dd></div>
+            <div><dt>J</dt><dd>上一笔决策</dd></div>
             <div><dt>K</dt><dd>揭示下一笔决策</dd></div>
-            <div><dt>T</dt><dd>进入 Text 标注工具</dd></div>
-            <div><dt>⌘ / Ctrl + Z</dt><dd>撤销绘图操作</dd></div>
+            <div><dt>T</dt><dd>添加图上文字</dd></div>
+            <div><dt>⌘ / Ctrl + Z</dt><dd>撤销绘图，按住 Shift 重做</dd></div>
           </dl>
         </div>
       )}

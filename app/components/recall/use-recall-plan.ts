@@ -1,3 +1,4 @@
+import { planValidationMessage } from "./recall-plan-validation";
 import {
   useMemo,
   type Dispatch,
@@ -154,8 +155,9 @@ export function useRecallPlan({
     if (!document || !replay || !planDecisionId || planReadOnly
       || initialPlanFreezeEpisodeRef.current === episode.id) return;
     try {
+      setRevisionDragError(null);
       const issues = calculateRecallPlan(input).issues;
-      if (issues.length) throw new Error(issues.map(issue => issue.message).join("；"));
+      if (issues.length) throw new Error(issues.map(issue => planValidationMessage(issue.message)).join("；"));
       const draft: RecallPlanDraft = {
         ...(planDraft ?? {
           id: `plan-draft-${crypto.randomUUID()}`,
@@ -179,7 +181,7 @@ export function useRecallPlan({
         ...current,
         [planDecisionId]: {
           input,
-          error: error instanceof Error ? error.message : "计划输入无效",
+          error: error instanceof Error ? planValidationMessage(error.message) : "计划输入无效",
         },
       }));
     }
@@ -208,14 +210,21 @@ export function useRecallPlan({
         }
           : null;
     if (!next) return;
+    const sized = applyRecallSizing(next);
+    const issues = calculateRecallPlan(sized).issues;
+    if (issues.length) {
+      setRevisionDragError(issues.map(issue => planValidationMessage(issue.message)).join("；"));
+      return;
+    }
+    setRevisionDragError(null);
     if (!holdingPlan || !document || !replay) {
-      editPlan(applyRecallSizing(next));
+      editPlan(sized);
       return;
     }
     try {
       const updated = upsertRecallPlanDraft(document, {
         ...holdingPlan,
-        input: applyRecallSizing(next),
+        input: sized,
         recordedAt: nowIso(),
         recordedPhase: phase,
         knowledgeCutoff: { cursor: replay.cursor, executionCursor: replay.executionCursor },
@@ -225,7 +234,7 @@ export function useRecallPlan({
       markDirty();
       setRevisionDragError(null);
     } catch (error) {
-      setRevisionDragError(error instanceof Error ? error.message : "计划线调整无效");
+      setRevisionDragError(error instanceof Error ? planValidationMessage(error.message) : "计划线调整无效");
     }
   };
 

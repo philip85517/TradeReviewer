@@ -1,4 +1,4 @@
-export type TextFontSize = 12 | 14 | 16 | 18 | 24 | 32;
+export type TextFontSize = 12 | 14 | 16 | 18 | 20 | 24 | 32;
 
 export type TextLayout = {
   width: number;
@@ -95,7 +95,7 @@ function estimatedCharacterWidth(character: string, fontSize: number) {
   return fontSize * 0.62;
 }
 
-function estimatedTextWidth(value: string, fontSize: number) {
+export function estimatedTextWidth(value: string, fontSize: number) {
   return Array.from(value).reduce(
     (total, character) => total + estimatedCharacterWidth(character, fontSize),
     0,

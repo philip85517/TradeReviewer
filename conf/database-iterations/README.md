@@ -83,3 +83,5 @@ npm run --silent db:release-check -- check --manifest conf/database-iterations/<
 - [v41 实施登记](2026-12-21-strategy-workbench-v41.md) 新增 STRICT 策略定义、版本与检查点，决策、订单和模拟成交归属于独立运行，不写实盘与导入成交。旧库无预置策略。
 
 - [v42 实施登记](2026-12-22-practice-date-v42.md) 新增练习日期和稳定编号记录，按已有练习身份保留旧号。更正只移动目标，重导保留人工值。投影重建不得改写原始成交、文件或资本。
+
+- [2026-12-27 复盘持久化和 9 项发布复核](2026-12-27-replay-baseline.md#9-项发布复核与部署验收) 沿用公共 v42，部署选择和现有数据一致性已验收。新图形禁止跨版本混写。

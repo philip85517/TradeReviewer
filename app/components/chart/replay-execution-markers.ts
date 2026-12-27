@@ -2,7 +2,7 @@ import type { Time } from "lightweight-charts";
 
 import type { Candle } from "../../lib/market/types";
 import type { StatementEvent } from "../../lib/import/monthly-statement";
-import { displayTimeForCandle } from "../../lib/replay/display-time";
+import { isExecutionBackedIpoAllocation } from "../../lib/import/statement-evidence";
 import type { ExecutionCandleMarker } from "../../lib/replay/execution-markers";
 import type { TradeExecution } from "../../lib/trades/types";
 import { tradeScopeKey } from "../../lib/trades/types";
@@ -158,6 +158,17 @@ export function buildPreparedReplayChartMarkers(
     });
   }
 
+  const allocations = [...new Map(positionEvents.map(event => [event.id, event])).values()]
+    .filter(event => event.kind === "ipo" && event.displayTimePolicy === "session-open" && Number(event.quantity) > 0);
+  const allocated = new Set<string>();
+  const covered = new Set<string>();
+  for (const event of allocations) {
+    const matches = executions.filter(fill => isExecutionBackedIpoAllocation(event, [fill]));
+    if (matches.length === 1) {
+      allocated.add(matches[0].id);
+      covered.add(event.id);
+    }
+  }
   const stateByScope = new Map<string, MarkerPositionState>();
   const executionMarkers = executionFacts.flatMap((fact): ReplayChartMarker[] => {
     const { execution } = fact;
@@ -176,7 +187,7 @@ export function buildPreparedReplayChartMarkers(
         after.long = Math.max(0, after.long + delta.long);
       }
     }
-    const actionLabel = actionLabelForExecution(execution, before, after);
+    const actionLabel = allocated.has(execution.id) ? "配售" : actionLabelForExecution(execution, before, after);
     stateByScope.set(stateKey, after);
     const price = fact.candle
       ? execution.side === "buy" ? fact.candle.low : fact.candle.high
@@ -201,13 +212,13 @@ export function buildPreparedReplayChartMarkers(
 
   const markers = [
     ...executionMarkers,
-    ...[...new Map(positionEvents.map((event) => [event.id, event])).values()]
-      .filter((event) => event.kind === "ipo" && event.quantity && event.displayTimePolicy === "session-open")
+    ...allocations.filter(event => !covered.has(event.id))
       .map((event): ReplayChartMarker | null => {
-        const candleTime = displayTimeForCandle(validChartCandles, {
-          at: event.date,
-          policy: event.displayTimePolicy,
-        });
+        // Do not move a missing IPO date to a different session in the same month.
+        const candleTime = validChartCandles.find(candle => {
+          const dates = candle.tradingDates?.length ? candle.tradingDates : [candle.time.slice(0, 10)];
+          return dates.some(date => date === event.date || (event.date.length === 7 && date.startsWith(event.date)));
+        })?.time;
         const time = candleTime ? chartTime(candleTime) : null;
         if (time === null || !validChartTimes.has(time)) return null;
         const candle = validChartCandles.find((candidate) => candidate.time === candleTime);

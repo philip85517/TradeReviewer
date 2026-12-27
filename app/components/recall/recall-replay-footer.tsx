@@ -1,22 +1,21 @@
 "use client";
 
 import {
-  Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardPenLine, FileImage,
+  Check, StepForward, StepBack, Play, Pause, List, Camera, Ellipsis, ChevronRight, ClipboardPenLine, FileImage,
   GripVertical, History, Trash2, Undo2, X,
 } from "lucide-react";
-import { useRef, type DragEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
 import { candleKnowledgeAt, type Candle } from "../../lib/market/types";
 import { formatPrice } from "../../lib/market/format-price";
-import { calculateRecallPlan } from "../../lib/recall/plans";
 import type { projectRecallSplitUnits } from "../../lib/recall/split-valuation";
 import type { RecallDecision, RecallDocument, RecallPhase, RecallPlanInput, RecallSnapshot } from "../../lib/recall/types";
 import type { PositionLedgerSnapshot } from "../../lib/replay/position-ledger";
 import { executionFeeCurrency, type Instrument, type TradeEpisode, type TradeExecution } from "../../lib/trades/types";
-import { executionLabel, fee, formatMarketCursor, money, snapshotOwnerLabel, unmatchedSnapshotReason } from "./recall-format";
-import { compactRecallDerivedNumber } from "./recall-plan-sidebar";
+import { executionLabel, fee, formatMarketCursor, money, snapshotMarketTime, snapshotOwnerLabel } from "./recall-format";
 import { RecallStoryboard } from "./recall-storyboard";
 import { currentDecisionExecution } from "./recall-working-graph";
 import type { CompletionAction, RecallCompletionStatus } from "./use-recall-completion";
+import "./recall-b-footer.css";
 
 const completionMessage: Record<Exclude<RecallCompletionStatus, "idle">, string> = {
   preparing: "正在生成复盘图…",
@@ -58,8 +57,13 @@ type RecallReplayFooterProps = {
     nextDecision: () => void;
     toggleHistory: () => void;
     returnToPreEntry: () => void;
+    enterPostReview: () => void;
   };
   panels: {
+    navOpen: boolean;
+    toggleNavigation: (keyboard?: boolean) => void;
+    speed: number;
+    setSpeed: (value: number) => void;
     desktopPanels: boolean;
     planOpen: boolean;
     moreOpen: boolean;
@@ -80,7 +84,6 @@ type RecallReplayFooterProps = {
     revealedExecutionIds: ReadonlySet<string>;
     currentDecision?: RecallDecision;
     selectedDecisionId: string | null;
-    decisionNumber: number;
     planInput: RecallPlanInput | null;
     position: PositionLedgerSnapshot;
     positionProjection: ReturnType<typeof projectRecallSplitUnits>;
@@ -92,18 +95,23 @@ type RecallReplayFooterProps = {
   };
   records: {
     document: RecallDocument;
+    /** Only snapshots at or before the replay boundary. Never derive display from document.snapshots. */
+    visibleSnapshots: RecallSnapshot[];
     saveStatus: string;
     decisionSnapshotCount: number;
     hasGlobalSnapshot: boolean;
     deletedNotice: boolean;
     editingSnapshotId: string | null;
     snapshotEditDirty: boolean;
-    snapshotUnmatched: boolean;
+    snapshotBlockReason?: string;
     storyboardDisabled: boolean;
     completionDisabled: boolean;
+    completionIssue?: string | null;
+    locateMissing?: () => void;
     completionStatus: RecallCompletionStatus;
     onChangeDocument: (next: RecallDocument) => void;
-    retain: () => void;
+    retain: () => Promise<string | undefined>;
+    canSeeSnapshot: (snapshot: RecallSnapshot) => boolean;
     updateSnapshot: () => void;
     leaveSnapshotEdit: () => void;
     editSnapshot: (snapshot: RecallSnapshot) => void;
@@ -120,15 +128,15 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
     marketIssue, fillBeforeFirstClose, rewind, togglePlaying, nextBar, nextDecision, toggleHistory, returnToPreEntry,
   } = playback;
   const {
-    desktopPanels, planOpen, moreOpen, statsOpen, planToggleRef, togglePlan, toggleMore, closeStats, replayCutoff, recordLabel,
+    planOpen, moreOpen, statsOpen, planToggleRef, recordLabel, togglePlan, toggleMore, closeStats,
   } = panels;
   const {
     episodeId, instrument, displayEpisode, chartExecutions, executionCount, revealedExecutionIds, currentDecision,
-    selectedDecisionId, decisionNumber, planInput, position, positionProjection, missingCapture, directionUncertain,
+    selectedDecisionId, position, positionProjection, missingCapture, directionUncertain,
     quantityAvailable, pnlAvailable, latestCandle,
   } = observation;
   const {
-    document, saveStatus, decisionSnapshotCount, hasGlobalSnapshot, deletedNotice, editingSnapshotId, snapshotEditDirty, snapshotUnmatched, storyboardDisabled, completionDisabled, completionStatus,
+    document, visibleSnapshots, saveStatus, deletedNotice, editingSnapshotId, snapshotEditDirty, snapshotBlockReason, storyboardDisabled, completionDisabled, completionStatus, completionIssue,
     onChangeDocument, retain, updateSnapshot, leaveSnapshotEdit, editSnapshot, removeSnapshot, undoDeleteSnapshot,
     onSnapshotDrop, complete,
   } = records;
@@ -137,13 +145,53 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
   // reservation/deduplication guard; aria-disabled communicates the state
   // without native disabled stealing focus after the save resolves.
   const completionButton = useRef<HTMLButtonElement>(null);
+  const moreToggleRef = useRef<HTMLButtonElement>(null);
+  const savedToggleRef = useRef<HTMLButtonElement>(null);
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [savedFilter, setSavedFilter] = useState<"all" | "owner" | RecallPhase>("all");
+  const [capturing, setCapturing] = useState(false);
+  const [receiptId, setReceiptId] = useState<string>();
+  const receipt = visibleSnapshots.find(snapshot => snapshot.id === receiptId);
+  const acknowledged = receipt && saveStatus === "已保存" && document.revision > 0;
+  const captureBusy = capturing || Boolean(receipt && saveStatus === "保存中…");
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [confirmFinish, setConfirmFinish] = useState(false);
+  const filteredSnapshots = visibleSnapshots.filter(snapshot => savedFilter === "all" ||
+    (savedFilter === "owner" ? snapshot.decisionId === selectedDecisionId : snapshot.phase === savedFilter));
+  const saveCapture = async () => {
+    if (captureBusy) return;
+    setReceiptId(undefined);
+    setCapturing(true);
+    try { setReceiptId(await retain()); } finally { setCapturing(false); }
+  };
+  useEffect(() => {
+    if (!receiptId || !acknowledged) return;
+    const timeout = window.setTimeout(() => setReceiptId(undefined), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [receiptId, acknowledged]);
+  useEffect(() => {
+    if (!savedOpen && !moreOpen) return;
+    const trigger = savedOpen ? savedToggleRef.current : moreToggleRef.current;
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || trigger?.parentElement?.contains(event.target)
+        || event.target.closest('[role="dialog"], .recall-confirm-backdrop')) return;
+      if (savedOpen) setSavedOpen(false);
+      if (moreOpen) toggleMore();
+    };
+    globalThis.document.addEventListener("pointerdown", dismiss);
+    return () => globalThis.document.removeEventListener("pointerdown", dismiss);
+  }, [savedOpen, moreOpen, toggleMore]);
+  if (!moreOpen && (confirmFinish || helpOpen)) {
+    setConfirmFinish(false);
+    setHelpOpen(false);
+  }
   const recover = (action: CompletionAction) => {
     completionButton.current?.focus();
     void complete(action);
   };
   const inFlight = completionStatus === "preparing" || completionStatus === "saving" || completionStatus === "checking";
   const needsCheck = completionStatus === "unconfirmed" || completionStatus === "retryable";
-  const completionBlocked = completionDisabled || inFlight || needsCheck || completionStatus === "conflict";
+  const completionBlocked = historyMode || completionDisabled || inFlight || needsCheck || completionStatus === "conflict";
   const snapshotEditWarning = editingSnapshotId && snapshotEditDirty
     ? "当前快照有未提交编辑，请先更新此快照或返回工作图。"
     : undefined;
@@ -171,7 +219,7 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
           .map((id) => displayEpisode.executions.find((execution) => execution.id === id))
           .filter((execution): execution is TradeExecution => execution !== undefined && revealedExecutionIds.has(execution.id))
           .map(executionLabel)
-          .join(" · ") || `决策 ${decisionNumber}`
+          .join(" · ") || recordLabel
       : currentDecision
         ? recordLabel
         : "选择一笔成交";
@@ -180,15 +228,13 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
     : marketIssue === "failed" ? "行情读取失败，请重新读取行情。"
     : "本地暂无行情数据，请检查或补齐行情。";
   const atReplayEnd = revealedCount >= candleCount;
-  const replayControlReason = historyMode
+  const replayControlReason = !candleCount ? emptyMarketReason : historyMode
     ? "完整历史查看中；返回回放后才能继续揭示。"
     : editingSnapshotId
       ? "正在编辑快照；返回工作图后才能继续揭示。"
       : phase === "post-review"
         ? `事后复盘已揭示完整历史；可回到${preEntryLabel}保留计划、快照和后续补记。`
-        : !candleCount
-          ? emptyMarketReason
-          : !hasNextDecision && atReplayEnd
+        : !hasNextDecision && atReplayEnd
             ? `已到当前行情与决策末尾；可回到${preEntryLabel}重新检查计划。`
             : !hasNextDecision
               ? `已到最后一笔决策；可回到${preEntryLabel}重新检查计划。`
@@ -196,49 +242,74 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
   const showReplayControlReason = historyMode || Boolean(editingSnapshotId) || phase === "post-review" || atReplayEnd || !hasNextDecision;
   const reviewingEarlier = phase === "holding" && !showReplayControlReason &&
     !selectedDetailsVisible && Boolean(currentDecision?.executionIds.length);
-  const canReturnToPreEntry = phase !== "pre-entry" && !editingSnapshotId && !historyMode && (phase === "post-review" || atReplayEnd || !hasNextDecision);
-  const compactReplayPlan = sidebarPhase === "pre-entry" && planInput && (planInput.entry || planInput.initialStop || planInput.resolvedQuantity)
-    ? (() => {
-      const calculation = calculateRecallPlan(planInput);
-      const risk = calculation.initialRisk.value
-        ? `风险 ${calculation.initialRisk.value}${calculation.initialRisk.currency ? ` ${calculation.initialRisk.currency}` : ""}`
-        : "风险待补充";
-      return { risk, expectedR: calculation.expectedR.value };
-    })()
-    : null;
-  const compactReplaySummary = sidebarPhase === "holding"
-    ? `持仓 ${quantityAvailable ? position.quantity : "待核对"}`
-    : sidebarPhase === "post-review"
-      ? `历史已揭示 · 持仓 ${quantityAvailable ? position.quantity : "待核对"}`
-      : (() => {
-        if (!compactReplayPlan) return "计划待记录";
-        const expectedR = compactReplayPlan.expectedR ? `${compactRecallDerivedNumber(compactReplayPlan.expectedR)}R` : "预期R待补充";
-        return `计划 · ${expectedR} / ${compactReplayPlan.risk}`;
-      })();
-  const compactReplaySummaryTitle = compactReplayPlan?.expectedR
-    ? `计划 · ${compactReplayPlan.expectedR}R / ${compactReplayPlan.risk}`
-    : compactReplaySummary;
-  const retainedCount = document.snapshots.filter(snapshot => snapshot.decisionId === selectedDecisionId).length;
-  const retainedLabel = `${selectedLabel} · 已留存 ${retainedCount} 份快照 · ${saveStatus}`;
-  const recordsLabel = document.snapshots.length === 0
+  const canReturnToPreEntry = phase !== "pre-entry" && !editingSnapshotId && !historyMode;
+  const fullyExited = phase === "holding" && !historyMode && !editingSnapshotId &&
+    !hasNextDecision && executionCount > 0 && revealedExecutionIds.size === executionCount &&
+    !directionUncertain && quantityAvailable && Number(position.quantity) === 0 && displayEpisode.status === "closed";
+  const visibleSnapshotCount = visibleSnapshots.length;
+  const visibleHasGlobalSnapshot = visibleSnapshots.some(snapshot => snapshot.decisionId === "global");
+  const visibleDecisionSnapshotCount = visibleSnapshots.filter(snapshot => snapshot.decisionId !== "global").length;
+  const retainedCount = visibleSnapshots.filter(snapshot => snapshot.decisionId === selectedDecisionId).length;
+  const retainedLabel = currentDecision && !currentDecision.executionIds.length
+    ? `原决策待重新关联 · ${saveStatus}`
+    : `${selectedLabel} · 已留存 ${retainedCount} 份快照 · ${saveStatus}`;
+  const recordsLabel = visibleSnapshotCount === 0
     ? "暂无已留存快照"
-    : `共 ${document.snapshots.length} 份已留存快照`;
-  const stageSnapshotCount = decisionSnapshotCount;
-  const globalSnapshotCount = document.snapshots.length - decisionSnapshotCount;
-  const completionSnapshotCount = document.snapshots.length + (hasGlobalSnapshot ? 0 : 1);
+    : `共 ${visibleSnapshotCount} 份已留存快照`;
+  const stageSnapshotCount = visibleDecisionSnapshotCount;
+  const globalSnapshotCount = visibleSnapshotCount - visibleDecisionSnapshotCount;
+  const completionSnapshotCount = visibleSnapshotCount + (visibleHasGlobalSnapshot ? 0 : 1);
   const completionSnapshotSummary = `共 ${stageSnapshotCount + globalSnapshotCount} 张（阶段 ${stageSnapshotCount} · 全局总结 ${globalSnapshotCount}）`;
   const completionActionPrefix = document.status === "needs-confirmation"
     ? "确认后生成新完成版本 · "
     : document.status === "completed" && !completionDisabled
       ? "完成后生成新版本 · "
       : "";
-  const completionPreview = hasGlobalSnapshot
+  const completionPreview = visibleSnapshotCount !== document.snapshots.length && !completionDisabled
+    ? `当前进度可见 ${visibleSnapshotCount} 张。确认后会显示完整行情并保存全局总结。`
+    : visibleHasGlobalSnapshot
     ? completionDisabled
       ? `已完成 · ${completionSnapshotSummary} · 编辑后可再次完成`
       : `${completionActionPrefix}更新全局总结图 · 共 ${completionSnapshotCount} 张`
-    : `${completionActionPrefix}新增全局总结图 · 共 ${document.snapshots.length} → ${completionSnapshotCount} 张`;
+    : `${completionActionPrefix}新增全局总结图 · 共 ${visibleSnapshotCount} → ${completionSnapshotCount} 张`;
   const visibleExecution = chartExecutions.at(-1);
   const showFirstCloseHint = fillBeforeFirstClose && !reviewingEarlier && !showReplayControlReason;
+
+  const railPhaseLabel = phase === "pre-entry" ? preEntryLabel : phase === "holding" ? "持仓中" : "事后复盘";
+  const emptyMarketLabel = marketIssue === "denied" ? "无权限" : marketIssue === "failed" ? "读取失败" : "暂无行情";
+  const railPlaybackLabel = !candleCount ? emptyMarketLabel : historyMode ? "完整历史" : playing ? "播放中" : atReplayEnd ? "回放结束" : "已暂停";
+  const returnTitle = canReturnToPreEntry
+    ? `回到${preEntryLabel}：恢复入场前图表与记录上下文，不清除已看后续信息`
+    : phase === "pre-entry"
+      ? `当前已在${preEntryLabel}`
+      : replayControlReason;
+
+  useEffect(() => {
+    if (!savedOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || globalThis.document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSavedOpen(false);
+      window.requestAnimationFrame(() => savedToggleRef.current?.focus());
+    };
+    globalThis.document.addEventListener("keydown", onKeyDown, true);
+    return () => globalThis.document.removeEventListener("keydown", onKeyDown, true);
+  }, [savedOpen]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || globalThis.document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (confirmFinish) { setConfirmFinish(false); completionButton.current?.focus(); return; }
+      toggleMore();
+      window.requestAnimationFrame(() => moreToggleRef.current?.focus());
+    };
+    globalThis.document.addEventListener("keydown", onKeyDown, true);
+    return () => globalThis.document.removeEventListener("keydown", onKeyDown, true);
+  }, [moreOpen, toggleMore, confirmFinish]);
 
   const replayLocked = phase === "post-review" || historyMode || Boolean(editingSnapshotId);
   const pnlClass = directionUncertain
@@ -251,55 +322,119 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
     : settlementCurrencyMismatch ? "币种待换算" : "历史不完整";
 
   return <>
-    <div className="recall-replay-bar">
-      <div className="recall-position-strip recall-replay-bar__primary">
-        <div><span className={`live-dot${historyMode ? "" : " playing"}`} /><strong title={selectedLabel}>{historyMode ? "完整历史" : "逐步"} · {recordLabel}</strong>{!desktopPanels && replayCutoff}</div>
-        <span className="recall-replay-summary" aria-label={compactReplaySummaryTitle} title={compactReplaySummaryTitle}>{compactReplaySummary}</span>
+    <div className="recall-replay-bar recall-b-footer">
+      <div className="recall-rail-left" aria-label="回放状态">
+        <button type="button" className="recall-trades" aria-label={panels.navOpen ? "收起交易列表" : "展开交易列表"} aria-controls="recall-ledger" aria-expanded={panels.navOpen} onClick={event => panels.toggleNavigation(event.detail === 0)}>
+          <List size={17}/><span>交易列表</span><ChevronRight size={14} className="recall-trades__arrow" aria-hidden="true" />
+        </button>
+        <button type="button" className="recall-return-pre-entry" onClick={returnToPreEntry} disabled={!canReturnToPreEntry} aria-label={`回到${preEntryLabel}`} title={returnTitle}>
+          <Undo2 size={15} /><span>回到入场前</span>
+        </button>
+        <div className="recall-rail-status" title={`${railPhaseLabel} · ${railPlaybackLabel}`}>
+          <span className={`live-dot${playing && !historyMode ? " playing" : ""}`} aria-hidden="true" />
+          <span>{railPlaybackLabel}</span>
+        </div>
       </div>
 
       <div className="recall-controls recall-replay-bar__primary" aria-label="回放控制">
-        <button type="button" aria-label="上一根 K 线"
+        <button type="button" className="recall-replay-prev" aria-label="上一根 K 线"
           disabled={replayLocked || revealedCount === 0}
-          title={editingSnapshotId || historyMode || phase === "post-review" || !candleCount ? replayControlReason : !revealedCount ? "已到可用行情起点" : undefined} onClick={rewind}><ChevronLeft size={17} />上一根</button>
-        <button type="button" className={playing ? "active" : ""} onClick={togglePlaying}
+          title={editingSnapshotId || historyMode || phase === "post-review" || !candleCount ? replayControlReason : !revealedCount ? "已到可用行情起点" : undefined} onClick={rewind}><StepBack size={17} /></button>
+        <button type="button" className="recall-play recall-replay-play" aria-label={playing ? "暂停" : "播放"} onClick={togglePlaying}
           disabled={replayLocked || atReplayEnd}
-          title={editingSnapshotId || atReplayEnd ? replayControlReason : undefined} aria-pressed={playing}>{playing ? "暂停" : "播放"}</button>
-        <button type="button" onClick={nextBar} disabled={replayLocked || atReplayEnd} title={editingSnapshotId || atReplayEnd ? replayControlReason : undefined}><ChevronDown size={17} />下一根 K 线</button>
-        <button type="button" className="primary" onClick={nextDecision}
+          title={editingSnapshotId || atReplayEnd ? replayControlReason : undefined} aria-pressed={playing}>{playing ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</button>
+        <button type="button" className="recall-replay-next" aria-label="下一根 K 线" onClick={nextBar} disabled={replayLocked || atReplayEnd} title={editingSnapshotId || atReplayEnd ? replayControlReason : undefined}><StepForward size={17} /><span>下一根</span></button>
+        <select className="recall-replay-speed" aria-label="回放速度" value={panels.speed} onChange={e => panels.setSpeed(Number(e.target.value))}>
+          {[0.5, 1, 2].map(speed => <option key={speed} value={speed}>{speed}×</option>)}
+        </select>
+        {fullyExited ? <button type="button" className="primary recall-replay-decision" onClick={playback.enterPostReview}
+          title="已全部平仓，进入事后复盘将展示完整历史"><ChevronRight size={17} />事后复盘</button>
+          : <button type="button" className="primary recall-replay-decision" onClick={nextDecision}
           disabled={replayLocked || !hasNextDecision}
-          title={editingSnapshotId || !hasNextDecision ? replayControlReason : undefined}><ChevronRight size={17} />下一笔决策</button>
+          title={editingSnapshotId || !hasNextDecision ? replayControlReason : undefined}><ChevronRight size={17} />下一笔决策</button>}
+      </div>
+      <div className="recall-capture recall-rail-actions">
         {editingSnapshotId ? <>
-          <button type="button" className="primary" onClick={() => void updateSnapshot()}><FileImage size={15} />更新此快照</button>
-          <button type="button" onClick={leaveSnapshotEdit}><X size={15} />返回工作图</button>
+          <button type="button" className="primary recall-save-snapshot" onClick={() => void updateSnapshot()}><FileImage size={15} /><span>更新此快照</span></button>
+          <button type="button" className="recall-leave-snapshot" onClick={leaveSnapshotEdit}><X size={15} /><span>返回工作图</span></button>
         </> : <>
-          <button type="button" className="primary" onClick={() => void retain()} disabled={!selectedDecisionId || historyMode || snapshotUnmatched}
-            aria-label="留存当前快照"
-            aria-describedby={snapshotUnmatched ? "recall-snapshot-unmatched-help" : "recall-retained-count"}
-            title={snapshotUnmatched ? unmatchedSnapshotReason : retainedLabel}>
-            留存当前快照
-            <span className="recall-retained-count" aria-hidden="true">本笔 {retainedCount} 份</span>
+          <button type="button" className="primary recall-save-snapshot" onClick={() => void saveCapture()} aria-busy={captureBusy} disabled={captureBusy || !selectedDecisionId || historyMode || Boolean(snapshotBlockReason)}
+            aria-label="保存快照"
+            aria-describedby={snapshotBlockReason ? "recall-snapshot-unmatched-help" : "recall-retained-count"}
+            title={snapshotBlockReason ?? retainedLabel}>
+            <Camera size={17}/><span>保存快照</span>
           </button>
+          {acknowledged && !savedOpen && !moreOpen && <div className="recall-saved-receipt" role="status">
+            已保存到{snapshotOwnerLabel(document.decisions, receipt.decisionId)} · 第 {visibleSnapshots.filter(item => item.decisionId === receipt.decisionId).indexOf(receipt) + 1} 张
+            <button type="button" onClick={() => { setReceiptId(undefined); editSnapshot(receipt); }}>查看</button>
+          </div>}
           <span className="sr-only" id="recall-retained-count" role="status">{retainedLabel}</span>
-          {snapshotUnmatched && <span id="recall-snapshot-unmatched-help" className="sr-only">{unmatchedSnapshotReason}</span>}
+          {snapshotBlockReason && <span id="recall-snapshot-unmatched-help" className="sr-only">{snapshotBlockReason}</span>}
+          <div className="recall-saved" data-open={savedOpen ? "true" : "false"}>
+            <button ref={savedToggleRef} type="button" className="recall-saved-toggle" aria-label={`已存 ${visibleSnapshotCount} 张快照`} aria-expanded={savedOpen} aria-controls={`recall-saved-body-${episodeId}`} onClick={() => { if (moreOpen) toggleMore(); setSavedFilter("all"); setSavedOpen(open => !open); }} title="查看当前可见范围内已存快照">
+              <Camera size={16}/><span>已存 {visibleSnapshotCount}</span>
+            </button>
+            <div id={`recall-saved-body-${episodeId}`} className="recall-saved-body" role="dialog" aria-label={`已存快照 · ${visibleSnapshotCount} 张`} hidden={!savedOpen}>
+              <div className="recall-more-title"><span>已存快照 · {visibleSnapshotCount} 张</span><button type="button" aria-label="关闭已存快照" onClick={() => { setSavedOpen(false); window.requestAnimationFrame(() => savedToggleRef.current?.focus()); }}><X size={17}/></button></div>
+              <div className="recall-saved-filters" role="group" aria-label="按阶段或记录筛选快照">
+                {([["all", `全部 ${visibleSnapshotCount}`], ["owner", `当前 ${retainedCount}`], ["pre-entry", "入场前"],
+                  ["holding", "持仓"], ["post-review", "事后"]] as const).map(([value, label]) =>
+                  <button key={value} type="button" aria-pressed={savedFilter === value} onClick={() => setSavedFilter(value)}>{label}</button>)}
+              </div>
+              {deletedNotice && <div className="recall-delete-notice" role="status">已删除快照<button type="button" disabled={historyMode} onClick={undoDeleteSnapshot}>撤销</button></div>}
+              {!savedOpen ? null : filteredSnapshots.length === 0 ? <p className="recall-empty">当前范围还没有快照。</p> : <ol className="recall-saved-list">
+                {filteredSnapshots.map(snapshot => {
+                  const index = visibleSnapshots.indexOf(snapshot);
+                  const owner = snapshotOwnerLabel(document.decisions, snapshot.decisionId);
+                  const time = snapshotMarketTime(snapshot, instrument.market);
+                  const cutoff = snapshot.candles.length ? `行情至 ${time.split(" · ")[0]}` : time;
+                  const cutoffId = `recall-snapshot-time-${index}`;
+                  return <li key={snapshot.id}>
+                    <button type="button" aria-label={`查看第 ${index + 1} 张快照并编辑，${owner}`} aria-describedby={cutoffId} onClick={() => { setSavedOpen(false); editSnapshot(snapshot); }} title={`编辑${owner}快照`}>
+                      <picture><img src={snapshot.imageDataUrl} alt="" loading="lazy" width={48} height={42} /></picture>
+                      <span><strong>{owner}</strong><small>{snapshotTitle(snapshot, index, preEntryLabel)}</small><small id={cutoffId} title={time}>{cutoff}</small></span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    <button className="saved-delete" type="button" disabled={historyMode} aria-label={`删除第 ${index + 1} 张快照`}
+                      onClick={() => removeSnapshot(snapshot)}><Trash2 size={15} /></button>
+                  </li>;
+                })}
+              </ol>}
+            </div>
+          </div>
         </>}
-        <button ref={planToggleRef} type="button" aria-expanded={planOpen} onClick={togglePlan}>计划侧栏</button>
+        <button ref={planToggleRef} type="button" className="recall-plan-toggle" aria-label="写复盘" aria-expanded={planOpen} onClick={togglePlan} title="写复盘"><ClipboardPenLine size={16}/><span>写复盘</span></button>
       </div>
 
-      <div className="recall-replay-more" data-open={moreOpen ? "true" : "false"} aria-label="更多记录与完成">
+      <div className="recall-replay-more" data-open={moreOpen ? "true" : "false"} aria-label="更多操作">
         <button
           type="button"
+          ref={moreToggleRef}
           className="recall-replay-more__summary"
-          aria-label="更多 / 记录"
+          aria-label="更多"
           aria-expanded={moreOpen}
           aria-controls={`recall-replay-more-body-${episodeId}`}
           aria-describedby={`recall-replay-more-summary-${episodeId}`}
-          title={`更多 / 记录 · ${recordsLabel}`}
-          onClick={toggleMore}
-        ><span>更多 / 记录</span><span className="recall-replay-more__count" aria-hidden="true">共 {document.snapshots.length} 份</span></button>
+          title={`更多操作 · ${recordsLabel}`}
+          onClick={() => { setSavedOpen(false); toggleMore(); }}
+        ><Ellipsis size={18}/><span>更多</span></button>
         <span className="sr-only" id={`recall-replay-more-summary-${episodeId}`}>{recordsLabel}</span>
         <div id={`recall-replay-more-body-${episodeId}`} className="recall-replay-more__body" hidden={!moreOpen}>
-          <div className="recall-replay-bar__secondary" aria-label="更多回放与记录动作">
-            <button type="button" onClick={toggleHistory} className={historyMode ? "active" : ""} disabled={Boolean(editingSnapshotId)} title={editingSnapshotId ? replayControlReason : undefined}>{historyMode ? <Undo2 size={15} /> : <History size={15} />}{historyMode ? "返回回放" : "完整历史"}</button>
+          <div className="recall-more-title">更多操作<button type="button" aria-label="关闭更多操作" onClick={() => { toggleMore(); window.requestAnimationFrame(() => moreToggleRef.current?.focus()); }}><X size={17}/></button></div>
+          <span className="recall-more-label">回放</span>
+          <div className="recall-menu-actions" role="group" aria-label="更多回放与记录动作">
+            <button type="button" onClick={toggleHistory} className={historyMode ? "active" : ""} disabled={Boolean(editingSnapshotId)} title={editingSnapshotId ? replayControlReason : undefined}>{historyMode ? <Undo2 size={15} /> : <History size={15} />}{historyMode ? "返回回放" : "查看完整历史"}</button>
+            <span className="recall-more-label">复盘</span>
+            <details className="recall-snapshot-panel recall-replay-more__panel" aria-label="三阶段代表图">
+              <summary>选择总结用图</summary>
+              {moreOpen && <RecallStoryboard market={instrument.market} executions={chartExecutions}
+                document={document}
+                visibleSnapshots={visibleSnapshots}
+                canSeeSnapshot={records.canSeeSnapshot}
+                disabled={historyMode || storyboardDisabled}
+                onChangeDocument={onChangeDocument}
+              />}
+            </details>
             <button
               type="button"
               ref={completionButton}
@@ -307,14 +442,20 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
               data-completion-status={completionStatus}
               onClick={() => {
                 if (completionBlocked) return;
-                void complete();
+                setConfirmFinish(true);
               }}
               aria-disabled={completionBlocked}
               aria-busy={inFlight}
-            ><Check size={15} />保存并完成回合复盘</button>
+            ><Check size={15} />完成本次复盘…</button>
             <span className="recall-completion-preview" role="status">
-              {completionPreview}
+              {historyMode ? "请先返回回放再完成复盘" : completionIssue ?? completionPreview}
             </span>
+            {!historyMode && records.locateMissing && <button type="button" onClick={records.locateMissing}>定位缺少快照的决策</button>}
+            {confirmFinish && <div className="recall-completion-check" role="group" aria-label="确认完成复盘">
+              <p>请检查入场前、持仓、事后的总结用图。确认后将显示完整历史，保存全局总结图并生成新的完成版本。</p>
+              <button type="button" onClick={() => setConfirmFinish(false)}>取消</button>
+              <button type="button" disabled={completionBlocked} onClick={() => { setConfirmFinish(false); void complete(); }}>保存并完成回合复盘</button>
+            </div>}
             {completionStatus !== "idle" && <span className="recall-completion-progress" role="status" aria-live="polite">
               {completionMessage[completionStatus]}
             </span>}
@@ -331,15 +472,6 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
             </div>}
           </div>
 
-          <details className="recall-snapshot-panel recall-replay-more__panel" aria-label="三阶段代表图">
-            <summary>三阶段代表图</summary>
-            <RecallStoryboard
-              document={document}
-              disabled={storyboardDisabled}
-              onChangeDocument={onChangeDocument}
-            />
-          </details>
-
           <details
             className="recall-snapshot-panel recall-replay-more__panel"
             aria-label="阶段快照"
@@ -352,24 +484,24 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
               }
             }}
           >
-            <summary>全部记录与快照（{document.snapshots.length}）</summary>
-            <div className="recall-panel-heading"><div><strong>阶段快照</strong><small>{decisionSnapshotCount} 份决策快照{hasGlobalSnapshot ? " · 1 份全局总结" : ""}</small></div><span role="status">{snapshotEditWarning ?? saveStatus}</span></div>
-            {deletedNotice && <div className="recall-delete-notice" role="status"><Undo2 size={14} />快照已删除<button type="button" onClick={undoDeleteSnapshot}>撤销</button></div>}
-            {document.snapshots.length === 0 ? <p className="recall-empty">选中一笔成交，在图表上完成标注后留存快照。</p> : <ol className="recall-snapshot-list">
-              {document.snapshots.map((snapshot, index) => {
+            <summary>全部记录与快照（{visibleSnapshotCount}）</summary>
+            <div className="recall-panel-heading"><div><strong>阶段快照</strong><small>{stageSnapshotCount} 份决策快照{visibleHasGlobalSnapshot ? " · 1 份全局总结" : ""}</small></div><span role="status">{snapshotEditWarning ?? saveStatus}</span></div>
+            {deletedNotice && <div className="recall-delete-notice" role="status"><Undo2 size={14} />快照已删除<button type="button" disabled={historyMode} onClick={undoDeleteSnapshot}>撤销</button></div>}
+            {!moreOpen ? null : visibleSnapshots.length === 0 ? <p className="recall-empty">选中一笔成交，在图表上完成标注后留存快照。</p> : <ol className="recall-snapshot-list">
+              {visibleSnapshots.map((snapshot, index) => {
                 const owner = snapshotOwnerLabel(document.decisions, snapshot.decisionId);
                 const deleteWarning = editingSnapshotId === snapshot.id ? snapshotEditWarning : undefined;
-                return <li key={snapshot.id} draggable
+                return <li key={snapshot.id} draggable={!historyMode}
                   onDragStart={(event) => event.dataTransfer.setData("text/recall-snapshot", snapshot.id)}
                   onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => onSnapshotDrop(event, snapshot.id)}
+                  onDrop={(event) => !historyMode && onSnapshotDrop(event, snapshot.id)}
                   className={editingSnapshotId === snapshot.id ? "editing" : ""}>
                   <span className="recall-drag-handle" aria-hidden="true"><GripVertical size={16} /></span>
                   <span className="recall-snapshot-owner"><strong>{owner}</strong><small>{snapshotTitle(snapshot, index, preEntryLabel)} · {snapshot.drawings.filter((drawing) => drawing.tool === "text").length} 段文字</small></span>
                   <span className="recall-snapshot-actions">
                     <button type="button" aria-label={`编辑${owner}快照`} disabled={Boolean(snapshotEditWarning)}
                       title={snapshotEditWarning ?? `编辑${owner}快照`} onClick={() => editSnapshot(snapshot)}><ClipboardPenLine size={14} />编辑</button>
-                    <button type="button" aria-label={`删除${owner}快照`} disabled={Boolean(deleteWarning)}
+                    <button type="button" aria-label={`删除${owner}快照`} disabled={historyMode || Boolean(deleteWarning)}
                       title={deleteWarning ?? `删除${owner}快照`} onClick={() => removeSnapshot(snapshot)}><Trash2 size={14} /></button>
                   </span>
                 </li>;
@@ -377,17 +509,21 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
             </ol>}
           </details>
 
+          <span className="recall-more-label">帮助</span>
+          <button type="button" className="recall-inline-help" aria-expanded={helpOpen} onClick={() => setHelpOpen(open => !open)}>操作说明</button>
+          {helpOpen && <p className="recall-help-copy">← → 逐根回放，空格播放或暂停。L 查看成交，R 写复盘。保存快照会记录当前图表和标注，可从「已存」找回。按 ? 查看全部快捷键。</p>}
           {selectedExecution && sidebarPhase !== "pre-entry" && <p className="recall-selected-fill"><span>当前决策首笔成交</span> {executionLabel(selectedExecution)} · 成交事实来自导入记录</p>}
         </div>
       </div>
 
-      {(showReplayControlReason || canReturnToPreEntry || reviewingEarlier || showFirstCloseHint) && <div className="recall-replay-bar__secondary" role="status">
+      {(showReplayControlReason || reviewingEarlier || showFirstCloseHint) && <div
+        className={showReplayControlReason && candleCount > 0 ? "sr-only" : "recall-replay-bar__secondary"}
+        role="status">
         {showFirstCloseHint && <span className="recall-control-note recall-earlier-note">点击「下一根 K 线」查看首根收盘价。</span>}
         {reviewingEarlier && <span className="recall-control-note recall-earlier-note">
           当前回看位置早于所选的决策。{visibleExecution ? "用「选择」工具点击图中已揭示的成交可切换决策。" : "推进回放后可查看成交。"}
         </span>}
         {showReplayControlReason && <span className="recall-control-note">{replayControlReason}</span>}
-        {canReturnToPreEntry && <button type="button" className="recall-return-pre-entry" onClick={returnToPreEntry}>回到{preEntryLabel}</button>}
       </div>}
     </div>
 

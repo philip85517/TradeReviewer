@@ -1,10 +1,9 @@
-import { useCallback, useEffect, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, type RefObject } from "react";
 import type { DrawingHistory } from "../../lib/chart/drawing-commands";
 import type { Timeframe } from "../../lib/market/types";
 import type { RecallPhase } from "../../lib/recall/types";
 import { revealRecallHistory, type RecallReplayCursor } from "../../lib/replay/recall-replay";
 import { nowIso, touchRecallDraft, upsertDecisionDraft } from "./recall-draft";
-import type { RecallPanelAction } from "./recall-panel-state";
 import { cloneDrawings } from "./recall-snapshot";
 import {
   decisionForExecution, mapCursorToTimeframe, marketRevealCursor, matchingTimeframeViews,
@@ -36,7 +35,7 @@ type PlaybackOptions = Pick<RecallWorkspaceProps, "episode" | "importedTimelineC
     editingSnapshotId: string | null;
     historyMode: boolean;
     playing: boolean;
-    desktopPanels: boolean;
+    speed?: number;
     setPhase: (phase: RecallPhase) => void;
     setReplay: (replay: RecallReplayCursor) => void;
     setTimeframe: (timeframe: Timeframe) => void;
@@ -45,18 +44,16 @@ type PlaybackOptions = Pick<RecallWorkspaceProps, "episode" | "importedTimelineC
     setHistoryMode: (history: boolean) => void;
     setSnapshotEditDirty: (dirty: boolean) => void;
     setPhaseResolutionNotice: (notice: string) => void;
-    openPlanAndCloseMore: () => void;
-    updateRecallPanelState: (action: RecallPanelAction) => void;
   };
 
 export function useRecallPlayback({
   allCandles, currentExecutions, document, phase, replay, timeframe, timeframeAvailability,
   importedTimelineCandles, candlesByTimeframe, selectedDecisionId, editingSnapshotId,
-  historyMode, playing, desktopPanels, frozenExecutionOrder, episode, setDocument, setPhase,
+  historyMode, playing, speed, frozenExecutionOrder, episode, setDocument, setPhase,
   setReplay, setTimeframe, setSelectedDecisionId, setPlaying, setHistoryMode,
   setSnapshotEditDirty, setWorking, eventReplaySource, requestReveal,
   drawingHistoryRef, activeContextModeRef, historyReplayBackupRef, historyBackupTimeframeRef,
-  timeframeViewsRef, openPlanAndCloseMore, updateRecallPanelState, markDirty, onTimeframeChange,
+  timeframeViewsRef, markDirty, onTimeframeChange,
   readWorkingViewport, historyWindowsRef, setPhaseResolutionNotice,
   pendingViewportGraphRef, globalWorkingContextRef, stageWorkingContextsRef,
 }: PlaybackOptions) {
@@ -86,10 +83,12 @@ export function useRecallPlayback({
           phaseContexts: { ...current.working.phaseContexts, "pre-entry": preEntryContext },
         },
       }) : current);
-      if (desktopPanels) openPlanAndCloseMore();
       setWorking(next, firstDecision.id);
       return;
     }
+    // Decision navigation is an explicit positioning action. It must not
+    // leave automatic playback running while the destination is projected.
+    setPlaying(false);
     const next = eventReplaySource().nextDecision(document.decisions, replay);
     const nextDecisionId = decisionForExecution(document, next.executionCursor) ?? selectedDecisionId;
     // “下一笔” changes the record object as well as the replay boundary. Keep
@@ -97,13 +96,12 @@ export function useRecallPlayback({
     // as the newly selected decision's working context for reload/navigation.
     if (!editingSnapshotId && nextDecisionId && nextDecisionId !== "global") activeContextModeRef.current = "decision";
     setSelectedDecisionId(nextDecisionId ?? null);
-    if (desktopPanels) openPlanAndCloseMore();
     setWorking(next, nextDecisionId ?? null);
   }, [
-    activeContextModeRef, readWorkingViewport, currentExecutions, desktopPanels, document, drawingHistoryRef,
-    editingSnapshotId, eventReplaySource, frozenExecutionOrder, historyMode, openPlanAndCloseMore, phase,
+    activeContextModeRef, readWorkingViewport, currentExecutions, document, drawingHistoryRef,
+    editingSnapshotId, eventReplaySource, frozenExecutionOrder, historyMode, phase,
     replay, selectedDecisionId, setDocument, setPhase, setPhaseResolutionNotice, setSelectedDecisionId,
-    setWorking, timeframe,
+    setPlaying, setWorking, timeframe,
   ]);
 
   const nextBar = useCallback(() => {
@@ -116,32 +114,40 @@ export function useRecallPlayback({
       setPhase("holding");
       setDocument(current => current ? { ...current, working: { ...current.working, phase: "holding", hasSeenFuture: true, phaseContexts: { ...current.working.phaseContexts, "pre-entry": context } } } : current);
     }
-    // Keep a newly visible execution beside the chart. A plain bar
-    // needs the chart space, but must not change the selected record.
+    // A plain bar needs the chart space, but neither a plain bar nor a newly
+    // visible execution is allowed to change the user's record-panel choice.
     const newFill = next.revealedExecutions.length > replay.revealedExecutions.length;
-    if (desktopPanels) {
-      if (newFill) openPlanAndCloseMore();
-      else updateRecallPanelState({ type: "close-plan" });
-    }
     setWorking(next);
     if (newFill || next.revealedCandles.length >= allCandles.length) setPlaying(false);
   }, [
-    allCandles, readWorkingViewport, desktopPanels, drawingHistoryRef, editingSnapshotId, eventReplaySource,
-    historyMode, openPlanAndCloseMore, phase, replay, selectedDecisionId, setDocument, setPhase, setPlaying,
-    setWorking, timeframe, updateRecallPanelState,
+    allCandles, readWorkingViewport, drawingHistoryRef, editingSnapshotId, eventReplaySource,
+    historyMode, phase, replay, selectedDecisionId, setDocument, setPhase, setPlaying, setWorking, timeframe,
   ]);
 
+  // Read the latest committed observation without rearming the clock on
+  // every chart paint, draft acknowledgement or unrelated controls update.
+  const tick = useEffectEvent(() => {
+    if (!playing || !replay || historyMode || editingSnapshotId || phase === "post-review") return;
+    if (replay.revealedCandles.length >= allCandles.length) {
+      setPlaying(false);
+      return;
+    }
+    nextBar();
+  });
+  const canTick = playing && !historyMode && !editingSnapshotId && phase !== "post-review" && Boolean(replay);
   useEffect(() => {
-    if (!playing || historyMode || editingSnapshotId || phase === "post-review" || !replay) return;
-    const timer = window.setInterval(() => {
-      if (replay.revealedCandles.length >= allCandles.length) {
-        setPlaying(false);
-        return;
-      }
-      nextBar();
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [allCandles.length, editingSnapshotId, historyMode, nextBar, phase, playing, replay, setPlaying]);
+    if (!canTick) return;
+    const timer = window.setInterval(tick, 1000 / (speed ?? 1));
+    const pause = () => setPlaying(false);
+    const onVisibility = () => { if (window.document.hidden) pause(); };
+    window.addEventListener("blur", pause);
+    window.document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("blur", pause);
+      window.document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [canTick, episode.id, setPlaying, speed]);
 
   const toggleHistory = useCallback(() => {
     if (!replay || editingSnapshotId) return;
@@ -150,15 +156,22 @@ export function useRecallPlayback({
       const selected = historyReplayBackupRef.current ?? replay;
       // A history round trip restores an observation, including a user pan
       // that deliberately left the latest bar outside the visible window.
-      const workingViewport = historyWindowsRef.current[timeframe] ?? null;
+      const original = historyBackupTimeframeRef.current;
+      const workingViewport = historyWindowsRef.current[original] ?? null;
+      setTimeframe(original);
       setHistoryMode(false);
       setReplay(selected);
       requestReveal(marketRevealCursor(selected), workingViewport);
       historyReplayBackupRef.current = null;
       return;
     }
-    setDocument(current => current ? { ...current, working: { ...current.working, hasSeenFuture: true } } : current);
-    markDirty();
+    if (document && !document.working.hasSeenFuture) {
+      setDocument(current => {
+        if (!current || current.working.hasSeenFuture) return current;
+        return { ...current, working: { ...current.working, hasSeenFuture: true } };
+      });
+      markDirty();
+    }
     // Keep the actual zoom from just before opening history, including
     // windows for other periods if the user navigates away inside history.
     const viewport = readWorkingViewport();
@@ -176,7 +189,7 @@ export function useRecallPlayback({
     allCandles, currentExecutions, document, editingSnapshotId, historyBackupTimeframeRef, historyMode,
     historyWindowsRef, phase, readWorkingViewport, selectedDecisionId,
     historyReplayBackupRef, markDirty, replay, requestReveal, setDocument, setHistoryMode, setPlaying,
-    setReplay, timeframe,
+    setReplay, setTimeframe, timeframe,
   ]);
 
   const changeTimeframe = useCallback((nextTimeframe: Timeframe) => {
@@ -200,14 +213,10 @@ export function useRecallPlayback({
       if (source?.logicalRange) windows[timeframe] = source;
     }
     const target = mapped.revealedCandles.length ? windows[nextTimeframe] : undefined;
-    if (historyMode && !editingSnapshotId && historyReplayBackupRef.current) {
-      historyReplayBackupRef.current = mapCursorToTimeframe(historyReplayBackupRef.current, currentExecutions, nextCandles);
-      historyBackupTimeframeRef.current = nextTimeframe;
-    }
     setTimeframe(nextTimeframe);
     setReplay(mapped);
     requestReveal(marketRevealCursor(mapped), target ?? null);
-    onTimeframeChange?.(nextTimeframe);
+    if (!historyMode) onTimeframeChange?.(nextTimeframe);
     if (!historyMode && !editingSnapshotId) {
       const stageDecisionId = activeContextModeRef.current === "decision" && selectedDecisionId && selectedDecisionId !== "global"
         ? selectedDecisionId

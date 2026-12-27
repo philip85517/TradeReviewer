@@ -20,9 +20,21 @@ export function useFullscreen(
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const updateFullscreen = () => setIsFullscreen(document.fullscreenElement === targetRef.current);
+    const updateFullscreen = () => setIsFullscreen(Boolean(targetRef.current && document.fullscreenElement === targetRef.current));
+    function exitOnEscape(event: KeyboardEvent) {
+      const target = targetRef.current;
+      if (!target || document.fullscreenElement !== target || event.key !== "Escape"
+        || event.defaultPrevented || event.isComposing || target.querySelector('[aria-modal="true"], [role="dialog"]:not([hidden])')) return;
+      void document.exitFullscreen().catch(() => {
+        if (document.fullscreenElement === target) setError("无法退出全屏");
+      });
+    }
+    window.addEventListener("keydown", exitOnEscape);
     document.addEventListener("fullscreenchange", updateFullscreen);
-    return () => document.removeEventListener("fullscreenchange", updateFullscreen);
+    return () => {
+      window.removeEventListener("keydown", exitOnEscape);
+      document.removeEventListener("fullscreenchange", updateFullscreen);
+    };
   }, [targetRef]);
 
   return {

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { planValidationMessage } from './recall-plan-validation';
 import { RecallPlanSidebar, emptyRecallPlanInput } from './recall-plan-sidebar';
 afterEach(cleanup);
 it('leaves unknown prices blank and preserves invalid decimal text with an error', () => {
@@ -91,6 +92,21 @@ it('keeps the three derived plan metrics legible and uses text input for currenc
  expect(screen.getByLabelText('参考资金金额')).toHaveAttribute('inputmode', 'decimal');
  expect(screen.getByLabelText('参考资金币种')).toHaveAttribute('inputmode', 'text');
  expect(screen.getByLabelText('参考资金时点')).toHaveAttribute('inputmode', 'text');
+ expect(screen.queryByText(/未填写参考资金时点/)).toBeNull();
+});
+
+it('distinguishes the requested amount from rounded exposure when capital has no timestamp', () => {
+ const input = {
+   ...emptyRecallPlanInput('USD'),
+   entry: '100',
+   sizeInputValue: '12',
+   capital: { amount: '1000', currency: 'USD', asOf: null, source: 'manual-reference' as const },
+   sizing: { quantityStep: '5', stepSource: 'manual-reference' as const, rounding: 'floor' as const, derivedUnroundedQuantity: null, roundingDelta: null },
+ };
+ render(<RecallPlanSidebar input={input} phase="pre-entry" readOnly={false} onChange={() => {}} onClose={() => {}} />);
+ expect(screen.getByText(/未填写参考资金时点/)).toBeInTheDocument();
+ expect(screen.getByText(/取整前的计划金额超过参考资金/)).toBeInTheDocument();
+ expect(screen.getByText('1000').parentElement).toHaveTextContent('1000 USD / 100%');
 });
 
 it('fails closed for an incomplete capital amount without losing the raw input', () => {
@@ -197,4 +213,14 @@ it('limits long R values to six decimals and reveals the exact value by keyboard
  expect(toggle).toHaveTextContent('≈4.681818R');
  fireEvent.click(toggle);
  expect(toggle).toHaveTextContent('4.6818181818181818182R');
+});
+
+it("explains why the budget cannot be used before its source is visible", () => {
+  expect(planValidationMessage("riskBudget: effective cutoff exceeds observed cutoff"))
+    .toBe("这笔预算依据的是后续行情。请先回放到预算注明的时间，再修改计划。");
+});
+
+it("identifies invalid sizing fields without exposing internal keys", () => {
+  expect(planValidationMessage("input.sizing: invalid sizing step or provenance")).toContain("参考数量步长必须大于 0");
+  expect(planValidationMessage("input.capital.currency: unsupported ISO currency")).toContain("参考资金币种");
 });

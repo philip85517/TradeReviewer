@@ -25,6 +25,10 @@ export type MarketDataRefreshState = {
   completed: number;
   partial: number;
   failed: number;
+  /** Number of instruments whose refresh has finished, including partial/failed results. */
+  processed?: number;
+  /** Number of instruments that can be sent through the retry flow. */
+  retryable?: number;
   current?: string;
 };
 
@@ -287,6 +291,26 @@ export function EpisodeSidebar({
   );
   const activeStepLabel =
     importSteps[activeStep]?.label ?? "准备导入";
+  const processedMarketData = marketDataRefresh.processed ??
+    marketDataRefresh.completed + marketDataRefresh.partial + marketDataRefresh.failed;
+  const marketDataTotal = Math.max(marketDataRefresh.total, processedMarketData);
+  const retryableMarketData = marketDataRefresh.retryable ?? marketDataRefresh.failed;
+  const marketDataResultLabels = [
+    `完整可用 ${marketDataRefresh.completed}`,
+    `部分可用 ${marketDataRefresh.partial}`,
+    `失败 ${marketDataRefresh.failed}`,
+  ];
+  const hasMarketDataResult = marketDataRefresh.running ||
+    processedMarketData > 0 ||
+    marketDataRefresh.completed > 0 ||
+    marketDataRefresh.partial > 0 ||
+    marketDataRefresh.failed > 0 ||
+    retryableMarketData > 0;
+  const marketDataStatusText = marketDataRefresh.running
+    ? marketDataRefresh.current
+      ? `正在处理：${marketDataRefresh.current}`
+      : "正在更新行情…"
+    : `已处理 ${processedMarketData}/${marketDataTotal}${marketDataResultLabels.length > 0 ? `，${marketDataResultLabels.join("，")}` : ""}`;
 
   return (
     <aside className="episode-sidebar">
@@ -451,30 +475,22 @@ export function EpisodeSidebar({
               size={14}
               className={marketDataRefresh.running ? "spinning" : ""}
             />
-            {marketDataRefresh.running ? "正在更新全部行情…" : "一键更新全部行情"}
+            {marketDataRefresh.running ? "正在更新行情…" : "一键更新全部行情"}
           </button>
-          {(marketDataRefresh.running || marketDataRefresh.completed > 0) && (
+          {hasMarketDataResult && (
             <p className="bulk-market-refresh-status" role="status" aria-live="polite">
-              {marketDataRefresh.running && marketDataRefresh.current
-                ? `正在处理：${marketDataRefresh.current}`
-                : `已完成 ${marketDataRefresh.completed}/${marketDataRefresh.total}`}
-              {marketDataRefresh.partial > 0
-                ? `，部分可用 ${marketDataRefresh.partial}`
-                : ""}
-              {marketDataRefresh.failed > 0
-                ? `，失败 ${marketDataRefresh.failed}`
-                : ""}
+              {marketDataStatusText}
             </p>
           )}
           {!marketDataRefresh.running &&
-            marketDataRefresh.failed > 0 &&
+            retryableMarketData > 0 &&
             onRetryFailedMarketData && (
               <button
                 type="button"
                 className="bulk-market-retry-button"
                 onClick={onRetryFailedMarketData}
               >
-                重试失败项
+                重试未更新成功的行情（{retryableMarketData}）
               </button>
             )}
         </details>

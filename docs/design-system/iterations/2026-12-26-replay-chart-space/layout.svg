@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 454" width="1060" height="454" role="img" aria-labelledby="title desc">
+  <title id="title">1440 × 900 桌面复盘空间对照</title>
+  <desc id="desc">两个相同大小的视口按三分之一比例绘制。左侧默认布局绘图区占 41.2%，右侧看图提案收起计划并合并栏位，绘图区预计占 76.9%。</desc>
+  <style>
+    text {font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;fill:#20364d;font-size:15px}
+    .title {font-size:20px;font-weight:650}
+    .area {font-size:34px;font-weight:700;fill:#fff}
+    .info {fill:#fff;font-size:17px}
+    .small {font-size:13px;fill:#394f65}
+    .note {font-size:15px;fill:#465e75}
+    .frame {fill:#e0e9f0;stroke:#abbecc}
+    .bar {fill:#c5d4e1}
+  </style>
+  <rect width="1060" height="454" rx="16" fill="#f5f8fb"/>
+  <g transform="translate(32 65)">
+    <text class="title" y="-23">当前默认布局 · 实测</text>
+    <rect width="480" height="300" class="frame"/>
+    <rect width="24" height="300" fill="#96adc2"/>
+    <rect x="24" width="456" height="35.7" class="bar"/>
+    <text x="252" y="24" text-anchor="middle">回合、管理操作、周期与阶段</text>
+    <rect x="24" y="36" width="13.3" height="264" fill="#acbfd0"/>
+    <rect x="42" y="46.7" width="16.3" height="220" class="bar"/>
+    <rect x="58.33" y="46.67" width="282.67" height="210" fill="#376492"/>
+    <g text-anchor="middle">
+      <text x="200" y="125" class="info">绘图区</text>
+      <text x="200" y="166" class="area">41.2%</text>
+      <text x="200" y="194" class="info">848 × 630</text>
+    </g>
+    <rect x="374" y="46.67" width="101.3" height="220" class="bar"/>
+    <text x="425" y="155" text-anchor="middle">计划表单</text>
+    <rect x="42" y="269" width="433.3" height="29.3" class="bar"/>
+    <text x="259" y="289" text-anchor="middle">回放与记录</text>
+    <text y="32" transform="translate(0 300)" class="note">主图左右同时保留导航、工具和计划区域。</text>
+  </g>
+  <g transform="translate(548 65)">
+    <text class="title" y="-23">看图优先布局 · 尺寸推演</text>
+    <rect width="480" height="300" class="frame"/>
+    <rect width="480" height="22.67" class="bar"/>
+    <text x="240" y="16" class="small" text-anchor="middle">标的与周期　·　阶段与时间　·　记录入口</text>
+    <rect y="22.67" width="13.33" height="262.66" fill="#96adc2"/>
+    <rect x="14" y="22.67" width="437.33" height="253.33" fill="#087568"/>
+    <g text-anchor="middle">
+      <text x="233" y="125" class="info">绘图区</text>
+      <text x="233" y="166" class="area">76.9%</text>
+      <text x="233" y="194" class="info">1312 × 760</text>
+    </g>
+    <rect y="285.33" width="480" height="14.67" class="bar"/>
+    <text x="240" y="297" class="small" text-anchor="middle">回放与快照</text>
+    <text y="32" transform="translate(0 300)" class="note">计划按需展开。看图时可多用 464 px 宽、130 px 高。</text>
+  </g>
+  <text x="32" y="431" class="note">两图均以 1440 × 900 为基准。彩色区域扣除价格轴和时间轴，包含与主图共享的成交量区域。</text>
+</svg>

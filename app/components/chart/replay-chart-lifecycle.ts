@@ -14,6 +14,12 @@ import {
   COST_LINE_ID,
 } from "./canonical-chart-capture";
 import type { ChartTimelineData, ReplayExecutionMarkerPrimitive } from "./replay-chart";
+import {
+  replayChartGeometry,
+  replayDensitySpacing,
+  type ReplayChartDensity,
+  type ReplayChartGeometry,
+} from "./replay-chart-geometry";
 
 type MutableRef<T> = { current: T };
 export type LogicalRange = { from: number; to: number };
@@ -46,6 +52,7 @@ type ChartLifecycleRefs = {
   appliedValidCandles: MutableRef<Candle[]>;
   visibleExecutionIds: MutableRef<Set<string>>;
   onExecutionSelect: MutableRef<((executionId: string) => void) | undefined>;
+  movingAverageSeries: MutableRef<ISeriesApi<"Line">[]>;
 };
 
 export type ReplayChartLifecycleOptions = {
@@ -64,12 +71,16 @@ export type ReplayChartLifecycleOptions = {
   timeFormatter: (time: Time) => string;
   createExecutionMarkerPrimitive: (
     getCandleData: () => readonly ChartTimelineData[],
+    separateAxis?: boolean,
   ) => ReplayExecutionMarkerPrimitive;
   onCrosshairCandle: (value: Pick<Candle, "time" | "open" | "high" | "low" | "close"> | null) => void;
   onHoveredExecutionId: (id: string | null) => void;
   onExecutionCandidates: (ids: string[]) => void;
+  onInspectExecution?: () => void;
   onCoordinateVersion: () => void;
   onChartReady: () => void;
+  density?: ReplayChartDensity;
+  onGeometryChange?: (geometry: ReplayChartGeometry) => void;
 };
 
 export const VOLUME_TOP = 0.82;
@@ -113,18 +124,42 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
     onCrosshairCandle,
     onHoveredExecutionId,
     onExecutionCandidates,
+    onInspectExecution,
     onCoordinateVersion,
     onChartReady,
+    density,
+    onGeometryChange,
   } = options;
 
   if (typeof ResizeObserver === "undefined") return undefined;
 
   let disposed = false;
   let observer: ResizeObserver | null = null;
+  let lastGeometry: ReplayChartGeometry | null = null;
+
+  const emitGeometry = (chart: IChartApi) => {
+    if (!onGeometryChange || density === undefined) return;
+    const geometry = replayChartGeometry(
+      chart,
+      refs.series.current,
+      refs.appliedValidCandles.current.length,
+      chart.panes?.()[0]?.getHeight?.(), refs.appliedCandleData.current,
+    );
+    if (lastGeometry && lastGeometry.count === geometry.count && lastGeometry.clipped === geometry.clipped &&
+      lastGeometry.spacing === geometry.spacing && lastGeometry.ratio === geometry.ratio) return;
+    lastGeometry = geometry;
+    onGeometryChange(geometry);
+  };
 
   void import("lightweight-charts").then((library) => {
     if (disposed) return;
     const { ColorType, CrosshairMode, HistogramSeries, LineStyle } = library;
+    // Older chart test doubles (and a few embedded hosts) intentionally expose
+    // only the candlestick/histogram surface. Avoid reading a missing named
+    // export from Vitest's strict module proxy.
+    const lineSeriesDefinition = Object.prototype.hasOwnProperty.call(library, "LineSeries")
+      ? (library as typeof library & { LineSeries?: unknown }).LineSeries
+      : undefined;
     const { chart, series: candleSeries, moveCursor: chartMoveCursor } = createReplayPlot(library, container, {
       // The chart is sized by the observer below. Mixing autoSize with
       // explicit width/height updates leaves a zero-height price scale
@@ -134,7 +169,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
       width: Math.max(1, container.clientWidth),
       height: Math.max(1, container.clientHeight),
       layout: {
-        background: { type: ColorType.Solid, color: "#101722" },
+        background: { type: ColorType.Solid, color: density === undefined ? "#101722" : "#0c1421" },
         textColor: "#8392a7",
         attributionLogo: true,
       },
@@ -158,7 +193,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
         borderColor: "#273345",
         entireTextOnly: true,
         minimumWidth: 84,
-        scaleMargins: { top: 0.08, bottom: 0.2 },
+        scaleMargins: { top: 0.08, bottom: density === undefined ? 0.2 : 0.06 },
       },
       localization: {
         locale: "zh-CN",
@@ -170,7 +205,9 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 4,
-        barSpacing: 8,
+        ...(density === undefined ? {} : {
+          barSpacing: replayDensitySpacing(density, Math.max(1, container.clientWidth - 84)),
+        }),
         tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
           chartTickLabel(
             time,
@@ -186,7 +223,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
       wickDownColor: "#ef5350",
       priceLineVisible: true,
       lastValueVisible: true,
-    });
+    }, density !== undefined);
     const volumeSeries = chart.addSeries(HistogramSeries, {
       priceFormat: { type: "volume" },
       priceScaleId: "",
@@ -198,6 +235,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
     });
     const executionMarkerPrimitive = createExecutionMarkerPrimitive(
       () => refs.appliedCandleData.current,
+      density !== undefined,
     );
     (candleSeries as ISeriesApi<"Candlestick"> & { attachPrimitive?: (primitive: ISeriesPrimitive<Time>) => void }).attachPrimitive?.(executionMarkerPrimitive);
     const costLine = candleSeries.createPriceLine({
@@ -210,6 +248,20 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
       lineVisible: false,
       title: "成本",
     });
+    const movingAverageSeries: ISeriesApi<"Line">[] = [];
+    if (density !== undefined && lineSeriesDefinition) {
+      for (const color of ["#e4ac55", "#5899ef", "#a47bd5"]) {
+        movingAverageSeries.push(chart.addSeries(lineSeriesDefinition as never, {
+          color,
+          lineWidth: 1,
+          lineVisible: true,
+          crosshairMarkerVisible: false,
+          lastValueVisible: false,
+          priceLineVisible: false,
+          title: "",
+        }));
+      }
+    }
 
     const handleCrosshairMove: ReplayChartCrosshairHandler = (param) => {
       if (disposed) return;
@@ -241,7 +293,10 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
       const candidateIds = (param.point
         ? executionMarkerPrimitive.executionIdsAt(param.point.x, param.point.y)
         : typeof objectId === "string" ? [objectId] : []).filter(id => refs.visibleExecutionIds.current.has(id));
-      if (candidateIds.length > 1) onExecutionCandidates(candidateIds);
+      if (candidateIds.length > 1 || (candidateIds.length && density !== undefined && !refs.onExecutionSelect.current)) {
+        onExecutionCandidates(candidateIds);
+        onInspectExecution?.();
+      }
       else {
         onExecutionCandidates([]);
         if (candidateIds[0]) refs.onExecutionSelect.current?.(candidateIds[0]);
@@ -277,6 +332,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
         }
       }
       scheduleCoordinateProbe();
+      emitGeometry(chart);
     };
     refs.visibleLogicalRangeHandler.current = handleVisibleLogicalRangeChange;
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
@@ -286,8 +342,11 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
     refs.volumeSeries.current = volumeSeries;
     refs.executionMarkerPrimitive.current = executionMarkerPrimitive;
     refs.costLine.current = costLine;
+    refs.movingAverageSeries.current = movingAverageSeries;
     onChartReady();
+    emitGeometry(chart);
 
+    let dockAnchor: { original: number; shifted: number; span: number } | undefined;
     observer = new ResizeObserver(() => {
       if (disposed) return;
       const width = Math.max(1, container.clientWidth);
@@ -300,7 +359,34 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
         (refs.fitted.current === viewportIdentity(refs.viewportKey.current)
           ? chart.timeScale().getVisibleLogicalRange?.()
           : null);
-      chart.applyOptions({ width, height });
+      const priorPrice = density !== undefined && heightChanged
+        ? candleSeries.priceScale().getVisibleRange() : null;
+      // Commit both the canvas and its time axis in this frame, including reduced motion.
+      if (density !== undefined && chart.resize) chart.resize(width, height, true);
+      else chart.applyOptions({ width, height });
+      if (density !== undefined) {
+        // LWC natively holds right offset and bar spacing across width changes.
+        // Reapplying the old logical window here would squash every candle.
+        if (priorPrice && previousHeight > 28 && height > 28) {
+          const span = (priorPrice.to - priorPrice.from) * (height - 28) / (previousHeight - 28);
+          const center = (priorPrice.from + priorPrice.to) / 2;
+          const close = refs.appliedValidCandles.current.at(-1)?.close ?? center;
+          // Restore the pre-dock price center only if the user has not moved
+          // the price scale or replayed out of the original window meanwhile.
+          const unchanged = dockAnchor && Math.abs(center - dockAnchor.shifted) < 1e-6 &&
+            Math.abs(priorPrice.to - priorPrice.from - dockAnchor.span) < 1e-6;
+          const anchor = height > previousHeight && unchanged && dockAnchor
+            ? dockAnchor.original
+            : Math.max(close - span * .4, Math.min(close + span * .4, center));
+          dockAnchor = height < previousHeight ? { original: center, shifted: anchor, span } : undefined;
+          candleSeries.priceScale().setVisibleRange({ from: anchor - span / 2, to: anchor + span / 2 });
+        }
+        refs.chartSize.current = { width, height };
+        onCoordinateVersion();
+        scheduleCoordinateProbe();
+        emitGeometry(chart);
+        return;
+      }
       // Height changes do not alter the time scale. On a width change,
       // preserve the chart-owned pending target when LWC's getter still
       // exposes the pre-paint range; otherwise preserve the stable range.
@@ -335,6 +421,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
         }
       }
       onCoordinateVersion();
+      emitGeometry(chart);
       // The price scale can still reflect the previous pane height until the
       // chart paints. Recheck every coordinate consumer (including drawing
       // anchors) without requiring a pointer move.
@@ -378,5 +465,6 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
     refs.volumeSeries.current = null;
     refs.executionMarkerPrimitive.current = null;
     refs.costLine.current = null;
+    refs.movingAverageSeries.current = [];
   };
 }

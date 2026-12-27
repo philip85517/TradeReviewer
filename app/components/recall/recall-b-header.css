@@ -1,0 +1,329 @@
+/* B scheme: the header is a compact reading order, not a second workspace.
+   Keep this scoped to the recall room so ChartToolbar remains reusable in
+   review, library and import surfaces. The selectors intentionally outrank
+   recall-a.css, which is still loaded by the workspace for legacy states. */
+
+#recall-room .recall-frame-header.recall-header {
+  background: #101a29;
+  border-bottom-color: #253348;
+  color: #e2eaf6;
+  gap: 5px;
+  padding-inline: 10px;
+}
+
+#recall-room .recall-frame-header .recall-return {
+  order: 0;
+  width: 32px;
+  min-width: 32px;
+  color: #a8b9d0;
+}
+
+#recall-room .recall-frame-header .recall-brand {
+  order: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin-right: 2px;
+  padding-right: 10px;
+  border-right: 1px solid #253348;
+  color: #e7effb;
+  font-size: 14px;
+  letter-spacing: .02em;
+}
+
+#recall-room .recall-frame-header .recall-brand b {
+  color: #78afff;
+  font-size: 18px;
+  letter-spacing: -.08em;
+}
+
+#recall-room .recall-frame-header .chart-toolbar {
+  display: contents;
+}
+
+#recall-room .recall-frame-header .symbol-control {
+  position: relative;
+  order: 2;
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  min-width: 126px;
+  max-width: 310px;
+  height: 32px;
+  gap: 7px;
+  padding-inline: 5px;
+  color: #e2eaf6;
+}
+
+#recall-room .recall-frame-header .symbol-control-copy {
+  display: flex !important;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+}
+
+#recall-room .recall-frame-header .symbol-control strong {
+  flex: none;
+  color: #f1f6ff;
+  font-size: 16px;
+  letter-spacing: .015em;
+}
+
+#recall-room .recall-frame-header .symbol-control-company,
+#recall-room .recall-frame-header .symbol-control-market {
+  display: inline-block !important;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#recall-room .recall-frame-header .symbol-control-company {
+  max-width: 176px;
+  color: #b1c3db;
+}
+
+#recall-room .recall-frame-header .symbol-control-market {
+  flex: none;
+  color: #9eb1cc;
+  font-size: 11px;
+}
+
+#recall-room .recall-frame-header .symbol-control:hover::after,
+#recall-room .recall-frame-header .symbol-control:focus-visible::after {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 280ms;
+}
+
+#recall-room .recall-frame-header .symbol-control::after {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 7px);
+  left: 0;
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 7px 9px;
+  border: 1px solid #32435a;
+  border-radius: 5px;
+  color: #e2eaf6;
+  background: #24334a;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 32%);
+  content: attr(data-full-name);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  pointer-events: none;
+  white-space: normal;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 100ms ease, visibility 0s linear 100ms;
+}
+
+#recall-room .recall-frame-header .toolbar-divider {
+  order: 3;
+  width: 1px;
+  height: 20px;
+  margin-inline: 1px;
+  background: #253348;
+}
+
+#recall-room .recall-frame-header .timeframe-group {
+  order: 4;
+  gap: 2px;
+}
+
+#recall-room .recall-frame-header .timeframe-group button {
+  min-width: 36px;
+  height: 30px;
+  border-radius: 5px;
+  color: #aebed2;
+  font-size: 12px;
+}
+
+#recall-room .recall-frame-header .timeframe-group button.active {
+  color: #dceaff;
+  background: #1b3556;
+  box-shadow: inset 0 -1px #78afff;
+}
+
+#recall-room .recall-frame-header .recall-phases {
+  order: 5;
+}
+
+#recall-room .recall-frame-header .recall-phases select {
+  min-width: 94px;
+  height: 30px;
+  border-color: #253348;
+  color: #b9cbe1;
+  background: #101a29;
+}
+
+#recall-room .recall-frame-header .recall-indicators {
+  order: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+#recall-room .recall-frame-header .recall-indicators button {
+  height: 30px;
+  padding-inline: 7px;
+  color: #b4c4d9;
+}
+
+#recall-room .recall-frame-header .recall-indicators button[aria-pressed="true"] {
+  color: #dcebff;
+  background: #1b3556;
+}
+
+#recall-room .recall-frame-header .recall-density {
+  order: 7;
+  margin-left: auto;
+  padding: 2px;
+  border-color: #253348;
+  border-radius: 6px;
+  background: #0b1320;
+}
+
+#recall-room .recall-frame-header .recall-density button {
+  width: 40px;
+  height: 26px;
+  min-height: 26px;
+  color: #aebed2;
+  font-size: 12px;
+}
+
+#recall-room .recall-frame-header .recall-density button[aria-pressed="true"] {
+  color: #dcebff;
+  background: #233e64;
+}
+
+#recall-room .recall-frame-header .recall-locate {
+  order: 8;
+  color: #b6c6dc;
+}
+
+#recall-room .recall-frame-header .recall-header-controls {
+  order: 9;
+  display: contents;
+}
+
+#recall-room .recall-frame-header .recall-header-controls > label {
+  order: 9;
+}
+
+#recall-room .recall-frame-header .chart-toolbar > :is(.local-data-badge, .icon-button, .recall-fit-all),
+#recall-room .recall-frame-header .recall-actions-menu {
+  order: 10;
+}
+
+#recall-room .recall-frame-header .local-data-badge {
+  color: #9eb1cc;
+}
+
+#recall-room .recall-frame-header .recall-status {
+  color: #99abc3;
+}
+
+#recall-room .recall-frame-header .instrument-search-popover {
+  left: 0;
+  right: auto;
+  width: min(318px, calc(100vw - 24px));
+  padding: 8px;
+  border-color: #32435a;
+  background: #162234;
+  box-shadow: 0 12px 30px rgb(0 0 0 / 38%);
+}
+
+#recall-room .recall-frame-header .instrument-search-current {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 8px;
+  padding: 8px 9px;
+  border: 1px solid #2b3d57;
+  border-radius: 6px;
+  background: #101a29;
+}
+
+#recall-room .recall-frame-header .instrument-search-current > span,
+#recall-room .recall-frame-header .instrument-search-field > span {
+  color: #99abc3;
+  font-size: 11px;
+}
+
+#recall-room .recall-frame-header .instrument-search-current strong {
+  color: #e2eaf6;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#recall-room .recall-frame-header .instrument-search-current small {
+  color: #aebed2;
+  font-size: 11px;
+}
+
+#recall-room .recall-frame-header .instrument-search-field {
+  display: grid;
+  gap: 4px;
+}
+
+#recall-room .recall-frame-header .instrument-search-popover input {
+  height: 34px;
+  padding: 0 9px;
+  border-color: #32435a;
+  background: #0e1621;
+}
+
+#recall-room .recall-frame-header .instrument-search-popover [role="listbox"] {
+  margin-top: 5px;
+}
+
+#recall-room .recall-frame-header .instrument-search-option {
+  min-height: 34px;
+  margin-top: 2px;
+  padding: 0 9px;
+  color: #d5e2f3;
+}
+
+#recall-room .recall-frame-header .instrument-search-option[aria-selected="true"],
+#recall-room .recall-frame-header .instrument-search-option:hover {
+  background: #203855;
+}
+
+@container recall-room (width <= 1360px) {
+  #recall-room .recall-frame-header .symbol-control {
+    min-width: 76px;
+  }
+
+  #recall-room .recall-frame-header .symbol-control-company {
+    display: none !important;
+  }
+
+  #recall-room .recall-frame-header .recall-brand {
+    margin-right: 0;
+    padding-right: 5px;
+  }
+}
+
+@container recall-room (width < 1120px) {
+  #recall-room .recall-frame-header .recall-locate span,
+  #recall-room .recall-frame-header .local-data-badge {
+    font-size: 0;
+  }
+
+  #recall-room .recall-frame-header .local-data-badge svg,
+  #recall-room .recall-frame-header .recall-locate svg {
+    display: block;
+  }
+
+  #recall-room .recall-frame-header .recall-density button {
+    width: 35px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #recall-room .recall-frame-header .symbol-control::after {
+    transition: none;
+  }
+}

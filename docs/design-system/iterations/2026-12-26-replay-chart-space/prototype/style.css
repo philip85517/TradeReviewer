@@ -1,0 +1,62 @@
+:root{color-scheme:dark;--bg:#0c1421;--chrome:#101a29;--border:#253348;--blue:#65a4ff;--weak:#94a7bf;--text:#e3eaf5;--buy:#23c3a4;--sell:#ff7180;--panel:320px;--rail:44px;--bottom:44px}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--text);margin:0;height:100dvh;min-width:960px;display:flex;flex-direction:column;font:13px/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
+button,input{font:inherit}
+button{color:#beccdf;display:inline-flex;align-items:center;justify-content:center;gap:7px;flex-shrink:0;cursor:pointer;border:1px solid transparent;white-space:nowrap;border-radius:6px;background:transparent;padding:0 10px;height:34px;transition:background .12s}
+button svg{flex-shrink:0}
+button:disabled{cursor:default;opacity:.32}
+button:not(:disabled):hover{background:#22324a;color:white}
+button:active:not(:disabled){background:#2f4668}
+button[aria-pressed=true],button[aria-pressed=true]:hover{color:var(--blue);background:#1b3458}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:-1px}
+.top,.state,#transport,.group,.pair,.phase,.symbol,.wordmark,.period,.ratio,#switch,#tools,.segments{display:flex;align-items:center;flex-shrink:0;white-space:nowrap}
+.top,#tools,#transport{background:var(--chrome)}
+.top{height:44px;padding:0 12px;gap:15px;border-bottom:1px solid var(--border)}
+.wordmark,.symbol,.period,.pair{gap:8px}.wordmark{font-size:15px;letter-spacing:.03em}.fb{width:24px;height:24px;line-height:29px;overflow:hidden;background:#3179ed;text-align:center;font:bold 26px/31px Arial;border-radius:50%;color:white}.symbol b{font-size:17px}.company,.period span,.caption{color:var(--weak)}.period span{font-size:11px}
+i{display:block;width:1px;height:18px;background:#2b3a4f;flex-shrink:0}
+.group{gap:4px}.spacer{flex:1}.segments{gap:2px;background:#0b1320;padding:3px;border:1px solid #24344a;border-radius:7px}.segments button{padding:0 11px;font-weight:500;height:25px;border-radius:4px}.density{gap:9px}
+.state{background:#0e1725;height:24px;border-bottom:1px solid var(--border);padding:0 18px;gap:15px;font-size:12px;color:var(--weak)}
+.phase{gap:7px;color:#92bcff;font-weight:550}.phase b{width:6px;height:6px;background:currentColor;border-radius:50%}.state i{height:11px}.state strong{font-weight:500;color:#dae4f4}.ratio{gap:5px;color:#a5b9d3}.ratio svg{display:block}.numeric{font-family:ui-monospace,monospace;font-size:11px}
+#desk,#work,#pane{display:flex;min-height:0;min-width:0;flex:1}
+#pane{position:relative;overflow:hidden}
+#canvas,#layer,#marks{position:absolute;inset:0}
+#layer,#marks{pointer-events:none;overflow:hidden;z-index:3}
+#legend{position:absolute;top:10px;left:15px;pointer-events:none;z-index:2;font-size:12px;line-height:22px;color:#b1bfd3}
+#ohlc,#averages{display:flex;gap:14px;align-items:center;width:fit-content;background:#0c1421e8;padding:0 4px;border-radius:3px}
+#ohlc b{font-weight:550;color:#e2ebfa}.buy{color:var(--buy)}.sell{color:var(--sell)}
+#tools{width:var(--rail);flex-direction:column;gap:6px;padding:9px 0;border-right:1px solid var(--border)}
+#tools i{width:22px;height:1px;margin:3px auto}.icon,#tools button{width:36px;height:36px;padding:0}
+#headActions button:not(.icon){padding:0 8px}#headActions{gap:1px}
+#transport{border-top:1px solid var(--border);height:var(--bottom);padding:0 14px;gap:10px}
+#buttons i,#records i{margin:0 7px}#buttons button{padding:0 8px}
+#play,#play:not(:disabled):hover,.primary{background:#367cf5;color:white;border-radius:7px}#play{width:42px}#play svg{fill:currentColor}
+#nextDeal,#record{border-color:#334760}#record[aria-pressed=true]{border-color:#456cac}
+#speed{width:53px;color:#bcd3f5}
+#switch{position:fixed;bottom:5px;left:50%;transform:translateX(-50%);height:34px;gap:1px;padding:1px 3px;border:1px solid #465771;background:#243249;border-radius:18px;box-shadow:0 2px 8px #0003;font-size:12px;z-index:7}
+#switch button{padding:0;width:29px;height:28px;border-radius:50%}#switch span{padding:0 3px;color:#e0eaff}#switch small{color:#9fb4d4;font-size:11px;margin-right:6px}
+#hint{position:absolute;bottom:52px;left:50%;transform:translateX(-50%);border:1px solid #384b66;background:#19263bf5;color:#e6edfa;border-radius:7px;padding:8px 15px;z-index:4;pointer-events:none}
+#marks .fill{pointer-events:auto;position:absolute;height:24px;font-size:12px;background:#0e3d38;color:#56e6c2;border:1px solid #218f7e;border-radius:5px;letter-spacing:.02em;padding:0 7px}
+#marks .fill.sell{background:#472531;color:#ff96a1;border-color:#b45262}
+dialog{width:380px;color:var(--text);background:#121e30;border:1px solid #384965;padding:20px;border-radius:12px;box-shadow:0 10px 40px #0006}
+dialog::backdrop{background:#02071388}
+dialog form,dialog section{display:grid;gap:15px}
+dialog form>div,dialog section>div{display:flex;gap:8px;justify-content:flex-end}
+dialog label,dialog h3{font-size:16px;font-weight:600;margin:0}
+dialog input{padding:10px 11px;background:var(--bg);border-radius:6px;border:1px solid #5273a7}
+dialog p{color:#b0c0d6;margin:0;line-height:1.8}
+#notes{flex:0 0 var(--panel)}
+body[data-layout=B] #work{flex-direction:column}
+body[data-layout=B] #tools{order:2;border-right:none;border-left:1px solid var(--border)}
+body[data-layout=C] #desk{flex-direction:column}
+body[data-layout=C] #tools{width:100%;height:38px;flex-direction:row;padding:1px 12px;gap:4px;border-bottom:1px solid var(--border)}
+body[data-layout=C] #tools i{width:1px;height:18px;margin:0 6px}
+body[data-layout=C] #transport{order:-1;border-bottom:1px solid var(--border);border-top:none}
+body[data-layout=C] #switch{top:5px;bottom:auto}
+@media(max-width:1220px){.company,.caption,.period span{display:none}.top{gap:10px}.state{gap:11px}#indicators button{padding:0 7px}.segments button{padding:0 8px}#transport{padding:0 8px}#buttons i,#records i{margin:0 3px}#switch{left:54%}:root{--panel:290px}}
+@media(max-width:1060px){.wordmark strong,.tz,.numeric{display:none}.state{gap:9px}#switch{left:55%}#buttons{gap:1px}}
+#work[data-panel=B]{flex-direction:column}
+#viewDeal{height:22px;color:#83b6ff;font-size:12px;padding:0 5px}
+#next{color:#d5e4fa}
+@media(max-width:1060px){#snapshot{font-size:0;gap:0}}
+.round{font-size:12px;color:#afc2dc}.symbol{gap:7px}@media(max-width:1060px){.round{font-size:11px}}

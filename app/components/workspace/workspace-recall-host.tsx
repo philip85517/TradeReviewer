@@ -1,6 +1,6 @@
 "use client";
 
-import { Database, Menu } from "lucide-react";
+import { ArrowLeft, Database, Menu } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -85,14 +85,14 @@ export function WorkspaceRecallHost({
   reviewReturnView,
 }: WorkspaceRecallHostProps) {
   const {
-    focusedChart,
-    changeFocus,
+
     stockDrawerOpen,
     setStockDrawerOpen,
     importManagementOpen,
     setImportManagementOpen,
-    toggleFocus,
   } = layout;
+  // Replay starts with the full plot. Its layout does not change the trade library.
+  const [focusedChart, changeFocus] = useState(true);
 
   return (
     <div className="recall-review-host">
@@ -119,6 +119,11 @@ export function WorkspaceRecallHost({
               priority: "interactive",
             });
           }}
+          returnAction={(
+              <button type="button" className="recall-return" onClick={returnFromReview}>
+                <ArrowLeft size={17}/><span>返回{reviewReturnView === "strategy" ? "策略" : reviewReturnView === "dashboard" ? "我的交易室" : reviewReturnView === "insights" ? "分析" : reviewReturnView === "data" ? "数据" : reviewReturnView === "settings" ? "设置" : "交易库"}
+              </span></button>
+          )}
           headerActions={(
             <div className="recall-header-actions">
               <button
@@ -141,13 +146,7 @@ export function WorkspaceRecallHost({
               >
                 <Menu size={16} aria-hidden="true" />股票
               </button>
-              <button type="button" className="recall-header-action" onClick={returnFromReview}>
-                返回{reviewReturnView === "strategy" ? "策略" : reviewReturnView === "dashboard" ? "我的交易室" : reviewReturnView === "insights" ? "分析" : reviewReturnView === "data" ? "数据" : reviewReturnView === "settings" ? "设置" : "交易库"}
-              </button>
               <RecallDataCheckAction onInspect={ids => openDataCheck(workspace.instrument.id, workspace.episode.accountId, ids)} />
-              <button type="button" className="recall-header-action" aria-pressed={focusedChart} onClick={toggleFocus}>
-                {focusedChart ? "标准布局" : "专注图表"}
-              </button>
             </div>
           )}
         />

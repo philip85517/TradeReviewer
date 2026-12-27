@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -129,6 +129,36 @@ describe("PatternInsights", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("keeps insights usable and retries an attribution response missing its episodes", async () => {
+    const user = userEvent.setup();
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ version: 1, episodes: [], groups: [], exclusions: [] }));
+    vi.stubGlobal("fetch", request);
+    render(
+      <PatternInsights
+        report={report()}
+        facts={facts}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+        scopedEpisodeIds={new Set(["episode-win"])}
+        strategyReturn={{ current: null }}
+      />,
+    );
+    const panel = within(screen.getByRole("region", { name: "策略执行归因" }));
+    expect(await panel.findByRole("alert")).toHaveTextContent("无法读取策略归因");
+    expect(panel.getByRole("combobox")).toBeDisabled();
+    expect(screen.getByRole("button", { name: /查看回合 开放持仓股票/ })).toBeEnabled();
+    await user.click(panel.getByRole("button", { name: "重试" }));
+    expect(await panel.findByText("当前范围没有匹配的已完成实盘复盘。")).toBeVisible();
+    expect(panel.getByRole("combobox")).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("keeps excluded episode navigation available when facts omit the episode", async () => {

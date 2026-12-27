@@ -19,6 +19,7 @@ function Harness({ nextBar = vi.fn() }: { nextBar?: () => void }) {
     nextDecision: vi.fn(),
     previousDecision: vi.fn(),
     togglePlaying: vi.fn(),
+    pause: vi.fn(),
   });
 
   return (

@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { StrategyDefinition, StrategyRule, StrategyRules } from "../../lib/contracts/strategy";
 import type { RecallStrategyBinding, RecallStrategyCheckState, RecallStrategyExitAdherence } from "../../lib/recall/strategy-binding";
 import type { RecallDocument, RecallPhase } from "../../lib/recall/types";
+import { marketTimeLabel } from "../../lib/market/format-market-time";
+import { executionHasExactTime } from "../../lib/import/statement-evidence";
 import { getRecallExitDecisions } from "../../lib/recall/exit-evaluations";
 import type { TradeEpisode } from "../../lib/trades/types";
 
@@ -182,9 +184,10 @@ function ExitDisciplineChecks({
   return <div className="recall-strategy-binding__exit-list">
     {exits.map((exit, index) => {
       const current = binding.exitChecks?.find(check => check.decisionId === exit.decisionId);
+      const exactTime = episode.executions.some(fill => fill.executedAt === exit.executedAt && exit.executionIds.includes(fill.id) && executionHasExactTime(fill));
       const selectedRules = new Set(current?.comparedRuleIds ?? []);
       return <section className="recall-strategy-binding__exit" key={exit.decisionId}>
-        <h4>退出 {index + 1} · {exit.executedAt ? localCutoff(exit.executedAt) : "日期未知"}</h4>
+        <h4>退出 {index + 1} · {!exit.executedAt ? "日期未知" : exactTime ? marketTimeLabel(exit.executedAt, episode.instrument.market) : exit.executedAt.slice(0, 10) + "（仅日期）"}</h4>
         <p>{exit.action === "close" ? "清仓" : exit.action === "reduce" ? "减仓" : "动作未知"} · {exit.executionIds.length} 笔成交</p>
         <label className="recall-strategy-binding__select">
           <span>纪律判断</span>
@@ -212,7 +215,7 @@ function ExitDisciplineChecks({
           <span>比较计划版本</span>
           <select disabled={readOnly || current?.adherence === "no-plan"} aria-label={`退出 ${index + 1} 比较计划版本`} value={current?.comparedPlanVersionId ?? ""} onChange={event => updateExit(exit.decisionId, { comparedPlanVersionId: event.target.value || null })}>
             <option value="">未选择／未记录</option>
-            {document.plans?.versions.map(version => <option key={version.id} value={version.id}>{version.id} · {localCutoff(version.retainedAt)}</option>)}
+            {document.plans?.versions.map((version, number) => <option key={version.id} value={version.id}>计划 {number + 1} · {localCutoff(version.retainedAt)}</option>)}
           </select>
         </label>
       </section>;
@@ -222,7 +225,10 @@ function ExitDisciplineChecks({
 
 export function RecallStrategyBindingPanel({ phase, document, knowledgeCutoff, episode, readOnly = false, onChangeDocument }: RecallStrategyBindingPanelProps) {
   const [strategies, setStrategies] = useState<StrategyDefinition[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [listStatus, setListStatus] = useState<"ready" | "failed" | "retrying">("ready");
+  const [attempt, setAttempt] = useState(0);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const strategySelect = useRef<HTMLSelectElement>(null);
   const binding = document.strategyBinding;
 
   useEffect(() => {
@@ -235,13 +241,17 @@ export function RecallStrategyBindingPanel({ phase, document, knowledgeCutoff, e
         if (!Array.isArray(payload)) throw new Error("策略列表格式无效");
         return payload.filter(isStrategyDefinition);
       })
-      .then(setStrategies)
-      .catch(error => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        setLoadError(error instanceof Error ? error.message : "策略列表加载失败");
+      .then(next => {
+        if (controller.signal.aborted) return;
+        setStrategies(next);
+        setListStatus("ready");
+        if (retryButton.current === window.document.activeElement) strategySelect.current?.focus({ preventScroll: true });
       })
+      .catch(() => {
+        if (!controller.signal.aborted) setListStatus("failed");
+      });
     return () => controller.abort();
-  }, [phase]);
+  }, [phase, attempt]);
 
   const options = useMemo(() => {
     if (!binding || strategies.some(strategy => `${strategy.id}:${strategy.versionId}` === `${binding.strategyId}:${binding.strategyVersionId}`)) return strategies;
@@ -254,10 +264,10 @@ export function RecallStrategyBindingPanel({ phase, document, knowledgeCutoff, e
     if (!binding) return null;
     return <section data-element-id="RECALL-POST-RULE-CHECKLIST" className="recall-strategy-binding recall-strategy-binding--post" aria-label="策略退出纪律评价">
       <div className="recall-strategy-binding__heading">
-        <div><h3>策略退出纪律评价</h3><p>按实际退出逐项核对已绑定的规则版本，不按盈亏自动评价。</p></div>
+        <div><h3>策略退出纪律评价</h3><p>请逐笔核对退出时是否遵守策略。盈亏不会自动决定评价。</p></div>
         <span className="recall-strategy-binding__version">v{binding.strategyVersion}</span>
       </div>
-      <p className="recall-strategy-binding__snapshot">{binding.name} · 规则版本快照 · {localCutoff(binding.boundAt)}</p>
+      <p className="recall-strategy-binding__snapshot">{binding.name} · 关联于 {localCutoff(binding.boundAt)}</p>
       <ExitDisciplineChecks binding={binding} document={document} episode={episode} readOnly={readOnly} onChangeDocument={onChangeDocument} />
     </section>;
   }
@@ -294,25 +304,34 @@ export function RecallStrategyBindingPanel({ phase, document, knowledgeCutoff, e
     });
   };
 
-  return <section className="recall-strategy-binding" data-element-id="RECALL-PLAN-STRATEGY-SELECT" aria-label="策略规则（买入前）">
+  return <section className="recall-strategy-binding" data-element-id="RECALL-PLAN-STRATEGY-SELECT" aria-label="入场前的策略规则">
     <div className="recall-strategy-binding__heading">
-      <div><h3>策略规则（买入前）</h3><p>绑定规则版本并记录入场、风控前置依据；此处不运行策略。</p></div>
+      <div><h3>入场前的策略规则</h3><p>选择策略后，本回合会保留当时的规则。请逐项核对入场和风险条件。</p></div>
       {binding && <span className="recall-strategy-binding__version">v{binding.strategyVersion}</span>}
     </div>
     <label className="recall-strategy-binding__select">
       <span>关联策略</span>
-      <select disabled={readOnly} aria-label="关联策略" value={selectValue} onChange={event => chooseStrategy(event.target.value)}>
+      <select ref={strategySelect} disabled={readOnly} aria-label="关联策略" value={selectValue} onChange={event => chooseStrategy(event.target.value)}>
         <option value="">不关联策略</option>
         {options.map(strategy => <option key={strategyOptionKey(strategy)} value={strategyOptionKey(strategy)}>
-          {strategy.name} · v{strategy.version}{strategy.archived && strategy.versionId === binding?.strategyVersionId ? "（已绑定快照）" : ""}
+          {strategy.name} · v{strategy.version}{strategy.archived && strategy.versionId === binding?.strategyVersionId ? "（本回合保留的版本）" : ""}
         </option>)}
       </select>
     </label>
-    {loadError && <p className="recall-strategy-binding__status" role="alert">{loadError}</p>}
+    {listStatus !== "ready" && <div className="recall-strategy-binding__status">
+      <span role="alert">{listStatus === "retrying" ? "正在重新加载策略…" : binding
+        ? "策略列表加载失败，已保留本回合的规则。"
+        : "策略列表加载失败，请重试。"}</span>
+      <button type="button" ref={retryButton} aria-disabled={listStatus === "retrying"} onClick={() => {
+        if (listStatus === "retrying") return;
+        setListStatus("retrying");
+        setAttempt(current => current + 1);
+      }}>重新加载策略</button>
+    </div>}
     {binding && <div className="recall-strategy-binding__checks">
-      <p className="recall-strategy-binding__snapshot">已固定 {binding.name} v{binding.strategyVersion} · 检查截止 {localCutoff(binding.checksCutoff.cursor)}</p>
+      <p className="recall-strategy-binding__snapshot">已固定 {binding.name} v{binding.strategyVersion} · 检查截止 {marketTimeLabel(binding.checksCutoff.cursor, episode.instrument.market)}</p>
       <CheckGroup readOnly={readOnly} label="入场前检查" rules={binding.rules.entry} checks={binding.entryChecks} onChange={(id, checked) => changeCheck("entryChecks", id, checked)} />
-      <CheckGroup readOnly={readOnly} label="风险前置检查" rules={binding.rules.risk} checks={binding.riskChecks} onChange={(id, checked) => changeCheck("riskChecks", id, checked)} />
+      <CheckGroup readOnly={readOnly} label="风险检查" rules={binding.rules.risk} checks={binding.riskChecks} onChange={(id, checked) => changeCheck("riskChecks", id, checked)} />
     </div>}
   </section>;
 }

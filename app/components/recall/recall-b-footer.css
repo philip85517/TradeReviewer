@@ -1,0 +1,469 @@
+/* B replay rail. The rail is a single fixed-height row: its left and right
+   slots may change independently while the five replay controls stay centered. */
+#recall-room .recall-b-footer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 0 44px;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 10px;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow: visible;
+  border: 0;
+  border-top: 1px solid var(--edge, #253348);
+  border-radius: 0;
+  background: var(--surface, #101a29);
+  isolation: isolate;
+}
+
+#recall-room .recall-b-footer > .recall-rail-left,
+#recall-room .recall-b-footer > .recall-capture,
+#recall-room .recall-b-footer > .recall-replay-more {
+  position: relative;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  height: 100%;
+  gap: 5px;
+  overflow: visible;
+}
+
+#recall-room .recall-b-footer > .recall-rail-left {
+  max-width: min(430px, 32vw);
+}
+
+#recall-room .recall-b-footer .recall-trades {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 121px;
+  width: 121px;
+  min-width: 121px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 7px;
+  color: #c2d1e4;
+  background: transparent;
+}
+
+#recall-room .recall-b-footer .recall-trades span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#recall-room .recall-b-footer .recall-trades[aria-expanded="true"] {
+  color: var(--accent, #78afff);
+  background: #1b3556;
+  border-color: #315985;
+}
+
+#recall-room .recall-b-footer .recall-trades__arrow {
+  transition: transform 180ms ease;
+}
+
+#recall-room .recall-b-footer .recall-trades[aria-expanded="true"] .recall-trades__arrow {
+  transform: rotate(180deg);
+}
+
+#recall-room .recall-b-footer .recall-return-pre-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 1 auto;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 5px;
+  color: #a9bad0;
+  white-space: nowrap;
+}
+
+#recall-room .recall-b-footer .recall-return-pre-entry:disabled {
+  color: #60738d;
+  opacity: .82;
+}
+
+#recall-room .recall-b-footer .recall-rail-status {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 54px;
+  height: 28px;
+  gap: 6px;
+  color: #9aacc4;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#recall-room .recall-b-footer .recall-rail-status .live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #6b7e97;
+}
+
+#recall-room .recall-b-footer .recall-rail-status .live-dot.playing {
+  background: #78afff;
+  box-shadow: 0 0 0 3px rgb(120 175 255 / 15%);
+}
+
+/* Absolute centering means saved counts, edit mode and anchored menus never
+   move the replay controls. Each slot keeps its width in disabled/end states. */
+#recall-room .recall-b-footer > .recall-controls {
+  position: absolute !important;
+  z-index: 2;
+  left: 50%;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  width: 344px;
+  min-width: 344px;
+  max-width: none;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  gap: 5px;
+  flex-wrap: nowrap;
+  overflow: visible;
+  transform: translate(-50%, -50%);
+  background: transparent;
+  border: 0;
+}
+
+#recall-room .recall-b-footer > .recall-controls > button,
+#recall-room .recall-b-footer > .recall-controls > select {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 32px;
+  min-width: 36px;
+  min-height: 32px;
+  box-sizing: border-box;
+}
+
+#recall-room .recall-b-footer > .recall-controls > .recall-replay-next {
+  width: 82px;
+  min-width: 82px;
+  padding-inline: 8px;
+}
+
+#recall-room .recall-b-footer > .recall-controls > .recall-replay-speed {
+  width: 58px;
+  min-width: 58px;
+  padding-inline: 5px;
+  color-scheme: dark;
+}
+
+#recall-room .recall-b-footer > .recall-controls > .recall-replay-decision {
+  width: 112px;
+  min-width: 112px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+#recall-room .recall-b-footer > .recall-capture {
+  margin-left: auto;
+}
+
+#recall-room .recall-b-footer .recall-capture button,
+#recall-room .recall-b-footer .recall-replay-more__summary,
+#recall-room .recall-b-footer .recall-saved-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-height: 32px;
+  padding-inline: 8px;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+#recall-room .recall-b-footer .recall-save-snapshot { min-width: 104px; }
+#recall-room .recall-b-footer .recall-saved-toggle { min-width: 72px; color: #c6d5e8; }
+#recall-room .recall-b-footer .recall-plan-toggle { min-width: 78px; }
+#recall-room .recall-b-footer .recall-replay-more { margin-left: 0; border: 0; }
+#recall-room .recall-b-footer .recall-replay-more__summary { min-width: 60px; }
+
+#recall-room .recall-b-footer .recall-saved,
+#recall-room .recall-b-footer .recall-replay-more { position: relative; }
+
+#recall-room .recall-b-footer .recall-saved-body,
+#recall-room .recall-b-footer .recall-replay-more__body {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: grid;
+  width: min(430px, calc(100vw - 16px));
+  max-height: min(65dvh, 560px);
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px 8px;
+  gap: 8px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid #32435a;
+  border-radius: 8px;
+  background: #162234;
+  box-shadow: 0 12px 30px rgb(0 0 0 / 35%);
+}
+
+#recall-room .recall-b-footer .recall-saved-body { width: min(380px, calc(100vw - 16px)); }
+#recall-room .recall-b-footer .recall-saved-body[hidden],
+#recall-room .recall-b-footer .recall-replay-more__body[hidden] { display: none; }
+
+#recall-room .recall-b-footer .recall-more-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  margin: 0 -8px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid #304057;
+  background: #162234;
+  color: #e3eaf5;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+#recall-room .recall-b-footer .recall-more-title button {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+}
+
+#recall-room .recall-b-footer .recall-saved-list {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#recall-room .recall-b-footer .recall-saved-list button {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 16px;
+  align-items: center;
+  width: 100%;
+  min-height: 60px;
+  padding: 6px;
+  gap: 8px;
+  text-align: left;
+  color: #d9e4f3;
+}
+
+#recall-room .recall-b-footer .recall-saved-list img {
+  width: 48px;
+  height: 42px;
+  object-fit: cover;
+  border: 1px solid #32435a;
+  border-radius: 4px;
+  background: #0c1421;
+}
+
+#recall-room .recall-b-footer .recall-saved-list button > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+#recall-room .recall-b-footer .recall-saved-list strong,
+#recall-room .recall-b-footer .recall-saved-list small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#recall-room .recall-b-footer .recall-saved-list strong { font-size: 12px; font-weight: 600; }
+#recall-room .recall-b-footer .recall-saved-list small { color: #99abc3; font-size: 11px; }
+
+#recall-room .recall-b-footer > .recall-replay-bar__secondary[role="status"] {
+  position: absolute;
+  z-index: 5;
+  left: 10px;
+  bottom: calc(100% + 4px);
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  max-width: min(520px, calc(100% - 20px));
+  min-height: 28px;
+  margin: 0;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  border: 1px solid #304057;
+  border-radius: 6px;
+  background: #162234;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 22%);
+  overflow: hidden;
+}
+
+#recall-room .recall-b-footer > .recall-replay-bar__secondary[role="status"] .recall-control-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container recall-room (width < 960px) {
+  #recall-room .recall-b-footer { padding-inline: 6px; gap: 3px; }
+  #recall-room .recall-b-footer .recall-rail-status { display: none; }
+  #recall-room .recall-b-footer .recall-return-pre-entry span,
+  #recall-room .recall-b-footer .recall-capture button > span,
+  #recall-room .recall-b-footer .recall-replay-more__summary > span {
+    max-width: 0;
+    overflow: hidden;
+    font-size: 0;
+  }
+  #recall-room .recall-b-footer .recall-return-pre-entry,
+  #recall-room .recall-b-footer .recall-capture button,
+  #recall-room .recall-b-footer .recall-replay-more__summary {
+    width: 34px;
+    min-width: 34px;
+    padding-inline: 0;
+  }
+}
+
+@container recall-room (width < 680px) {
+  #recall-room .recall-b-footer .recall-trades {
+    width: 34px;
+    min-width: 34px;
+    flex-basis: 34px;
+    padding-inline: 0;
+  }
+  #recall-room .recall-b-footer .recall-trades span { display: none; }
+  #recall-room .recall-b-footer > .recall-controls {
+    width: 286px;
+    min-width: 286px;
+    gap: 3px;
+  }
+  #recall-room .recall-b-footer > .recall-controls > .recall-replay-next {
+    width: 52px;
+    min-width: 52px;
+    padding-inline: 4px;
+  }
+  #recall-room .recall-b-footer > .recall-controls > .recall-replay-decision {
+    width: 86px;
+    min-width: 86px;
+    padding-inline: 4px;
+    font-size: 0;
+  }
+  #recall-room .recall-b-footer > .recall-controls > .recall-replay-decision svg { margin: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #recall-room .recall-b-footer,
+  #recall-room .recall-b-footer * {
+    scroll-behavior: auto;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* recall-a.css has later-generation layouts for the old footer. Keep B's
+   single-row geometry and anchored overlays stable when both are present. */
+#recall-room .recall-main > .recall-b-footer {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  overflow: visible !important;
+}
+
+#recall-room .recall-main > .recall-b-footer > .recall-controls {
+  position: absolute !important;
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  width: 344px !important;
+  min-width: 344px !important;
+}
+
+#recall-room .recall-main > .recall-b-footer > .recall-replay-more[data-open="true"],
+#recall-room .recall-main > .recall-b-footer > .recall-saved[data-open="true"] {
+  display: inline-flex !important;
+  flex: 0 0 auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: visible !important;
+}
+
+#recall-room .recall-main > .recall-b-footer .recall-replay-more__body,
+#recall-room .recall-main > .recall-b-footer .recall-saved-body {
+  position: absolute !important;
+  right: 0 !important;
+  bottom: calc(100% + 8px) !important;
+  max-height: min(65dvh, 560px) !important;
+}
+
+#recall-room .recall-main > .recall-b-footer > .recall-replay-bar__secondary[role="status"] {
+  position: absolute !important;
+  left: 10px !important;
+  bottom: calc(100% + 4px) !important;
+  width: auto !important;
+  margin: 0 !important;
+}
+
+@container recall-room (width < 680px) {
+  #recall-room .recall-main > .recall-b-footer > .recall-controls {
+    width: 286px !important;
+    min-width: 286px !important;
+  }
+}
+#recall-room .recall-b-footer {
+  .recall-saved-receipt { position: absolute; bottom: 52px; right: 12px; z-index: 21; display: flex; align-items: center; gap: 12px; padding: 6px 12px; border: 1px solid #334a67; background: #18273a; color: #e6efff; box-shadow: 0 10px 24px #0004; border-radius: 6px; font-size: 13px; }
+  .recall-saved-receipt button { color: #75b2ff; }
+  .recall-saved-filters { display: flex; gap: 2px; }
+  .recall-saved-filters button { flex: 1; min-width: 0; font-size: 12px; padding: 0 4px; border-radius: 4px; }
+  .recall-saved-filters button[aria-pressed=true] { background: #233b5c; color: #93c6ff; }
+  .recall-saved-list li { display: flex; align-items: center; min-width: 0; }
+  .recall-saved-list li > button:first-child { flex: 1; min-width: 0; }
+  .recall-saved-list button.saved-delete { width: 32px; display: grid; place-content: center; padding: 0; color: #a3b5cf; }
+  .recall-saved-list button.saved-delete:hover { color: #ff8686; }
+  .recall-more-label { display: block; width: 100%; font-size: 11px; color: #94a8c5; padding: 6px 8px 0; }
+  .recall-inline-help { justify-content: flex-start; }
+  .recall-help-copy, .recall-completion-check { padding: 10px; background: #0e1827; color: #c3d1e4; white-space: normal; font-size: 13px; line-height: 1.6; }
+  .recall-completion-check button { margin: 5px 6px 0 0; }
+  .recall-saved-body, .recall-replay-more__body { scroll-padding-block: 56px 8px; }
+}
+
+#recall-room .recall-b-footer .recall-replay-more__body {
+  width: min(304px, 100vw - 16px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  &:has(details[open], .recall-completion-check) { width: min(430px, 100vw - 16px); }
+  .recall-menu-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    > button { justify-content: flex-start; padding: 0 9px; height: 36px; font-size: 13px; }
+    > button:not(:hover) { background: transparent; border-color: transparent; color: #dde6f2; }
+  }
+  .recall-completion-preview, .recall-completion-progress, .recall-selected-fill {
+    display: block; white-space: normal; margin: 0; padding: 0 8px 4px;
+    font-size: 12px; color: #a2b3cc; line-height: 1.5;
+  }
+  .recall-position-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 8px; }
+  .recall-snapshot-panel { min-width: 0; }
+  .recall-more-label { border-top: 1px solid #2a394d; box-sizing: border-box; }
+  .recall-inline-help, .recall-snapshot-panel:not([open]) {
+    border-color: transparent; background: transparent; font-size: 13px; color: #dee8fa;
+  }
+  :is(.recall-inline-help, .recall-snapshot-panel:not([open])):hover { background: #233651; }
+}

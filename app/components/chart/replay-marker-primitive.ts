@@ -1,3 +1,4 @@
+import { projectLogicalX } from "./replay-chart-time";
 import type {
   IChartApi,
   IPrimitivePaneRenderer,
@@ -15,6 +16,7 @@ import {
   type MarkerProjection,
 } from "./canonical-chart-capture";
 import type { ChartTimelineData, ReplayChartMarker } from "./replay-execution-markers";
+import { narrowLegend, type ScreenBox as ExecutionBadgeBounds } from "./price-boxes";
 import { VOLUME_TOP } from "./replay-chart-lifecycle";
 import { markerDisplayGeometry, markerLogicalPosition, markerRightLabelBoundary } from "../../lib/chart/marker-geometry";
 
@@ -27,9 +29,15 @@ function numericChartTime(time: Time) {
   return Date.UTC(time.year, time.month - 1, time.day) / 1000;
 }
 
+export type { ExecutionBadgeBounds };
+type FillBadge = { executionId: string; label: string };
+
+type BadgeBounds = ExecutionBadgeBounds & { ids: string[] };
+
 export type ReplayExecutionMarkerPrimitive = ISeriesPrimitive<Time> & {
   setMarkers: (markers: readonly ReplayChartMarker[]) => void;
-  setOwnedMarkers: (markers: readonly ReplayChartMarker[], avoidCandles?: boolean) => void;
+  setOwnedMarkers: (markers: readonly ReplayChartMarker[], avoidCandles?: boolean, badges?: readonly FillBadge[]) => void;
+  setExecutionBadgeBoundsListener: (listener: ((bounds: readonly ExecutionBadgeBounds[]) => void) | null) => void;
   executionIdsAt: (x: number, y: number) => string[];
 };
 
@@ -40,11 +48,27 @@ export type ReplayExecutionMarkerPrimitive = ISeriesPrimitive<Time> & {
  */
 export function createExecutionMarkerPrimitive(
   getCandleData: () => readonly ChartTimelineData[],
+  separateAxis = false,
 ): ReplayExecutionMarkerPrimitive {
   let chart: IChartApi | null = null;
   let series: ISeriesApi<"Candlestick"> | null = null;
   let requestUpdate: (() => void) | null = null;
   let markers: readonly ReplayChartMarker[] = [];
+  let fillLabels: readonly FillBadge[] = [];
+  const badgeBounds: BadgeBounds[] = [];
+  let publishedBadgeBounds: readonly ExecutionBadgeBounds[] = [];
+  let executionBadgeBoundsListener: ((bounds: readonly ExecutionBadgeBounds[]) => void) | null = null;
+  const publishBadgeBounds = (next: readonly ExecutionBadgeBounds[]) => {
+    if (publishedBadgeBounds.length === next.length && publishedBadgeBounds.every((previous, index) => {
+      const current = next[index];
+      return current && previous.x === current.x && previous.y === current.y &&
+        previous.w === current.w && previous.h === current.h;
+    })) return;
+    publishedBadgeBounds = next;
+    executionBadgeBoundsListener?.(next);
+  };
+  const badgeAt = (x: number, y: number) => badgeBounds.find(bounds =>
+    x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h)?.ids;
   const markerPainter = createExecutionMarkerPainter();
   let ownedScene: ReturnType<typeof markerPainter.createOwnedScene>;
   // Only the pair renderer needs measured text to position diamonds. Hit-test
@@ -83,7 +107,7 @@ export function createExecutionMarkerPrimitive(
       const exactCandleTime = Number.isInteger(logical);
       return exactCandleTime
         ? chart.timeScale().timeToCoordinate(time) ?? chart.timeScale().logicalToCoordinate(logical as Logical) ?? null
-        : chart.timeScale().logicalToCoordinate(logical as Logical) ?? null;
+        : projectLogicalX(chart.timeScale(), logical);
     };
   };
   const createHitGeometry = () => {
@@ -97,7 +121,7 @@ export function createExecutionMarkerPrimitive(
       const maxX = chart.timeScale().width?.();
       return markerDisplayGeometry({
         anchorX, anchorY, position: marker.position, offsetX: marker.offsetX, offsetY: marker.offsetY,
-        maxX, rightLabelBoundaryX: markerRightLabelBoundary(maxX ?? NaN, series.priceScale?.().width?.()),
+        maxX, rightLabelBoundaryX: separateAxis ? maxX : markerRightLabelBoundary(maxX ?? NaN, series.priceScale?.().width?.()),
       });
     };
   };
@@ -123,7 +147,7 @@ export function createExecutionMarkerPrimitive(
           },
           maxY: mediaSize.height,
           maxX: Number.isFinite(plotWidth) && (plotWidth as number) > 0 ? plotWidth : mediaSize.width,
-          rightLabelBoundaryX: Number.isFinite(plotWidth) && (plotWidth as number) > 0
+          rightLabelBoundaryX: separateAxis ? plotWidth : Number.isFinite(plotWidth) && (plotWidth as number) > 0
             ? markerRightLabelBoundary(plotWidth as number, priceScaleWidth)
             : mediaSize.width,
         };
@@ -139,8 +163,86 @@ export function createExecutionMarkerPrimitive(
             bottom: mediaSize.height * VOLUME_TOP,
           };
         }
+        badgeBounds.length = 0;
+        if (separateAxis) {
+          projection.onLabel = (marker, box) => {
+            badgeBounds.push({ ...box, ids: marker.executionIds ?? [] });
+          };
+        }
         if (ownedScene) markerPainter.drawOwned(context, ownedScene, projection);
         else markerPainter.draw(context, markers, projection);
+        if (!separateAxis) {
+          publishBadgeBounds([]);
+          return;
+        }
+        // Share the exact painted diamonds with drawing layout and hit
+        // testing, including compact fills without a full callout.
+        painted?.forEach(({ x, y }, marker) => {
+          if (x < 0 || x > mediaSize.width || y < 0 || y > mediaSize.height) return;
+          badgeBounds.push({ x: x - 6, y: y - 6, w: 12, h: 12, ids: marker.executionIds ?? [] });
+        });
+        const legendBottom = narrowLegend(mediaSize)[0]?.h ?? 0;
+        // Prioritize the latest label. Keep marker coordinates and exact
+        // same-bar candidates for clicks on each label.
+        for (let i = fillLabels.length - 1; i >= 0; i--) {
+          const badge = fillLabels[i];
+          const id = badge.executionId;
+          const marker = markers.find(row => row.executionIds?.includes(id));
+          if (!marker) continue;
+          const x = resolveTime(marker.time);
+          if (x == null || x < 0 || x > mediaSize.width) continue;
+          const y = liveSeries.priceToCoordinate(marker.price);
+          if (y == null || y < 0 || y > mediaSize.height) continue;
+          const sameBar = markers.filter(row => row.time === marker.time);
+          const ids = sameBar.flatMap(row => row.executionIds ?? []);
+          const sell = marker.side === "sell";
+          const label = badge.label;
+          context.save();
+          context.font = '500 13px system-ui, sans-serif';
+          const width = Math.ceil(context.measureText(label).width) + 16;
+          const left = Math.max(4, Math.min(x - width / 2, mediaSize.width - width - 6));
+          let below = sell ? y + 118 : y + 62;
+          let above = sell ? y - 108 : y - 138;
+          // The painter separates same-candle fills vertically. Clear the
+          // whole stack, including diamonds displaced from the quoted price.
+          if (sameBar.length > 1) {
+            for (const row of sameBar) {
+              const center = painted?.get(row)?.y ?? projection.priceToY(row.price) ?? y;
+              below = Math.max(below, center + 36);
+              above = Math.min(above, center - 60);
+            }
+          }
+          const fits = (top: number) => top >= 4 && top + 24 < mediaSize.height - 4 &&
+            !badgeBounds.some(box => box.y < top + 30 && box.y + box.h + 6 > top &&
+              left < box.x + box.w + 6 && left + width + 6 > box.x);
+          const sides = sell ? [below, above] : [above, below];
+          // Leave one 22px price row beneath the narrow quote overlay.
+          const floor = legendBottom ? legendBottom + 6 + 22 + 6 : 6;
+          const top = sides.find(y => y >= floor && fits(y))
+            ?? (legendBottom && fits(floor) ? floor : sides.find(fits));
+          if (width < mediaSize.width - 8 && top !== undefined) {
+            const color = sell ? "#ff8888" : "#49d0ba";
+            context.strokeStyle = color;
+            context.beginPath();
+            context.setLineDash([3, 3]);
+            const anchor = sameBar.length > 1 ? painted?.get(marker) : undefined;
+            context.moveTo(anchor?.x ?? x, anchor?.y ?? y);
+            context.lineTo(Math.min(left + width - 6, Math.max(x, left + 6)), top < y ? top + 24 : top);
+            context.stroke();
+            context.setLineDash([]);
+            context.fillStyle = sell ? "#411e29" : "#0c3535";
+            context.beginPath();
+            context.roundRect(left, top, width, 24, 4);
+            context.fill();
+            context.stroke();
+            context.fillStyle = color;
+            context.textBaseline = "middle";
+            context.fillText(label, left + 8, top + 12);
+            badgeBounds.push({ x: left, y: top, w: width, h: 24, ids });
+          }
+          context.restore();
+        }
+        publishBadgeBounds(badgeBounds.map(({ x, y, w, h }) => ({ x, y, w, h })));
       });
     },
   };
@@ -150,6 +252,9 @@ export function createExecutionMarkerPrimitive(
   };
   return {
     setMarkers(nextMarkers: readonly ReplayChartMarker[]) {
+      fillLabels = [];
+      badgeBounds.length = 0;
+      publishBadgeBounds([]);
       painted = undefined;
       ownedScene = undefined;
       markerPainter.releaseOwnedScene();
@@ -157,7 +262,10 @@ export function createExecutionMarkerPrimitive(
       if (!markers.length) markerPainter.clear();
       requestUpdate?.();
     },
-    setOwnedMarkers(nextMarkers: readonly ReplayChartMarker[], avoidCandles = false) {
+    setOwnedMarkers(nextMarkers: readonly ReplayChartMarker[], avoidCandles = false, badges?: readonly FillBadge[]) {
+      fillLabels = badges ?? [];
+      badgeBounds.length = 0;
+      if (!nextMarkers.length) publishBadgeBounds([]);
       painted = avoidCandles ? new Map() : undefined;
       markerPainter.releaseOwnedScene();
       ownedScene = markerPainter.createOwnedScene(nextMarkers);
@@ -170,9 +278,15 @@ export function createExecutionMarkerPrimitive(
       series = parameters.series;
       requestUpdate = parameters.requestUpdate;
     },
+    setExecutionBadgeBoundsListener(listener: ((bounds: readonly ExecutionBadgeBounds[]) => void) | null) {
+      executionBadgeBoundsListener = listener;
+      if (listener) listener(publishedBadgeBounds);
+    },
     detached() {
       painted?.clear();
       ownedScene = undefined;
+      badgeBounds.length = 0;
+      publishBadgeBounds([]);
       markerPainter.clear();
       chart = null;
       series = null;
@@ -181,18 +295,30 @@ export function createExecutionMarkerPrimitive(
     updateAllViews() {},
     executionIdsAt(x: number, y: number) {
       if (!chart || !series) return [];
+      const badge = badgeAt(x, y);
+      if (badge?.length) {
+        const owner = markers.find(marker => marker.executionIds?.includes(badge[0]));
+        return owner ? markers.filter(row => row.time === owner.time).flatMap(row => row.executionIds ?? []) : badge;
+      }
       const ids: string[] = [];
       const geometryFor = createHitGeometry();
       for (const marker of markers) {
         const geometry = geometryFor(marker);
         if (!geometry) continue;
-        if (Math.hypot(x - geometry.x, y - geometry.y) <= 14) ids.push(...(marker.executionIds ?? []));
+        if (Math.hypot(x - geometry.x, y - geometry.y) > 14) continue;
+        if (separateAxis && marker.executionIds?.length) {
+          for (const row of markers) {
+            if (row.time === marker.time) ids.push(...(row.executionIds ?? []));
+          }
+        } else ids.push(...(marker.executionIds ?? []));
       }
       return [...new Set(ids)];
     },
     hitTest(x: number, y: number) {
       if (!chart || !series) return null;
       const geometryFor = createHitGeometry();
+      const labelId = badgeAt(x, y)?.[0];
+      if (labelId) return { externalId: labelId, distance: 0, hitTestPriority: 2, cursorStyle: "pointer", zOrder: "top", itemType: "marker" };
       let nearest: { marker: ReplayChartMarker; distance: number } | null = null;
       for (const marker of markers) {
         const geometry = geometryFor(marker);

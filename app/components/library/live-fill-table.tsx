@@ -1,5 +1,6 @@
 "use client";
 
+import { InstrumentName } from "./instrument-name";
 import Decimal from "decimal.js";
 import { Fragment, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { instrumentPresentation } from "../../lib/instruments/instrument-presentation";
@@ -162,20 +163,22 @@ export function LiveFillTable({
         )}
         {page.rows.map((row, rowIndex) => {
           const stock = instrument(row);
+          const presentation = instrumentPresentation(stock);
           const status = state(row);
           const expanded = row.id === expandedId;
           const fullPrice = /^-?\d+\.\d{3,}$/.test(row.price) ? `${row.price} ${row.currency}` : undefined;
           const price = fullPrice ? new Decimal(row.price).toFixed(2, Decimal.ROUND_HALF_UP) : row.price;
+          const nameId = presentation.originalName !== presentation.primaryName ? `${priceDescriptionPrefix}-name-${rowIndex}` : undefined;
           const priceDescriptionId = `${priceDescriptionPrefix}-price-${rowIndex}`;
           return (
             <Fragment key={row.id}>
               <button type="button" className={`library-fill-row ${styles.row}`}
                 data-library-focus={`fill:${row.id}`} aria-expanded={expanded}
-                aria-describedby={fullPrice ? priceDescriptionId : undefined}
+                aria-describedby={[nameId, fullPrice && priceDescriptionId].filter(Boolean).join(" ") || undefined}
                 onFocus={fullPrice ? event => placePriceHint(event.currentTarget.querySelector("[data-full-price]")) : undefined}
                 disabled={busy} onClick={() => onToggle(row)}>
                 <span>{row.tradingDate}</span>
-                <span>{instrumentPresentation(stock).primaryName}</span>
+                <InstrumentName name={presentation} descriptionId={nameId} />
                 <span>{stock.symbol}</span>
                 <span>{row.side === "buy" ? "买入" : "卖出"}</span>
                 <span>{row.quantity}</span>

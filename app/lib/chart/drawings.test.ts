@@ -178,6 +178,32 @@ describe("drawing contracts", () => {
       textRevision: 3,
     });
   });
+
+  it("preserves additive line style and 20px text size", () => {
+    const normalized = normalizeDrawing(
+      {
+        id: "styled-note",
+        tool: "text",
+        anchors: [],
+        placement: "canvas",
+        canvasX: 0.5,
+        canvasY: 0.5,
+        text: "20px",
+        fontSize: 20,
+        style: { ...style, lineStyle: "dashed" },
+        hidden: false,
+        locked: false,
+        visibleOn: "all",
+        stage: "during-replay",
+      },
+      "episode-1",
+      "2025-01-10T00:00:00.000Z",
+      0,
+    );
+
+    expect(normalized.fontSize).toBe(20);
+    expect(normalized.style.lineStyle).toBe("dashed");
+  });
 });
 
 describe("calculateRiskReward", () => {

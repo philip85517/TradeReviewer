@@ -16,6 +16,9 @@ export function useEvidenceSummary(publication:RecallEvidencePublication | undef
  const callbacks=useRef({client,reload});
  const retryKey=useRef<typeof key | undefined>(undefined);
  const seq=useRef(0);
+ // Reloading replaces the publication object. Do not start another bootstrap
+ // for the same unresolved episode when that replacement is still stale.
+ const staleEpisode=useRef<string | null>(null);
  useLayoutEffect(()=>{
   identity.current=key;
   return ()=>{identity.current=null;};
@@ -31,7 +34,7 @@ export function useEvidenceSummary(publication:RecallEvidencePublication | undef
   try { Promise.resolve(callbacks.current.reload()).catch(failed); } catch(error) { failed(error); }
  },[key,isCurrent]);
  useEffect(()=>{
-  const sequence=++seq.current; const controller=new AbortController(); let timer:ReturnType<typeof setTimeout> | undefined; let deadline:ReturnType<typeof setTimeout> | undefined; let stale=false; const start=Date.now();
+  const sequence=++seq.current; const controller=new AbortController(); let timer:ReturnType<typeof setTimeout> | undefined; let deadline:ReturnType<typeof setTimeout> | undefined; const start=Date.now();
   const active=()=>isCurrent() && sequence===seq.current && !controller.signal.aborted;
   if(!episode || !token || !isCurrent()) return;
   const scope={account:token.account,instrument:token.instrument};
@@ -48,9 +51,16 @@ export function useEvidenceSummary(publication:RecallEvidencePublication | undef
       set({status:'failed',reason:'token-mismatch'});
       return;
      }
-     if(result.status==='updating' && result.reason==='stale-facts') {set({status:'failed',reason:'stale-facts'}); if(!stale){stale=true; try {await callbacks.current.reload();} catch(e){set({status:'failed',reason:String(e)});}} return;}
+     if(result.status==='updating' && result.reason==='stale-facts') {
+      set({status:'failed',reason:'stale-facts'});
+      if(staleEpisode.current!==episode.id){
+       staleEpisode.current=episode.id;
+       try {await callbacks.current.reload();} catch(e){set({status:'failed',reason:String(e)});}
+      }
+      return;
+     }
      if(!same(result.token,token)) {set({status:'failed',reason:'token-mismatch'});return;}
-     if(result.status==='ready') {if(result.episodeId!==episode.id) {set({status:'failed',reason:'episode-mismatch'});return;} set({status:'ready',digest:result.digest,executionCount:result.executionCount});return;}
+     if(result.status==='ready') {if(result.episodeId!==episode.id) {set({status:'failed',reason:'episode-mismatch'});return;} staleEpisode.current=null;set({status:'ready',digest:result.digest,executionCount:result.executionCount});return;}
      if(result.status==='updating') {if(Date.now()-start>=10000){set({status:'failed',reason:'background-not-ready'});return;} set({status:'loading',reason:result.reason}); timer=setTimeout(()=>{void poll().catch(e=>set({status:'failed',reason:String(e)}));},250);return;}
      set({status:'failed',reason:result.reason});
     };

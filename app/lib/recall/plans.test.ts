@@ -221,6 +221,12 @@ it('invalidates disappeared captured plan fills within a surviving merged decisi
  expect(reconcileRecallDocument(linked,{...episode,executions:episode.executions.slice(1)}).document.planAssociations![0].status).toBe('linked');
  expect(reconcileRecallDocument(merged,episode).document.planAssociations![0].status).toBe('linked');
 });
+it('rejects empty or executionless decisions when explicitly relinking a plan',()=>{
+ const d=capture();
+ expect(()=>plans.resolveRecallPlanAssociation(d,'lineage','')).toThrow(/required/);
+ const emptyDecision={...d,decisions:[...d.decisions,{id:'empty',executionIds:[]}]};
+ expect(()=>plans.resolveRecallPlanAssociation(emptyDecision,'lineage','empty')).toThrow(/at least one execution/);
+});
 it('rejects duplicate evaluation references before a projection insert',()=>{
  const d=capture();
  (d as unknown as {exitEvaluations:unknown}).exitEvaluations={drafts:[],versions:[{id:'evaluation-version'}],associations:[]};

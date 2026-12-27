@@ -2,7 +2,7 @@ import { isSnapshotTextOrder } from "./snapshot-text-order";
 import { validateRecallExitEvaluations, reconcileRecallExitEvaluationAssociations, getRecallExitEvaluationConflicts } from "./exit-evaluations";
 import { reconcileRecallManualEvaluationAssociations, validateRecallManualEvaluations } from "./manual-evaluations";
 import { validateRecallPlans, recallPlanAssociationBoundary } from "./plans";
-import { validateRecallRetainedState } from "./retained-bundles";
+import { validateRecallRetainedState, validateWorkerRetainedVersions } from "./retained-bundles";
 import { validateRecallStoryboard } from "./storyboard";
 import { RecallStrategyBindingValidationError, validateRecallStrategyBinding } from "./strategy-binding";
 import { Temporal } from "@js-temporal/polyfill";
@@ -95,9 +95,14 @@ export function assertRecallJsonSafe(
     if (prototype !== Object.prototype && prototype !== null) {
       invalid(`${field} must contain plain JSON objects`);
     }
-    Object.entries(value).forEach(([key, item]) => {
-      if (item !== undefined) assertRecallJsonSafe(item, `${field}.${key}`, seen);
-    });
+    const fields = value as Record<string, unknown>;
+    for (const key of Object.keys(fields)) {
+      const item = fields[key];
+      // Construct a path only for containers or potentially invalid values.
+      if (item === undefined || item === null || typeof item === "string" ||
+          typeof item === "boolean" || Number.isFinite(item)) continue;
+      assertRecallJsonSafe(item, `${field}.${key}`, seen);
+    }
   }
   seen.delete(object);
 }
@@ -146,7 +151,6 @@ function validateCandle(value: unknown, index: number): asserts value is RecallC
       nonEmptyString(date, `snapshot candle ${index}.tradingDates[${dateIndex}]`);
     });
   }
-  assertRecallJsonSafe(item, `snapshot candle ${index}`);
 }
 
 function validateDrawings(value: unknown, field: string): asserts value is RecallDrawing[] {
@@ -166,6 +170,9 @@ function validateDrawings(value: unknown, field: string): asserts value is Recal
     const style = record(item.style, `${field}[${index}].style`);
     nonEmptyString(style.color, `${field}[${index}].style.color`);
     finiteNumber(style.lineWidth, `${field}[${index}].style.lineWidth`);
+    if (style.lineStyle !== undefined && style.lineStyle !== "solid" && style.lineStyle !== "dashed") {
+      invalid(`${field}[${index}].style.lineStyle must be solid or dashed`);
+    }
     finiteNumber(style.opacity, `${field}[${index}].style.opacity`);
     if (item.version !== undefined && item.version !== 1 && item.version !== 2) {
       invalid(`${field}[${index}].version must be 1 or 2`);
@@ -220,8 +227,35 @@ function validatePhaseMetadata(item: Record<string, unknown>, field: string): vo
   }
 }
 
-function validateSnapshot(value: unknown, index: number): asserts value is RecallSnapshot {
+function validateStageNotes(value: unknown, field: string, decisionIds?: Set<string>) {
+  if (value === undefined) return;
+  const ids = new Set<string>();
+  for (const item of array(value, field)) {
+    const note = record(item, field);
+    const id = nonEmptyString(note.id, `${field}.id`);
+    if (ids.has(id)) invalid(`${field} contains duplicate note ${id}`);
+    ids.add(id);
+    validatePhaseMetadata(note, field);
+    if (note.version !== 1 || !note.phase || typeof note.text !== "string" ||
+      typeof note.hasSeenFuture !== "boolean" || (note.source !== "original" && note.source !== "supplement")) {
+      invalid(`${field} invalid stage note`);
+    }
+    const owner = nonEmptyString(note.decisionId, `${field}.decisionId`);
+    if (note.scope !== (owner === "global" ? "global" : "decision") ||
+      (owner !== "global" && owner !== "unassigned" && decisionIds && !decisionIds.has(owner))) {
+      invalid(`${field} invalid note owner`);
+    }
+    const boundary = record(note.knowledgeCutoff, `${field}.knowledgeCutoff`);
+    nonEmptyString(boundary.executionCursor, `${field}.executionCursor`);
+    for (const time of [note.createdAt, note.updatedAt, boundary.cursor]) {
+      if (!Number.isFinite(Date.parse(nonEmptyString(time, field)))) invalid(`${field} invalid note time`);
+    }
+  }
+}
+
+function validateSnapshot(value: unknown, index: number, jsonChecked = false): asserts value is RecallSnapshot {
   const snapshot = record(value, `snapshot ${index}`);
+  validateStageNotes(snapshot.notes, `snapshot ${index}.notes`);
   validatePhaseMetadata(snapshot, `snapshot ${index}`);
   nonEmptyString(snapshot.id, `snapshot ${index}.id`);
   const decisionId = nonEmptyString(snapshot.decisionId, `snapshot ${index}.decisionId`);
@@ -242,7 +276,7 @@ function validateSnapshot(value: unknown, index: number): asserts value is Recal
   validateImageDataUrl(snapshot.imageDataUrl, `snapshot ${index}.imageDataUrl`);
   nonEmptyString(snapshot.createdAt, `snapshot ${index}.createdAt`);
   nonEmptyString(snapshot.updatedAt, `snapshot ${index}.updatedAt`);
-  assertRecallJsonSafe(snapshot, `snapshot ${index}`);
+  if (!jsonChecked) assertRecallJsonSafe(snapshot, `snapshot ${index}`);
 }
 
 function validateWorking(value: unknown): asserts value is RecallWorkingState {
@@ -332,6 +366,7 @@ function validateBaseDocument(
   value: unknown,
   field: string,
   allowLastCompleted: boolean,
+  validateRetained: typeof validateRecallRetainedState = validateRecallRetainedState,
 ): asserts value is RecallDocument {
   const document = record(value, field);
   if (document.version !== RECALL_VERSION) invalid(`${field}.version must be 1`);
@@ -339,6 +374,8 @@ function validateBaseDocument(
   if (typeof document.revision !== "number" || !Number.isInteger(document.revision) || document.revision < 0) {
     invalid(`${field}.revision must be a non-negative integer`);
   }
+  // The root covers every candle and the nested completed version before hashing.
+  if (allowLastCompleted) assertRecallJsonSafe(document, field);
   const decisions = array(document.decisions, `${field}.decisions`);
   const decisionIds = new Set<string>();
   const executionIds = new Set<string>();
@@ -356,7 +393,7 @@ function validateBaseDocument(
   const snapshotIds = new Set<string>();
   let globalCount = 0;
   snapshots.forEach((snapshot, index) => {
-    validateSnapshot(snapshot, index);
+    validateSnapshot(snapshot, index, true);
     if (snapshotIds.has(snapshot.id)) invalid(`duplicate snapshot id ${snapshot.id}`);
     snapshotIds.add(snapshot.id);
     if (snapshot.decisionId === "global") {
@@ -370,9 +407,10 @@ function validateBaseDocument(
   validateRecallPlans(document.plans, decisions as RecallDecision[]);
   validateRecallExitEvaluations(document as RecallDocument);
   validateRecallManualEvaluations(document as RecallDocument);
-  validateRecallRetainedState(document as unknown as RecallDocument);
+  validateRetained(document as unknown as RecallDocument);
   validateRecallStoryboard(document.storyboard, snapshots as RecallSnapshot[]);
   validateWorking(document.working);
+  validateStageNotes(document.working.notes, "working.notes", decisionIds);
   if (
     document.working.selectedDecisionId !== null &&
     document.working.selectedDecisionId !== "global" &&
@@ -428,13 +466,19 @@ function validateBaseDocument(
     if (!allowLastCompleted) invalid(`${field}.lastCompleted cannot be nested`);
     const formal = record(document.lastCompleted, `${field}.lastCompleted`);
     if (formal.status !== "completed") invalid(`${field}.lastCompleted must be completed`);
-    validateBaseDocument(formal, `${field}.lastCompleted`, false);
+    validateBaseDocument(formal, `${field}.lastCompleted`, false, validateRetained);
   }
-  assertRecallJsonSafe(document, field);
 }
 
 export function validateRecallDocument(value: unknown): asserts value is RecallDocument {
   validateBaseDocument(value, "recall document", true);
+}
+
+// The worker owns its private structured clone until every check has passed.
+export async function validateWorkerSaveResponse(value: unknown): Promise<void> {
+  const versions: RecallDocument[] = [];
+  validateBaseDocument(value, "recall document", true, version => { versions.push(version); });
+  await validateWorkerRetainedVersions(versions);
 }
 
 export function assertRecallDocument(value: unknown): asserts value is RecallDocument {
@@ -651,6 +695,7 @@ export function resolveRecallReconciliation(
   if (next.working.selectedDecisionId && removalSet.has(next.working.selectedDecisionId)) {
     next.working.selectedDecisionId = next.decisions[0]?.id ?? null;
   }
+  if (next.working.notes?.some(note => removalSet.has(note.decisionId))) invalid("请先为原决策的笔记指定新归属");
   if (next.working.editingContext && removalSet.has(next.working.editingContext.decisionId)) {
     delete next.working.editingContext;
   }
@@ -695,12 +740,20 @@ export function resolveRecallPhaseContext(
 
 export function missingDecisionIds(document: RecallDocument): string[] {
   validateRecallDocument(document);
+  return decisionsWithoutSnapshots(document.decisions, document.snapshots);
+}
+
+// UI projection over the current validated session. Checking membership needs
+// only IDs, never the retained PNGs or their content digests.
+export function decisionsWithoutSnapshots(
+  decisions: readonly RecallDecision[], snapshots: readonly RecallSnapshot[],
+): string[] {
   const retained = new Set(
-    document.snapshots
+    snapshots
       .filter((snapshot) => snapshot.decisionId !== "global" && snapshot.decisionId !== "unassigned")
       .map((snapshot) => snapshot.decisionId),
   );
-  return document.decisions
+  return decisions
     .filter((decision) => !retained.has(decision.id))
     .map((decision) => decision.id);
 }
@@ -781,6 +834,9 @@ export function mergeRecallDecisions(
       : drawing;
   next.decisions = document.decisions.filter((decision) => !sourceSet.has(decision.id));
   next.decisions.splice(firstIndex, 0, merged);
+  for (const note of next.working.notes ?? []) {
+    if (sourceSet.has(note.decisionId)) note.decisionId = mergedId;
+  }
   for (const association of next.planAssociations ?? []) if (association.decisionId && sourceSet.has(association.decisionId)) association.decisionId = mergedId;
   next.snapshots = next.snapshots.map((snapshot) =>
     sourceSet.has(snapshot.decisionId)
@@ -886,6 +942,11 @@ export function splitRecallDecision(
     const matches = boundary?.length ? normalizedGroups.filter(g => boundary.every(id => g.executionIds.includes(id))) : [];
     association.decisionId = matches.length === 1 ? matches[0].id! : null;
     association.status = matches.length === 1 ? "linked" : "needs-confirmation";
+  }
+  for (const note of next.working.notes ?? []) {
+    if (note.decisionId !== decisionId) continue;
+    const group = normalizedGroups.find(group => group.executionIds.includes(note.knowledgeCutoff.executionCursor));
+    note.decisionId = group?.id ?? "unassigned";
   }
   const targetBySnapshot = new Map<string, string>();
   normalizedGroups.forEach((group) => {
@@ -1037,6 +1098,9 @@ export function completeRecallDocument(
     invalid("decision grouping is stale for this episode");
   }
   nonEmptyString(completedAt, "completedAt");
+  if (document.working.notes?.some(note => note.decisionId === "unassigned")) {
+    invalid("请先为未分配的笔记指定归属");
+  }
   const completed = cloneRecallDocument(document);
   completed.status = "completed";
   completed.completedAt = completedAt;

@@ -28,6 +28,29 @@ export type RecallDecision = {
 
 export type RecallPhase = "pre-entry" | "holding" | "post-review";
 
+/**
+ * Ordinary stage notes are deliberately a different record from chart text
+ * and structured plans.  `knowledgeCutoff` is the observation boundary at
+ * which the note was written; it must not be replaced when a later correction
+ * or supplement is added.
+ */
+export type RecallNoteScope = "global" | "decision";
+export type RecallNoteSource = "original" | "supplement";
+export type RecallNoteBoundary = { cursor: string; executionCursor: string };
+export type RecallStageNote = {
+  version: 1;
+  id: string;
+  phase: RecallPhase;
+  scope: RecallNoteScope;
+  decisionId: string | "global";
+  text: string;
+  source: RecallNoteSource;
+  knowledgeCutoff: RecallNoteBoundary;
+  hasSeenFuture: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type RecallSnapshot = {
   /** Supplied only when the capture's market-data pipeline attests this basis. */
   priceBasis?: "raw" | "adjusted";
@@ -40,6 +63,8 @@ export type RecallSnapshot = {
   timeframe: Timeframe;
   cursor: string;
   executionCursor: string;
+  /** Ordinary stage notes, independent from chart drawings and structured plans. */
+  notes?: RecallStageNote[];
   candles: RecallCandle[];
   drawings: RecallDrawing[];
   /** Presentation only. Absent for the natural drawing order. */
@@ -71,6 +96,8 @@ export type RecallWorkingState = {
    * exportable/formal record until the user explicitly saves one.
    */
   decisionDrafts?: RecallWorkingContext[];
+  /** Ordinary stage notes.  This is intentionally not part of `drawings`. */
+  notes?: RecallStageNote[];
 };
 
 export type RecallWorkingContext = {

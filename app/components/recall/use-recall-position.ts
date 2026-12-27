@@ -14,6 +14,22 @@ import type { useEvidenceSummary } from "./use-evidence-summary";
 
 type EvidenceSummary = ReturnType<typeof useEvidenceSummary>;
 
+// Only read the two source formats from executions visible in this replay or capture.
+function latestSourceReport(executions: TradeExecution[]) {
+  for (let i = executions.length - 1; i >= 0; i--) {
+    const { source } = executions[i];
+    const { sourceReport, simulationReport, simulationRunId } = source;
+    if (sourceReport) return { ...sourceReport, simulationRunId, currency: undefined };
+    if (source.simulationRole !== "exit" || !simulationReport) continue;
+    const netPnl = simulationReport["净损益 CNY"];
+    const returnPercent = simulationReport["回报 %"];
+    const durationBars = simulationReport["持续时间（K线）"];
+    if ([netPnl, returnPercent, durationBars].every(value => value?.trim() && Number.isFinite(Number(value)))) {
+      return { netPnl, returnPercent, durationBars, simulationRunId, currency: "CNY" };
+    }
+  }
+}
+
 // Each publication gets fresh caches. Start a worker only when an idle prediction is eligible.
 function createPositionCache(episode: TradeEpisode, generation: object | undefined) {
   const owner = generation ? { generation, executions: episode.executions } : undefined;
@@ -205,7 +221,9 @@ export function useRecallPosition({
     [chartExecutions, positionProjection, replay?.cursor, replay?.mode, snapshotEdit, snapshotCandles, historyMode, phase, cache, displayEpisode, editingSnapshotId],
   );
   const tradeNature = episode.tradeNature ?? (currentExecutions[0] ? tradeNatureOf(currentExecutions[0]) : "unknown");
-  const simulationRunId = episode.simulationRunId ?? currentExecutions.find((execution) => tradeNatureOf(execution) === "simulation")?.source.simulationRunId;
+  const visibleSourceReport = tradeNature === "simulation" ? latestSourceReport(chartExecutions) : undefined;
+  const simulationRunId = visibleSourceReport?.simulationRunId ?? chartExecutions.at(-1)?.source.simulationRunId
+    ?? episode.simulationRunId ?? currentExecutions.find((execution) => tradeNatureOf(execution) === "simulation")?.source.simulationRunId;
   const pnlAvailable = !missingCapture && !directionUncertain && !position.accuracy;
   const disputedBalance = position.accuracy?.reasons.includes("position-gap") && chartExecutions.some(execution => {
     if (execution.executedAt.length !== 10) return false;
@@ -214,9 +232,6 @@ export function useRecallPosition({
   });
   const quantityAvailable = !missingCapture && !directionUncertain && !disputedBalance && position.quantityKnown !== false &&
     !position.accuracy?.reasons.some((reason) => ["ambiguous-opening", "ambiguous-event-order", "history-incomplete"].includes(reason));
-  const visibleSourceReport = [...chartExecutions]
-    .reverse()
-    .find((execution) => execution.source.sourceReport)?.source.sourceReport;
 
   return {
     chartExecutions,

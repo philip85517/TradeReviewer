@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { RecallExitEvaluations } from './recall-exit-evaluations';
 import { createRecallDocument, mergeRecallDecisions } from '../../lib/recall/document';
 import type { TradeEpisode } from '../../lib/trades/types';
-import { freezeRecallExitEvaluations, reconcileRecallExitEvaluationAssociations, upsertRecallExitEvaluationDraft, type RecallExitEvaluationDraft } from '../../lib/recall/exit-evaluations';
+import { freezeRecallExitEvaluations, reconcileRecallExitEvaluationAssociations, upsertRecallExitEvaluationDraft, type RecallEvaluationDocument, type RecallExitEvaluationDraft } from '../../lib/recall/exit-evaluations';
 
 const instrument = { id: 'I', symbol: 'I', name: 'I', market: 'US', currency: 'USD' };
 const episode: TradeEpisode = {
@@ -81,6 +81,60 @@ it('switches two exits independently and preserves invalid other reason locally'
 
 const exitDraft = (id: string, earlyExit: 'yes' | 'no'): RecallExitEvaluationDraft => ({
   id: `d-${id}`, evaluationId: `e-${id}`, decisionId: id, earlyExit, adherence: null, reason: null, reasonDetail: null, comparedPlanVersionId: null, comparedTargetId: null, tags: [], tagDictionaryVersion: 'manual-v1', evidence: [], source: 'manual-retrospective', recordedBy: 'user', recordedPhase: 'post-review', recordedAt: '2026-01-04', knowledgeCutoff: props.knowledgeCutoff, hasSeenFuture: true,
+});
+
+function documentWithComparedPlans() {
+  const document = createRecallDocument(episode);
+  const plan = (id: string, targetId: string, targetPrice: string) => ({
+    id, planId: 'lineage', decisionId: 'a', kind: 'adjustment' as const,
+    input: {
+      direction: 'long' as const, currency: 'USD', priceBasis: 'raw' as const,
+      entry: '10', initialStop: '9', targets: [{ id: targetId, price: targetPrice, quantity: null, ratio: null }],
+      sizeInputMode: 'quantity' as const, sizeInputValue: '10', resolvedQuantity: '10', quantityUnit: 'share' as const, capital: null,
+    },
+    recordedPhase: 'holding' as const, source: 'retrospective' as const, recordedAt: '2026-01-03',
+    knowledgeCutoff: props.knowledgeCutoff, hasSeenFuture: true, retainedAt: '2026-01-03',
+  });
+  document.plans = { drafts: [], versions: [plan('v1', 'target-1', '12'), plan('v2', 'target-2', '13')], riskBaselines: [] };
+  return document;
+}
+
+it('explains a cleared target once, then clears the note after reselection or exit switch', () => {
+  const compared = { ...exitDraft('a', 'no'), comparedPlanVersionId: 'v1', comparedTargetId: 'target-1' };
+  const initial = upsertRecallExitEvaluationDraft(documentWithComparedPlans(), compared);
+  function Harness() {
+    const [document, setDocument] = useState(initial);
+    return <RecallExitEvaluations {...props} document={document} onChangeDocument={setDocument} />;
+  }
+  render(<Harness />);
+
+  fireEvent.change(screen.getByLabelText('比较计划版本'), { target: { value: 'v2' } });
+  expect(screen.getByRole('status')).toHaveTextContent('已清空原比较目标，请重新选择。');
+  expect(screen.getByLabelText('比较目标')).toHaveValue('');
+
+  fireEvent.change(screen.getByLabelText('比较目标'), { target: { value: 'target-2' } });
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('退出决策'), { target: { value: 'b' } });
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+it('keeps an unavailable historical plan and target reference visible while allowing a replacement', () => {
+  const document = createRecallDocument(episode) as typeof props.document & { exitEvaluations: NonNullable<RecallEvaluationDocument['exitEvaluations']> };
+  const compared = { ...exitDraft('a', 'no'), comparedPlanVersionId: 'removed-plan', comparedTargetId: 'removed-target' };
+  document.exitEvaluations = {
+    drafts: [compared], versions: [],
+    associations: [{ evaluationId: compared.evaluationId, decisionId: 'a', status: 'linked', executionIds: ['a'] }],
+  };
+  document.plans = { drafts: [], versions: [], riskBaselines: [] };
+  render(<RecallExitEvaluations {...props} document={document} />);
+
+  expect(screen.getAllByRole('alert').map(node => node.textContent).join(' ')).toMatch(/原比较计划版本已不可用/);
+  expect(screen.getAllByRole('alert').map(node => node.textContent).join(' ')).toMatch(/原比较目标已不可用/);
+  expect(screen.getByRole('option', { name: '原引用计划版本不可用' })).toBeDisabled();
+  expect(screen.getByRole('option', { name: '原引用目标不可用' })).toBeDisabled();
+  expect(screen.getByLabelText('比较计划版本')).toHaveValue('removed-plan');
+  expect(screen.getByLabelText('比较目标')).toHaveValue('removed-target');
 });
 
 it('keeps historical absence explicit instead of filling from current drafts', () => {

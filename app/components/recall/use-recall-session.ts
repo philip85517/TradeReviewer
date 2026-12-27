@@ -47,6 +47,12 @@ export function useRecallSession({
       onPendingSplitLeave();
       return false;
     }
+    // Object switches use the same guard without a room destination. An
+    // invalid local field is absent from the draft, so saving cannot protect it.
+    if (!destination && hasLocalEdits) {
+      await confirmRoomLeave("其他复盘", true);
+      return false;
+    }
     if (destination) {
       const blocked = hasLocalEdits || saveBlockedRef.current || reviewFailed;
       if (blocked || dirtyRef.current || reviewPending) {

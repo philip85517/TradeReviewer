@@ -214,6 +214,68 @@ describe("EpisodeSidebar", () => {
         .at(-1),
     ).toBeEnabled();
   });
+
+  it("keeps every processed result visible and retries all retryable instruments", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    render(
+      <EpisodeSidebar
+        {...baseProps}
+        showDemo={false}
+        importedInstruments={[
+          summaryFor("HK:1", "1", "第一股票"),
+          summaryFor("HK:2", "2", "第二股票"),
+        ]}
+        onRetryFailedMarketData={onRetry}
+        marketDataRefresh={{
+          running: false,
+          total: 2,
+          processed: 2,
+          completed: 0,
+          partial: 1,
+          failed: 1,
+          retryable: 2,
+        }}
+      />,
+    );
+
+    await user.click(screen.getByText("行情维护"));
+    expect(screen.getByRole("status")).toHaveTextContent("已处理 2/2");
+    expect(screen.getByRole("status")).toHaveTextContent("完整可用 0");
+    expect(screen.getByRole("status")).toHaveTextContent("部分可用 1");
+    expect(screen.getByRole("status")).toHaveTextContent("失败 1");
+    await user.click(screen.getByRole("button", { name: "重试未更新成功的行情（2）" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a retry action when only a partial result is retryable", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    render(
+      <EpisodeSidebar
+        {...baseProps}
+        showDemo={false}
+        importedInstruments={[summaryFor("HK:1", "1", "第一股票")]}
+        onRetryFailedMarketData={onRetry}
+        marketDataRefresh={{
+          running: false,
+          total: 1,
+          processed: 1,
+          completed: 0,
+          partial: 1,
+          failed: 0,
+          retryable: 1,
+        }}
+      />,
+    );
+
+    await user.click(screen.getByText("行情维护"));
+    expect(screen.getByRole("status")).toHaveTextContent("已处理 1/1");
+    expect(screen.getByRole("status")).toHaveTextContent("部分可用 1");
+    expect(screen.getByRole("button", { name: "重试未更新成功的行情（1）" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "重试未更新成功的行情（1）" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
 });
 
 it("preserves filters while hidden and updates on reopen", async () => {

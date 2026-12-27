@@ -48,10 +48,10 @@ function emptyDraft(props: RecallManualEvaluationsProps): RecallManualEvaluation
   };
 }
 
-function evidenceLabel(evidence: RecallManualEvaluationEvidence): string {
+function evidenceReference(evidence: RecallManualEvaluationEvidence): string {
   return evidence.kind === 'text'
-    ? `Text ${evidence.drawingId} · 修订 ${evidence.textRevision} · 归属 ${evidence.ownerId}`
-    : `快照 ${evidence.snapshotId}`;
+    ? `图上文字原标识：${evidence.drawingId} · 第 ${evidence.textRevision} 版 · 归属 ${evidence.ownerId}`
+    : `留存快照原标识：${evidence.snapshotId}`;
 }
 
 export function RecallManualEvaluations(props: RecallManualEvaluationsProps) {
@@ -109,11 +109,14 @@ export function RecallManualEvaluations(props: RecallManualEvaluationsProps) {
     </fieldset>
     <details>
       <summary>关联图上证据</summary>
-      {!evidenceChoices.length ? <p>暂无带修订标识的 Text 或留存快照</p> : evidenceChoices.map(({ pointer, label }) => <label className="recall-manual-evidence" key={JSON.stringify(pointer)}>
+      {!evidenceChoices.length ? <p>暂无可关联的图上文字或留存快照</p> : evidenceChoices.map(({ pointer, label }) => <label className="recall-manual-evidence" key={JSON.stringify(pointer)}>
         <input type="checkbox" checked={draft.evidence.some(item => JSON.stringify(item) === JSON.stringify(pointer))} disabled={readOnly} onChange={event => toggleEvidence(pointer, event.target.checked)} />{label}
       </label>)}
     </details>
-    {draft.evidence.map(evidence => getRecallManualEvaluationEvidenceStatus(document, evidence).available ? null : <p key={JSON.stringify(evidence)} className="recall-manual-missing">关联证据已缺失或修订变化，原引用保留：{evidenceLabel(evidence)}</p>)}
+    {draft.evidence.map(evidence => getRecallManualEvaluationEvidenceStatus(document, evidence).available ? null : <div key={JSON.stringify(evidence)}>
+      <p className="recall-manual-missing">{evidence.kind === 'text' ? `图上文字第 ${evidence.textRevision} 版` : '留存快照'}已失效。{readOnly ? '原引用仍保留。' : '可另选证据，原引用仍保留。'}</p>
+      <details><summary>查看原引用标识</summary><code style={{ overflowWrap: 'anywhere' }}>{evidenceReference(evidence)}</code></details>
+    </div>)}
     {error ? <p role="alert">{error}</p> : null}
     {readOnly ? <p className="recall-manual-note">留存标签只读 · {draft.recordedAt}</p> : null}
   </section>;

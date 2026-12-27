@@ -484,7 +484,7 @@ function intradayRequests() {
 function expectOnlyLocalFxFetches() {
   const unexpectedRequests = vi.mocked(fetch).mock.calls.filter(([input, init]) => {
     const path = String(input);
-    if (path !== "/api/fx" && path !== "/api/trading-room/fx" && path !== "/api/trading-room/reference-capital" && path !== "/api/storage/recall/summaries") return true;
+    if (path !== "/api/fx" && path !== "/api/trading-room/fx" && path !== "/api/trading-room/reference-capital" && path !== "/api/storage/recall/summaries" && path !== "/api/strategy") return true;
     const requestInit = (init ?? {}) as RequestInit;
     const method = requestInit.method?.toUpperCase() ?? "GET";
     return requestInit.cache !== "no-store" || method !== "GET";
@@ -991,11 +991,18 @@ describe("TradeReviewWorkspace", () => {
   }
 
   function openMoreRecords(root: HTMLElement = document.body) {
-    const more = within(root).getByLabelText("更多记录与完成");
-    const summary = within(more).getByRole("button", { name: "更多 / 记录" });
+    const more = within(root).getByLabelText("更多操作");
+    const summary = within(more).getByRole("button", { name: "更多" });
     if (summary.getAttribute("aria-expanded") !== "true") fireEvent.click(summary);
     expect(summary).toHaveAttribute("aria-expanded", "true");
   }
+
+function openRecallTools(root: HTMLElement = document.body) {
+  const toggle = within(root).getByRole("button", { name: "复盘工具" });
+  if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  return toggle;
+}
 
   it("keeps the demo chart snapshot and path metrics for two fills", async () => {
     const chart = vi.mocked(legacyChart.ReviewChartWorkspace);
@@ -1042,6 +1049,7 @@ describe("TradeReviewWorkspace", () => {
       await waitFor(() => expect(dialog.querySelector(".stock-card-select")).not.toBeNull());
       await userEvent.click(dialog.querySelector<HTMLButtonElement>(".stock-card-select")!);
       await screen.findByRole("region", { name: "导入交易回忆复盘工作区" });
+      openRecallTools();
       await userEvent.click(screen.getByRole("button", { name: "打开股票列表" }));
       const returnDialog = await screen.findByRole("dialog", { name: "选择复盘股票" });
       await userEvent.click(within(returnDialog).getByRole("button", { name: /演示交易/ }));
@@ -1080,11 +1088,13 @@ describe("TradeReviewWorkspace", () => {
     expect(header).not.toBeNull();
     if (!header) throw new Error("Recall frame header missing");
     expect(screen.queryByRole("banner", { name: "页面顶栏" })).not.toBeInTheDocument();
+    const tools = openRecallTools(header);
     expect(within(header).getByRole("button", { name: "打开导入与数据管理" })).toBeVisible();
     expect(within(header).getByRole("button", { name: "打开股票列表" })).toBeVisible();
     expect(within(header).getByRole("button", { name: "检查/修复数据" })).toBeVisible();
-    expect(within(header).getByRole("button", { name: /^返回/ })).toBeVisible();
     expect(within(header).getByRole("button", { name: "专注图表" })).toBeVisible();
+    expect(tools).toHaveAttribute("aria-expanded", "true");
+    expect(within(header).getByRole("button", { name: /^返回/ })).toBeVisible();
   });
 
   // Exercise the complete multi-dialog user journey with real jsdom rendering.
@@ -1104,21 +1114,27 @@ describe("TradeReviewWorkspace", () => {
       rightHidden: screen.getByRole("region", { name: "导入交易回忆复盘工作区" }).closest(".workspace")?.classList.contains("layout-right-hidden"),
     };
 
+    openRecallTools(frameHeader());
     await user.click(within(frameHeader()).getByRole("button", { name: "专注图表" }));
+    expect(within(frameHeader()).getByRole("button", { name: "复盘工具" })).toHaveFocus();
+    openRecallTools(frameHeader());
     expect(within(frameHeader()).getByRole("button", { name: "标准布局" })).toHaveAttribute("aria-pressed", "true");
     expect(recallWorkspace().closest(".workspace")).toHaveClass("layout-left-hidden", "layout-right-hidden");
     const standardLayoutButton = within(frameHeader()).getByRole("button", { name: "标准布局" });
     await user.click(standardLayoutButton);
+    expect(within(frameHeader()).getByRole("button", { name: "复盘工具" })).toHaveFocus();
+    openRecallTools(frameHeader());
     expect(within(frameHeader()).getByRole("button", { name: "专注图表" })).toHaveAttribute("aria-pressed", "false");
     expect(recallWorkspace().closest(".workspace")?.classList.contains("layout-left-hidden")).toBe(layoutBeforeFocus.leftHidden);
     expect(recallWorkspace().closest(".workspace")?.classList.contains("layout-right-hidden")).toBe(layoutBeforeFocus.rightHidden);
 
+    openRecallTools(frameHeader());
     const stockListButton = within(frameHeader()).getByRole("button", { name: "打开股票列表" });
     await user.click(stockListButton);
     expect(await screen.findByRole("dialog", { name: "选择复盘股票" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "选择复盘股票" })).not.toBeInTheDocument();
-    expect(stockListButton).toHaveFocus();
+    expect(within(frameHeader()).getByRole("button", { name: "复盘工具" })).toHaveFocus();
 
     const more = screen.getByLabelText("更多记录与完成");
     const moreButton = within(more).getByRole("button", { name: "更多 / 记录" });
@@ -1137,11 +1153,13 @@ describe("TradeReviewWorkspace", () => {
     expect(moreButton).toHaveAttribute("aria-expanded", "false");
     expect(moreBody).toHaveAttribute("hidden");
 
+    openRecallTools(frameHeader());
     await user.click(within(frameHeader()).getByRole("button", { name: "打开导入与数据管理" }));
     const importDialog = await screen.findByRole("dialog", { name: "导入与数据管理" });
     await user.click(within(importDialog).getByRole("button", { name: "关闭导入与数据管理" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "导入与数据管理" })).not.toBeInTheDocument());
 
+    openRecallTools(frameHeader());
     await user.click(within(frameHeader()).getByRole("button", { name: "检查/修复数据" }));
     const repairDialog = await screen.findByRole("dialog", { name: "检查与修复当前股票数据" });
     await user.click(within(repairDialog).getByRole("button", { name: "关闭数据检查" }));
@@ -3751,7 +3769,6 @@ describe("TradeReviewWorkspace", () => {
     const workspace = screen.getByRole("region", { name: "导入交易回忆复盘工作区" });
     const recall = within(workspace);
     const replay = within(recall.getByLabelText("回放控制"));
-    const chartToolbar = within(recall.getByLabelText("图表工具栏"));
     const drawingToolbar = within(recall.getByLabelText("绘图工具"));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -3764,18 +3781,18 @@ describe("TradeReviewWorkspace", () => {
       const editor = recall.getByRole("textbox", { name: "文字标注" });
       await user.type(editor, "QA故障注释");
       await user.keyboard("{Enter}");
-      await user.click(chartToolbar.getByRole("button", { name: "图层" }));
+      await user.click(drawingToolbar.getByRole("button", { name: "打开图层管理" }));
       const layerPanel = recall.getByRole("region", { name: "绘图图层面板" });
       const layerName = within(layerPanel).getByRole("textbox", { name: "重命名文字标注" });
       await user.clear(layerName);
       await user.type(layerName, "QA故障注释");
       await user.keyboard("{Enter}");
 
-      expect(recall.getByText("保存中…")).toBeInTheDocument();
+      expect(recall.getByRole("status", { name: "保存中…" })).toBeInTheDocument();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(250);
       });
-      expect(await screen.findByText("已保存", {}, { timeout: 2500 })).toBeInTheDocument();
+      expect(await screen.findByRole("status", { name: "已保存" }, { timeout: 2500 })).toBeInTheDocument();
       await waitFor(() => {
         const saved = [...mockRecallRepository.documents.values()].some((value) =>
           (value as { working?: { drawings?: Array<{ name?: string }> } }).working?.drawings?.some(
@@ -3799,12 +3816,13 @@ describe("TradeReviewWorkspace", () => {
       await postSaveUser.click(within(goldRounds).getByRole("button", { name: /^打开示例金-甲第\d+次交易/ }));
       const reopened = await screen.findByRole("region", { name: "导入交易回忆复盘工作区" });
       const reopenedRecall = within(reopened);
-      const reopenedChartToolbar = await reopenedRecall.findByLabelText("图表工具栏");
-      await postSaveUser.click(within(reopenedChartToolbar).getByRole("button", { name: "图层" }));
+      const reopenedDrawingToolbar = await reopenedRecall.findByLabelText("绘图工具");
+      await postSaveUser.click(within(reopenedDrawingToolbar).getByRole("button", { name: "打开图层管理" }));
       const reopenedLayers = reopenedRecall.getByRole("region", { name: "绘图图层面板" });
       expect(within(reopenedLayers).getByDisplayValue("QA故障注释")).toBeInTheDocument();
       openMoreRecords(reopened);
       const reopenedActions = reopenedRecall.getByLabelText("更多回放与记录动作");
+      await postSaveUser.click(within(reopenedActions).getByRole("button", { name: "完成本次复盘…" }));
       await postSaveUser.click(within(reopenedActions).getByRole("button", { name: "保存并完成回合复盘" }));
       expect(await screen.findByRole("alert")).toHaveTextContent(/仍缺少决策快照|尚未清仓/);
     } finally {
@@ -3818,7 +3836,6 @@ describe("TradeReviewWorkspace", () => {
     const recall = within(workspace);
     const replay = within(recall.getByLabelText("回放控制"));
     const drawingToolbar = within(recall.getByLabelText("绘图工具"));
-    const chartToolbar = within(recall.getByLabelText("图表工具栏"));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     try {
@@ -3830,17 +3847,17 @@ describe("TradeReviewWorkspace", () => {
       const editor = recall.getByRole("textbox", { name: "文字标注" });
       await user.type(editor, "队列稳定性");
       await user.keyboard("{Enter}");
-      await user.click(chartToolbar.getByRole("button", { name: "图层" }));
+      await user.click(drawingToolbar.getByRole("button", { name: "打开图层管理" }));
       const layerPanel = recall.getByRole("region", { name: "绘图图层面板" });
       const layerName = within(layerPanel).getByRole("textbox", { name: "重命名文字标注" });
       await user.clear(layerName);
       await user.type(layerName, "队列稳定性");
       await user.keyboard("{Enter}");
-      expect(recall.getByText("保存中…")).toBeInTheDocument();
+      expect(recall.getByRole("status", { name: "保存中…" })).toBeInTheDocument();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(250);
       });
-      expect(await screen.findByText("已保存", {}, { timeout: 2500 })).toBeInTheDocument();
+      expect(await screen.findByRole("status", { name: "已保存" }, { timeout: 2500 })).toBeInTheDocument();
       await waitFor(() => {
         const saved = [...mockRecallRepository.documents.values()].some((value) =>
           (value as { working?: { drawings?: Array<{ name?: string }> } }).working?.drawings?.some(
@@ -3853,6 +3870,7 @@ describe("TradeReviewWorkspace", () => {
       const postSaveUser = userEvent.setup();
       openMoreRecords(workspace);
       const reviewActions = recall.getByLabelText("更多回放与记录动作");
+      await postSaveUser.click(within(reviewActions).getByRole("button", { name: "完成本次复盘…" }));
       await postSaveUser.click(within(reviewActions).getByRole("button", { name: "保存并完成回合复盘" }));
       expect(await screen.findByRole("alert")).toHaveTextContent(/仍缺少决策快照|尚未清仓/);
     } finally {
@@ -4296,7 +4314,9 @@ describe("TradeReviewWorkspace", () => {
     );
     await enterImportedReviewFromLibrary();
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
-    expect(screen.getByText(/有成交找不到对应 K 线/, { selector: '[role="status"] > span' })).toBeVisible();
+    expect(screen.queryByText(/有成交找不到对应 K 线/)).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "下一笔决策" }));
+    expect(await screen.findByRole("button", { name: "成交缺少行情" })).toBeVisible();
     expect(screen.queryByText(/成交所在区间仍缺少行情/)).not.toBeInTheDocument();
   });
 
@@ -4351,6 +4371,7 @@ describe("TradeReviewWorkspace", () => {
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
     openMoreRecords();
     await user.click(screen.getByRole("button", { name: "完整历史" }));
+    openRecallTools();
     await user.click(screen.getByRole("button", { name: "统计" }));
     expect(screen.getByRole("complementary", { name: "当前统计" })).toHaveTextContent(
       "1 / 1",
@@ -4382,12 +4403,14 @@ describe("TradeReviewWorkspace", () => {
     );
     await enterImportedReviewFromLibrary();
     await screen.findByRole("heading", { name: /小鹏汽车/, level: 1 });
-    expect(screen.getByText(/买入事实尚未揭示/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/行情时间 .*目前未显示成交/)).toBeInTheDocument();
+    expect(screen.queryByText(/有成交找不到对应 K 线/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "下一根 K 线" }));
     expect(screen.getByLabelText(/行情时间 2025-01-03/)).toBeInTheDocument();
     expect(screen.queryByText("No candle is available at or before the replay cursor.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "成交缺少行情" })).toBeVisible();
     expect(screen.getByText(/有成交找不到对应 K 线/, { selector: '[role="status"] > span' })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "留存当前快照" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存快照" })).toBeDisabled();
   });
 
   it("extends an open episode through cached data after its latest fill", async () => {
@@ -5554,7 +5577,7 @@ describe("TradeReviewWorkspace", () => {
     });
 
     render(<TradeReviewWorkspace Dashboard={UnexpectedDashboard} initialFrame={initialFrame} />);
-    await screen.findByRole("option", { name: /第 2 次/ });
+    await screen.findByRole("option", { name: /第 2 回合/ });
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "切换到 15m" }),
@@ -6458,7 +6481,8 @@ describe("TradeReviewWorkspace", () => {
         : { accounts: [], market: "all", from: null, to: null }}
       legacyStateExporter={async () => null} activeAliasLoader={testRevisionAliases} />);
     const library = await screen.findByRole("region", { name: "交易库" });
-    await user.click(await within(library).findByRole("button", { name: /^展开小鹏汽车交易回合/ }));
+    const stockToggle = await within(library).findByRole("button", { name: /^(展开|收起)小鹏汽车交易回合/ });
+    if (stockToggle.getAttribute("aria-expanded") !== "true") await user.click(stockToggle);
     if (mode === "indexed") expect(bind).toHaveReturnedWith(true);
     if (scoped) expect(readScope).toHaveBeenCalledOnce();
     const count = mode === "full" ? 2 : scoped ? 3 : 4;
@@ -6473,21 +6497,25 @@ describe("TradeReviewWorkspace", () => {
     expect(options.map(option => option.getAttribute("value"))).toEqual([...ids].reverse());
     expect(new Set(options.map(option => option.textContent)).size).toBe(options.length);
     ids.forEach((id, index) => {
-      expect(within(selector).getByRole("option", { name: `第 ${index + 1} 次` })).toHaveValue(id);
+      expect(within(selector).getByRole("option", { name: `第 ${index + 1} 回合` })).toHaveValue(id);
     });
     await user.selectOptions(selector, ids[1]);
     const current = () => screen.getByRole("combobox", { name: "交易回合" });
     await waitFor(() => expect(current()).toHaveValue(ids[1]));
     const switchedOptions = within(current()).getAllByRole("option");
     expect(new Set(switchedOptions.map(option => option.getAttribute("value")))).toEqual(new Set(ids));
-    expect(current()).toHaveDisplayValue("第 2 次");
+    expect(current()).toHaveDisplayValue("第 2 回合");
     if (mode === "full") {
-      openMoreRecords();
-      const more = within(screen.getByLabelText("更多记录与完成"));
-      await user.click(more.getByRole("button", { name: "完整历史" }));
-      expect(current()).toHaveDisplayValue("第 2 次 · 已平仓");
-      await user.click(more.getByRole("button", { name: "返回回放" }));
-      expect(current()).toHaveDisplayValue("第 2 次");
+      const more = () => screen.getByRole("button", { name: "更多" });
+      await user.click(more());
+      await user.click(screen.getByRole("button", { name: "查看完整历史" }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "查看完整历史" }));
+      expect(current()).toHaveDisplayValue("第 2 回合 · 已平仓");
+      if (more().getAttribute("aria-expanded") !== "true") await user.click(more());
+      const actions = screen.getByRole("group", { name: "更多回放与记录动作" });
+      await user.click(within(actions).getByRole("button", { name: "返回回放" }));
+      expect(current()).toHaveDisplayValue("第 2 回合");
     }
   });
 
@@ -6529,8 +6557,8 @@ describe("TradeReviewWorkspace", () => {
     await user.click(secondRow);
     const selector = await screen.findByRole("combobox", { name: "交易回合" });
     expect(selector).toHaveValue(ids[1]);
-    expect(selector).toHaveDisplayValue("第 2 次");
-    expect(within(selector).getByRole("option", { name: "第 1 次" })).toHaveValue(ids[0]);
+    expect(selector).toHaveDisplayValue("第 2 回合");
+    expect(within(selector).getByRole("option", { name: "第 1 回合" })).toHaveValue(ids[0]);
     await user.selectOptions(selector, ids[0]);
     await waitFor(() => expect(screen.getByRole("combobox", { name: "交易回合" })).toHaveValue(ids[0]));
   });

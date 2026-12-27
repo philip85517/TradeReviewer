@@ -27,7 +27,7 @@ export type RecallChartHandle = {
 
 export type RecallRepository = ReturnType<typeof createRecallRepository>;
 
-export type RecallLeaveDestination = "首页" | "交易库" | "分析" | "策略" | "数据" | "设置";
+export type RecallLeaveDestination = "其他复盘" | "首页" | "交易库" | "分析" | "策略" | "数据" | "设置";
 
 export type RecallLeaveGuard = (destination?: RecallLeaveDestination) => Promise<boolean>;
 
@@ -81,6 +81,7 @@ export type RecallWorkspaceProps = {
   onExport?: (document: RecallDocument) => void;
   /** Parent-owned navigation and data actions rendered in the single Recall header. */
   showHoldingAccount?: boolean;
+  returnAction?: ReactNode;
   headerActions?: ReactNode;
 };
 

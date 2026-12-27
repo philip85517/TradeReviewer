@@ -5,7 +5,7 @@ import { useState, type ReactNode, type RefObject, type ComponentProps, type Syn
 import { candleKnowledgeAt, type Candle } from "../../lib/market/types";
 import { executionHasExactTime } from "../../lib/import/statement-evidence";
 import type { RecallActualMetrics } from "../../lib/recall/actual-metrics";
-import type { RecallDocument, RecallPhase, RecallRetainedBundle } from "../../lib/recall/types";
+import type { RecallDocument, RecallPhase, RecallRetainedBundle, RecallStageNote } from "../../lib/recall/types";
 import type { TradeEpisode, TradeExecution } from "../../lib/trades/types";
 import { RecallActualMetricsPanel } from "./recall-actual-metrics";
 import { RecallExitEvaluations } from "./recall-exit-evaluations";
@@ -14,6 +14,8 @@ import { RecallPlanRevisionSection } from "./recall-plan-revisions";
 import { RecallPlanSidebar } from "./recall-plan-sidebar";
 import { RecallStrategyBindingPanel } from "./recall-strategy-binding";
 import { executionLabel, formatMarketCursor } from "./recall-format";
+import { RecallStageNoteEditor } from "./recall-stage-note-editor";
+import "./recall-b-record.css";
 
 type RecallKnowledgeCutoff = {
   cursor: string;
@@ -21,9 +23,11 @@ type RecallKnowledgeCutoff = {
 };
 
 export type RecallStagePanelsProps = {
+  onInspectFill?: (id: string) => void;
   plan: Pick<ComponentProps<typeof RecallPlanSidebar>,
     "entryVerb" | "input" | "missingReason" | "readOnly" | "retained" | "onChange" | "onClose" | "error" | "knownQuantity">;
   phase: RecallPhase;
+  historyMode?: boolean;
   exitAtCursor?: TradeExecution;
   instrumentMarket: string;
   positionNotes: readonly string[];
@@ -44,11 +48,26 @@ export type RecallStagePanelsProps = {
   onRevisionPlanIdChange: (id: string) => void;
   onRevisionValidationChange: (error: string | null) => void;
   onRevisionChangeDocument: (document: RecallDocument) => void;
-  revisionDragError?: string | null;
   desktopPanels: boolean;
   planOpen: boolean;
   onOpenPlan: () => void;
   planToggleRef: RefObject<HTMLButtonElement | null>;
+  /** Current working-graph owner, kept separate from the latest revealed fill. */
+  recordLabel?: string;
+  recordTitle?: string;
+  saveStatus?: string;
+  latestExecution?: TradeExecution;
+  /** Opens the chart's existing Text tool; the record panel owns no note state. */
+  onAddText?: () => void;
+  /** Current ordinary note for this phase/owner, independent from plan fields. */
+  stageNote?: RecallStageNote;
+  noteBoundary?: RecallStageNote["knowledgeCutoff"];
+  commentSide?: "buy" | "sell";
+  /** Persist a note draft while retaining its original observation boundary. */
+  onChangeStageNote?: (text: string) => void;
+  /** Opens the existing transaction ledger without replacing the record input. */
+  onOpenLedger?: () => void;
+  revealedCount?: number;
 };
 
 function RecallPlanSecondaryDetails({ summary, children, initialOpen = false }: { summary: string; children: ReactNode; initialOpen?: boolean }) {
@@ -62,6 +81,7 @@ function RecallPlanSecondaryDetails({ summary, children, initialOpen = false }: 
 export function RecallStagePanels({
   plan,
   phase,
+  historyMode = false,
   exitAtCursor,
   instrumentMarket,
   positionNotes,
@@ -82,12 +102,33 @@ export function RecallStagePanels({
   onRevisionPlanIdChange,
   onRevisionValidationChange,
   onRevisionChangeDocument,
-  revisionDragError,
   desktopPanels,
   planOpen,
   onOpenPlan,
   planToggleRef,
+  recordLabel,
+  onInspectFill,
+  latestExecution,
+  recordTitle, saveStatus,
+  onAddText,
+  stageNote,
+  noteBoundary,
+  commentSide,
+  onChangeStageNote,
+  onOpenLedger,
+  revealedCount,
 }: RecallStagePanelsProps) {
+  const noteReadOnly = historyMode || Boolean(editingSnapshotId) || !onChangeStageNote;
+  const stageNoteContent = <RecallStageNoteEditor
+    instrumentMarket={instrumentMarket}
+    phase={phase}
+    note={stageNote}
+    commentSide={commentSide}
+    readOnly={noteReadOnly}
+    hasSeenFuture={document.working.hasSeenFuture === true}
+    knowledgeCutoff={noteBoundary ?? knowledgeCutoff}
+    onChange={onChangeStageNote}
+  />;
   return <>
     <RecallPlanSidebar
       {...plan}
@@ -100,10 +141,10 @@ export function RecallStagePanels({
         document={document}
         knowledgeCutoff={knowledgeCutoff}
         episode={displayEpisode}
-        readOnly={Boolean(editingSnapshotId)}
+        readOnly={historyMode || Boolean(editingSnapshotId)}
         onChangeDocument={onChangeDocument}
       /> : <div className="recall-plan-primary-content">
-        {exitAtCursor && <section aria-label="本次退出">
+        {phase === "holding" && exitAtCursor && <section aria-label="本次退出">
           <h3>退出记录</h3>
           <p>{formatMarketCursor(exitAtCursor.executedAt, instrumentMarket).slice(0, executionHasExactTime(exitAtCursor) ? 16 : 10)} · {executionLabel(exitAtCursor)}</p>
           <button type="button" className="recall-secondary-action" onClick={() => void onSwitchPhase("post-review")}>揭示完整历史并评价退出</button>
@@ -120,7 +161,7 @@ export function RecallStagePanels({
           phase={phase}
           knowledgeCutoff={knowledgeCutoff}
           hasSeenFuture={document.working.hasSeenFuture === true}
-          readOnly={Boolean(editingSnapshotId)}
+          readOnly={historyMode || Boolean(editingSnapshotId)}
           evaluationRevisionIds={editingSnapshotId ? viewedBundle?.evaluationRevisionIds ?? [] : undefined}
           onValidationChange={onEvaluationValidationChange}
           onChangeDocument={onChangeDocument}
@@ -130,7 +171,7 @@ export function RecallStagePanels({
           document={viewedBundle ? { ...document, decisions: viewedBundle.decisions } : document}
           knowledgeCutoff={knowledgeCutoff}
           episode={displayEpisode}
-          readOnly={Boolean(editingSnapshotId)}
+          readOnly={historyMode || Boolean(editingSnapshotId)}
           onChangeDocument={onChangeDocument}
         />}
         {phase === "post-review" && <RecallManualEvaluations
@@ -140,7 +181,7 @@ export function RecallStagePanels({
           target={{ scope: "episode", decisionId: null, episodeId: episode.id }}
           knowledgeCutoff={knowledgeCutoff}
           hasSeenFuture={document.working.hasSeenFuture === true}
-          readOnly={Boolean(editingSnapshotId)}
+          readOnly={historyMode || Boolean(editingSnapshotId)}
           manualEvaluationRevisionIds={editingSnapshotId ? viewedBundle?.manualEvaluationRevisionIds ?? [] : undefined}
           onValidityChange={onManualEvaluationValidityChange}
           onValidationChange={onManualEvaluationValidationChange}
@@ -150,7 +191,7 @@ export function RecallStagePanels({
       secondaryContent={phase === "pre-entry" ? undefined : <RecallPlanSecondaryDetails key={`plan-secondary:${phase}`} summary={phase === "post-review" ? "完整实际结果、计划与修订" : "计划修订与来源详情"}>
         {!editingSnapshotId && actualMetrics && <RecallActualMetricsPanel metrics={actualMetrics} phase={phase}
           markTime={latestCandle && formatMarketCursor(candleKnowledgeAt(latestCandle), instrumentMarket).slice(0, 16)} />}
-        <div hidden={Boolean(editingSnapshotId) || !document.plans?.versions.length}>
+        <div hidden={historyMode || Boolean(editingSnapshotId) || !document.plans?.versions.length}>
           <RecallPlanRevisionSection
             key={`revision:${episode.id}`}
             document={document} episode={episode} phase={phase}
@@ -161,8 +202,18 @@ export function RecallStagePanels({
             onChangeDocument={onRevisionChangeDocument}
           />
         </div>
-        {revisionDragError && <p role="alert">{revisionDragError}；计划线已恢复，请通过输入框修正。</p>}
+
       </RecallPlanSecondaryDetails>}
+      recordLabel={recordLabel}
+      latestExecution={latestExecution}
+      onInspectFill={onInspectFill}
+      onAddText={onAddText}
+      stageNoteContent={stageNoteContent}
+      onOpenLedger={onOpenLedger}
+      revealedCount={revealedCount}
+      onSwitchPhase={editingSnapshotId ? undefined : onSwitchPhase}
+      recordTitle={recordTitle}
+      saveStatus={saveStatus}
     />
     {desktopPanels && !planOpen && (
       <button type="button" className="recall-panel-rail" aria-label="展开计划侧栏" aria-expanded={false}

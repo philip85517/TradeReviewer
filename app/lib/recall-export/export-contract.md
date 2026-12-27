@@ -146,6 +146,8 @@ export type RecallFileHandle = {
 export type RecallWritable = {
   write(data: Blob | BufferSource | string): Promise<void>;
   close(): Promise<void>;
+  /** Optional on legacy mocks/handles; use to discard an uncommitted write. */
+  abort?: () => Promise<void>;
 };
 
 export type RecallDirectoryExportResult = {
@@ -166,9 +168,15 @@ export function writeRecallExportDirectory(
 ```
 
 The dialog calls `chooseRecallDirectory()` directly from the user click before
-starting writes. The writer creates a fresh `_02`, `_03`, … folder when the
-base folder exists, writes images before Markdown, and reports partial paths
-without deleting anything outside files it has successfully created.
+starting writes. The picker requests `{ mode: "readwrite" }` at that point.
+The writer creates a fresh `_02`, `_03`, … folder when the base folder exists,
+writes images before Markdown, and reports partial paths without deleting
+anything outside files it has successfully created. Each file is closed only
+after its write succeeds. If a write or close fails, the writer attempts
+to call `abort()` when the handle supports it, does not call `close()` after a
+failed write, and preserves the original error in the partial result.
+Creating the handle can leave an empty file even after an aborted write.
+The partial count excludes this placeholder. A retry uses a new folder.
 
 ## Preview dialog API
 

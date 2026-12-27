@@ -6,6 +6,8 @@
 
 |日期|记录|用途与后续状态|
 |---|---|---|
+|2026-12-27|[复盘 B 版 · 交易列表左侧停靠](2026-12-27-replay-dock-b/README.md)|[92 项对照](2026-12-27-replay-dock-b/DESIGN-COVERAGE.md) · [实施方案](2026-12-27-replay-dock-b/PLAN.md) · [验收表](2026-12-27-replay-dock-b/ACCEPTANCE.md)。[候选版复核](2026-12-27-replay-dock-b/RELEASE-REVIEW.md)，整体验收未通过|
+|2026-12-26|[桌面复盘页主图空间与回放设计](2026-12-26-replay-chart-space/README.md)|[A 版历史基线 · 详细设计](2026-12-26-replay-chart-space/plan-a/README.md) · [功能与交互对照](2026-12-26-replay-chart-space/plan-a/DESIGN-COVERAGE.md) · [实施方案](../../superpowers/plans/2026-12-26-replay-plan-a.md)|
 |2026-11-06|[跨 worktree 视觉资料本地整合](2026-11-06-visual-spec-consolidation/README.md)|依据真实聊天和版本时间选择；保留策略 V1.2、复盘 candidate45 与隔离候选、旧稿历史及逐文件来源，不改变 master|
 |2026-10-26|[交易库 V2.0 规范同步](2026-10-26-trading-library-v2.0/README.md)|独立扫描、规则裁决、图文修订与验收记录；保留 E 布局和 V1.1 历史|
 |2026-10-24|[交易库 V1.1 定型](../baselines/2026-10-24-trading-library-v1.1/review-records/README.md)|E 原型定型，V1.0 与旧评论原状态保留|

@@ -602,7 +602,7 @@ it("repositions plan controls after scale movement, edits, and resize", async ()
   Object.defineProperties(chart, { clientWidth: { configurable: true, value: 640 }, clientHeight: { configurable: true, value: 240 } });
   await waitFor(() => expect(engine.resizeCallbacks).toHaveLength(1));
   act(() => engine.resizeCallbacks[0]([], {} as ResizeObserver));
-  const control = container.querySelector<HTMLButtonElement>('button[aria-label="入场 100，精确编辑"]')!;
+  const control = container.querySelector<HTMLButtonElement>('button[aria-label="入场 100，查看计划"]')!;
   expect(control).toBeVisible();
   expect(control.style.top).toBe("82px");
   engine.controlY = 140;
@@ -611,13 +611,13 @@ it("repositions plan controls after scale movement, edits, and resize", async ()
   engine.controlY = 160;
   rerender(<ReplayChart {...props({ planPriceLines: [{ id: "entry", title: "入场", price: 110 }] })}/>);
   expect(control.style.top).toBe("142px");
-  expect(control).toHaveAttribute("aria-label", "入场 110，精确编辑");
+  expect(control).toHaveAttribute("aria-label", "入场 110，查看计划");
   Object.defineProperty(chart, "clientHeight", { configurable: true, value: 170 });
   act(() => engine.resizeCallbacks[0]([], {} as ResizeObserver));
   expect(control).not.toBeVisible();
   Object.defineProperty(chart, "clientHeight", { configurable: true, value: 300 });
   act(() => engine.resizeCallbacks[0]([], {} as ResizeObserver));
-  const resizedControl = within(container).getByRole("button", { name: "入场 110，精确编辑" });
+  const resizedControl = within(container).getByRole("button", { name: "入场 110，查看计划" });
   expect(resizedControl).toBeVisible();
   expect(resizedControl.style.top).toBe("142px");
 });

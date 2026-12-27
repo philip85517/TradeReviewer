@@ -261,11 +261,14 @@ describe("recall export manifest", () => {
 class MemoryDirectory implements RecallDirectoryHandle {
   readonly dirs = new Map<string, MemoryDirectory>();
   readonly files = new Map<string, { bytes: Uint8Array; mime: string }>();
+  readonly closes: string[] = [];
+  readonly aborts: string[] = [];
   constructor(
     readonly name?: string,
     private readonly failFile?: string,
     private readonly failFileErrorName = "Error",
     private readonly collisionDirectoryName?: string,
+    private readonly failWriteFile?: string,
   ) {}
 
   async getDirectoryHandle(name: string, options: { create?: boolean } = {}) {
@@ -281,7 +284,13 @@ class MemoryDirectory implements RecallDirectoryHandle {
       Object.assign(error, { name: "NotFoundError" });
       throw error;
     }
-    const created = new MemoryDirectory(name, this.failFile, this.failFileErrorName, this.collisionDirectoryName);
+    const created = new MemoryDirectory(
+      name,
+      this.failFile,
+      this.failFileErrorName,
+      this.collisionDirectoryName,
+      this.failWriteFile,
+    );
     this.dirs.set(name, created);
     return created;
   }
@@ -300,9 +309,20 @@ class MemoryDirectory implements RecallDirectoryHandle {
     return {
       createWritable: async () => ({
         write: async (value: Blob) => {
+          if (this.failWriteFile === name) {
+            const error = new Error("quota exceeded");
+            Object.assign(error, { name: "QuotaExceededError" });
+            throw error;
+          }
           this.files.set(name, { bytes: new Uint8Array(await value.arrayBuffer()), mime: value.type });
         },
-        close: async () => undefined,
+        close: async () => {
+          this.closes.push(name);
+        },
+        abort: async () => {
+          this.aborts.push(name);
+          this.files.delete(name);
+        },
       }),
     };
   }
@@ -341,5 +361,22 @@ describe("recall export directory writer", () => {
     const abortResult = await writeRecallExportDirectory(manifest, abortRoot);
     expect(abortResult.status).toBe("partial");
     expect(abortResult.writtenFiles).toBe(1);
+  });
+
+  it("aborts an uncommitted write without closing or retaining truncated bytes", async () => {
+    const manifest = createRecallExportManifest(documentWith([snapshot("s1", "decision-1", [])], "completed"), episode, { generatedAt: "2026-01-04T00:00:00.000Z" });
+    const imageName = manifest.files.find((file) => file.kind === "image")?.path.split("/").at(-1);
+    expect(imageName).toBeDefined();
+
+    const root = new MemoryDirectory("exports", undefined, "Error", undefined, imageName);
+    const result = await writeRecallExportDirectory(manifest, root);
+    const images = root.dirs.get(manifest.folderName)?.dirs.get("images");
+
+    expect(result.status).toBe("partial");
+    expect(result.writtenFiles).toBe(0);
+    expect(result.error).toEqual(expect.objectContaining({ name: "QuotaExceededError" }));
+    expect(images?.aborts).toEqual([imageName]);
+    expect(images?.closes).toEqual([]);
+    expect(images?.files.has(imageName!)).toBe(false);
   });
 });

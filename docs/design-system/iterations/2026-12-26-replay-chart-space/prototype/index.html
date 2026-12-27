@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- PROTOTYPE ONLY. A 右栏、B 下栏、C 左栏以 ?variant= 切换，对照复盘记录与主图空间。 -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FB · 交易复盘 / TradeReview 原型</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/notes.css"></head>
+<body>
+<header class="top">
+ <div class="wordmark"><svg width="27" height="27" viewBox="0 0 28 28" aria-hidden="true"><g fill="#4c94ff"><path d="M1 5h15l-2.5 4H10v14H6V9H1z"/><path fill="#8dbcff" d="M18 5h1.5a6 6 0 0 1 .9 12L26 23h-5.6l-6.5-7.5v-2.4h5.6a2 2 0 0 0 0-4h-4Z"/></g></svg><strong>交易复盘</strong></div>
+ <i></i><div class="symbol"><span class="fb">f</span><b>FB</b><span class="company">Meta Platforms</span><span class="round">首回合</span></div>
+ <i></i><div class="period">日线<span>1D</span></div><i></i>
+ <div id="indicators" class="group"></div>
+ <div class="spacer"></div>
+ <div class="group density"><span class="caption">同屏</span><div id="amounts" class="segments"></div></div>
+ <i></i><div id="headActions" class="group"></div>
+</header>
+<div class="state">
+ <span class="phase"><b></b><span id="phase"></span></span><i></i>
+ <span class="pair">行情 <strong id="date"></strong><span class="tz">美东</span></span><i></i>
+ <span id="cut"></span><span class="spacer"></span>
+ <span id="metrics" class="numeric"></span><span class="ratio" title="横轴与纵轴同步缩放，保持走势角度"><span id="lock"></span>等比锁定</span>
+</div>
+<main id="desk">
+ <nav id="tools" aria-label="绘图工具"></nav>
+ <div id="work">
+  <div id="pane">
+   <div id="canvas"></div>
+   <div id="legend"><div id="ohlc"></div><div id="averages"></div></div>
+   <svg id="layer" aria-hidden="true"></svg><div id="marks"></div>
+   <div id="hint" hidden></div>
+  </div>
+  <aside id="notes" hidden></aside>
+ </div>
+</main>
+<footer id="transport">
+ <div class="group" id="buttons"></div>
+ <div class="spacer"></div>
+ <div id="records" class="group"></div>
+</footer>
+<div id="switch" aria-label="原型布局切换"></div>
+<dialog id="editor"><form method="dialog"><label for="annotation">图上文字</label><input id="annotation" maxlength="36" autocomplete="off" placeholder="写下对这根 K 线的判断"><div><button value="cancel">取消</button><button class="primary" value="ok">添加</button></div></form></dialog>
+<dialog id="guide"></dialog>
+<script src="/lw.js"></script><script type="module" src="/app.js"></script></body></html>

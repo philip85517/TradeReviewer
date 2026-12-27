@@ -75,6 +75,8 @@ export function completeCapturedDocument(
     capturedGraph.replay.revealedCandles,
     captureResult,
   );
+  const notes = capturedWorkingDocument.working.notes?.filter(note => note.decisionId === "global" && note.phase === "post-review");
+  if (notes?.length) globalSnapshot.notes = notes;
   globalSnapshot.phase = "post-review";
   globalSnapshot.priceBasis = "raw";
   globalSnapshot.hasSeenFuture = true;

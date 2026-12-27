@@ -457,13 +457,17 @@ export function getRecallEvaluationEvidenceChoices(document: RecallEvaluationDoc
     pointer: RecallEvaluationEvidence;
     label: string;
 }[] {
+    const textSummary = (text: string | undefined) => {
+        const summary = text?.replace(/\s+/g, ' ').trim() || '无内容摘要';
+        return summary.length > 40 ? `${summary.slice(0, 40)}…` : summary;
+    };
     const result: {
         pointer: RecallEvaluationEvidence;
         label: string;
     }[] = document.snapshots.map((s, index) => ({
         pointer: {
             kind: 'snapshot', snapshotId: s.id
-        }, label: `快照 ${index + 1} · ${s.createdAt.slice(0, 10)}`
+        }, label: `留存快照 ${index + 1} · ${s.createdAt.slice(0, 10)}`
     }));
     const contexts = [document.working, ...Object.values(document.working.phaseContexts ?? {}), document.working.editingContext, ...document.working.decisionDrafts ?? []];
     const seen = new Set<string>();
@@ -478,7 +482,7 @@ export function getRecallEvaluationEvidenceChoices(document: RecallEvaluationDoc
             continue;
         seen.add(key);
         result.push({
-            pointer, label: `Text r${drawing.textRevision} · ${drawing.text?.slice(0, 40) ?? drawing.id}`
+            pointer, label: `图上文字 · 第 ${drawing.textRevision} 版 · ${textSummary(drawing.text)}`
         });
     }
     return result;

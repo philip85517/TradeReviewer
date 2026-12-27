@@ -68,6 +68,7 @@ export function RecallExitEvaluations(props: RecallExitEvaluationsProps) {
   const [selectedId, setSelectedId] = useState('');
   const [local, setLocal] = useState<Record<string, RecallExitEvaluationDraft>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [activeComparisonNoticeKey, setActiveComparisonNoticeKey] = useState<string | null>(null);
   const valid = Object.values(errors).every(error => !error);
   const validationError = Object.values(errors).find(Boolean) ?? null;
   useEffect(() => { onValidityChange?.(valid); }, [valid, onValidityChange]);
@@ -109,6 +110,15 @@ export function RecallExitEvaluations(props: RecallExitEvaluationsProps) {
   if (!choices.length) return <section className="recall-exit-evaluations"><h3>退出评价</h3><p>暂无可确认的退出决策</p></section>;
   if (!draft) return null;
   const comparison = document.plans?.versions.find(v => v.id === draft.comparedPlanVersionId);
+  const comparisonPlanMissing = Boolean(draft.comparedPlanVersionId && !comparison);
+  const comparisonTargetMissing = Boolean(draft.comparedTargetId && (!comparison || !comparison.input.targets.some(target => target.id === draft.comparedTargetId)));
+  const comparisonNoticeKey = (planVersionId: string | null) => `${document.episodeId}\u0000${draft.evaluationId}\u0000${planVersionId ?? ''}`;
+  const comparisonNotice = activeComparisonNoticeKey === comparisonNoticeKey(draft.comparedPlanVersionId)
+    ? '已清空原比较目标，请重新选择。'
+    : null;
+  const clearComparisonNotice = () => setActiveComparisonNoticeKey(null);
+  const recoveryHint = readOnly ? '原引用仍保留。' : '请选择可用版本重新关联。';
+  const targetRecoveryHint = readOnly ? '原引用仍保留。' : '请选择目标重新关联。';
   const coverage = readOnly ? null : calculateRecallExitEvaluationCoverage(document, episode);
   // A retained subset can start at the second exit. Number by decision, not by revision.
   const labels = new Map(exits.map((facts, index) => {
@@ -118,6 +128,9 @@ export function RecallExitEvaluations(props: RecallExitEvaluationsProps) {
   }));
   const exitLabel = (id: string) => labels.get(id) ?? '退出待核对 · 日期未知 · 动作未知\n数量 未知 · 均价 未知';
   const kindLabels = {initial:'初始计划',adjustment:'计划调整',correction:'录入纠错'};
+  const evidenceReference = (evidence: RecallEvaluationEvidence) => evidence.kind === 'text'
+    ? `图上文字原标识：${evidence.drawingId} · 第 ${evidence.textRevision} 版 · 归属 ${evidence.ownerId}`
+    : `留存快照原标识：${evidence.snapshotId}`;
   const toggleEvidence = (pointer: RecallEvaluationEvidence, checked: boolean) => change({ evidence: checked ? [...draft.evidence, pointer] : draft.evidence.filter(e => JSON.stringify(e) !== JSON.stringify(pointer)) });
   return <section className="recall-exit-evaluations" aria-label="退出执行评价">
     <h3>退出评价</h3>
@@ -130,7 +143,10 @@ export function RecallExitEvaluations(props: RecallExitEvaluationsProps) {
     <p className="recall-exit-note">人工补记 · 提前退出不等于错误；不按盈亏自动评价。</p>
     <label>退出决策
       <span className="recall-exit-picker">
-        <select aria-label="退出决策" value={selected.key} onChange={event => setSelectedId(event.target.value)}
+        <select aria-label="退出决策" value={selected.key} onChange={event => {
+          clearComparisonNotice();
+          setSelectedId(event.target.value);
+        }}
           onKeyDown={event => {
             // While the picker owns focus, Escape cancels it and chart shortcuts stay idle.
             if (event.target !== event.currentTarget || (globalThis.CSS?.supports?.('selector(:open)') && event.currentTarget.matches(':open'))) {
@@ -161,19 +177,51 @@ export function RecallExitEvaluations(props: RecallExitEvaluationsProps) {
       </select></label>
       {draft.reason === 'other' ? <label>其他原因说明<textarea aria-label="其他原因说明" maxLength={500} value={draft.reasonDetail ?? ''} onChange={event => change({ reasonDetail: event.target.value || null })} /></label> : null}
       <details><summary>比较计划与目标</summary>
-        <label>比较计划版本<select aria-label="比较计划版本" value={draft.comparedPlanVersionId ?? ''} onChange={event => change({ comparedPlanVersionId: event.target.value || null, comparedTargetId: null, ...(draft.adherence === 'no-plan' && event.target.value ? { adherence: null } : {}) })}>
-          <option value="">未选择／未记录</option>{document.plans?.versions.map(v => <option key={v.id} value={v.id}>{kindLabels[v.kind]} · {new Date(v.retainedAt).toLocaleString()}</option>)}
+        {comparisonPlanMissing ? <p role="alert">原比较计划版本已不可用（{draft.comparedPlanVersionId}）。{recoveryHint}</p> : null}
+        {comparisonTargetMissing ? <p role="alert">原比较目标已不可用（{draft.comparedTargetId}）。{targetRecoveryHint}</p> : null}
+        {comparisonNotice ? <p role="status" className="recall-exit-note">{comparisonNotice}</p> : null}
+        <label>比较计划版本<select aria-label="比较计划版本" value={draft.comparedPlanVersionId ?? ''} onChange={event => {
+          const nextPlanVersionId = event.target.value || null;
+          const hadTarget = Boolean(draft.comparedTargetId);
+          const changedPlan = nextPlanVersionId !== draft.comparedPlanVersionId;
+          change({ comparedPlanVersionId: nextPlanVersionId, comparedTargetId: null, ...(draft.adherence === 'no-plan' && nextPlanVersionId ? { adherence: null } : {}) });
+          clearComparisonNotice();
+          if (hadTarget && changedPlan) setActiveComparisonNoticeKey(comparisonNoticeKey(nextPlanVersionId));
+        }}>
+          <option value="">未选择／未记录</option>
+          {comparisonPlanMissing ? <option value={draft.comparedPlanVersionId!} disabled>原引用计划版本不可用</option> : null}
+          {document.plans?.versions.map(v => <option key={v.id} value={v.id}>{kindLabels[v.kind]} · {new Date(v.retainedAt).toLocaleString()}</option>)}
         </select></label>
-        <label>比较目标<select aria-label="比较目标" value={draft.comparedTargetId ?? ''} onChange={event => change({ comparedTargetId: event.target.value || null })}>
+        <label>比较目标<select aria-label="比较目标" value={draft.comparedTargetId ?? ''} onChange={event => {
+          clearComparisonNotice();
+          change({ comparedTargetId: event.target.value || null });
+        }}>
           <option value="">未选择</option>{comparison?.input.targets.map((t,index) => <option key={t.id} value={t.id}>目标 {index+1} · {t.price ?? '未知价格'}</option>)}
+          {comparisonTargetMissing ? <option value={draft.comparedTargetId!} disabled>原引用目标不可用</option> : null}
         </select></label>
       </details>
       <fieldset className="recall-exit-tags"><legend>人工归因标签</legend>{Object.entries(RECALL_EVALUATION_TAGS).map(([value, label]) => <label key={value}><input type="checkbox" checked={draft.tags.includes(value as keyof typeof RECALL_EVALUATION_TAGS)} onChange={event => change({ tags: event.target.checked ? [...draft.tags, value as keyof typeof RECALL_EVALUATION_TAGS] : draft.tags.filter(t => t !== value) })} />{label}</label>)}</fieldset>
       <details><summary>关联图上证据</summary>
-        {!evidenceChoices.length ? <p>暂无带修订标识的 Text 或留存快照</p> : evidenceChoices.map(({ pointer, label }) => <label className="recall-exit-evidence" key={JSON.stringify(pointer)}><input type="checkbox" checked={draft.evidence.some(e => JSON.stringify(e) === JSON.stringify(pointer))} onChange={event => toggleEvidence(pointer, event.target.checked)} />{label}</label>)}
+        {!evidenceChoices.length ? <p>暂无可关联的图上文字或留存快照</p> : evidenceChoices.map(({ pointer, label }) => <label className="recall-exit-evidence" key={JSON.stringify(pointer)}><input type="checkbox" checked={draft.evidence.some(e => JSON.stringify(e) === JSON.stringify(pointer))} onChange={event => toggleEvidence(pointer, event.target.checked)} />{label}</label>)}
       </details>
     </fieldset>
-    {draft.evidence.map(e => getRecallEvaluationEvidenceStatus(document, e).available ? null : <p key={JSON.stringify(e)} className="recall-exit-missing">关联证据已缺失或修订变化：{e.kind === 'text' ? `${e.drawingId} r${e.textRevision}` : e.snapshotId}（原引用保留）</p>)}
+    {draft.evidence.map(e => {
+      const status = getRecallEvaluationEvidenceStatus(document, e);
+      const listed = evidenceChoices.some(choice => JSON.stringify(choice.pointer) === JSON.stringify(e));
+      if (status.available) {
+        if (listed || e.kind !== 'text') return null;
+        const index = document.snapshots.findIndex(snapshot => snapshot.drawings.some(drawing =>
+          drawing.tool === 'text' && drawing.id === e.drawingId && drawing.textRevision === e.textRevision &&
+          (drawing.recallOwnerId ?? 'global') === e.ownerId));
+        return <p key={JSON.stringify(e)} className="recall-exit-note">
+          仍关联图上文字第 {e.textRevision} 版{index >= 0 && `（保存在快照 ${index + 1} 中）`}
+        </p>;
+      }
+      return <div key={JSON.stringify(e)}>
+        <p className="recall-exit-missing">{e.kind === 'text' ? `图上文字第 ${e.textRevision} 版` : '留存快照'}已失效。{readOnly ? '原引用仍保留。' : '可另选证据，原引用仍保留。'}</p>
+        <details><summary>查看原引用标识</summary><code style={{ overflowWrap: 'anywhere' }}>{evidenceReference(e)}</code></details>
+      </div>;
+    })}
     {errors[draft.evaluationId] ? <p role="alert">{errors[draft.evaluationId]}</p> : null}
     {readOnly ? <p className="recall-exit-note">留存评价只读 · {draft.recordedAt}</p> : <p className="recall-exit-note">已评价 {coverage!.evaluatedDecisions}/{coverage!.totalExitDecisions} 次；不确定 {coverage!.uncertain} 次。覆盖率按提前退出的已填状态计算。</p>}
   </section>;

@@ -22,6 +22,7 @@ import {
   type RecallExportSource,
 } from "../../lib/recall-export";
 import type { RecallDocument } from "../../lib/recall/types";
+import { NO_REVEALED_EXECUTIONS } from "../../lib/replay/recall-replay";
 import type { TradeEpisode } from "../../lib/trades/types";
 import { formalContentKey } from "../recall/recall-draft";
 import { createRecallPptxManifest, recallPptxGlobalChoices } from "../../lib/recall-export/pptx-manifest";
@@ -75,6 +76,7 @@ function decisionLabel(document: RecallDocument, decisionId: string) {
 
 function formatExecutionCutoff(cursor: string, episode: TradeEpisode) {
   if (!cursor) return "未记录";
+  if (cursor === NO_REVEALED_EXECUTIONS) return "首笔成交前（尚未揭示成交）";
   const execution = episode.executions.find((candidate) => candidate.id === cursor);
   if (!execution) return `${cursor}（未找到对应成交记录）`;
   return `${cursor} · ${formatSourceDate(execution.executedAt)}`;
@@ -84,6 +86,21 @@ function latestGlobalSnapshot(document: RecallDocument) {
   return document.snapshots
     .filter((snapshot) => snapshot.decisionId === "global")
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.updatedAt.localeCompare(a.updatedAt))[0];
+}
+
+function errorName(reason: unknown) {
+  return reason && typeof reason === "object" && "name" in reason
+    ? String((reason as { name?: unknown }).name ?? "")
+    : "";
+}
+
+function directoryResultLabel(result: RecallDirectoryExportResult) {
+  if (result.status !== "partial") return "";
+  if (errorName(result.error) === "NotAllowedError") {
+    const path = result.displayPath ? ` · ${result.displayPath}` : "";
+    return `未获得目录写入权限（${result.writtenFiles}/${result.totalFiles}），请重试或下载 ZIP${path}`;
+  }
+  return `目录导出未完成：${result.displayPath ?? "路径未知"}（${result.writtenFiles}/${result.totalFiles}）`;
 }
 
 export function RecallExportDialog({
@@ -102,6 +119,7 @@ export function RecallExportDialog({
   const [directoryResult, setDirectoryResult] = useState<RecallDirectoryExportResult | null>(null);
   const [zipDownloaded, setZipDownloaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [directoryBusy, setDirectoryBusy] = useState(false);
   const [pptxBusy, setPptxBusy] = useState(false);
   const [pptxDownloaded, setPptxDownloaded] = useState(false);
   const [globalBundleId, setGlobalBundleId] = useState<string | undefined>();
@@ -151,18 +169,29 @@ export function RecallExportDialog({
     warning.code === "working-content-excluded" && hasWorkingContent
   )) ?? [];
 
+  const directorySupported = canUseRecallDirectoryExport();
+  const controlsLocked = directoryBusy || pptxBusy;
+
+  const clearExportFeedback = () => {
+    setDirectoryResult(null);
+    setZipDownloaded(false);
+    setPptxDownloaded(false);
+    setError(null);
+  };
+
   const commitOrder = (next: RecallExportOrder) => {
+    if (controlsLocked) return;
+    clearExportFeedback();
     setOrder(next);
     onOrderChange?.(next, source);
   };
 
   const changeSource = (next: RecallExportSource) => {
+    if (controlsLocked) return;
+    clearExportFeedback();
     setSource(next);
     setOrder(undefined);
-    setDirectoryResult(null);
-    setZipDownloaded(false);
     setGlobalBundleId(undefined);
-    setPptxDownloaded(false);
   };
 
   const orderForManifest = (nextSnapshots: RecallExportManifest["snapshots"]): RecallExportOrder => ({
@@ -177,6 +206,7 @@ export function RecallExportDialog({
 
   const onSnapshotDrop = (event: DragEvent<HTMLLIElement>, targetId: string) => {
     event.preventDefault();
+    if (controlsLocked) return;
     if (!manifest || !draggingSnapshotId || draggingSnapshotId === targetId) return;
     const from = manifest.snapshots.findIndex((snapshot) => snapshot.id === draggingSnapshotId);
     const to = manifest.snapshots.findIndex((snapshot) => snapshot.id === targetId);
@@ -187,6 +217,7 @@ export function RecallExportDialog({
 
   const onTextDrop = (event: DragEvent<HTMLLIElement>, targetSnapshotId: string, targetKey: string) => {
     event.preventDefault();
+    if (controlsLocked) return;
     if (!manifest || !draggingText || draggingText.snapshotId !== targetSnapshotId || draggingText.key === targetKey) return;
     const snapshot = manifest.snapshots.find((candidate) => candidate.id === targetSnapshotId);
     if (!snapshot) return;
@@ -204,6 +235,9 @@ export function RecallExportDialog({
 
   const downloadZip = () => {
     if (!manifest || typeof window === "undefined") return;
+    setDirectoryResult(null);
+    setZipDownloaded(false);
+    setError(null);
     try {
       const blob = createRecallZipBlob(manifest);
       const href = window.URL.createObjectURL(blob);
@@ -220,7 +254,12 @@ export function RecallExportDialog({
   };
 
   const exportDirectory = () => {
-    if (!manifest) return;
+    if (!manifest || !directorySupported || controlsLocked) return;
+    const frozenManifest = manifest;
+    setDirectoryBusy(true);
+    setDirectoryResult(null);
+    setZipDownloaded(false);
+    setError(null);
     // Keep picker invocation in this click handler: browsers require a user
     // gesture before showDirectoryPicker can request authorization.
     const picker = chooseRecallDirectory();
@@ -229,13 +268,13 @@ export function RecallExportDialog({
         const cancelled: RecallDirectoryExportResult = {
           status: "cancelled",
           writtenFiles: 0,
-          totalFiles: manifest.files.length,
+          totalFiles: frozenManifest.files.length,
         };
         setDirectoryResult(cancelled);
         onExported?.(cancelled);
         return;
       }
-      return writeRecallExportDirectory(manifest, root).then((result) => {
+      return writeRecallExportDirectory(frozenManifest, root).then((result) => {
         setDirectoryResult(result);
         onExported?.(result);
       });
@@ -243,16 +282,20 @@ export function RecallExportDialog({
       const partial: RecallDirectoryExportResult = {
         status: "partial",
         writtenFiles: 0,
-        totalFiles: manifest.files.length,
+        totalFiles: frozenManifest.files.length,
         error: reason,
       };
+      const namedReason = errorName(reason);
+      setError(namedReason === "NotAllowedError"
+        ? null
+        : `目录导出失败：${reason instanceof Error ? reason.message : "请重试"}`);
       setDirectoryResult(partial);
       onExported?.(partial);
-    });
+    }).finally(() => setDirectoryBusy(false));
   };
 
   const downloadPptx = async () => {
-    if (pptxBusy) return;
+    if (controlsLocked) return;
     setError(null); setPptxBusy(true); setPptxDownloaded(false);
     try {
       // Freeze synchronously at the click; async generation cannot absorb later edits.
@@ -281,11 +324,11 @@ export function RecallExportDialog({
         </header>
 
         <div className="recall-export-source" role="group" aria-label="导出版本">
-          <button type="button" className={source === "draft" ? "active" : ""} aria-pressed={source === "draft"} onClick={() => changeSource("draft")}>
+          <button type="button" className={source === "draft" ? "active" : ""} aria-pressed={source === "draft"} aria-disabled={controlsLocked} onClick={() => changeSource("draft")}>
             {currentSourceLabel}{document.status === "needs-confirmation" && " · 待重新确认"}
           </button>
           {document.lastCompleted && (
-            <button type="button" className={source === "completed" ? "active" : ""} aria-pressed={source === "completed"} onClick={() => changeSource("completed")}>
+            <button type="button" className={source === "completed" ? "active" : ""} aria-pressed={source === "completed"} aria-disabled={controlsLocked} onClick={() => changeSource("completed")}>
               上次完成版本
             </button>
           )}
@@ -307,12 +350,12 @@ export function RecallExportDialog({
       <div className="recall-export-pptx">
         <p>PPTX 仅含三阶段代表图和总结表，缺失项会标明。所有格式均不含未留存的编辑。</p>
         {globalChoices.length > 1 && <label>总结表版本
-          <select aria-label="总结表版本" value={globalBundleId ?? globalChoices[0]?.bundleId} onChange={event => setGlobalBundleId(event.target.value)} disabled={pptxBusy}>
+            <select aria-label="总结表版本" value={globalBundleId ?? globalChoices[0]?.bundleId} onChange={event => { setGlobalBundleId(event.target.value); setPptxDownloaded(false); setError(null); }} disabled={controlsLocked}>
             {globalChoices.map(choice => <option key={choice.bundleId} value={choice.bundleId}>{choice.retainedAt} · 修订 {choice.revision} · {choice.snapshotId}</option>)}
           </select>
         </label>}
         {globalChoices.length === 0 && <p>缺少已留存全局版本组合：PPTX 会明确标记总结缺失。</p>}
-        <button type="button" onClick={() => void downloadPptx()} disabled={pptxBusy}>{pptxBusy ? "正在生成 PPTX…" : "下载 PPTX"}</button>
+        <button type="button" onClick={() => void downloadPptx()} aria-disabled={controlsLocked}>{pptxBusy ? "正在生成 PPTX…" : "下载 PPTX"}</button>
         {pptxDownloaded && <span role="status">PPTX 已开始下载</span>}
       </div>
       {manifest && (
@@ -330,8 +373,8 @@ export function RecallExportDialog({
               return (
                 <li
                   key={snapshot.id}
-                  draggable
-                  onDragStart={() => setDraggingSnapshotId(snapshot.id)}
+                  draggable={!controlsLocked}
+                  onDragStart={() => { if (!controlsLocked) setDraggingSnapshotId(snapshot.id); }}
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={(event) => onSnapshotDrop(event, snapshot.id)}
                 >
@@ -369,10 +412,10 @@ export function RecallExportDialog({
                         return (
                           <li
                             key={key}
-                            draggable
+                            draggable={!controlsLocked}
                             onDragStart={(event) => {
                               event.stopPropagation();
-                              setDraggingText({ snapshotId: snapshot.id, key });
+                              if (!controlsLocked) setDraggingText({ snapshotId: snapshot.id, key });
                             }}
                             onDragOver={(event) => event.preventDefault()}
                             onDrop={(event) => onTextDrop(event, snapshot.id, key)}
@@ -389,14 +432,15 @@ export function RecallExportDialog({
           </ol>
           <footer>
             <small className="recall-export-footer-source">导出来源：{selectedSourceLabel}</small>
-            <button type="button" onClick={downloadZip} disabled={!manifest}>下载 ZIP</button>
-            <button type="button" onClick={exportDirectory} disabled={!canUseRecallDirectoryExport()}>
-              导出到本地目录
+            <button type="button" onClick={downloadZip} disabled={!manifest || controlsLocked}>下载 ZIP</button>
+            <button type="button" onClick={exportDirectory} disabled={!manifest || !directorySupported} aria-disabled={controlsLocked}>
+              {directoryBusy ? "正在导出目录…" : "导出到本地目录"}
             </button>
-            {!canUseRecallDirectoryExport() && <small>当前浏览器不支持安全目录写入，请下载 ZIP。</small>}
+            {directoryBusy && <span role="status" aria-live="polite">正在写入目录，请勿切换导出版本或顺序…</span>}
+            {!directorySupported && <small>当前浏览器不支持安全目录写入，请下载 ZIP。</small>}
             {zipDownloaded && <span role="status">ZIP 已开始下载</span>}
             {directoryResult?.status === "success" && <span role="status">已写入 {directoryResult.displayPath}</span>}
-            {directoryResult?.status === "partial" && <span role="alert">目录导出未完成：{directoryResult.displayPath ?? "路径未知"}（{directoryResult.writtenFiles}/{directoryResult.totalFiles}）</span>}
+            {directoryResult?.status === "partial" && <span role="alert">{directoryResultLabel(directoryResult)}</span>}
             {directoryResult?.status === "cancelled" && <span role="status">已取消目录选择</span>}
           </footer>
         </>

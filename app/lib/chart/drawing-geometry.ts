@@ -15,6 +15,62 @@ export type ParallelChannelGeometry = {
   parallel: [ProjectedPoint, ProjectedPoint];
 };
 
+export type RotatedRectangleGeometry = [
+  ProjectedPoint,
+  ProjectedPoint,
+  ProjectedPoint,
+  ProjectedPoint,
+];
+
+/** Extends the first edge through the second point in one direction. */
+export function rayEndpoint(
+  first: ProjectedPoint,
+  second: ProjectedPoint,
+  width: number,
+  height: number,
+): ProjectedPoint {
+  const dx = second.x - first.x;
+  const dy = second.y - first.y;
+  const length = Math.hypot(dx, dy);
+  if (!length) return second;
+  const ux = dx / length;
+  const uy = dy / length;
+  const candidates: number[] = [];
+  if (ux > 0) candidates.push((width - first.x) / ux);
+  if (ux < 0) candidates.push((0 - first.x) / ux);
+  if (uy > 0) candidates.push((height - first.y) / uy);
+  if (uy < 0) candidates.push((0 - first.y) / uy);
+  const boundaryDistance = candidates.filter(Number.isFinite).filter(value => value >= 0).sort((a, b) => a - b)[0];
+  const distance = Math.max(length, boundaryDistance ?? length);
+  return { x: first.x + ux * distance, y: first.y + uy * distance };
+}
+
+/**
+ * Builds a four-corner rectangle from two points on its first edge and a
+ * third point that supplies the perpendicular width. This keeps the edge
+ * angle stable while the third click controls the band thickness.
+ */
+export function rotatedRectangleGeometry(
+  first: ProjectedPoint,
+  second: ProjectedPoint,
+  offset: ProjectedPoint,
+): RotatedRectangleGeometry {
+  const dx = second.x - first.x;
+  const dy = second.y - first.y;
+  const length = Math.hypot(dx, dy);
+  if (!length) return [first, second, offset, offset];
+  const nx = -dy / length;
+  const ny = dx / length;
+  const distance = (offset.x - first.x) * nx + (offset.y - first.y) * ny;
+  const shift = { x: nx * distance, y: ny * distance };
+  return [
+    first,
+    second,
+    { x: second.x + shift.x, y: second.y + shift.y },
+    { x: first.x + shift.x, y: first.y + shift.y },
+  ];
+}
+
 /**
  * Returns the two finite lines represented by a three point channel. The
  * first two points are the base line and the third point supplies the
@@ -112,6 +168,16 @@ export function isPointNearRectangleEdge(
     [{ x: right, y: bottom }, { x: left, y: bottom }],
     [{ x: left, y: bottom }, { x: left, y: top }],
   ].some(([start, end]) => isPointNearSegment(point, start, end, tolerance));
+}
+
+export function isPointNearRotatedRectangleEdge(
+  point: ProjectedPoint,
+  corners: RotatedRectangleGeometry,
+  tolerance = DEFAULT_TOLERANCE,
+) {
+  return corners.some((start, index) =>
+    isPointNearSegment(point, start, corners[(index + 1) % corners.length], tolerance),
+  );
 }
 
 export function isPointNearAnchorHandle(

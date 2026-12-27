@@ -1,0 +1,201 @@
+/* B record first-screen note.  Ordinary notes remain visually separate from
+   the plan fields below and from chart text on the canvas. */
+.recall-stage-note {
+  display: grid;
+  gap: 7px;
+  margin: 0 0 14px;
+  padding: 12px 0 14px;
+  border-bottom: 1px solid var(--line, #253348);
+}
+
+.recall-stage-note__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.recall-record-sr-only,
+.recall-record-stage-sr-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.recall-stage-note__question-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recall-stage-note__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text, #e3eaf5);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .01em;
+}
+
+.recall-stage-note__source {
+  color: var(--muted, #94a7bf);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.recall-stage-note__source.is-supplement {
+  color: #d7aa58;
+}
+
+.recall-stage-note__question {
+  margin: 0;
+  color: var(--text, #e3eaf5);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.recall-stage-note__hint {
+  margin: -2px 0 2px;
+  color: var(--muted, #94a7bf);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.recall-stage-note__input {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  box-sizing: border-box;
+  padding: 10px 11px;
+  border: 1px solid #2b4564;
+  border-radius: 7px;
+  background: #111e31;
+  color: var(--text, #e3eaf5);
+  font: inherit;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.recall-stage-note__input::placeholder {
+  color: #7187a4;
+}
+
+.recall-stage-note__input:focus {
+  border-color: #78afff;
+  box-shadow: 0 0 0 2px rgba(120, 175, 255, .18);
+}
+
+.recall-stage-note__input[readonly] {
+  border-color: #253348;
+  background: #0d1726;
+  color: #b3c2d7;
+  cursor: default;
+}
+
+.recall-stage-note__boundary {
+  margin: 0;
+  color: var(--muted, #94a7bf);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+#recall-room .recall-stage-note {
+  gap: 8px;
+  padding: 16px 0 14px;
+  margin-bottom: 0;
+}
+
+#recall-room .recall-record-panel .recall-record-header {
+  padding: 8px 0 10px;
+}
+
+#recall-room .recall-record-owner {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+#recall-room .recall-record-stage-index {
+  padding-top: 0;
+  margin-top: 2px;
+  min-height: 46px;
+}
+
+#recall-room .recall-stage-note__question {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+#recall-room .recall-stage-note__source {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  font-size: 10px;
+}
+
+#recall-room .recall-stage-note__input {
+  min-height: 168px;
+}
+
+#recall-room .recall-record-context--execution {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 0;
+  border-radius: 7px;
+  background: #162438;
+}
+
+#recall-room .recall-record-context--execution .recall-record-context__item > span {
+  color: #b9c8dc;
+  font-size: 12px;
+}
+
+#recall-room .recall-record-context--execution .recall-record-context__item > strong {
+  font-size: 14px;
+}
+
+#recall-room .recall-record-stage-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: -4px 0 12px;
+}
+
+#recall-room .recall-record-stage-actions .recall-record-add-text {
+  width: auto;
+  margin: 0;
+}
+
+#recall-room .recall-record-panel > .recall-plan-source {
+  margin: 0 0 12px;
+  padding: 8px 0;
+}
+
+#recall-room .recall-record-panel > .recall-original-judgment {
+  margin-bottom: 12px;
+}
+
+
+
+#recall-room .recall-record-context__item--execution > strong[data-side="sell"] {
+  color: #f87171;
+}

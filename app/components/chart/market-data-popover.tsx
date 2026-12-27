@@ -23,6 +23,7 @@ export type MarketDataDetails = {
 
 type Props = {
   open: boolean;
+  cutoffLabel?: string;
   details: MarketDataDetails[];
   onClose: () => void;
   onRefresh?: () => void;
@@ -51,6 +52,7 @@ function coverageLabel(detail: MarketDataDetails) {
 
 export function MarketDataPopover({
   open,
+  cutoffLabel,
   details,
   onClose,
   onRefresh,
@@ -83,6 +85,10 @@ export function MarketDataPopover({
     };
   });
 
+  useEffect(() => {
+    if (open) popoverRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
   if (!open) return null;
   const visibleDetails: MarketDataDetails[] = details.length > 0
     ? details
@@ -94,7 +100,7 @@ export function MarketDataPopover({
       }];
 
   return (
-    <div className="chart-popover market-data-popover" ref={popoverRef} role="dialog" aria-label="行情数据详情">
+    <div className="chart-popover market-data-popover" ref={popoverRef} tabIndex={-1} role="dialog" aria-label="行情数据详情">
       <div className="popover-heading">
         <strong>行情数据详情</strong>
         {onRefresh ? (
@@ -116,6 +122,7 @@ export function MarketDataPopover({
           </span>
         ) : null}
       </div>
+      {cutoffLabel && <p>行情截止 {cutoffLabel}</p>}
       {visibleDetails.map((detail) => {
         const coverage = coverageLabel(detail);
         return (

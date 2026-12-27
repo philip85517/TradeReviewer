@@ -399,7 +399,7 @@
 
 .roundRowShell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: 8px;
   padding: 4px 0;
@@ -505,9 +505,7 @@
   font-size: 14px;
 }
 
-.roundRow small,
-.fullName small,
-.fullName p {
+.roundRow small {
   color: var(--faint);
   font-size: 12px;
 }
@@ -537,16 +535,6 @@
   }
 }
 
-.fullName {
-  align-self: center;
-  min-width: 86px;
-  max-width: 248px;
-  overflow-wrap: anywhere;
-  padding: 0 4px;
-  color: var(--faint);
-  font-size: 12px;
-}
-
 @container (min-width: 900px) {
   .roundHeader { padding: 6px 2px; min-height: 36px; }
   .roundHeader > div { display: flex; gap: 12px; align-items: baseline; }
@@ -568,14 +556,7 @@
   }
 }
 
-/* Keep the name disclosure from taking a fractional data column on the
-   desktop layout.  The summary stays a compact, stable action while the
-   complete name remains allowed to wrap inside its own details box. */
 @media (min-width: 1040px) {
-  .fullName {
-    width: min-content;
-  }
-
   @container (width < 900px) {
     .roundRow {
       grid-template-columns: minmax(120px, .8fr) minmax(200px, 1.2fr) minmax(70px, .6fr) minmax(130px, .7fr) minmax(86px, .55fr);
@@ -595,42 +576,11 @@
   }
 }
 
-.fullName summary {
-  min-height: 36px;
-  padding: 8px 4px;
-  line-height: 20px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.fullName p {
-  max-width: 240px;
-  margin: 7px 0 4px;
-  overflow-wrap: anywhere;
-}
-
-/* The four data columns and original-name action need separate rows
-   when the expanded panel is narrower than their combined minimums. */
 @container (max-width: 840px) {
-  .roundRowShell {
-    grid-template-columns: 1fr;
-  }
-
   .roundRow {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 9px;
     overflow-wrap: anywhere;
-  }
-
-  .fullName {
-    padding: 0 8px 8px;
-  }
-}
-
-@media (pointer: coarse), (max-width: 759px) {
-  .fullName summary {
-    min-height: 44px;
-    padding-block: 12px;
   }
 }
 
@@ -669,16 +619,8 @@
     margin: 0 8px 5px;
   }
 
-  .roundRowShell {
-    grid-template-columns: 1fr;
-  }
-
   .roundRow {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 9px;
-  }
-
-  .fullName {
-    padding: 0 8px 8px;
   }
 }

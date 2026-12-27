@@ -6,10 +6,19 @@
 import { useRef, useState } from "react";
 import { getRecallStoryboard, selectRecallStageSnapshot, STORYBOARD_PHASE_LABELS, STORYBOARD_REASON_LABELS } from "../../lib/recall/storyboard";
 import type { RecallDocument } from "../../lib/recall/types";
+import { marketTimeLabel } from "../../lib/market/format-market-time";
+import { candleKnowledgeAt } from "../../lib/market/types";
+import { executionHasExactTime } from "../../lib/import/statement-evidence";
+import type { TradeExecution } from "../../lib/trades/types";
+import { NO_REVEALED_EXECUTIONS } from "../../lib/replay/recall-replay";
 import "./recall-storyboard.css";
 
 export type RecallStoryboardProps = {
   document: RecallDocument;
+  market?: string;
+  executions?: TradeExecution[];
+  canSeeSnapshot?: (item: RecallDocument["snapshots"][number]) => boolean;
+  visibleSnapshots?: RecallDocument["snapshots"];
   /** Pass the existing optimistic/autosave document updater. No separate persistence channel. */
   onChangeDocument: (document: RecallDocument) => void;
   disabled?: boolean;
@@ -27,12 +36,29 @@ function decisionLabel(document: RecallDocument, decisionId: string) {
   return index >= 0 ? `决策 ${index + 1}` : "归属待确认";
 }
 
-export function RecallStoryboard({ document, onChangeDocument, disabled = false }: RecallStoryboardProps) {
+export function RecallStoryboard({ document, market, executions, visibleSnapshots, canSeeSnapshot, onChangeDocument, disabled = false }: RecallStoryboardProps) {
   const [source, setSource] = useState<"draft" | "formal">("draft");
   const storyboardRef = useRef<HTMLElement | null>(null);
   const formal = source === "formal" && !!document.lastCompleted;
-  const previewDocument = formal ? document.lastCompleted! : document;
+  const sourceDocument = formal ? document.lastCompleted! : document;
+  // An updated draft may reuse the ID of a formal image. Never infer the
+  // formal image's visibility from an ID alone.
+  const previewDocument = !visibleSnapshots ? sourceDocument : {
+    ...sourceDocument,
+    snapshots: formal ? sourceDocument.snapshots.filter(item => canSeeSnapshot ? canSeeSnapshot(item) : visibleSnapshots.some(visible =>
+      visible.id === item.id && visible.cursor === item.cursor && visible.executionCursor === item.executionCursor))
+      : visibleSnapshots,
+  };
   const stages = getRecallStoryboard(previewDocument);
+  const describeTime = (time: string) => market && Number.isFinite(Date.parse(time))
+    ? marketTimeLabel(time, market) : snapshotDate(time);
+  const describeExecution = (cursor: string) => {
+    if (cursor === NO_REVEALED_EXECUTIONS) return "首笔成交前（尚未揭示成交）";
+    const execution = executions?.find(fill => fill.id === cursor);
+    if (execution) return executionHasExactTime(execution)
+      ? describeTime(execution.executedAt) : `${execution.executedAt.slice(0, 10)}（仅日期）`;
+    return Number.isFinite(Date.parse(cursor)) ? describeTime(cursor) : "暂无可核对的成交时间";
+  };
   const legacyCount = previewDocument.snapshots.filter((snapshot) => !snapshot.phase).length;
   const sourceLabel = formal ? "正式版本" : "当前草稿";
   const hasWorkingContent = document.working.drawings.length > 0
@@ -88,10 +114,10 @@ export function RecallStoryboard({ document, onChangeDocument, disabled = false 
             {stage.snapshot ? <img src={stage.snapshot.imageDataUrl} alt={`${label}已留存原图`} /> : <p>缺少已留存原图，未生成快照预览</p>}
           </div>
           {stage.snapshot && <dl className="recall-storyboard-snapshot-source">
-            <div><dt>图源</dt><dd>{stage.selection === "default" ? "自动推荐" : "已选代表图"} · {decisionLabel(previewDocument, stage.snapshot.decisionId)} · {stage.snapshot.id}</dd></div>
+            <div><dt>图源</dt><dd>{stage.selection === "default" ? "自动推荐" : "已选代表图"} · {decisionLabel(previewDocument, stage.snapshot.decisionId)} · 第 {previewDocument.snapshots.findIndex(image => image.id === stage.snapshot?.id) + 1} 张</dd></div>
             <div><dt>周期</dt><dd>{stage.snapshot.timeframe}</dd></div>
-            <div><dt>行情截止</dt><dd>{snapshotDate(stage.snapshot.cursor)}</dd></div>
-            <div><dt>成交截止</dt><dd>{stage.snapshot.executionCursor || "未记录成交截止"}</dd></div>
+            <div><dt>行情截止</dt><dd>{stage.snapshot.candles.length ? describeTime(candleKnowledgeAt(stage.snapshot.candles.at(-1)!)) : "暂无已收盘行情"}</dd></div>
+            <div><dt>成交截止</dt><dd>{describeExecution(stage.snapshot.executionCursor)}</dd></div>
             <div><dt>留存时间</dt><dd>{snapshotDate(stage.snapshot.createdAt)}</dd></div>
             {stage.snapshot.hasSeenFuture && <div><dt>边界</dt><dd>已看过后续行情 · 复盘补记</dd></div>}
           </dl>}

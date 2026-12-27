@@ -196,7 +196,14 @@ export function useRecallRestore({
       restoredExecutionsRef.current = { episodeId: episodeToLoad.id, executions: episodeToLoad.executions };
     } catch (loadError) {
       if (!isCurrent()) return;
-      setError(loadError instanceof Error ? loadError.message : "无法读取复盘草稿");
+      const reason = loadError instanceof Error ? loadError.message : "";
+      if (reason.startsWith("exitEvaluation.comparedPlanVersionId:")) {
+        setError("退出评价引用的计划版本无效。为保护原记录，草稿未打开。请核对计划版本后重试。");
+      } else if (reason.startsWith("exitEvaluation.comparedTargetId:")) {
+        setError("退出评价引用的目标与计划版本不匹配。为保护原记录，草稿未打开。请核对目标后重试。");
+      } else {
+        setError(/[一-龥]/.test(reason) ? reason : "暂时无法读取复盘草稿，请重试或返回交易库。");
+      }
     } finally {
       if (isCurrent()) {
         pendingReloadRef.current = null;

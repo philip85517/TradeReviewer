@@ -10,7 +10,7 @@ import type { TradeExecution } from "../../lib/trades/types";
 import { upsertDecisionDraft } from "./recall-draft";
 import { cloneDrawings } from "./recall-snapshot";
 import {
-  matchingTimeframeViews, marketRevealCursor, persistedEditingContext, replayStateIsLater,
+  firstDecisionInExecutionOrder, matchingTimeframeViews, marketRevealCursor, persistedEditingContext, replayStateIsLater,
   restorePersistedWorkingGraph, timeframeCandles, type WorkingGraph,
 } from "./recall-working-graph";
 import type { RecallWorkspaceProps } from "./recall-workspace-types";
@@ -63,6 +63,8 @@ export function useRecallPhase({
     if (!leaving) return;
     const context = persistedEditingContext(selectedDecisionId && selectedDecisionId !== "global" ? "decision" : "global", selectedDecisionId ?? "global", leaving);
     const saved = document.working.phaseContexts?.[nextPhase];
+    const firstHolding = !saved && nextPhase === "holding"
+      ? firstDecisionInExecutionOrder(document, currentExecutions) : undefined;
     const nextTimeframe = saved?.timeframe ?? timeframe;
     const candles = timeframeCandles(nextTimeframe, { importedTimelineCandles, candlesByTimeframe });
     let graph = saved ? restorePersistedWorkingGraph(saved, document.decisions, currentExecutions, candles) : {
@@ -74,9 +76,15 @@ export function useRecallPhase({
       const known = revealableCandlesThroughCursor(candles, cursor);
       graph = { ...graph, replay: { cursor, executionCursor: NO_REVEALED_EXECUTIONS, mode: "replay", revealedCandleCursor: known.at(-1) ? candleKnowledgeAt(known.at(-1)!) : null, revealedCandles: known, revealedExecutions: [], currentCandle: known.at(-1) } };
     } else if (!saved && nextPhase === "holding") {
-      graph = { ...graph, replay: revealRecallDecision({ candles, executions: currentExecutions, decisions: document.decisions, decisionId: document.decisions[0]?.id ?? "" }) };
+      if (!firstHolding) return;
+      graph = { ...graph, replay: revealRecallDecision({ candles, executions: currentExecutions, decisions: document.decisions, decisionId: firstHolding.id }) };
     }
-    const nextOwner = saved?.decisionId ?? selectedDecisionId ?? document.decisions[0]?.id ?? "global";
+    // An orphan remains in the phase where it was written. Looking ahead to
+    // reconcile imports must not clone its unassigned drawings into a new phase.
+    const orphan = !saved && document.decisions.some(d => d.id === selectedDecisionId && !d.executionIds.length);
+    if (orphan) graph = { ...graph, drawings: [] };
+    const nextOwner = orphan ? "global"
+      : saved?.decisionId ?? firstHolding?.id ?? selectedDecisionId ?? document.decisions[0]?.id ?? "global";
     activeContextModeRef.current = nextOwner === "global" ? "global" : "decision";
     const history = createDrawingHistory(graph.drawings);
     drawingHistoryRef.current = history;

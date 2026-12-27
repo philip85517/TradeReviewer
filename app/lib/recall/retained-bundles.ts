@@ -21,19 +21,33 @@ function captureContext(snapshot: RecallSnapshot) {
     };
 }
 /** Decision ownership may change during regrouping, but the actual financial picture cannot. */
-function snapshotContentDigest(snapshot: RecallSnapshot): string {
-    return sha256(canonicalRecallJson({
+function snapshotContent(snapshot: RecallSnapshot): string {
+    return canonicalRecallJson({
         context: captureContext(snapshot), candles: snapshot.candles, imageDataUrl: snapshot.imageDataUrl,
         drawings: snapshot.drawings.map(({ recallOwnerId, ...drawing }) => {
             void recallOwnerId;
             return drawing;
         }),
-    }));
+    });
 }
-function assertBoundSnapshot(snapshot: RecallSnapshot, bundle: NonNullable<RecallDocument['retainedBundles']>[number]): void {
+
+function snapshotContentDigest(snapshot: RecallSnapshot): string {
+    return sha256(snapshotContent(snapshot));
+}
+
+type ImageCheck = { content: string; expected: string };
+function assertBoundSnapshot(snapshot: RecallSnapshot, bundle: NonNullable<RecallDocument['retainedBundles']>[number], pending?: ImageCheck[]): void {
     if (canonicalRecallJson(captureContext(snapshot)) !== canonicalRecallJson(bundle.captureContext))
         planError('retainedBundle.captureContext', 'capture context mismatch; retain a new bundle');
-    if (bundle.snapshotContentDigest !== undefined && bundle.snapshotContentDigest !== snapshotContentDigest(snapshot))
+    const expected = bundle.snapshotContentDigest;
+    if (expected === undefined) return;
+    const content = snapshotContent(snapshot);
+    if (pending) pending.push({ content, expected });
+    else assertSnapshotDigest(sha256(content), expected);
+}
+
+function assertSnapshotDigest(actual: string, expected: string) {
+    if (actual !== expected)
         planError('retainedBundle.snapshotContentDigest', 'snapshot content changed; retain a new bundle');
 }
 export function recallExecutionEvidenceMaterial(episode: TradeEpisode) {
@@ -141,6 +155,28 @@ export function freezeRecallSnapshotBundle(document: RecallDocument, snapshotId:
     return next;
 }
 export function validateRecallRetainedState(document: RecallDocument): void {
+    checkRetainedState(document);
+}
+
+// Worker copies have no external writers. Collect canonical bytes once for
+// this response only, including the last completed version, then join every
+// digest check before acknowledging the save. No result is cached on objects.
+export async function validateWorkerRetainedVersions(versions: RecallDocument[]): Promise<void> {
+    if (!globalThis.crypto?.subtle) {
+        versions.forEach(validateRecallRetainedState);
+        return;
+    }
+    const pending: ImageCheck[] = [];
+    for (const version of versions) checkRetainedState(version, pending);
+    const encoder = new TextEncoder();
+    for (const { content, expected } of pending) {
+        const bytes = await crypto.subtle.digest('SHA-256', encoder.encode(content));
+        const actual = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+        assertSnapshotDigest(actual, expected);
+    }
+}
+
+function checkRetainedState(document: RecallDocument, pending?: ImageCheck[]): void {
     const planIds = new Set([...document.plans?.drafts ?? [], ...document.plans?.versions ?? []].map(p => p.planId));
     const associations = new Set<string>();
     if (document.planAssociations !== undefined && !Array.isArray(document.planAssociations))
@@ -241,7 +277,7 @@ export function validateRecallRetainedState(document: RecallDocument): void {
         const bundle = document.retainedBundles?.find(b => b.id === snapshot.retainedBundleId && b.snapshotId === snapshot.id);
         if (!bundle)
             planError('snapshot.retainedBundleId', 'unknown capture bundle');
-        assertBoundSnapshot(snapshot, bundle);
+        assertBoundSnapshot(snapshot, bundle, pending);
     }
 }
 /** Compare immutable entities before stamping only captures first accepted by this CAS. */

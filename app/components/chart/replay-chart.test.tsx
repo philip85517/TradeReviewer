@@ -889,6 +889,7 @@ it("separates nearby plan price hit labels horizontally and restores them when a
     episodeId: "plan-label-spacing", plannedRiskAmount: undefined, selectedDrawingId: null, currency: "USD",
     onSelectDrawing: () => {}, onCommand: () => {}, settings: { version: 1, showGrid: true, showVolume: true, showExecutions: true, showAverageCost: true, colorScheme: "blue-orange" },
     hidePlanPriceAction: true,
+    planLinesEditable: true,
     planPriceLines: [
       { id: "entry", price: 68, title: "计划入场" },
       { id: "stop", price: 69, title: "止损" },
@@ -977,8 +978,12 @@ it('drag shares plan callback, pauses interaction and cancellation restores orig
  const {getByRole}=render(<ReplayChart {...props}/>);
  const button=await waitFor(()=>getByRole('button',{name:'计划入场 68，精确编辑'}));
  fireEvent.pointerDown(button,{clientY:68});fireEvent.pointerMove(button,{clientY:72});
- expect(pause).toHaveBeenCalledOnce();expect(change).toHaveBeenLastCalledWith('entry','72');
- fireEvent.pointerCancel(button);expect(change).toHaveBeenLastCalledWith('entry','68');
+ expect(pause).toHaveBeenCalledOnce();expect(change).not.toHaveBeenCalled();
+ expect(button).toHaveTextContent("72");
+ fireEvent.pointerCancel(button);expect(change).not.toHaveBeenCalled();
+ expect(button).toHaveTextContent("68");
+ fireEvent.pointerDown(button,{clientY:68});fireEvent.pointerMove(button,{clientY:72});
+ fireEvent.pointerUp(button);expect(change).toHaveBeenCalledExactlyOnceWith('entry','72');
  fireEvent.click(button);expect(select).toHaveBeenCalledWith('entry');
  vi.restoreAllMocks();
 });

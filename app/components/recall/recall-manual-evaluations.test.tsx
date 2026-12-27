@@ -29,7 +29,8 @@ it('reads only selected immutable bundle revisions and shows explicit historical
   const retained = { ...base, manualEvaluations: { drafts: [], versions: [version], associations: [{ evaluationId: 'old', decisionId: null, status: 'linked' as const }] } } satisfies RecallDocument;
   render(<RecallManualEvaluations {...props} document={retained} readOnly manualEvaluationRevisionIds={[version.id]} />);
   expect(screen.getByLabelText('判断')).toBeChecked();
-  expect(screen.getByText(/快照 missing-snapshot/)).toBeInTheDocument();
+  expect(screen.getByText(/留存快照原标识：missing-snapshot/)).toBeInTheDocument();
+  expect(screen.getByText(/留存快照已失效。原引用仍保留。/)).toBeInTheDocument();
   expect(screen.queryByText(/manual-v1/)).toBeNull();
   cleanup();
   render(<RecallManualEvaluations {...props} document={base} readOnly manualEvaluationRevisionIds={[]} />);

@@ -1,9 +1,43 @@
-import { CircleAlert } from "lucide-react";
-import { useState } from "react";
+import { CircleAlert, X } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Timeframe } from "../../lib/market/types";
 import type { RecallDecision } from "../../lib/recall/types";
 import { unmatchedSnapshotReason } from "./recall-format";
 import type { RecallWorkspaceProps } from "./recall-workspace-types";
+
+export function MarketGapDetails({ children }: { children: ReactNode }) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const detail = panel.current;
+    return () => {
+      // Going back or repairing a gap can remove the focused control.
+      if (button === document.activeElement || detail?.contains(document.activeElement)) {
+        button?.closest<HTMLElement>("#recall-room")?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  return <>
+    <button ref={trigger} type="button" className="recall-gap-trigger" popoverTarget={id} aria-haspopup="dialog"
+      onKeyDown={event => {
+        // The native toggle event can arrive after a fast Escape.
+        if (panel.current?.matches(":popover-open")) event.stopPropagation();
+      }}>
+      <CircleAlert size={13} aria-hidden="true" />成交缺少行情
+    </button>
+    <div ref={panel} id={id} className="recall-gap-detail" role="dialog" aria-label="缺少行情说明" popover="auto"
+      tabIndex={-1} onToggle={event => {
+        if (event.newState === "open") event.currentTarget.focus({ preventScroll: true });
+      }}>
+      {children}
+      <button type="button" aria-label="关闭缺少行情说明" popoverTarget={id} popoverTargetAction="hide">
+        <X size={16} aria-hidden="true" />
+      </button>
+    </div>
+  </>;
+}
 
 export function MarketReadNotice({
   timeframe, provider, issue, empty, unmatched, retry,
@@ -36,9 +70,9 @@ export function MarketReadNotice({
         <strong><CircleAlert size={15} aria-hidden="true" />{timeframe} · {reading ? "正在重新读取行情…" : <>{attempt === "done" && "重试结果 · "}{reason}</>}</strong>
         <span>来源：本地行情库{provider && ` · ${provider}`} · 数据集版本未知</span>
         {unmatched && <span>{unmatchedSnapshotReason}</span>}
-        <span>{issue === "denied" ? "请确认访问权限后重试。" : "可在顶部「检查/修复数据」核对行情。"}</span>
+        <span>{issue === "denied" ? "请确认访问权限后重试。" : "打开顶部「复盘工具」中的「检查/修复数据」核对行情。"}</span>
       </div>
-      {retry && <button type="button" aria-label="重新读取行情" disabled={reading} onClick={readAgain}>
+      {retry && <button type="button" aria-label="重新读取行情" aria-disabled={reading} aria-busy={reading} onClick={readAgain}>
         {reading ? "读取中…" : "重新读取行情"}
       </button>}
     </div>
@@ -60,10 +94,10 @@ export function missingSnapshotNotice(
   const steps = ["仍缺少决策快照。"];
   if (labels.length) {
     const open = openAction ? `先${openAction}，再` : "";
-    steps.push(`请${open}在「本回合记录」中选择${labels.join("、")}，${labels.length > 1 ? "逐笔" : ""}点击「留存当前快照」。`);
+    steps.push(`请${open}在「决策记录」的「本回合记录」中选择${labels.join("、")}，${labels.length > 1 ? "逐笔" : ""}点击「保存快照」留存当前快照。`);
   }
   if (labels.length < missing.length) {
-    steps.push("请用「下一笔决策」逐笔揭示，对缺少快照的决策点击「留存当前快照」。");
+    steps.push("请用「下一笔决策」逐笔揭示，对缺少快照的决策点击「保存快照」留存当前快照。");
   }
   return steps.join("");
 }

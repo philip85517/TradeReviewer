@@ -1,5 +1,6 @@
 "use client";
 
+import { InstrumentName } from "./instrument-name";
 import { usePagerFocus } from "./use-pager-focus";
 
 import { ChevronRight } from "lucide-react";
@@ -427,6 +428,7 @@ const StockRow = memo(function StockRow({
   const showNameFailure = metadataFailed && !presentation.hasChineseName;
   const isCodeFallback = canonicalInstrumentSymbol(entry.instrument.name, entry.instrument.market)
     === canonicalInstrumentSymbol(entry.instrument.symbol, entry.instrument.market);
+  const nameId = !isCodeFallback && presentation.originalName !== presentation.primaryName ? `${roundsId}-name` : undefined;
   const nameNoticeId = showNameFailure
     ? `metadata-name-notice-${canonicalInstrumentId(entry.instrument.symbol, entry.instrument.market).replace(/[^a-zA-Z0-9_-]/g, "-")}`
     : undefined;
@@ -448,7 +450,7 @@ const StockRow = memo(function StockRow({
       <span className="library-stock-identity">
         <b>{entry.instrument.market}</b>
         <span>
-          <strong>{presentation.primaryName}</strong>
+          <InstrumentName name={presentation} descriptionId={nameId} bold />
           <small>{entry.instrument.symbol}</small>
         </span>
         <em className={`trade-nature-badge ${hasMultipleNatures ? "unknown" : entry.tradeNature ?? "unknown"}`}>
@@ -473,7 +475,7 @@ const StockRow = memo(function StockRow({
         className="library-stock-row"
         data-library-focus={`stock:${instrumentId}`}
         aria-controls={roundsId}
-        aria-describedby={[showNameFailure && nameNoticeId, valuation?.warning && `${roundsId}-warning`, valuation && `${roundsId}-valuation`].filter(Boolean).join(" ") || undefined}
+        aria-describedby={[nameId, showNameFailure && nameNoticeId, valuation?.warning && `${roundsId}-warning`, valuation && `${roundsId}-valuation`].filter(Boolean).join(" ") || undefined}
         aria-expanded={expanded}
         aria-label={`${expanded ? "收起" : "展开"}${presentation.primaryName}交易回合（${stockMarketLabel(entry.instrument.market)}，${entry.instrument.symbol}）`}
         onClick={() => onToggleExpanded(instrumentId)}
@@ -716,11 +718,6 @@ export function LibraryStockRounds({
                         </button>
                         {row.item.valuationNote && <small>{row.item.valuationNote}</small>}
                         {locallyIncludedExtra && <small className={styles.localExtraBadge}>局部额外显示 · 不计入当前统计</small>}
-                        <details className={styles.fullName}>
-                          <summary data-library-focus={`stock-round-name:${episode.id}`}>查看完整原名</summary>
-                          <p>原名：{childPresentation.originalName}</p>
-                          <small>账户：{episode.accountLabel}</small>
-                        </details>
                       </div>
                     );
                   })}

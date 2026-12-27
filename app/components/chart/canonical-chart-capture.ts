@@ -1,10 +1,14 @@
-import type { ChartOptions, DeepPartial, IChartApi, ISeriesApi, Logical, IPrimitivePaneRenderer, IPrimitivePaneView, TimeMark, MouseEventParams, CreatePriceLineOptions, SeriesOptionsMap, Time } from 'lightweight-charts';
+import { projectLogicalX } from "./replay-chart-time";
+import type { ChartOptions, DeepPartial, IChartApi, ISeriesApi, IPrimitivePaneRenderer, IPrimitivePaneView, TimeMark, MouseEventParams, CreatePriceLineOptions, SeriesOptionsMap, Time } from 'lightweight-charts';
+import { addSpacedCandles } from "./replay-spaced-candles";
+import { REPLAY_MOVING_AVERAGES, replayMovingAverageData } from "./replay-chart-indicators";
 import { formatPrice } from '../../lib/market/format-price';
 import type { NormalizedDrawing } from '../../lib/chart/drawings';
 import type { Candle } from '../../lib/market/types';
 import { containingCandleTime } from '../../lib/chart/chart-scale';
 import { clearMarkerCandles, type MarkerCandlePane, markerDisplayGeometry, markerLogicalPosition, markerRightLabelBoundary, markerTimelineTimes } from '../../lib/chart/marker-geometry';
 import { canvasTextFont, textCardGeometry, textCardLayout, textCardLayoutOptions } from '../../lib/chart/text-geometry';
+import type { ScreenBox } from './price-boxes';
 import { paintDrawingScene } from './drawing-canvas';
 export const CANONICAL_CAPTURE_FRAME = { version: 1, width: 1280, height: 720, pixelRatio: 2 } as const;
 export const COST_LINE_ID = 'replay-average-cost';
@@ -23,6 +27,8 @@ export type CanonicalChartMarker = {
     offsetY?: number;
 };
 export type CanonicalCaptureScene = {
+    spacedCandles?: boolean;
+    showMA?: boolean;
     chartOptions: DeepPartial<ChartOptions>;
     candleOptions: DeepPartial<SeriesOptionsMap['Candlestick']>;
     volumeOptions: DeepPartial<SeriesOptionsMap['Histogram']>;
@@ -46,6 +52,8 @@ export type CanonicalCaptureScene = {
 };
 
 export type MarkerProjection = {
+  /** Actual compact fill text, including any shift around candles/other fills. */
+  onLabel?: (marker: CanonicalChartMarker, box: ScreenBox) => void;
     timeToX: (time: Time) => number | null;
     priceToY: (price: number) => number | null;
   /** Right edge of the plot pane, before the price axis begins. */
@@ -58,10 +66,10 @@ export type MarkerProjection = {
   candlePane?: MarkerCandlePane & { painted: Map<CanonicalChartMarker, { x: number; y: number }> };
 };
 
-function markerTextPlacement(x: number, radius: number, textWidth: number, boundary: number) {
+function markerTextPlacement(x: number, radius: number, textWidth: number, boundary: number, compact: boolean) {
     const rightTextX = x + radius + 4;
     const leftTextX = x - radius - 4;
-    const preferLeft = rightTextX + textWidth > boundary && leftTextX - textWidth >= 0;
+    const preferLeft = (compact || rightTextX + textWidth > boundary) && leftTextX - textWidth >= 0;
     return { rightTextX, leftTextX, preferLeft };
 }
 
@@ -156,22 +164,63 @@ export function createExecutionMarkerPainter() {
             // A nearby wick can move without changing any marker witness. Keep the
             // cached anchors immutable and include the adjusted Y in the layout key.
             const { candlePane, maxX = Infinity, rightLabelBoundaryX = maxX } = projection;
+            // In replay keep compact action labels on the inside of the
+            // timeline, even after the right margin opens up during a pan.
+            const compact = !!projection.onLabel && !!candlePane && anchors.length > 2 && anchors.some(a => a.marker.text);
             const projectedMarkers: Projected[] = candlePane ? anchors.map(item => {
                 const { geometry, anchorX, anchorY, marker } = item;
                 if (anchorX < 0 || anchorX > maxX || anchorY < 0 || anchorY > candlePane.bottom) return item;
                 const width = widths.get(marker.text)!;
-                const { rightTextX, leftTextX, preferLeft } = markerTextPlacement(geometry.x, geometry.radius, width, rightLabelBoundaryX);
+                const { rightTextX, leftTextX, preferLeft } = markerTextPlacement(geometry.x, geometry.radius, width, rightLabelBoundaryX, compact);
                 const textEdge = preferLeft ? leftTextX - width : rightTextX + width;
                 const y = clearMarkerCandles(candlePane, projection.priceToY, geometry, anchorX, anchorY, textEdge, marker.position);
                 return y === geometry.y ? item : { ...item, geometry: { ...geometry, y }, elbow: true };
             }) : anchors;
+            if (compact) {
+                // Keep the latest fill nearest its candle. Move older pins
+                // outwards by one text row, retaining the true price leader.
+                const lanes = new MarkerBoxIndex<MarkerBox>();
+                const bottom = projection.maxY ?? Infinity;
+                for (let i = projectedMarkers.length - 1; i >= 0; i--) {
+                    const item = projectedMarkers[i];
+                    const { geometry, marker, anchorX, anchorY } = item;
+                    if (anchorX < 0 || anchorX > maxX || anchorY < 0 || anchorY > bottom) continue;
+                    const { radius } = geometry;
+                    // Separate the action column from the candle and price
+                    // anchors. The latest callout gets the other side.
+                    const columnLimit = rightLabelBoundaryX - radius - (marker.text ? 24 : 0);
+                    const x = Math.max(radius, Math.min(columnLimit, geometry.x + (marker.text ? -18 : 18)));
+                    const width = widths.get(marker.text)!;
+                    const { preferLeft } = markerTextPlacement(x, radius, width, rightLabelBoundaryX, compact);
+                    const left = x - radius - (preferLeft ? width + 4 : 0);
+                    const right = x + radius + (preferLeft ? 0 : width + 4);
+                    const direction = marker.position === 'aboveBar' ? -1 : 1;
+                    const free = (y: number) => y >= 9 && y <= bottom - 9 &&
+                        !lanes.some({ left: left - 6, right: right + 6, top: y - 14, bottom: y + 14 },
+                            b => left < b.right + 6 && right + 6 > b.left && y - 14 < b.bottom && y + 14 > b.top);
+                    // As the price axis squeezes the latest pin back onto
+                    // its candle, trade horizontal separation for vertical
+                    // clearance without changing the true execution point.
+                    const squeeze = marker.text ? 0 : Math.max(0, radius * 2.5 - (x - anchorX));
+                    const lift = Math.min(radius * 1.5, squeeze, Math.max(0, Math.abs(geometry.y - anchorY) - radius));
+                    let y = geometry.y + Math.sign(anchorY - geometry.y) * lift;
+                    for (let step = 1; !free(y) && step <= 6; step++) {
+                        const next = geometry.y + direction * step * 22;
+                        y = next >= 9 && next <= bottom - 9 ? next : geometry.y - direction * step * 22;
+                    }
+                    if (!free(y)) y = geometry.y;
+                    const bounds = { left, right, top: y - 8, bottom: y + 8 };
+                    lanes.add(bounds, bounds);
+                    if (x !== geometry.x || y !== geometry.y) projectedMarkers[i] = { ...item, geometry: { ...geometry, x, y }, elbow: true };
+                }
+            }
             const measuredWidths = state ? Array.from(widths.values()) : undefined;
             let layouts = !candlePane && sameWitness && state?.layouts && state.widths && measuredWidths &&
                 measuredWidths.length === state.widths.length && measuredWidths.every((value, i) => Object.is(value, state.widths![i]))
                 ? state.layouts : undefined;
             let key: unknown[] | undefined;
             if (!layouts) {
-                key = [projection.maxX, projection.maxY, projection.rightLabelBoundaryX, projectedMarkers.length];
+                key = [compact, projection.maxX, projection.maxY, projection.rightLabelBoundaryX, projectedMarkers.length];
                 for (const { marker, geometry, anchorX, anchorY } of projectedMarkers) key.push(anchorX, anchorY, geometry.x, geometry.y, geometry.radius, marker.text, widths.get(marker.text));
                 if (previous && previous.key.length === key.length && key.every((value, i) => Object.is(value, previous!.key[i]))) layouts = previous.layouts;
             }
@@ -188,8 +237,9 @@ export function createExecutionMarkerPainter() {
                 layouts = projectedMarkers.map(({ marker, geometry, anchorX }) => {
                     const { x, y, radius } = geometry;
                     if (bounded && (anchorX < 0 || anchorX > maxX || y < 0 || y > maxY)) return null;
+                    if (!marker.text) return null;
                     const textWidth = widths.get(marker.text)!;
-                    const { rightTextX, leftTextX, preferLeft } = markerTextPlacement(x, radius, textWidth, rightLabelBoundaryX);
+                    const { rightTextX, leftTextX, preferLeft } = markerTextPlacement(x, radius, textWidth, rightLabelBoundaryX, compact);
                     function place(shouldPlaceLeft: boolean, textY: number): Layout {
                         const textX = shouldPlaceLeft ? leftTextX : rightTextX;
                         const bounds = { left: shouldPlaceLeft ? textX - textWidth : textX, right: shouldPlaceLeft ? textX : textX + textWidth, top: textY - 8, bottom: textY + 8 };
@@ -279,6 +329,11 @@ export function createExecutionMarkerPainter() {
                     context.lineTo(xWithOffset, y + radius);
                     context.lineTo(xWithOffset - radius, y);
                     context.closePath();
+                    if (compact) {
+                        context.lineWidth = 2.5;
+                        context.strokeStyle = '#101722';
+                        context.stroke();
+                    }
                     context.fill();
                     candlePane?.painted.set(marker, { x: xWithOffset, y });
                     if (layout) {
@@ -291,6 +346,13 @@ export function createExecutionMarkerPainter() {
                             context.strokeText?.(marker.text, layout.textX, layout.textY);
                         }
                         context.fillText(marker.text, layout.textX, layout.textY);
+                        if (projection.onLabel) {
+                            const w = widths.get(marker.text)!;
+                            projection.onLabel(marker, {
+                                x: layout.textX - (layout.shouldPlaceLeft ? w : 0),
+                                y: layout.textY - 8, w, h: 16,
+                            });
+                        }
                     }
                 });
             } finally { context.restore(); }
@@ -409,7 +471,7 @@ export function captureDrawingProjection(
         }
         const logical = markerLogicalPosition(axisTimes, timestamp);
         if (logical === null) return null;
-        const x = chart.timeScale().logicalToCoordinate(logical as Logical);
+        const x = projectLogicalX(chart.timeScale(), logical);
         return x === null ? null : x / coordinateScale;
     };
     const pointFor = (anchor: {
@@ -493,11 +555,13 @@ export function cursorBadge(anchor: number, height: number, spacing: number, fix
 
 /** One native axis layout per chart, including the independent 2x capture. */
 export function createReplayPlot(
-    { createChartEx, defaultHorzScaleBehavior, CandlestickSeries }: Pick<typeof import('lightweight-charts'), 'createChartEx' | 'defaultHorzScaleBehavior' | 'CandlestickSeries'>,
+    library: Pick<typeof import('lightweight-charts'), 'createChartEx' | 'defaultHorzScaleBehavior' | 'CandlestickSeries' | 'customSeriesDefaultOptions'>,
     container: HTMLElement,
     options: DeepPartial<ChartOptions>,
     candles: DeepPartial<SeriesOptionsMap['Candlestick']>,
+    spaced = false,
 ) {
+    const { createChartEx, defaultHorzScaleBehavior, CandlestickSeries } = library;
     // Use the library's measured edge alignment without pinning either scroll edge.
     let dates: readonly TimeMark[] = [];
     class ReplayTimeScale extends defaultHorzScaleBehavior() {
@@ -526,7 +590,9 @@ export function createReplayPlot(
             },
         },
     });
-    const series = chart.addSeries(CandlestickSeries, candles);
+    const series = spaced && typeof chart.addCustomSeries === "function"
+        ? addSpacedCandles(chart, library.customSeriesDefaultOptions, candles)
+        : chart.addSeries(CandlestickSeries, candles);
     const size = options.layout?.fontSize ?? 12;
     const font = size + 'px ' + (options.layout?.fontFamily ?? 'sans-serif');
     const background = options.layout?.background;
@@ -684,7 +750,7 @@ export async function renderCanonicalChartCapture(scene: CanonicalCaptureScene):
         const surface = document.createElement('div');
         surface.style.cssText = `width:${width * pixelRatio}px;height:${height * pixelRatio}px;transform:scale(${1 / pixelRatio});transform-origin:top left;`;
         host.appendChild(surface);
-        const plot = createReplayPlot(library, surface, captureRasterOptions(scene.chartOptions), scene.candleOptions);
+        const plot = createReplayPlot(library, surface, captureRasterOptions(scene.chartOptions), scene.candleOptions, scene.spacedCandles);
         chart = plot.chart;
         const series = plot.series;
         const volume = chart.addSeries(library.HistogramSeries, scene.volumeOptions);
@@ -711,6 +777,14 @@ export async function renderCanonicalChartCapture(scene: CanonicalCaptureScene):
         series.setData(timelineData.map(point => point.open === undefined
             ? { time: point.time }
             : { time: point.time, open: point.open, high: point.high!, low: point.low!, close: point.close! }));
+        if (scene.showMA) {
+            for (const [index, period] of REPLAY_MOVING_AVERAGES.entries()) {
+                chart.addSeries(library.LineSeries, {
+                    color: ["#e4ac55", "#5899ef", "#a47bd5"][index], lineWidth: 1,
+                    priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+                }).setData(replayMovingAverageData(scene.candles, period));
+            }
+        }
         volume.setData(data.map(c => ({ time: c.time, value: c.volume, color: c.close >= c.open ? 'rgba(38, 166, 154, 0.34)' : 'rgba(239, 83, 80, 0.32)' })));
         for (const line of scene.priceLines)
             series.createPriceLine({ ...line, lineWidth: Math.min(4, (line.lineWidth ?? 1) * pixelRatio) as 1 | 2 | 3 | 4 });
@@ -739,7 +813,9 @@ export async function renderCanonicalChartCapture(scene: CanonicalCaptureScene):
         context.beginPath();
         context.rect(0, 0, projection.maxX ?? width, projection.plotHeight ?? height);
         context.clip();
+        const executionBadges: ScreenBox[] = [];
         drawExecutionMarkers(context, scene.markers, {
+            onLabel: (_, box) => executionBadges.push(box),
             timeToX: projection.timeToX,
             priceToY: price => {
                 const projected = series.priceToCoordinate(price);
@@ -754,6 +830,7 @@ export async function renderCanonicalChartCapture(scene: CanonicalCaptureScene):
             width,
             height,
             drawings: scene.drawings,
+            executionBadges,
             ...projection,
             plotWidth: projection.maxX ?? width,
             plotHeight: projection.plotHeight ?? height,

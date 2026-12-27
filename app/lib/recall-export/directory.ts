@@ -7,7 +7,7 @@ import type {
 } from "./types";
 
 type DirectoryPickerWindow = Window & {
-  showDirectoryPicker?: () => Promise<RecallDirectoryHandle>;
+  showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<RecallDirectoryHandle>;
 };
 
 function browserWindow() {
@@ -30,7 +30,7 @@ export async function chooseRecallDirectory() {
     return null;
   }
   try {
-    return await candidate.showDirectoryPicker();
+    return await candidate.showDirectoryPicker({ mode: "readwrite" });
   } catch (error) {
     if (isCancellation(error)) return null;
     throw error;
@@ -88,10 +88,16 @@ async function writeFile(
     writable = await handle.createWritable();
     const buffer = Uint8Array.from(bytes);
     await writable.write(new Blob([buffer.buffer as ArrayBuffer], { type: mimeType }));
+    await writable.close();
   } catch (error) {
+    if (writable?.abort) {
+      try {
+        await writable.abort();
+      } catch {
+        // Preserve the original write/close error when cleanup also fails.
+      }
+    }
     throw error;
-  } finally {
-    if (writable) await writable.close();
   }
 }
 

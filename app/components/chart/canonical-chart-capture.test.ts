@@ -152,6 +152,7 @@ it('paints the same solid diamond and action label used by the interactive repla
 });
 
 it('keeps a marker label inside the plot pane before the right price axis', () => {
+    const onLabel = vi.fn();
     const context = {
         save: vi.fn(),
         restore: vi.fn(),
@@ -172,8 +173,9 @@ it('keeps a marker label inside the plot pane before the right price axis', () =
         shape: 'diamond',
         actionLabel: '卖出',
         text: '卖出',
-    }], { timeToX: () => 390, priceToY: () => 200, maxX: 400 });
+    }], { timeToX: () => 390, priceToY: () => 200, maxX: 400, onLabel });
     expect(context.fillText).toHaveBeenCalledWith('卖出', 380, 190);
+    expect(onLabel).toHaveBeenCalledWith(expect.objectContaining({ text: '卖出' }), { x: 356, y: 182, w: 24, h: 16 });
     expect(context.textAlign).toBe('right');
 });
 

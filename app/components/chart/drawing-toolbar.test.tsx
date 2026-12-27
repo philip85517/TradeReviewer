@@ -86,3 +86,25 @@ it("keeps a selected secondary tool discoverable after More closes", () => {
   expect(summary.closest("details")).toHaveClass("has-active-tool");
   expect(screen.getByRole("button", { name: "文字标注" })).toHaveAttribute("title", "文字标注（快捷键 T）");
 });
+
+it("exposes the optional layer entry in the lower tool rail", async () => {
+  const user = userEvent.setup();
+  const onToggleLayers = vi.fn();
+  render(
+    <DrawingToolbar
+      activeTool="cursor"
+      canUndo={false}
+      canRedo={false}
+      allLocked={false}
+      layersOpen={false}
+      onToggleLayers={onToggleLayers}
+      onToolChange={vi.fn()}
+      onUndo={vi.fn()}
+      onRedo={vi.fn()}
+      onClear={vi.fn()}
+      onToggleLock={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "打开图层管理" }));
+  expect(onToggleLayers).toHaveBeenCalledOnce();
+});

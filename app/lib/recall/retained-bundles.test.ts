@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildTradeEpisodes } from '../trades/episodes';
 import type { TradeExecution } from '../trades/types';
-import { createRecallDocument } from './document';
+import { validateWorkerSaveResponse, createRecallDocument } from './document';
 import { upsertRecallExitEvaluationDraft, type RecallExitEvaluationDraft } from './exit-evaluations';
 import { upsertRecallManualEvaluationDraft, type RecallManualEvaluationDraft } from './manual-evaluations';
-import { freezeRecallSnapshotBundle } from './retained-bundles';
+import { freezeRecallSnapshotBundle, validateRecallRetainedState } from './retained-bundles';
 import type { RecallSnapshot } from './types';
 
 function fixture(phase: RecallSnapshot['phase'] = 'post-review', owner = 'entry') {
@@ -115,4 +115,16 @@ describe('phase-aware retained exit evaluations', () => {
         expect(copied.retainedBundles![1].evaluationRevisionIds).toEqual(saved.retainedBundles![0].evaluationRevisionIds);
         expect(copied.exitEvaluations!.versions).toHaveLength(1);
     });
+});
+
+it('verifies the worker copy and still rejects changes to draft and completed images', async () => {
+    const saved = capture(fixture('holding', 'global'));
+    const response = { ...saved, lastCompleted: { ...structuredClone(saved), status: 'completed' as const, completedAt: '2026-01-05' } };
+    await expect(validateWorkerSaveResponse(response)).resolves.toBeUndefined();
+    const changed = structuredClone(response);
+    changed.lastCompleted.snapshots[0].imageDataUrl = 'data:image/png;base64,Zm9v';
+    await expect(validateWorkerSaveResponse(changed)).rejects.toThrow(/snapshot content changed/);
+    response.snapshots[0].imageDataUrl = 'data:image/png;base64,Zm9v';
+    expect(() => validateRecallRetainedState(response)).toThrow(/snapshot content changed/);
+    await expect(validateWorkerSaveResponse(response)).rejects.toThrow(/snapshot content changed/);
 });

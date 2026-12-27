@@ -50,6 +50,10 @@ type Props = {
   instrumentName: string;
   market: string;
   onOpenShortcuts?: () => void;
+  /** Replay hosts use this to stop playback before a symbol is changed. */
+  onPausePlayback?: () => void;
+  /** Enables the compact current-instrument card used by the B replay header. */
+  recallMode?: boolean;
 };
 
 export function ChartToolbar({
@@ -72,6 +76,8 @@ export function ChartToolbar({
   instrumentName,
   market,
   onOpenShortcuts,
+  onPausePlayback,
+  recallMode = false,
 }: Props) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
@@ -112,20 +118,31 @@ export function ChartToolbar({
         className="symbol-control"
         style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer", textAlign: "left" }}
         aria-label="搜索标的"
+        title={recallMode ? undefined : `${instrumentName || "未提供全名"} · ${symbol} · ${market}`}
+        data-full-name={`${instrumentName || "未提供全名"} · ${symbol} · ${market}`}
         aria-expanded={searchOpen}
         aria-haspopup="dialog"
         ref={searchTriggerRef}
         onClick={() => {
           setDataOpen(false);
           setSettingsOpen(false);
-          setSearchOpen((open) => !open);
+          if (!searchOpen) onPausePlayback?.();
+          setSearchOpen(!searchOpen);
         }}
       >
         <div className="symbol-avatar">{symbol.slice(0, 1)}</div>
-        <div>
-          <strong>{symbol}</strong>
-          <span>{instrumentName} · {market}</span>
-        </div>
+        {recallMode ? (
+          <div className="symbol-control-copy">
+            <strong>{symbol}</strong>
+            <span className="symbol-control-company">{instrumentName || "未提供全名"}</span>
+            <span className="symbol-control-market">{market}</span>
+          </div>
+        ) : (
+          <div>
+            <strong>{symbol}</strong>
+            <span>{instrumentName} · {market}</span>
+          </div>
+        )}
         <ChevronDown size={14} />
       </button>
       <div className="toolbar-divider" />
@@ -170,7 +187,7 @@ export function ChartToolbar({
         <CloudOff size={14} />
         本地数据
       </button>
-      <button
+      {!recallMode && <button
         className={`icon-button${layersOpen ? " active" : ""}`}
         aria-label="图层"
         aria-expanded={layersOpen}
@@ -181,7 +198,7 @@ export function ChartToolbar({
         onClick={onToggleLayers}
       >
         <Layers3 size={17} />
-      </button>
+      </button>}
       <button
         className={`icon-button${fullscreen.isFullscreen ? " active" : ""}`}
         aria-label={fullscreenLabel}
@@ -227,6 +244,7 @@ export function ChartToolbar({
         onClose={closeSearch}
         onSelectInstrument={onSelectInstrument}
         triggerRef={searchTriggerRef}
+        currentInstrument={recallMode ? { id: `${market}:${symbol}`, name: instrumentName, symbol, market } : undefined}
       />
       <MarketDataPopover
         open={dataOpen}

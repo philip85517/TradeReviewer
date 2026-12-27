@@ -203,7 +203,7 @@ export function useRecallCompletion({
         return;
       }
       if (document.reconciliation?.stale || (document.reconciliation?.removedExecutionIds.length ?? 0) > 0) {
-        setError("请先处理上方行情变更，再完成回合复盘。");
+        setError("请在状态行打开「成交变更待核对」，处理后再完成。");
         return;
       }
       if (missing.length > 0) {

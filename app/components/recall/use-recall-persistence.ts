@@ -154,6 +154,51 @@ export function useRecallPersistence({
     await saveTask;
   }, [acknowledgeSave, episodeRef, onSaved, repository, setError]);
 
+  /**
+   * Save a snapshot candidate without installing it as the current draft.
+   * Snapshot editing needs a transactional boundary: a failed update must
+   * leave the editor and retained image untouched, while a successful CAS
+   * response may be acknowledged normally. Unlike the ordinary draft saver,
+   * only a revision conflict blocks other writes. Transient failures can
+   * be retried from the editor with a fresh capture.
+   */
+  const saveTemporary = useCallback(async (
+    candidate: RecallDocument,
+    generation = draftGenerationRef.current,
+  ): Promise<RecallDocument | null> => {
+    const requestGeneration = generation;
+    const saveTask = saveQueueRef.current.then(async () => {
+      const isCurrentEpisode = () => episodeRef.current.id === candidate.episodeId;
+      if (!isCurrentEpisode() || requestGeneration !== draftGenerationRef.current) return null;
+      if (saveBlockedRef.current) throw new Error("请先处理顶部的保存提示");
+      setSaving(true);
+      try {
+        const saved = await repository.save(candidate, { expectedRevision: candidate.revision });
+        acceptedQueuedSavesRef.current.set(saved.episodeId, { document: saved, generation: requestGeneration });
+        // The repository response is the commit point for temporary snapshot
+        // updates. A host callback must not turn that confirmed response into
+        // a false update failure (or make the user retry the same CAS).
+        try {
+          onSaved?.(saved);
+        } catch {
+          // The caller still receives the authoritative saved document and
+          // can acknowledge/reconcile it locally.
+        }
+        return isCurrentEpisode() ? saved : null;
+      } catch (error) {
+        if (isCurrentEpisode() && isConflict(error)) {
+          saveBlockedRef.current = true;
+          setConflict(true);
+        }
+        throw error;
+      } finally {
+        if (isCurrentEpisode()) setSaving(false);
+      }
+    });
+    saveQueueRef.current = saveTask.then(() => undefined, () => undefined);
+    return await saveTask;
+  }, [episodeRef, onSaved, repository]);
+
   return {
     document,
     setDocument,
@@ -179,6 +224,7 @@ export function useRecallPersistence({
     completionBase,
     acknowledgeSave,
     saveNow,
+    saveTemporary,
   };
 }
 

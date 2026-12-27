@@ -2,100 +2,43 @@ export type RecallPanelState = {
   episodeId: string;
   planOpen: boolean;
   moreOpen: boolean;
-  /** The plan state to restore when More closes on a narrow workspace. */
-  rememberedPlanOpen: boolean | null;
+  ledgerOpen: boolean;
+  lastDock: "plan" | "ledger";
 };
 
 export type RecallPanelAction =
-  | { type: "toggle-more"; contentWidth: number }
-  | { type: "toggle-plan"; contentWidth: number }
-  | { type: "open-plan"; closeMore?: boolean }
+  | { type: "toggle-more"; contentWidth?: number }
+  | { type: "toggle-plan" | "toggle-ledger" | "resize"; contentWidth: number }
+  | { type: "open-plan"; closeMore?: boolean; contentWidth?: number }
   | { type: "close-plan" }
-  | { type: "sync-more-width"; contentWidth: number }
   | { type: "episode-change"; episodeId: string };
 
-const RECALL_PLAN_YIELD_WIDTH = 1105;
+// Leave 960px of plot after the rail, price axis and both sidebars.
+export const DOUBLE_DOCK_WIDTH = 44 + 84 + 240 + 320 + 960;
 
-/**
- * Keep the More disclosure and plan panel as one explicit layout state.
- * Narrow More mode yields the plan panel while preserving the user's prior
- * open/closed choice for the next explicit More close.
- */
-export function transitionRecallPanelState(
-  state: RecallPanelState,
-  action: RecallPanelAction,
-): RecallPanelState {
-  if (action.type === "episode-change") {
-    if (action.episodeId === state.episodeId) return state;
-    return {
-      episodeId: action.episodeId,
-      planOpen: true,
-      moreOpen: false,
-      rememberedPlanOpen: null,
-    };
-  }
-
-  if (action.type === "toggle-more") {
-    if (state.moreOpen) {
-      return {
-        ...state,
-        moreOpen: false,
-        planOpen: state.rememberedPlanOpen ?? state.planOpen,
-        rememberedPlanOpen: null,
+export function transitionRecallPanelState(state: RecallPanelState, action: RecallPanelAction): RecallPanelState {
+  switch (action.type) {
+    case "episode-change":
+      return action.episodeId === state.episodeId ? state : { ...state, episodeId: action.episodeId, moreOpen: false };
+    case "toggle-more":
+      return { ...state, moreOpen: !state.moreOpen };
+    case "close-plan":
+      return { ...state, planOpen: false };
+    case "toggle-ledger":
+      return state.ledgerOpen ? { ...state, ledgerOpen: false } : {
+        ...state, ledgerOpen: true, lastDock: "ledger", moreOpen: false,
+        planOpen: state.planOpen && action.contentWidth >= DOUBLE_DOCK_WIDTH,
       };
-    }
-    if (action.contentWidth <= RECALL_PLAN_YIELD_WIDTH) {
+    case "toggle-plan":
+    case "open-plan":
+      if (action.type === "toggle-plan" && state.planOpen) return { ...state, planOpen: false };
       return {
-        ...state,
-        moreOpen: true,
-        planOpen: false,
-        rememberedPlanOpen: state.planOpen,
+        ...state, planOpen: true, lastDock: "plan",
+        ledgerOpen: state.ledgerOpen && (action.contentWidth ?? 0) >= DOUBLE_DOCK_WIDTH,
+        moreOpen: action.type === "open-plan" && action.closeMore === false && state.moreOpen,
       };
-    }
-    return { ...state, moreOpen: true, rememberedPlanOpen: null };
+    case "resize":
+      if (!state.planOpen || !state.ledgerOpen || action.contentWidth >= DOUBLE_DOCK_WIDTH) return state;
+      return { ...state, ledgerOpen: state.lastDock === "ledger", planOpen: state.lastDock === "plan" };
   }
-
-  if (action.type === "toggle-plan") {
-    if (state.planOpen) return { ...state, planOpen: false, rememberedPlanOpen: null };
-    if (state.moreOpen && action.contentWidth <= RECALL_PLAN_YIELD_WIDTH) {
-      return {
-        ...state,
-        planOpen: true,
-        moreOpen: false,
-        rememberedPlanOpen: null,
-      };
-    }
-    return { ...state, planOpen: true, rememberedPlanOpen: null };
-  }
-
-  if (action.type === "open-plan") {
-    const closeMore = action.closeMore !== false;
-    return {
-      ...state,
-      planOpen: true,
-      moreOpen: closeMore ? false : state.moreOpen,
-      rememberedPlanOpen: null,
-    };
-  }
-
-  if (action.type === "close-plan") {
-    return { ...state, planOpen: false, rememberedPlanOpen: null };
-  }
-
-  if (state.moreOpen && action.contentWidth > RECALL_PLAN_YIELD_WIDTH && state.rememberedPlanOpen !== null) {
-    return {
-      ...state,
-      planOpen: state.rememberedPlanOpen,
-      rememberedPlanOpen: null,
-    };
-  }
-
-  if (state.moreOpen && action.contentWidth <= RECALL_PLAN_YIELD_WIDTH && state.rememberedPlanOpen === null) {
-    return {
-      ...state,
-      planOpen: false,
-      rememberedPlanOpen: state.planOpen,
-    };
-  }
-  return state;
 }

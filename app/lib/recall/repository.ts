@@ -1,5 +1,6 @@
 import type { RecallDocument } from "./types";
 import { validateRecallDocument } from "./document";
+import { encodeRecallSave, verifiedSaveResponse } from "./validate-response";
 
 export class RecallRepositoryError extends Error {
   constructor(
@@ -37,13 +38,10 @@ async function parseJson(response: Response): Promise<unknown> {
   }
 }
 
-function unwrapDocument(value: unknown): RecallDocument {
-  const candidate =
-    value && typeof value === "object" && "document" in value
+function unwrapDocument(value: unknown): unknown {
+  return value && typeof value === "object" && "document" in value
       ? (value as { document?: unknown }).document
       : value;
-  validateRecallDocument(candidate);
-  return candidate;
 }
 
 function episodeUrl(episodeId: string): string {
@@ -68,7 +66,12 @@ export async function fetchRecallDocument(
       error.message ?? `Recall storage request failed (${response.status})`,
     );
   }
-  return unwrapDocument(body);
+  const candidate = unwrapDocument(body);
+  validateRecallDocument(candidate);
+  if (candidate.episodeId !== episodeId) {
+    throw new RecallRepositoryError(response.status, "invalid-response", "读取到其他交易回合，请重新载入");
+  }
+  return candidate;
 }
 
 export const loadRecallDocument = fetchRecallDocument;
@@ -94,15 +97,16 @@ export async function saveRecallDocument(
     throw new RecallRepositoryError(400, "invalid-request", "expectedRevision must be a non-negative integer");
   }
   const fetcher = options.fetcher ?? fetch;
+  const payload = {
+    document,
+    expectedRevision,
+    ...(options.finalize === undefined ? {} : { finalize: options.finalize }),
+  };
   const response = await fetcher("/api/storage/recall", {
     method: "PUT",
     cache: "no-store",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      document,
-      expectedRevision,
-      ...(options.finalize === undefined ? {} : { finalize: options.finalize }),
-    }),
+    body: typeof Worker === "undefined" ? JSON.stringify(payload) : await encodeRecallSave(payload),
   });
   const body = await parseJson(response);
   if (!response.ok) {
@@ -113,7 +117,11 @@ export async function saveRecallDocument(
       error.message ?? `Recall storage request failed (${response.status})`,
     );
   }
-  const saved = unwrapDocument(body);
+  const saved = await verifiedSaveResponse(unwrapDocument(body));
+  // A well-formed document may still be an older response or another episode.
+  if (saved.episodeId !== document.episodeId || saved.revision !== expectedRevision + 1) {
+    throw new RecallRepositoryError(response.status, "invalid-response", "保存结果与本次交易回合或版本不符，请重新核对");
+  }
   return saved;
 }
 

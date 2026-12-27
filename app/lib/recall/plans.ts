@@ -293,12 +293,17 @@ export function freezeRecallPlanDraft(document: RecallDocument, draftId: string,
 }
 export function resolveRecallPlanAssociation(document: RecallDocument, planId: string, decisionId: string): RecallDocument {
     const next = cloneRecallDocument(document);
-    if (!next.decisions.some(d => d.id === decisionId))
+    if (typeof decisionId !== 'string' || !decisionId.trim())
+        planError('decisionId', 'required');
+    const decision = next.decisions.find(d => d.id === decisionId);
+    if (!decision)
         planError('decisionId', 'unknown decision');
+    if (!decision.executionIds.length)
+        planError('decisionId', 'decision must contain at least one execution');
     const association = next.planAssociations?.find(a => a.planId === planId);
     if (!association)
         planError('planId', 'unknown association');
-    association.executionIds = [...next.decisions.find(d => d.id === decisionId)!.executionIds];
+    association.executionIds = [...decision.executionIds];
     association.decisionId = decisionId;
     association.status = 'linked';
     next.status = 'in-progress';

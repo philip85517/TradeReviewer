@@ -157,6 +157,78 @@ afterEach(() => {
 });
 
 describe("recall chart Text review", () => {
+  it("does not start a drawing on the price or time axis outside boundedPlot", () => {
+    const onCommand = vi.fn();
+    const { canvas } = renderCanvas(
+      { activeTool: "horizontal-line", onCommand, plotBounds: { width: 78, height: 70 } },
+      undefined,
+      { width: 100, height: 100 },
+    );
+
+    fireEvent.pointerDown(canvas, { pointerId: 41, clientX: 40, clientY: 80 });
+    fireEvent.pointerDown(canvas, { pointerId: 47, clientX: 90, clientY: 40 });
+
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it("cancels a new drawing when it is released outside boundedPlot", () => {
+    const onCommand = vi.fn();
+    const { canvas } = renderCanvas(
+      { activeTool: "trend-line", onCommand, plotBounds: { width: 78, height: 70 } },
+      undefined,
+      { width: 100, height: 100 },
+    );
+
+    fireEvent.pointerDown(canvas, { pointerId: 42, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(canvas, { pointerId: 42, clientX: 90, clientY: 80 });
+    fireEvent.pointerUp(canvas, { pointerId: 42, clientX: 90, clientY: 80 });
+
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it("clears a pending two-click drawing when its next point is on an axis", () => {
+    const onCommand = vi.fn();
+    const { canvas } = renderCanvas(
+      { activeTool: "trend-line", onCommand, plotBounds: { width: 78, height: 70 } },
+      undefined,
+      { width: 100, height: 100 },
+    );
+
+    fireEvent.pointerDown(canvas, { pointerId: 44, clientX: 20, clientY: 20 });
+    fireEvent.pointerUp(canvas, { pointerId: 44, clientX: 20, clientY: 20 });
+    fireEvent.pointerDown(canvas, { pointerId: 45, clientX: 90, clientY: 80 });
+    fireEvent.pointerDown(canvas, { pointerId: 46, clientX: 30, clientY: 30 });
+    fireEvent.pointerUp(canvas, { pointerId: 46, clientX: 30, clientY: 30 });
+
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not replace an existing drawing when its drag is released outside boundedPlot", () => {
+    const onCommand = vi.fn();
+    const drawing = savedDrawing({
+      id: "bounded-drag-line",
+      tool: "horizontal-line",
+      anchors: [{ time: candles[0].time, price: 170 }],
+    });
+    const { stage } = renderCanvas(
+      {
+        activeTool: "cursor",
+        drawings: [drawing],
+        selectedDrawingId: drawing.id,
+        onCommand,
+        plotBounds: { width: 78, height: 70 },
+      },
+      undefined,
+      { width: 100, height: 100 },
+    );
+
+    fireEvent.pointerDown(stage, { pointerId: 43, clientX: 20, clientY: 30 });
+    fireEvent.pointerMove(stage, { pointerId: 43, clientX: 20, clientY: 80 });
+    fireEvent.pointerUp(stage, { pointerId: 43, clientX: 20, clientY: 80 });
+
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
   it("keeps non-overlapping anchored cards unchanged and locally separates collisions", () => {
     const makeCard = (id: string, canvasX: number, canvasY: number) => savedDrawing({
       id,
@@ -673,6 +745,108 @@ describe("recall chart Text review", () => {
     expect(top + maxHeight).toBeLessThanOrEqual(68);
     expect(shell).toHaveStyle({ overflowY: "hidden" });
     expect(screen.getByRole("textbox", { name: "文字标注" })).toHaveStyle({ overflowY: "auto" });
+  });
+
+  it("places the recall editor beside the selected text card with a readable body", () => {
+    const drawing = savedDrawing({
+      id: "beside-editor-card",
+      tool: "text",
+      anchors: [{ time: candles[1].time, price: 100 }],
+      placement: "anchor",
+      canvasX: 0.55,
+      canvasY: 0.45,
+      text: "观察入场后的第一段走势",
+      textWidth: 180,
+      fontSize: 14,
+    });
+    const { stage } = renderCanvas(
+      { activeTool: "cursor", drawings: [drawing], plotBounds: { width: 1000, height: 700 }, recallEditor: true },
+      undefined,
+      { width: 1000, height: 700 },
+    );
+
+    fireEvent.pointerDown(stage, { pointerId: 20, clientX: 600, clientY: 320 });
+
+    const shell = document.querySelector<HTMLElement>(".drawing-text-editor-shell");
+    const textarea = screen.getByRole("textbox", { name: "文字标注" });
+    expect(shell).not.toBeNull();
+    const left = Number.parseFloat(shell?.style.left ?? "0");
+    const width = Number.parseFloat(shell?.style.width ?? "0");
+    expect(width).toBeGreaterThanOrEqual(300);
+    expect(width).toBeLessThanOrEqual(336);
+    expect(left + width <= 550 - 8 || left >= 550 + 180 + 8).toBe(true);
+    expect(textarea).toHaveStyle({ minHeight: "96px", overflowY: "auto" });
+  });
+
+  it("keeps focus on a repeated card click and commits once when switching notes", () => {
+    const drawings = [0.55, 0.15].map((canvasX, i) => savedDrawing({
+      id: "note-" + i,
+      tool: "text",
+      anchors: [{ time: candles[1].time, price: 100 }],
+      placement: "anchor",
+      canvasX, canvasY: 0.45,
+      text: "观察" + i,
+      textWidth: 180,
+      fontSize: 14,
+    }));
+    const { stage, props } = renderCanvas(
+      { activeTool: "cursor", drawings, plotBounds: { width: 1000, height: 700 }, recallEditor: true },
+      undefined,
+      { width: 1000, height: 700 },
+    );
+    stage.id = "recall-room";
+    stage.tabIndex = -1;
+    function selectCard(clientX: number) {
+      const pointer = { pointerId: 22, pointerType: "mouse", clientX, clientY: 320 };
+      const previous = screen.queryByRole("textbox", { name: "文字标注" });
+      fireEvent.pointerDown(stage, pointer);
+      if (!previous) {
+        fireEvent.pointerMove(stage, { ...pointer, clientX: clientX + 1 });
+        expect(screen.queryByRole("textbox", { name: "文字标注" })).toBeNull();
+      }
+      fireEvent.pointerUp(stage, pointer);
+    }
+    selectCard(600);
+    const textarea = screen.getByRole("textbox", { name: "文字标注" });
+    fireEvent.change(textarea, { target: { value: "保留草稿" } });
+    selectCard(600);
+    expect(textarea).toHaveFocus();
+    expect(textarea).toHaveValue("保留草稿");
+    expect(props.onCommand).not.toHaveBeenCalled();
+    selectCard(200);
+    expect(textarea).toHaveFocus();
+    expect(textarea).toHaveValue("观察1");
+    fireEvent.keyDown(textarea, { key: "Escape" });
+    expect(textarea).not.toBeInTheDocument();
+    expect(props.onCommand).toHaveBeenCalledTimes(1);
+    expect(props.onCommand).toHaveBeenCalledWith(expect.objectContaining({
+      type: "replace", drawing: expect.objectContaining({ id: "note-0", text: "保留草稿" }),
+    }));
+  });
+
+  it("gives a long recall note up to seven wrapped lines", () => {
+    const drawing = savedDrawing({
+      id: "long-editor-card",
+      tool: "text",
+      anchors: [{ time: candles[1].time, price: 100 }],
+      placement: "anchor",
+      canvasX: 0.55,
+      canvasY: 0.45,
+      text: "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十",
+      textWidth: 180,
+      fontSize: 14,
+    });
+    const { stage } = renderCanvas(
+      { activeTool: "cursor", drawings: [drawing], plotBounds: { width: 1000, height: 700 }, recallEditor: true },
+      undefined,
+      { width: 1000, height: 700 },
+    );
+
+    fireEvent.pointerDown(stage, { pointerId: 21, clientX: 600, clientY: 320 });
+
+    const shell = document.querySelector<HTMLElement>(".drawing-text-editor-shell");
+    expect(shell).not.toBeNull();
+    expect(Number.parseFloat(shell?.style.height ?? "0")).toBeGreaterThanOrEqual(250);
   });
 
   it("keeps the editor compact when the click has enough pane height", () => {

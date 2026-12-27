@@ -426,6 +426,49 @@ describe("recall chart Text review", () => {
     );
   });
 
+  it("repaints both cards on entering and leaving a collision, keeping export at the saved position", async () => {
+    const card = (id: string, canvasY: number, zIndex: number) => savedDrawing({
+      id, tool: "text", placement: "anchor", canvasX: 0.4, canvasY, zIndex,
+      text: id, textWidth: 120, anchors: [{ time: candles[0].time, price: zIndex ? -100 : 100 }],
+    });
+    const ref = createRef<DrawingCanvasHandle>();
+    const { stage, context, props } = renderCanvas({
+      activeTool: "cursor", drawings: [card("fixed", 0.1, 0), card("moving", 0.7, 1)],
+    }, ref, { width: 600, height: 500 });
+    Object.assign(context, {
+      save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn(),
+      measureText: (text: string) => ({
+        actualBoundingBoxLeft: 0, actualBoundingBoxRight: text.length * 7,
+        actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3,
+      }),
+    });
+    let nextFrame: FrameRequestCallback;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+      nextFrame = callback;
+      return 1;
+    });
+    const pointer = { pointerId: 37, clientX: 250 };
+    fireEvent.pointerDown(stage, { ...pointer, clientY: 360 });
+    const move = (clientY: number) => {
+      vi.mocked(context.fillText).mockClear();
+      vi.mocked(context.clearRect).mockClear();
+      fireEvent.pointerMove(stage, { ...pointer, clientY });
+      act(() => nextFrame(0));
+      return vi.mocked(context.clearRect).mock.lastCall;
+    };
+    expect(move(330)?.[3]).toBeLessThan(500);
+    expect(vi.mocked(context.fillText).mock.calls.map(([text]) => text)).toEqual(["2", "moving"]);
+    expect(move(60)).toEqual([0, 0, 600, 500]);
+    expect(move(300)).toEqual([0, 0, 600, 500]);
+    expect(move(310)?.[3]).toBeLessThan(500);
+    const previewY = vi.mocked(context.fillText).mock.calls.find(([text]) => text === "moving")![2];
+    vi.mocked(context.fillText).mockClear();
+    await ref.current!.captureOverlay();
+    expect(vi.mocked(context.fillText).mock.calls.find(([text]) => text === "moving")![2]).toBe(previewY + 50);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onCommand).not.toHaveBeenCalled();
+  });
+
   it("moves a new anchored card without changing its time-price anchor", () => {
     const onCommand = vi.fn();
     const drawing = savedDrawing({

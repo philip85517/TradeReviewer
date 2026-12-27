@@ -270,7 +270,7 @@ function paintArrow(context: CanvasRenderingContext2D, start: ProjectedPoint, ti
 export function paintDrawingScene(
   context: CanvasRenderingContext2D,
   { width, height, drawings, pointFor, pointForDrawing, plannedRiskAmount, currency,
-    selectedDrawingId = null, preview = null, expandedTextIds, plotWidth, plotHeight, executionBadges = NO_BADGES, priceObstacles = executionBadges, noteEditing, livePrices }: {
+    selectedDrawingId = null, preview = null, expandedTextIds, plotWidth, plotHeight, executionBadges = NO_BADGES, priceObstacles = executionBadges, noteEditing, livePrices, clippedText }: {
     livePrices?: ReadonlyMap<string, PriceBox>;
     priceObstacles?: readonly ScreenBox[];
     noteEditing?: { id: string; frame: ScreenBox };
@@ -283,6 +283,8 @@ export function paintDrawingScene(
     expandedTextIds?: ReadonlySet<string>;
     /** Optional real plot bounds; the backing canvas remains width × height. */
     plotWidth?: number; plotHeight?: number;
+    /** Reuse the full-scene text layout during a clipped drag repaint. */
+    clippedText?: TextScene;
   },
   includeSelection = false,
   renderPreview = false,
@@ -292,13 +294,8 @@ export function paintDrawingScene(
         ? drawings.map((item) => item.id === preview.id ? preview : item)
         : [...drawings, preview]
       : drawings;
-    const cardNumberById = new Map(
-      [...visibleDrawings]
-        .filter((item) => !item.hidden && item.tool === "text" && item.placement !== "canvas")
-        .sort((left, right) => (left.zIndex ?? 0) - (right.zIndex ?? 0))
-        .map((item, index) => [item.id, index + 1] as const),
-    );
-    const textCardGeometries = resolveTextCardGeometries({
+    const cardNumberById = clippedText?.numbers ?? textCardNumbers(visibleDrawings);
+    const textCardGeometries = clippedText?.cards ?? resolveTextCardGeometries({
       drawings: visibleDrawings,
       width,
       height,
@@ -695,7 +692,23 @@ function nearbyTextCardGeometry(
  * are mutated, so replay anchors, snapshots and undo/redo retain their exact
  * persisted values.
  */
-export function resolveTextCardGeometries({
+function textCardNumbers(drawings: readonly NormalizedDrawing[]) {
+  return new Map(drawings
+    .filter(item => !item.hidden && item.tool === "text" && item.placement !== "canvas")
+    .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
+    .map((item, index) => [item.id, index + 1] as const));
+}
+
+type TextScene = {
+  cards: ReadonlyMap<string, ResolvedTextCardGeometry>;
+  numbers: ReadonlyMap<string, number>;
+};
+
+export function resolveTextCardGeometries(options: TextCardGeometryResolutionOptions) {
+  return resolveTextScene(options).cards;
+}
+
+function resolveTextScene({
   drawings,
   width,
   height,
@@ -767,7 +780,7 @@ export function resolveTextCardGeometries({
 
   const collidingIds = new Set<string>();
   if (compactCandidates.length > MAX_TEXT_CARD_AVOIDANCE_CANDIDATES) {
-    return resolved;
+    return { cards: resolved, avoided: false };
   }
   const orderedCompactCandidates = [...compactCandidates].sort((left, right) =>
     (left.zIndex ?? 0) - (right.zIndex ?? 0) || left.id.localeCompare(right.id),
@@ -785,7 +798,7 @@ export function resolveTextCardGeometries({
       }
     }
   }
-  if (collidingIds.size === 0) return resolved;
+  if (collidingIds.size === 0) return { cards: resolved, avoided: false };
 
   for (const drawing of orderedCompactCandidates) {
     if (!collidingIds.has(drawing.id)) continue;
@@ -834,7 +847,7 @@ export function resolveTextCardGeometries({
     resolved.set(drawing.id, next);
     placedMovingCards.push(next);
   }
-  return resolved;
+  return { cards: resolved, avoided: true };
 }
 
 const names: Record<Exclude<DrawingTool, "cursor">, string> = {
@@ -1132,8 +1145,8 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     return pointFor(drawing.anchors[0] ?? { time: cursor, price: minPrice });
   }, [cursor, minPrice, pointFor, size.height, size.width]);
 
-  const textCardGeometries = useMemo(
-    () => resolveTextCardGeometries({
+  const { cards: textCardGeometries, avoided } = useMemo(
+    () => resolveTextScene({
       drawings,
       width: size.width,
       height: size.height,
@@ -1143,7 +1156,10 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       pointForDrawing,
       expandedTextIds,
     }),
+    // The adapter changes projection in place on zoom and pan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      coordinateVersion,
       boundedPlot.height,
       boundedPlot.width,
       drawings,
@@ -1424,14 +1440,50 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
 
   // Cache screen bounds for this projection only. Unbounded or complex
   // tools always participate in a clipped repaint, preserving their z-order.
+  const numbers = useMemo(() => textCardNumbers(drawings), [drawings]);
   const localBounds = useMemo(() => {
     const cache = new WeakMap<NormalizedDrawing, { left: number; top: number; right: number; bottom: number }>();
-    return (item: NormalizedDrawing) => {
+    const fits = new Map<string, boolean>();
+    return (item: NormalizedDrawing, cards = textCardGeometries) => {
+      const saved = cache.get(item);
+      if (saved) return saved;
+      if (item.tool === "text") {
+        const entry = cards.get(item.id);
+        if (!entry) return;
+        const { geometry: g, handlePoint, layout } = entry;
+        // Estimated widths can be smaller than actual glyph ink. If a card
+        // overflows, always include it and never use it to bound a drag.
+        if (!fits.has(item.id)) {
+          const ctx = canvasRef.current?.getContext("2d");
+          if (!ctx?.measureText || !ctx.save || !ctx.restore) return;
+          const font = item.fontSize ?? 14;
+          ctx.save();
+          ctx.font = canvasTextFont(font);
+          const inside = (line: string, x: number, y: number) => {
+            const ink = ctx.measureText(line);
+            return x - ink.actualBoundingBoxLeft >= -4 && x + ink.actualBoundingBoxRight <= g.width + 4 &&
+              y - ink.actualBoundingBoxAscent >= -4 && y + ink.actualBoundingBoxDescent <= g.height + 4;
+          };
+          const ok = layout.lines.every((line, i) => inside(line, textCardLayoutOptions.horizontalPadding, font + i * layout.lineHeight));
+          ctx.font = canvasMonoFont(12, 600);
+          const number = numbers.get(item.id);
+          fits.set(item.id, ok && (!number || inside(String(number), Math.max(4, g.width - 18), 14)));
+          ctx.restore();
+        }
+        if (!fits.get(item.id)) return;
+        const points = [g.anchor, g.connectorStart, g.connectorEnd, handlePoint];
+        const xs = points.map(point => point.x), ys = points.map(point => point.y);
+        const box = {
+          left: Math.min(g.x, ...xs) - 8, top: Math.min(g.y, ...ys) - 8,
+          right: Math.max(g.x + g.width, ...xs) + 8, bottom: Math.max(g.y + g.height, ...ys) + 8,
+        };
+        if (!Object.values(box).every(Number.isFinite)) return;
+        cache.set(item, box);
+        return box;
+      }
       // A displaced price box can move its neighbours. Include all prices
       // in partial scenes and repaint the full layer when a price moves.
       if (!["trend-line", "arrow", "rectangle"].includes(item.tool) || item.anchors.length !== 2) return;
-      const saved = cache.get(item);
-      if (saved) return saved;
       const points = item.anchors.map(pointFor);
       const [a, b] = points;
       const pad = 8 + item.style.lineWidth;
@@ -1448,15 +1500,18 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   // The adapter mutates its projection in place on zoom/pan, so the version
   // must invalidate the bounds even when pointFor keeps its identity.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pointFor, coordinateVersion]);
+  }, [pointFor, coordinateVersion, textCardGeometries, numbers]);
 
   const renderDrawings = useCallback((
     context: CanvasRenderingContext2D, width: number, height: number,
     includeSelection: boolean, renderPreview = true, scene = drawings,
+    clippedText?: TextScene,
   ) => paintDrawingScene(context, { width, height, drawings: scene, pointFor, pointForDrawing,
     executionBadges, priceObstacles, livePrices: priceBoxes, noteEditing: noteOverlay, plannedRiskAmount, currency, selectedDrawingId, preview: previewRef.current ?? preview, expandedTextIds,
     plotWidth: plotBounds ? boundedPlot.width : undefined,
-    plotHeight: plotBounds ? boundedPlot.height : undefined }, includeSelection, renderPreview),
+    plotHeight: plotBounds ? boundedPlot.height : undefined,
+    clippedText,
+  }, includeSelection, renderPreview),
   [boundedPlot.height, boundedPlot.width, currency, drawings, executionBadges, expandedTextIds, noteOverlay, priceBoxes, priceObstacles, plannedRiskAmount, plotBounds, pointFor, pointForDrawing, preview, selectedDrawingId]);
 
   // Drag samples paint in the current animation frame. Other redraws use the
@@ -1469,8 +1524,33 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
     const ratio = window.devicePixelRatio || 1;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     const next = previewRef.current;
-    const before = previous && localBounds(previous);
-    const after = next && before && localBounds(next);
+    // A collision can displace neighbours. Check BOTH positions, including
+    // the first frame leaving a collision, so the old arrangement is erased.
+    const movingCard = (item: NormalizedDrawing) => {
+      const base = textCardGeometries.get(item.id);
+      if (avoided || !base || !Number.isFinite(item.canvasX) || !Number.isFinite(item.canvasY)) return;
+      const handlePoint = pointForDrawing(item);
+      const anchor = item.anchors[0] ? pointFor(item.anchors[0]) : handlePoint;
+      const geometry = textCardGeometry(anchor, handlePoint, base.layout, boundedPlot.width, boundedPlot.height);
+      for (const [id, other] of textCardGeometries) {
+        if (id !== item.id && textCardRectanglesOverlap(geometry, other.geometry)) return;
+      }
+      return { layout: base.layout, geometry, handlePoint };
+    };
+    let cards = textCardGeometries;
+    let before;
+    if (previous?.tool === "text" && next?.tool === "text") {
+      const from = movingCard(previous), to = movingCard(next);
+      if (from && to) {
+        cards = new Map(textCardGeometries);
+        cards.set(previous.id, from);
+        before = localBounds(previous, cards);
+        cards.set(next.id, to);
+      }
+    } else if (previous) {
+      before = localBounds(previous);
+    }
+    const after = next && before && localBounds(next, cards);
     if (before && after && next && typeof context.clip === "function" && typeof context.rect === "function" &&
         typeof context.save === "function" && typeof context.restore === "function") {
       // Align both edges to device pixels so repeated repaints never leave a seam.
@@ -1480,7 +1560,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const bottom = Math.ceil(Math.max(before.bottom, after.bottom) * ratio) / ratio;
       const scene = drawings.filter(item => {
         if (item.id === next.id) return true;
-        const b = localBounds(item);
+        const b = localBounds(item, cards);
         return !b || (b.left < right && b.right > x && b.top < bottom && b.bottom > y);
       });
       context.save();
@@ -1488,14 +1568,14 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       context.rect(x, y, right - x, bottom - y);
       context.clip();
       context.clearRect(x, y, right - x, bottom - y);
-      renderDrawings(context, size.width, size.height, true, renderPreview, scene);
+      renderDrawings(context, size.width, size.height, true, renderPreview, scene, { cards, numbers });
       context.restore();
     } else {
       context.clearRect(0, 0, size.width, size.height);
       renderDrawings(context, size.width, size.height, true, renderPreview);
     }
     context.globalAlpha = 1;
-  }, [drawings, localBounds, renderDrawings, size.height, size.width]);
+  }, [drawings, localBounds, renderDrawings, size.height, size.width, textCardGeometries, avoided, boundedPlot.height, boundedPlot.width, pointFor, pointForDrawing, numbers]);
 
   useLayoutEffect(() => {
     paintOverlay();
@@ -1873,9 +1953,10 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const canvasY = size.height > 0
         ? Math.max(0, Math.min(1, (origin.y + point.y - drag.originPoint.y) / size.height))
         : drag.drawing.canvasY;
+      const previous = previewRef.current ?? drag.drawing;
       const nextPreview = { ...drag.drawing, canvasX, canvasY };
       previewRef.current = nextPreview;
-      paintOverlay();
+      paintOverlay(true, previous);
       return;
     }
     if (drag.anchorIndex !== null) {

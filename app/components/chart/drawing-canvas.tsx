@@ -166,6 +166,47 @@ function isPriceTool(tool: DrawingTool) {
   return tool === "price-label" || tool === "price-note";
 }
 
+// Used only for stationary prices. Keep all boxes in the clipping map even
+// when the dirty rectangle misses their ink, handles and routed leaders.
+function staticPriceBounds(context: CanvasRenderingContext2D, drawing: NormalizedDrawing,
+  box: PriceBox, anchor: ProjectedPoint) {
+  let left = box.x, top = box.y, right = box.x + box.w, bottom = box.y + box.h;
+  const include = ({ x, y }: ProjectedPoint) => {
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x);
+    bottom = Math.max(bottom, y);
+  };
+  include(anchor);
+  include(box.tail);
+  box.leader.forEach(include);
+
+  // The layout estimates glyph widths. Measure once per projection using the
+  // same alignment and baselines as paintPriceBox. Missing metrics yield NaN
+  // and opt this drawing back into every clipped paint.
+  const ink = (text: string, x: number, y: number) => {
+    const m = context.measureText(text);
+    include({ x: x - m.actualBoundingBoxLeft, y: y - m.actualBoundingBoxAscent });
+    include({ x: x + m.actualBoundingBoxRight, y: y + m.actualBoundingBoxDescent });
+  };
+  context.save();
+  if (box.lines.length) {
+    context.textAlign = "start";
+    context.font = canvasMonoFont(12);
+    ink(box.label, box.x + 10, box.y + 17);
+    context.font = canvasTextFont(12, 500);
+    box.lines.forEach((line, i) => ink(line, box.x + 10, box.y + 36 + i * 18));
+  } else {
+    context.textAlign = "center";
+    context.font = canvasMonoFont(12, 500);
+    ink(box.label, box.center.x, box.center.y + 4);
+  }
+  context.restore();
+  const pad = 12 + drawing.style.lineWidth; // 10px pointer base, stroke and antialiasing
+  if (![left, top, right, bottom, pad].every(Number.isFinite)) return;
+  return { left: left - pad, top: top - pad, right: right + pad, bottom: bottom + pad };
+}
+
 function paintPriceBox(context: CanvasRenderingContext2D, drawing: NormalizedDrawing,
   anchor: ProjectedPoint, box: PriceBox, legend?: ScreenBox, editor?: ScreenBox) {
   if (!box.pointed) {
@@ -1444,7 +1485,11 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   const localBounds = useMemo(() => {
     const cache = new WeakMap<NormalizedDrawing, { left: number; top: number; right: number; bottom: number }>();
     const fits = new Map<string, boolean>();
-    return (item: NormalizedDrawing, cards = textCardGeometries) => {
+    return (item: NormalizedDrawing, cards = textCardGeometries, includeStaticPriceBounds = false) => {
+      // Price bounds are only valid for the scene-filter pass. Keeping them
+      // out of before/after dirty-rect calculation forces moving prices down
+      // the existing full repaint path.
+      if (isPriceTool(item.tool) && (!includeStaticPriceBounds || noteOverlay)) return;
       const saved = cache.get(item);
       if (saved) return saved;
       if (item.tool === "text") {
@@ -1493,8 +1538,14 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
         cache.set(item, box);
         return box;
       }
-      // A displaced price box can move its neighbours. Include all prices
-      // in partial scenes and repaint the full layer when a price moves.
+      if (isPriceTool(item.tool)) {
+        const price = priceBoxes.get(item.id);
+        const context = canvasRef.current?.getContext("2d");
+        if (!price || !item.anchors.length || !context?.measureText || !context.save || !context.restore) return;
+        const box = staticPriceBounds(context, item, price, pointFor(item.anchors[0]));
+        if (box) cache.set(item, box);
+        return box;
+      }
       if (!["trend-line", "arrow", "rectangle"].includes(item.tool) || item.anchors.length !== 2) return;
       const points = item.anchors.map(pointFor);
       const [a, b] = points;
@@ -1512,7 +1563,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
   // The adapter mutates its projection in place on zoom/pan, so the version
   // must invalidate the bounds even when pointFor keeps its identity.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pointFor, coordinateVersion, textCardGeometries, numbers, size.width, size.height]);
+  }, [pointFor, coordinateVersion, textCardGeometries, numbers, priceBoxes, noteOverlay, size.width, size.height]);
 
   const renderDrawings = useCallback((
     context: CanvasRenderingContext2D, width: number, height: number,
@@ -1572,7 +1623,7 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const bottom = Math.ceil(Math.max(before.bottom, after.bottom) * ratio) / ratio;
       const scene = drawings.filter(item => {
         if (item.id === next.id) return true;
-        const b = localBounds(item, cards);
+        const b = localBounds(item, cards, true);
         return !b || (b.left < right && b.right > x && b.top < bottom && b.bottom > y);
       });
       context.save();
@@ -1976,7 +2027,9 @@ const DrawingCanvasImpl = forwardRef<DrawingCanvasHandle, Props>(function Drawin
       const { drawing, anchorIndex, originPoint } = drag;
       const grip = drawing.tool === "price-note" && anchorIndex === 1
         ? priceBoxes.get(drawing.id)?.center
-        : isPriceTool(drawing.tool) || drawing.tool === "ray" ? pointFor(drawing.anchors[anchorIndex]) : null;
+        : isPriceTool(drawing.tool) || drawing.tool === "ray" || drawing.tool === "trend-line"
+          ? pointFor(drawing.anchors[anchorIndex])
+          : null;
       const anchor = grip
         ? anchorFromPoint(grip.x + point.x - originPoint.x, grip.y + point.y - originPoint.y)
         : anchorFromPoint(point.x, point.y);

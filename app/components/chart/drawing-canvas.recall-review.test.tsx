@@ -48,9 +48,15 @@ function fakeContext() {
   return {
     setTransform: vi.fn(),
     clearRect: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    roundRect: vi.fn(),
     setLineDash: vi.fn(),
     fillRect: vi.fn(),
     beginPath: vi.fn(),
+    closePath: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
     stroke: vi.fn(),
@@ -129,7 +135,7 @@ function renderCanvas(
     multilineText: true,
     ...overrides,
   };
-  render(
+  const view = render(
     <div className="chart-stage" data-testid="chart-stage">
       <DrawingCanvas ref={ref} {...(props as Parameters<typeof DrawingCanvas>[0])} />
     </div>,
@@ -147,7 +153,7 @@ function renderCanvas(
     bottom: dimensions.height,
     toJSON: () => ({}),
   });
-  return { canvas, stage, props, context };
+  return { canvas, stage, props, context, rerender: view.rerender };
 }
 
 afterEach(() => {
@@ -469,6 +475,64 @@ describe("recall chart Text review", () => {
     expect(props.onCommand).not.toHaveBeenCalled();
   });
 
+  it("culls a stationary price during a disjoint drag and repaints it at the boundary", () => {
+    const price = savedDrawing({
+      id: "stationary-price",
+      tool: "price-label",
+      anchors: [{ time: candles[0].time, price: 170 }],
+    });
+    const line = savedDrawing({
+      id: "moving-line",
+      tool: "trend-line",
+      anchors: [
+        { time: candles[0].time, price: 100 },
+        { time: candles[1].time, price: 106 },
+      ],
+    });
+    const { stage, context } = renderCanvas({
+      activeTool: "cursor",
+      drawings: [price, line],
+      selectedDrawingId: line.id,
+    }, undefined, { width: 600, height: 500 });
+    Object.assign(context, {
+      measureText: (text: string) => ({
+        width: text.length * 7,
+        actualBoundingBoxLeft: 0, actualBoundingBoxRight: text.length * 7,
+        actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3,
+      }),
+    });
+    let nextFrame: FrameRequestCallback;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+      nextFrame = callback;
+      return 1;
+    });
+    const pointer = { pointerId: 52, clientX: 45 };
+    fireEvent.pointerDown(stage, { ...pointer, clientY: 97 });
+    const move = (clientY: number) => {
+      vi.mocked(context.fillText).mockClear();
+      vi.mocked(context.clearRect).mockClear();
+      fireEvent.pointerMove(stage, { ...pointer, clientY });
+      act(() => nextFrame(0));
+    };
+
+    move(117);
+    expect(vi.mocked(context.fillText).mock.calls.some(([text]) => text === "170.00")).toBe(false);
+    expect(vi.mocked(context.clearRect).mock.lastCall?.[3]).toBeGreaterThan(0);
+    expect(vi.mocked(context.clearRect).mock.lastCall?.[3]).toBeLessThan(500);
+
+    move(50);
+    expect(vi.mocked(context.fillText).mock.calls.some(([text]) => text === "170.00")).toBe(true);
+    move(117);
+    expect(vi.mocked(context.fillText).mock.calls.some(([text]) => text === "170.00")).toBe(true);
+    fireEvent.pointerUp(stage, { ...pointer, clientY: 117 });
+
+    fireEvent.pointerDown(stage, { pointerId: 53, clientX: 10, clientY: 30 });
+    vi.mocked(context.clearRect).mockClear();
+    fireEvent.pointerMove(stage, { pointerId: 53, clientX: 30, clientY: 30 });
+    act(() => nextFrame(0));
+    expect(vi.mocked(context.clearRect).mock.lastCall).toEqual([0, 0, 600, 500]);
+  });
+
   it("moves a new anchored card without changing its time-price anchor", () => {
     const onCommand = vi.fn();
     const drawing = savedDrawing({
@@ -500,6 +564,64 @@ describe("recall chart Text review", () => {
         canvasY: expect.closeTo(0.3, 5),
       }),
     }));
+  });
+
+  it("keeps a trend-line endpoint exact across two independent out-and-back drags", () => {
+    const onCommand = vi.fn();
+    const originPrice = 70.29;
+    const targetPrice = 68.03;
+    const priceSlope = 60 / (originPrice - targetPrice);
+    // This projection is reversible, but the endpoint lands at a fractional
+    // CSS pixel (450.6). Grabbing at an integer CSS pixel (451) is the case
+    // that used to quantize the endpoint on the way back.
+    const fractionalAdapter = {
+      timeToX: (time: string) => (time === candles[0].time ? 100 : 306),
+      priceToY: (price: number) => 450.6 + (originPrice - price) * priceSlope,
+      xToTime: (x: number) => (x < 200 ? candles[0].time : candles[1].time),
+      yToPrice: (y: number) => originPrice - (y - 450.6) / priceSlope,
+    };
+    const drawing = savedDrawing({
+      id: "round-trip-line",
+      tool: "trend-line",
+      anchors: [
+        { time: candles[0].time, price: 72 },
+        { time: candles[1].time, price: originPrice },
+      ],
+    });
+    const { stage, props, rerender } = renderCanvas({
+      activeTool: "cursor",
+      drawings: [drawing],
+      selectedDrawingId: drawing.id,
+      onCommand,
+      coordinateAdapter: fractionalAdapter,
+    }, undefined, { width: 600, height: 600 });
+
+    // Gesture 1: 70.29 -> 68.03. Persist the emitted result and feed it back
+    // through the real component before starting the independent return drag.
+    fireEvent.pointerDown(stage, { pointerId: 71, clientX: 306, clientY: 451 });
+    fireEvent.pointerMove(stage, { pointerId: 71, clientX: 306, clientY: 511 });
+    fireEvent.pointerUp(stage, { pointerId: 71, clientX: 306, clientY: 511 });
+    const first = onCommand.mock.calls[0]?.[0]?.drawing as NormalizedDrawing;
+    expect(first.anchors[1].price).toBe(targetPrice);
+    rerender(
+      <div className="chart-stage" data-testid="chart-stage">
+        <DrawingCanvas
+          {...(props as Parameters<typeof DrawingCanvas>[0])}
+          drawings={[first]}
+          selectedDrawingId={first.id}
+        />
+      </div>,
+    );
+
+    // Gesture 2: 68.03 -> 70.29. The grip-plus-delta path must restore the
+    // exact stored price despite both grabs being rounded integer pixels.
+    fireEvent.pointerDown(stage, { pointerId: 72, clientX: 306, clientY: 511 });
+    fireEvent.pointerMove(stage, { pointerId: 72, clientX: 306, clientY: 451 });
+    fireEvent.pointerUp(stage, { pointerId: 72, clientX: 306, clientY: 451 });
+    const second = onCommand.mock.calls[1]?.[0]?.drawing as NormalizedDrawing;
+    expect(onCommand).toHaveBeenCalledTimes(2);
+    expect(second.anchors[1].price).toBe(originPrice);
+    expect(second.anchors[1].time).toBe(candles[1].time);
   });
 
   it.each(["move", "up", "cancel", "lostpointercapture"] as const)(

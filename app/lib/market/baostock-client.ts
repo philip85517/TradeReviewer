@@ -9,6 +9,10 @@ const HISTORY_REQUEST_TYPE = "95";
 const HISTORY_RESPONSE_TYPE = "96";
 const MESSAGE_HEADER_LENGTH = 21;
 const HISTORY_PAGE_SIZE = 2_000;
+const INTRADAY_HISTORY_FIELDS =
+  "date,time,code,open,high,low,close,volume,amount,adjustflag";
+const DAILY_HISTORY_FIELDS =
+  "date,code,open,high,low,close,preclose,volume,amount,adjustflag,turn,tradestatus,pctChg,isST";
 const DEFAULT_HOST = "public-api.baostock.com";
 const DEFAULT_PORT = 10_030;
 const DEFAULT_DEADLINE_MS = 5_000;
@@ -22,7 +26,7 @@ export type BaoStockHistoryQuery = {
   code: string;
   startDate: string;
   endDate: string;
-  frequency?: "60";
+  frequency?: "60" | "d";
   adjustflag?: "3";
   signal?: AbortSignal;
 };
@@ -134,10 +138,10 @@ function normalizedQuery(query: BaoStockHistoryQuery) {
       "BaoStock 起始日期不能晚于结束日期",
     );
   }
-  if (query.frequency !== undefined && query.frequency !== "60") {
+  if (query.frequency !== undefined && query.frequency !== "60" && query.frequency !== "d") {
     throw new BaoStockClientError(
       "invalid-request",
-      "BaoStock transport 目前仅支持 60 分钟频率",
+      "BaoStock transport 目前仅支持日线或 60 分钟频率",
     );
   }
   if (query.adjustflag !== undefined && query.adjustflag !== "3") {
@@ -149,7 +153,7 @@ function normalizedQuery(query: BaoStockHistoryQuery) {
   return {
     ...query,
     code,
-    frequency: "60" as const,
+    frequency: query.frequency ?? ("60" as const),
     adjustflag: "3" as const,
   };
 }
@@ -652,7 +656,9 @@ export class BaoStockClient implements BaoStockHistoryClient {
           String(page),
           String(HISTORY_PAGE_SIZE),
           request.code,
-          "date,time,code,open,high,low,close,volume,amount,adjustflag",
+          request.frequency === "d"
+            ? DAILY_HISTORY_FIELDS
+            : INTRADAY_HISTORY_FIELDS,
           request.startDate,
           request.endDate,
           request.frequency,
@@ -690,18 +696,9 @@ export class BaoStockClient implements BaoStockHistoryClient {
       }
       return {
         code: request.code,
-        fields: fields ?? [
-          "date",
-          "time",
-          "code",
-          "open",
-          "high",
-          "low",
-          "close",
-          "volume",
-          "amount",
-          "adjustflag",
-        ],
+        fields: fields ?? (request.frequency === "d"
+          ? DAILY_HISTORY_FIELDS.split(",")
+          : INTRADAY_HISTORY_FIELDS.split(",")),
         records,
         pages,
         truncated,

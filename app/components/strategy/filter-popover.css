@@ -1,0 +1,53 @@
+.st-workbench button.sc-filter-trigger {
+  min-width: 120px;
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.st-workbench .sc-filter-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--surface-elevated);
+  color: var(--text);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0005;
+  overscroll-behavior: contain;
+}
+.sc-filter-popover::backdrop {
+  background: #03091233;
+}
+.sc-filter-popover form,
+.sc-filter-popover form label {
+  display: grid;
+  gap: 12px;
+}
+.sc-filter-popover form label {
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.st-workbench .sc-filter-popover form :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  box-sizing: border-box;
+}
+.sc-filter-popover footer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-top: 4px;
+}
+@media (max-width: 759px) {
+  .st-workbench button.sc-filter-trigger {
+    min-height: 44px;
+  }
+}

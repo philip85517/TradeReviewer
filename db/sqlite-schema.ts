@@ -1,3 +1,7 @@
+import { STRATEGY_REPLAY_V47 } from "./strategy-replay-schema";
+import { STRATEGY_EXPERIMENTS_V46 } from "./strategy-experiments-schema";
+import { STRATEGY_CATALOG_V45 } from "./strategy-catalog-schema";
+import { STRATEGY_RESEARCH_V43, STRATEGY_RESEARCH_V44 } from "./strategy-research-schema";
 import { PRACTICE_DATE_V42 } from "./practice-date-schema";
 import { LIVE_INDEX_HOLDING_QUOTE_SCHEMA, LIVE_INDEX_HOLDING_QUOTE_GUARDED_TRIGGERS } from "./live-index-holding-quote-schema";
 import { LIVE_MARKET_BADGE_SCHEMA } from "./live-market-badge-schema";
@@ -626,4 +630,9 @@ ${HOME_DAILY_CANDLE_TRIGGER_GUARD_V37}
   migration(40, "historical-ending-candle-valuation", LIBRARY_PROJECTION_VALUATION_V40),
   migration(41, "create-strategy-workbench-tables", STRATEGY_SCHEMA_V41),
   migration(42, "persist-practice-dates-and-sequences", PRACTICE_DATE_V42),
+  migration(43, "strategy-research-snapshots-and-ledger", STRATEGY_RESEARCH_V43),
+  migration(44, "guard-research-history-and-receipts", STRATEGY_RESEARCH_V44),
+  migration(45, "strategy-package-preferences-and-method-versions", STRATEGY_CATALOG_V45),
+  migration(46, "strategy-experiment-drafts-and-receipts", STRATEGY_EXPERIMENTS_V46),
+  migration(47, "strategy-replay-cursors-requests-and-exposures", STRATEGY_REPLAY_V47),
 ];

@@ -1,0 +1,288 @@
+.sr-metrics-heading .sr-ranking {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-ranking strong,
+.sr-ranking .sr-return-spread b {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.sr-report .sr-ranking strong span:not(.up, .down),
+.sr-ranking .sr-return-spread b span {
+  color: inherit;
+}
+
+.sr-ranking .sr-return-spread b {
+  margin-inline-start: 4px;
+}
+
+.sr-report .sr-scope-line,
+.sr-report .sr-pair-scope {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sr-summary-guide {
+  display: grid;
+  overflow-wrap: anywhere;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sr-report .sr-summary .sr-summary-row button {
+  grid-template-columns: minmax(0, 1fr) fit-content(52%);
+}
+
+.sr-summary .sr-ending-value {
+  font-weight: 600;
+}
+
+.sr-summary .sr-return-value {
+  min-width: 0;
+}
+
+.sr-summary .sr-return-value small {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.sr-ending-difference {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keep absolutely positioned exact values inside the table's scroll area. */
+.sr-report .sr-comparison {
+  position: relative;
+}
+.sr-report .sr-comparison[hidden] {
+  display: none;
+}
+/* Any group can sit against the overlay scrollbar. Keep the same content width. */
+.sr-report .sr-comparison[data-pair=false] tr > :not(:first-child) {
+  padding-inline: 3px 13px;
+}
+.sr-report .sr-detail-title,
+.sr-report .sr-table-views button,
+.sr-report .sr-pair-check select {
+  scroll-margin-block: 12px;
+}
+.sr-report .sr-table-views {
+  flex-wrap: nowrap;
+}
+.sr-report .sr-pair-check {
+  flex: 0 0 100%;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+.sr-report .sr-pair-check select {
+  width: 100%;
+  max-width: none;
+  margin-block: 6px;
+  text-overflow: ellipsis;
+}
+.sr-report .sr-comparison .sr-delta {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sr-delta-values {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 12px;
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 400;
+}
+.sr-delta-values > span > span:first-child {
+  color: var(--muted);
+}
+.sr-pair-name {
+  padding-bottom: 5px;
+}
+@container (min-width: 820px) {
+  .sr-pair-name[data-long=false] {
+    display: none;
+  }
+}
+
+.sr-report :is(.sr-scope-line, .sr-pair-scope) {
+  display: flex;
+  flex: 1 1 100%;
+  min-width: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 4px 8px;
+  border-inline-start: 2px solid #6ca8ff;
+  background: rgb(108 168 255 / 8%);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.sr-report .sr-checked-scope {
+  display: contents;
+}
+.sr-report :is(.sr-scope-line, .sr-pair-scope) strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.sr-report .sr-checked-scope strong {
+  color: #9cc6ff;
+}
+.sr-report :is(.sr-scope-line, .sr-pair-scope) > span:not(.sr-checked-scope) {
+  white-space: nowrap;
+}
+
+.sr-row-navigation {
+  display: none;
+}
+
+@media (max-height: 479px) {
+  .sr-report .sr-comparison thead :is(.sr-group-actions, .sr-check-label) {
+    display: none;
+  }
+  .sr-report .sr-comparison .sr-row-navigation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-block: 1px;
+  }
+  .sr-report .sr-comparison .sr-row-navigation button {
+    min-width: 44px;
+    justify-content: center;
+    align-items: center;
+    padding-inline: 6px;
+    text-align: center;
+  }
+  .sr-report .sr-comparison[data-pair=false] {
+    /* Fit the stacked navigation header and four 48px rows at 320px. */
+    max-height: min(100vh, max(289px, 90vh));
+  }
+  @container (max-width: 659px) {
+    .sr-comparison[data-pair=true] thead[data-released] {
+      position: relative;
+    }
+    /* Keep column identity across both values without moving the rows. */
+    .sr-comparison[data-pair=true] thead[data-released] + tbody::before {
+      content: attr(data-columns) "　" attr(data-continued);
+      display: block;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      height: 34px;
+      margin-bottom: -34px;
+      line-height: 34px;
+      font-size: 13px;
+      color: #9cc6ff;
+      background: var(--surface-elevated);
+      text-align: center;
+    }
+  }
+}
+
+/* Keep the control targets intact while making room for the preceding metric. */
+@media (max-height: 480px) {
+  @container (max-width: 659px) {
+    .sr-report .sr-comparison[data-pair=true] :is(thead, tbody) :is(th, td) {
+      padding-block: 2px;
+    }
+    .sr-report .sr-comparison[data-pair=true] .sr-group {
+      grid-template-columns: 60px minmax(0, 1fr);
+      grid-template-rows: auto;
+      gap: 4px;
+    }
+    .sr-report .sr-comparison[data-pair=true] .sr-group .sr-choose {
+      position: relative;
+      width: 100%;
+      height: auto;
+      min-height: 44px;
+      padding-top: 24px;
+      text-align: center;
+      text-wrap: balance;
+    }
+    .sr-report .sr-comparison[data-pair=true] thead :is(.sr-delta, .sr-await-pair) {
+      align-self: center;
+    }
+    /* The whole label toggles the checkbox, including its caption. */
+    .sr-report .sr-comparison[data-pair=true] .sr-group .sr-choose input[type=checkbox] {
+      position: absolute;
+      top: 0;
+      margin: 0;
+      align-items: start;
+    }
+    .sr-report .sr-comparison[data-pair=true] .sr-group button {
+      padding: 3px;
+      white-space: normal;
+    }
+    .sr-report .sr-comparison[data-pair=true] .sr-group button span {
+      display: inline;
+    }
+    /* Share the native picker's face with its wrapping name. Its former
+       line stays reserved for the metric, even when no row is clipped. */
+    .sr-report .sr-pair-check .sr-comparison thead th[data-group] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      padding-bottom: 22px;
+    }
+    .sr-report .sr-pair-check .sr-comparison select {
+      grid-area: 1 / 1;
+      margin-block: 1px;
+      height: auto;
+      min-height: 44px;
+      text-indent: -100vw;
+      text-overflow: clip;
+    }
+    .sr-pair-check select option {
+      text-indent: 0;
+    }
+    .sr-pair-check .sr-pair-name {
+      grid-area: 1 / 1;
+      align-self: center;
+      z-index: 1;
+      padding: 2px 22px 2px 7px;
+      text-align: left;
+      pointer-events: none;
+    }
+    .sr-pair-check thead .sr-delta::before,
+    .sr-pair-check thead .sr-delta::after {
+      content: "";
+      display: block;
+      height: 9px;
+    }
+    .sr-pair-check thead .sr-continued-metric {
+      position: absolute;
+      inset: auto 5px 1px;
+      text-align: left;
+    }
+  }
+}
+
+.sr-continued-metric {
+  display: none;
+}
+
+@container (max-width: 659px) {
+  .sr-metric-value {
+    position: relative;
+    top: var(--sr-value-offset, 0px);
+  }
+
+  /* Keep the header height stable as a row moves under the controls. */
+  .sr-continued-metric {
+    display: block;
+    min-height: 18px;
+    color: #9cc6ff;
+    font-size: 13px;
+    line-height: 18px;
+  }
+}

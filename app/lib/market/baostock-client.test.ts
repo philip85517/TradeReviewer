@@ -11,6 +11,8 @@ import {
 const SEPARATOR = "\x01";
 const MARKER = Buffer.from("<![CDATA[]]>\n", "ascii");
 const FIELDS = "date,time,code,open,high,low,close,volume,amount,adjustflag";
+const DAILY_FIELDS =
+  "date,code,open,high,low,close,preclose,volume,amount,adjustflag,turn,tradestatus,pctChg,isST";
 
 function crc32(value: Buffer) {
   let crc = 0xffffffff;
@@ -66,6 +68,7 @@ function historyResponse(
   rows: string[][],
   pageSize = 2_000,
   emptyData = false,
+  fields = FIELDS,
 ) {
   return responseFrame(
     "96",
@@ -78,7 +81,7 @@ function historyResponse(
       String(pageSize),
       emptyData ? "" : JSON.stringify({ record: rows }),
       code,
-      FIELDS,
+      fields,
       "2023-06-20",
       "2023-06-20",
       "60",
@@ -244,6 +247,48 @@ describe("BaoStock Node transport", () => {
     });
 
     expect(result).toMatchObject({ pages: 1, truncated: false, records: [] });
+  });
+
+  it("uses the documented daily field set without changing the hourly request", async () => {
+    const requests: string[] = [];
+    const { server, port } = await listen((socket) => {
+      let input = "";
+      socket.on("data", (chunk) => {
+        input += chunk.toString("utf8");
+        const newline = input.indexOf("\n");
+        if (newline < 0) return;
+        const request = input.slice(0, newline);
+        input = input.slice(newline + 1);
+        requests.push(request);
+        if (request.slice(8, 10) === "00") {
+          socket.write(loginResponse());
+          return;
+        }
+        const parts = request.slice(21).split(SEPARATOR);
+        const code = parts[4]!;
+        socket.write(historyResponse(code, Number(parts[2]), [[
+          "2024-06-13", code, "8.1200", "8.3000", "8.0000", "8.2400",
+          "8.1000", "15000000", "123456789.0000", "3", "0.120000", "1",
+          "1.728395", "0",
+        ]], 2_000, false, DAILY_FIELDS));
+      });
+    });
+    openServers.push(server);
+
+    const result = await new BaoStockClient({ host: "127.0.0.1", port, deadlineMs: 1_000 })
+      .queryHistoryKDataPlus({
+        code: "sh.600000",
+        startDate: "2024-06-13",
+        endDate: "2024-06-14",
+        frequency: "d",
+        adjustflag: "3",
+      });
+
+    expect(requests[1]).toContain(
+      `query_history_k_data_plus${SEPARATOR}anonymous${SEPARATOR}1${SEPARATOR}2000${SEPARATOR}sh.600000${SEPARATOR}${DAILY_FIELDS}${SEPARATOR}2024-06-13${SEPARATOR}2024-06-14${SEPARATOR}d${SEPARATOR}3`,
+    );
+    expect(result.fields).toEqual(DAILY_FIELDS.split(","));
+    expect(result.records[0]?.[8]).toBe("123456789.0000");
   });
 
   it("stops at the configured page limit and marks a full final page truncated", async () => {

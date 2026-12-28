@@ -1,0 +1,1166 @@
+.st-workbench .sr-result-request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 680px;
+  border-color: #6ca8ff;
+}
+.st-workbench .sr-result-request[data-failed="true"] {
+  border-color: #e47e85;
+}
+.sr-result-request header p,
+.sr-result-request .st-hint strong {
+  color: var(--text);
+}
+.sr-result-request p[role="status"] {
+  color: #94c0ff;
+}
+.sr-result-request header p,
+.sr-result-request .st-hint p + p {
+  margin-top: 6px;
+}
+.sr-result-request .st-primary {
+  min-width: 96px;
+}
+.sr-report {
+  --sr-gain: #53d7a0;
+  --sr-loss: #ff8592;
+  --sr-loss-bar: #ef7f89;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+[data-color-scheme]:not([data-color-scheme="teal-red"]) .sr-report {
+  --sr-gain: color-mix(in srgb, var(--market-up) 72%, white);
+  --sr-loss: color-mix(in srgb, var(--market-down) 72%, white);
+  --sr-loss-bar: var(--market-down);
+}
+.sr-report :is(.st-heading, .st-metrics) {
+  margin: 0;
+}
+.sr-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.sr-title [role="status"] {
+  color: #94c0ff;
+}
+/* Fit the update notice beside the heading without moving the controls
+   or the chart when a comparison keeps its previous end date. */
+.st-heading[data-checking] .sr-title [role="status"] {
+  flex: 1 0 11em;
+  font-size: 13px;
+  line-height: 18px;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+@media (max-width: 450px) {
+  .st-heading[data-checking] .sr-reading-scope {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+@media (min-width: 1024px) {
+  .sr-report > .st-heading {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+  .sr-report > .st-heading .st-actions {
+    flex: none;
+    margin-top: 8px;
+  }
+}
+.sr-report .st-grid {
+  align-items: stretch;
+}
+.sr-report .sr-id strong,
+.sr-events time {
+  border: 1px solid #6ca8ff;
+  color: var(--text);
+  background: var(--surface-elevated);
+  border-radius: 5px;
+  padding: 3px 12px;
+  font-size: 14px;
+}
+.sr-report .sr-id b {
+  margin-left: auto;
+}
+.sr-report :is(button, select, label, .st-actions, .st-heading > div) {
+  max-width: 100%;
+  min-width: 0;
+}
+.sr-report .st-actions {
+  gap: 8px;
+}
+.sr-report .sr-recovery {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.sr-report .sr-range,
+.sr-report .sr-play,
+.sr-report .sr-id {
+  gap: 12px 18px;
+}
+.sr-report .sr-range {
+  margin-bottom: 8px;
+}
+.sr-export-scope {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 12px;
+  flex-basis: 100%;
+  order: 1;
+  align-items: center;
+}
+/* The dated chart result directly below owns the direction when it matches
+   the detail pair. Keep export and independent highlight in the toolbar. */
+.sr-plot:has(.sr-pair-delta) .sr-export-scope[data-chart-direction] .sr-scope-line > span:last-child {
+  display: none;
+}
+.sr-report .sr-export-scope .sr-scope-line > .sr-checked-scope + span {
+  margin-inline-start: auto;
+}
+@media (min-width: 1281px) {
+  .sr-report .sr-range:has(.sr-export-scope) {
+    gap: 4px 8px;
+  }
+  .sr-report .sr-range:has(.sr-export-scope) select {
+    padding-inline: 8px;
+  }
+}
+@media (min-width: 760px) {
+  .sr-report .sr-id {
+    padding-block: 8px;
+    gap: 8px 12px;
+  }
+  .sr-id p {
+    flex: 1 1 300px;
+  }
+}
+@media (min-width: 760px) and (max-width: 1280px) {
+  .sr-report {
+    gap: 12px;
+  }
+  .sr-report .sr-overview {
+    gap: 16px;
+  }
+  .sr-report .sr-plot {
+    padding: 12px 10px;
+  }
+  .sr-report .sr-range {
+    gap: 4px 8px;
+  }
+  .sr-report .sr-range :is(select, button) {
+    padding-inline: 8px;
+  }
+  .sr-range small {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+/* Let the plot title and view controls share a row when both fit. */
+@media (min-width: 1024px) {
+  .sr-report:has(> .st-heading[data-checking]) {
+    row-gap: 6px;
+  }
+  .st-heading[data-checking] + .sr-id {
+    padding-block: 4px;
+  }
+  .st-heading[data-checking] + .sr-id select {
+    max-width: 36%;
+  }
+  .st-heading[data-checking] + .sr-id p span {
+    white-space: nowrap;
+  }
+  .sr-report .sr-plot:has(.sr-export-scope) {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: start;
+    gap: 6px 10px;
+    padding-top: 8px;
+  }
+  .sr-plot:has(.sr-export-scope) > .rp-row {
+    flex: 1 1 auto;
+    margin: 0;
+  }
+  .sr-plot:has(.sr-export-scope) > .rp-row:first-child {
+    justify-content: flex-start;
+  }
+  .sr-report .sr-plot:has(.sr-export-scope) > :is(.sr-range, .sr-comparison-deltas) {
+    width: 100%;
+    margin: 0;
+  }
+  .sr-report .sr-plot:has(.sr-pair-delta) {
+    row-gap: 4px;
+  }
+  .sr-report .sr-plot:has(.sr-pair-delta) .sr-scope-line {
+    padding-block: 1px;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1280px) {
+  /* Leave room for both sets of switches alongside the metric and basis. */
+  .sr-plot:has(.sr-pair-delta) > .rp-row .st-actions {
+    gap: 4px;
+  }
+  .sr-plot:has(.sr-pair-delta) > .rp-row button {
+    padding-inline: 6px;
+  }
+  .sr-plot:has(.sr-pair-delta) > .rp-row p {
+    font-size: 13px;
+  }
+  .sr-report .sr-range:has(.sr-export-scope),
+  .sr-range .sr-export-actions {
+    column-gap: 4px;
+  }
+  .sr-report .sr-range:has(.sr-export-scope) :is(select, button) {
+    padding-inline: 4px;
+  }
+}
+.sr-overview > .sr-play {
+  grid-column: 1 / -1;
+}
+@media (max-width: 1023px) {
+  .sr-overview {
+    reading-flow: grid-rows;
+  }
+  .sr-overview > .sr-play {
+    grid-row: 2;
+  }
+}
+.sr-report .sr-play {
+  background: var(--surface-elevated);
+}
+.sr-chart {
+  width: 100%;
+  height: 360px;
+  display: block;
+  overflow: visible;
+  fill: var(--muted);
+  font-size: 12px;
+}
+.sr-lines,
+.sr-lines > span,
+.sr-lines button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sr-lines {
+  margin-block: 6px;
+  min-height: 28px;
+}
+.sr-lines span,
+.sr-values {
+  font-size: 13px;
+}
+.sr-report .sr-stats dl > div {
+  padding-block: 11px;
+}
+.sr-report dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.sr-stats summary {
+  margin-top: 12px;
+  cursor: pointer;
+}
+.sr-stats p,
+.sr-events,
+.sr-table {
+  margin-top: 8px;
+}
+.sr-bars {
+  display: flex;
+  overflow-x: auto;
+  padding-bottom: 44px;
+  margin-block: 16px;
+}
+.sr-bar {
+  position: relative;
+  flex: 1 0 112px;
+  height: 136px;
+  text-align: center;
+}
+.sr-bar::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 50%;
+  border-bottom: 1px solid var(--muted);
+}
+.sr-bar i {
+  position: absolute;
+  background: var(--sr-gain);
+  width: 32px;
+  border-radius: 3px;
+  left: calc(50% - 16px);
+}
+.sr-bar span,
+.sr-bar strong {
+  position: absolute;
+  left: 0;
+  right: 0;
+  font-size: 13px;
+}
+.sr-bar strong {
+  top: 110%;
+  font-weight: 500;
+}
+.sr-events {
+  max-height: 244px;
+  overflow: auto;
+}
+/* Use the card inset for overlay scrollbars without narrowing single-group rows. */
+.st-grid > .sr-feed > .sr-events {
+  margin-inline-end: -12px;
+  padding-inline-end: 12px;
+}
+.sr-report .sr-events button {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  height: auto;
+  padding: 8px 4px;
+  border-color: transparent;
+  color: var(--text);
+}
+.sr-report .sr-events button:focus-visible {
+  outline-offset: -2px;
+}
+.sr-values small {
+  display: block;
+}
+.sr-events span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.sr-events time {
+  padding: 2px 7px;
+  font-size: 12px;
+}
+.sr-table {
+  overflow: auto;
+  max-height: 360px;
+}
+.sr-table table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: right;
+  white-space: nowrap;
+}
+.sr-table :is(th, td) {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.sr-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-elevated);
+  font-weight: 500;
+}
+.sr-table tr > :first-child {
+  text-align: left;
+}
+.sr-weight-pages {
+  margin-block: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.sr-weight-pages label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sr-weight-pages + .sr-weights {
+  height: 360px;
+}
+.sr-weights {
+  isolation: isolate;
+  scroll-snap-type: x mandatory;
+}
+.sr-weights-width {
+  container-type: inline-size;
+}
+.sr-weights table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.sr-weights tr > :first-child {
+  position: sticky;
+  left: 0;
+  border-right: 1px solid var(--line);
+}
+.sr-weights td:first-child {
+  z-index: 1;
+  background: var(--surface);
+}
+.sr-weights th {
+  z-index: 2;
+}
+.sr-weights th:first-child {
+  z-index: 3;
+}
+.sr-weights td:nth-child(2) {
+  max-width: 10em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sr-row-instrument {
+  display: none;
+}
+@container (width < 720px) {
+  .sr-row-instrument {
+    display: block;
+    max-width: 78px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 500;
+  }
+  .sr-weights tr > :nth-child(2) {
+    display: none;
+  }
+}
+@media (max-width: 1280px) {
+  .sr-chart {
+    height: 320px;
+  }
+}
+@media (max-width: 759px) {
+  .sr-chart {
+    height: 280px;
+  }
+  .sr-report {
+    gap: 14px;
+  }
+  .sr-report .st-actions {
+    gap: 8px;
+  }
+  .sr-report button {
+    padding-inline: 8px;
+  }
+  .sr-report .sr-id b {
+    margin-left: 0;
+  }
+  .sr-report .sr-stats dl > div {
+    flex-wrap: wrap;
+  }
+  .sr-report .st-actions button {
+    height: auto;
+    min-height: 40px;
+  }
+}
+.sr-report .up {
+  color: var(--sr-gain);
+}
+.sr-report .down {
+  color: var(--sr-loss);
+}
+.sr-summary-title,
+.sr-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sr-report .sr-summary-search {
+  width: 100%;
+  margin-top: 8px;
+  min-width: 0;
+}
+.sr-summary-row {
+  scroll-snap-align: start;
+}
+.sr-summary-row label {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  flex: 0 0 44px;
+  align-self: stretch;
+  cursor: pointer;
+}
+.sr-report .sr-summary-row input {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.sr-report .sr-summary button:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+.sr-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+.sr-report .sr-summary button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: baseline;
+  gap: 2px 6px;
+  text-align: left;
+  width: 100%;
+  height: auto;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  min-width: 0;
+}
+.sr-summary strong {
+  grid-column: 1/-1;
+}
+.sr-report .sr-table input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+}
+.sr-report .sr-lines button {
+  height: auto;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+}
+.sr-side {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.sr-side .sr-summary {
+  font-variant-numeric: tabular-nums;
+}
+.sr-side .sr-summary:has(> :nth-child(5)) {
+  max-height: 320px;
+  overflow-y: auto;
+  scroll-snap-type: y proximity;
+}
+.sr-side .sr-summary button:focus-visible {
+  outline-offset: -2px;
+}
+.sr-side .sr-events {
+  max-height: none;
+  overflow: visible;
+}
+/* Reserve four standard two-line rows on short final pages. Long text can grow. */
+.sr-event-pages + .sr-events {
+  min-height: calc(4 * 58px);
+}
+.sr-event-pages {
+  justify-content: space-between;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.sr-report .sr-side {
+  min-width: 0;
+}
+.sr-report .sr-side .sr-events button {
+  min-height: 48px;
+}
+.sr-report .sr-table :is(td, th) {
+  padding: 1px 8px;
+  height: 48px;
+}
+.sr-report .sr-table table {
+  font-size: 14px;
+}
+.sr-report .sr-table th {
+  height: 40px;
+}
+@container (width < 350px) {
+  /* Reserve the date and the final three columns at the horizontal end. */
+  .sr-report .sr-weights :is(td, th) {
+    --cell-inset: clamp(4px, (100cqw - 267px) / 8, 10px);
+    padding-inline: var(--cell-inset);
+  }
+  .sr-weights th:is(:nth-child(3), :nth-child(4)) {
+    min-width: 5.5em;
+  }
+  .sr-weights th:nth-child(n + 3):nth-child(-n + 5) {
+    scroll-snap-align: none start;
+    scroll-margin-inline-start: calc(80px + 2 * var(--cell-inset));
+  }
+  .sr-weights th:last-child {
+    scroll-snap-align: none end;
+  }
+}
+@container (width < 300px) {
+  .sr-report .sr-weights :is(td, th) {
+    --cell-inset: clamp(4px, (100cqw - 243px) / 8, 8px);
+  }
+  .sr-weights th:nth-last-child(2) {
+    box-sizing: content-box;
+    width: 2.3em;
+    min-width: 2.3em;
+    white-space: normal;
+    text-wrap: balance;
+  }
+}
+.sr-report .sr-choose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+.sr-report .sr-export-actions {
+  margin-left: auto;
+}
+.sr-report .st-metric strong {
+  font-size: min(28px, 14cqw);
+}
+.sr-report .st-metric strong.st-long-value {
+  font-size: clamp(14px, 9cqw, 28px);
+}
+@media (min-width: 320px) and (max-width: 1023px) {
+  .sr-report .st-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Open away from the other row, keeping all four values and triggers visible. */
+  .sr-report .st-metric .st-info-popover {
+    top: calc(100% + 4px);
+    overflow-wrap: anywhere;
+  }
+  .sr-report .st-metric:nth-child(-n + 2) .st-info-popover {
+    top: auto;
+    bottom: calc(100% + 4px);
+  }
+}
+@media (min-width: 320px) and (max-width: 519px) {
+  .sr-report .st-metrics {
+    --metric-gap: 8px;
+    gap: var(--metric-gap);
+  }
+  .sr-report .st-metric {
+    padding-inline: 8px;
+  }
+  /* Use the whole row for the explanation, anchored to the open card. */
+  .sr-report .st-metric .st-info-popover {
+    width: calc(200% + var(--metric-gap));
+    left: 0;
+    right: auto;
+    padding: 8px;
+  }
+  .sr-report .st-metric:nth-child(even) .st-info-popover {
+    left: auto;
+    right: 0;
+  }
+}
+@media (max-width: 759px) {
+  .sr-report .st-metric button.st-info,
+  .sr-report .st-info-popover-close {
+    width: 44px;
+    flex-shrink: 0;
+  }
+  .sr-report .sr-stats summary {
+    min-height: 44px;
+    line-height: 44px;
+  }
+  .sr-report .st-metric strong {
+    font-size: min(22px, 14cqw);
+  }
+  .sr-report .st-metric strong.st-long-value {
+    font-size: clamp(14px, 9cqw, 22px);
+  }
+  .sr-report .sr-export-actions {
+    margin-left: 0;
+  }
+}
+@media (max-width: 759px) {
+  .sr-report .sr-table .sr-choose input[type="checkbox"] {
+    appearance: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  .sr-report .sr-choose input::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    border: 1px solid var(--muted);
+    border-radius: 4px;
+    text-align: center;
+    font: 700 14px/16px var(--font-ui);
+  }
+  .sr-report .sr-choose input:checked::before {
+    content: "✓";
+    border-color: #6ca8ff;
+    background: #6ca8ff;
+    color: #101722;
+  }
+}
+
+.sr-chart[role="button"] {
+  scroll-margin-block: 12px;
+  cursor: crosshair;
+}
+.sr-chart [data-hit] {
+  stroke-width: 14px;
+}
+.sr-chart:focus-visible,
+.sr-weights:focus-visible,
+.sr-comparison:focus-visible {
+  outline: 2px solid #9ec8ff;
+  outline-offset: 2px;
+}
+.sr-values [data-active="true"] {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sr-report .sr-point-picker {
+  width: min(420px, 92vw);
+}
+.sr-point-picker[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.sr-report .sr-point-picker button[aria-pressed] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  height: auto;
+  padding: 8px 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.sr-point-picker strong {
+  flex: 0 0 auto;
+  max-width: 50%;
+  text-align: right;
+}
+.sr-summary button > span {
+  text-align: right;
+}
+.sr-report .sr-comparison {
+  container-type: inline-size;
+  max-height: max(360px, 82vh);
+}
+.sr-report .sr-pair-check .sr-comparison {
+  max-height: none;
+}
+.sr-report .sr-comparison table {
+  table-layout: fixed;
+  color: var(--text);
+  border-collapse: separate;
+  border-spacing: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sr-comparison thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.sr-report .sr-comparison th {
+  position: static;
+}
+.sr-report .sr-comparison tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-shadow: 1px 0 var(--line);
+}
+.sr-comparison thead th:first-child {
+  width: clamp(84px, 20cqw, 180px);
+}
+.sr-report .sr-comparison tbody th {
+  background: var(--surface);
+}
+.sr-comparison td[data-active="true"] {
+  background: var(--surface-elevated);
+}
+.sr-comparison :is(.sr-delta, .sr-await-pair) {
+  border-left: 1px solid var(--line);
+  font-weight: 500;
+}
+.sr-group-actions,
+.sr-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 44px auto;
+  justify-items: end;
+  align-items: center;
+  padding-bottom: 6px;
+}
+.sr-group-actions {
+  justify-items: start;
+}
+.sr-group-actions span:last-child {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+.sr-comparison thead th {
+  vertical-align: top;
+}
+.sr-comparison thead :is(.sr-delta, .sr-await-pair) {
+  vertical-align: middle;
+}
+.sr-report .sr-group .sr-choose {
+  width: auto;
+  gap: 4px;
+  font-weight: 400;
+}
+.sr-report .sr-comparison button {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px;
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  /* Only the strategy name can wrap. Keep the trailing version on one line. */
+  white-space: nowrap;
+  padding: 6px;
+  text-align: left;
+}
+.sr-report .sr-comparison .sr-group button:disabled,
+.sr-report .sr-comparison .sr-await-pair {
+  color: var(--text-muted, var(--text));
+}
+.sr-matrix-names {
+  overflow-wrap: anywhere;
+}
+.sr-matrix-names summary {
+  width: fit-content;
+  cursor: pointer;
+  line-height: 36px;
+  color: var(--text);
+}
+.sr-matrix-names summary:focus-visible {
+  outline: 2px solid #9ec8ff;
+  outline-offset: 2px;
+}
+.sr-comparison [data-wide=true] td {
+  text-wrap: balance;
+}
+.sr-comparison button span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+}
+.sr-coverage > span {
+  white-space: nowrap;
+}
+@container (max-width: 659px) {
+  .sr-comparison[data-pair=true] :is(table, tbody) {
+    display: block;
+  }
+  .sr-comparison[data-pair=true] thead {
+    display: block;
+    background: var(--surface-elevated);
+  }
+  .sr-comparison[data-pair=true] tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  .sr-report .sr-comparison[data-pair=true] tr > :first-child {
+    width: auto;
+    box-shadow: none;
+    background: var(--surface-elevated);
+  }
+  .sr-report .sr-comparison[data-pair=true] :is(th, td) {
+    height: auto;
+    padding: 5px;
+  }
+  .sr-comparison[data-pair=true] [data-group] {
+    grid-row: 2;
+  }
+  .sr-comparison[data-pair=true] :is(.sr-delta, .sr-await-pair) {
+    grid-area: 1 / 2;
+    background: var(--surface-elevated);
+    border: none;
+  }
+  .sr-comparison[data-pair=true] .sr-group-actions {
+    display: block;
+  }
+  .sr-comparison[data-pair=true] .sr-group-actions span:first-child {
+    display: none;
+  }
+  .sr-comparison[data-pair=true] .sr-group {
+    padding: 0;
+  }
+  .sr-report .sr-comparison[data-pair=true] button {
+    display: block;
+  }
+}
+@container (max-width: 490px) {
+  .sr-comparison[data-pair=true] [data-wide=true] > :is(th, td) {
+    grid-area: auto / 1 / auto / -1;
+  }
+  .sr-comparison[data-pair=true] [data-wide=true] td[data-group]::before {
+    content: "组合 " attr(data-group);
+    float: left;
+  }
+  .sr-comparison[data-pair=true] [data-wide=true] .sr-delta::before {
+    content: "差值";
+    float: left;
+  }
+  .sr-comparison[data-pair=true] [data-wide=true] .sr-await-pair {
+    display: none;
+  }
+}
+/* These two-column views scroll with the page. An overflow:auto wrapper
+   would anchor the sticky column names to the table instead of the viewport. */
+.sr-report .sr-pair-check .sr-comparison {
+  overflow: visible;
+}
+@media (max-width: 759px), (max-height: 479px) {
+  .sr-report .sr-comparison[data-pair=true] {
+    overflow: visible;
+    max-height: none;
+  }
+}
+/* Keep the difference direction and both group controls above the values
+   without reserving a full button row for a plain heading in landscape. */
+@media (max-height: 479px) {
+  @container (max-width: 659px) {
+    .sr-comparison[data-pair=true] .sr-group-actions {
+      padding-bottom: 0;
+    }
+    .sr-comparison[data-pair=true] .sr-group-actions span:last-child {
+      min-height: 0;
+    }
+    .sr-report .sr-comparison[data-pair=true] thead th {
+      padding-block: 2px;
+    }
+  }
+}
+@media (max-width: 759px) {
+  .sr-chart [data-hit] {
+    stroke-width: 48px;
+  }
+  .sr-report :is(.sr-lines, .sr-comparison) button {
+    min-height: 44px;
+  }
+}
+.sr-report .sr-lines button {
+  scroll-margin-block: 8px;
+  flex-wrap: nowrap;
+  text-align: left;
+}
+.sr-lines button svg {
+  flex-shrink: 0;
+}
+.sr-report .sr-lines button span {
+  font-size: 14px;
+}
+.sr-report .sr-values {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-top: 6px;
+}
+.sr-metrics-heading,
+.sr-report .sr-detail-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.sr-metrics-heading span,
+.sr-scroll span {
+  color: var(--muted);
+}
+.sr-metrics-heading b,
+.sr-summary [aria-pressed="true"] small {
+  color: var(--text);
+}
+.sr-report .sr-scroll button {
+  min-height: 44px;
+}
+
+.sr-pair-value {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sr-pair-value .sr-nav-value {
+  font-size: 15px;
+  min-width: 0;
+}
+.sr-reading-pair .sr-pair-result {
+  flex-basis: min(100%, 300px);
+}
+
+.sr-report > .st-heading[data-checking] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+}
+.st-heading[data-checking] > div:first-child {
+  display: contents;
+}
+.sr-headline {
+  container-type: inline-size;
+}
+.sr-headline-reading {
+  display: grid;
+  grid-template-columns: 40fr 60fr;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 3px solid #6ca8ff;
+  background: linear-gradient(90deg, #6ca8ff14, #6ca8ff04);
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-weight: 550;
+}
+.sr-headline-reading > div {
+  display: grid;
+  align-content: start;
+  row-gap: 2px;
+}
+.sr-headline-reading > div:first-child b {
+  color: #94c0ff;
+}
+.sr-headline-reading > div:nth-child(2) > span {
+  color: #ffce86;
+}
+.sr-headline-reading > div:nth-child(3) > span {
+  color: #d1c0ff;
+}
+.sr-headline-reading > div:last-child {
+  color: var(--text);
+  font-weight: 650;
+  grid-area: 1 / 2;
+}
+.sr-headline-reading > div:not(:first-child) b,
+.sr-headline-reading strong {
+  color: var(--text);
+  font-size: 17px;
+  line-height: 24px;
+}
+.sr-headline-reading strong {
+  text-wrap: balance;
+}
+.sr-headline-role {
+  display: inline-block;
+  margin-right: 4px;
+}
+@container (width >= 528px) {
+  .sr-headline-reading {
+    grid-template-columns: 96px 1fr 1fr 1.55fr;
+  }
+  .sr-headline-reading > div:last-child {
+    grid-area: auto;
+  }
+  .sr-headline-reading > div:not(:first-child) b,
+  .sr-headline-reading strong {
+    font-size: clamp(16px, 3cqi, 22px);
+    line-height: 28px;
+  }
+  .sr-headline-reading time {
+    line-height: 28px;
+  }
+}
+/* One row for scope and actions, one for the inspected day and its interval.
+   Keep the interval spread immediately below the dated result. */
+@media (min-width: 960px) {
+  .sr-report > .st-heading[data-checking] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 3px;
+  }
+  .st-heading[data-checking] .sr-headline {
+    grid-area: 2 / 1;
+  }
+  .sr-report > .st-heading[data-checking] .st-actions {
+    grid-area: 1 / 2;
+    margin-top: 0;
+  }
+  .st-heading[data-checking] p {
+    grid-area: 2 / 2;
+  }
+}
+.sr-reading-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: baseline;
+  color: var(--text);
+}
+.sr-reading-scope b {
+  color: #94c0ff;
+}
+.st-heading[data-checking] p {
+  margin-top: 0;
+  min-width: 0;
+  max-width: 26em;
+}
+.sr-common-range {
+  display: block;
+  color: var(--text);
+}
+.st-heading[data-checking] .sr-metrics-heading {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+.st-heading[data-checking] .sr-ranking .sr-return-spread {
+  order: -1;
+  color: var(--text);
+}
+.st-heading[data-checking] .sr-ranking > span:first-child {
+  order: -2;
+}
+.st-heading[data-checking] .sr-ranking strong {
+  font-size: 14px;
+  font-weight: 550;
+}
+@media (max-width: 959px) {
+  .st-heading[data-checking] p {
+    max-width: none;
+  }
+  .st-heading[data-checking] .sr-metrics-heading {
+    grid-row: 3;
+  }
+  .sr-common-range {
+    display: inline-block;
+    max-width: 100%;
+  }
+}
+@media (max-width: 759px) {
+  .sr-report > .st-heading[data-checking] + .sr-id {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 8px;
+    padding-block: 8px;
+  }
+  .st-heading[data-checking] + .sr-id p {
+    grid-column: 1 / -1;
+  }
+}

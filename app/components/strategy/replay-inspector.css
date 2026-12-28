@@ -1,0 +1,240 @@
+.st-workbench .rp-inspector {
+  display: flex;
+  flex-direction: column;
+  height: var(--rp-panel-height, 580px);
+  overflow-wrap: anywhere;
+}
+.ri-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.rp-inspector .ri-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 64%;
+  height: 24px;
+  white-space: nowrap;
+  font-weight: 600;
+  padding: 0 8px;
+  border: 1px solid #6ca8ff;
+  color: var(--text);
+  background: var(--surface-elevated);
+  border-radius: 6px;
+}
+.ri-badge span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ri-tabs {
+  display: grid;
+  grid-template-columns: minmax(44px, 64px) repeat(2, minmax(64px, 88px));
+  gap: 6px;
+  margin: 10px 0;
+}
+.st-workbench .ri-tabs button {
+  padding: 0 2px;
+}
+.ri-tabs button[aria-pressed="true"] {
+  font-weight: 600;
+}
+.st-workbench .ri-tabs button[aria-pressed="false"] {
+  color: var(--muted);
+}
+.ri-body {
+  border-top: 1px solid var(--line);
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  margin: 0 -10px 10px -4px;
+  padding: 0 10px 0 4px;
+  scrollbar-gutter: stable;
+}
+.rp-inspector dl {
+  margin: 0 0 10px;
+}
+.rp-inspector .ri-holdings {
+  margin-bottom: 0;
+}
+.rp-inspector dl > div {
+  padding: 7px 0;
+  align-items: center;
+  gap: 6px;
+}
+.rp-inspector dt {
+  color: var(--text);
+}
+.rp-inspector dd {
+  font-weight: 600;
+}
+.rp-inspector :is(dt, dd) {
+  min-width: 0;
+}
+.rp-inspector :is(dt, dd) small {
+  display: block;
+  font-weight: 400;
+}
+.rp-inspector section + section,
+.rp-inspector p + section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.rp-inspector h3 {
+  margin: 8px 0 4px;
+}
+.rp-inspector p {
+  margin: 4px 0;
+}
+.rp-inspector details {
+  margin: 6px 0;
+}
+.rp-inspector details div {
+  margin: 10px 0;
+}
+.rp-inspector details p {
+  line-height: 22px;
+}
+.rp-inspector summary {
+  cursor: pointer;
+  line-height: 36px;
+  font-weight: 500;
+}
+.st-workbench .rp-inspector button.ri-link {
+  border: 0;
+  padding: 0;
+  text-align: left;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  height: auto;
+  min-height: 36px;
+}
+.st-workbench .rp-inspector button.ri-fill {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  margin: 6px 0;
+  text-align: left;
+}
+.rp-inspector :is(button, summary, .ri-body):focus-visible {
+  outline: 2px solid #6ca8ff;
+  outline-offset: -2px;
+}
+@media (min-width: 1024px) {
+  .ri-position {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+  }
+  .ri-position .ri-link {
+    min-width: 36px;
+    max-width: 100%;
+  }
+  .ri-totals {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 1fr);
+    column-gap: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .rp-inspector .ri-totals > div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    border: 0;
+  }
+  .ri-totals > div:nth-child(2) {
+    align-items: center;
+  }
+  .ri-totals > div:last-child {
+    align-items: flex-end;
+  }
+  .ri-body[aria-label="概览内容"] dl > div {
+    padding-block: 4px;
+  }
+  .ri-body[aria-label="概览内容"] :is(.ri-totals, section dl) {
+    margin-bottom: 4px;
+  }
+  .ri-body[aria-label="概览内容"] details {
+    margin: 2px 0 0;
+  }
+  .ri-body[aria-label="概览内容"] p + section {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+  .ri-body[aria-label="概览内容"] p + section > h3 {
+    margin-top: 0;
+  }
+}
+@media (max-width: 1023px) {
+  .st-workbench .rp-inspector {
+    height: auto;
+  }
+  .ri-body {
+    flex: auto;
+    max-height: 420px;
+  }
+  .ri-body[aria-label="概览内容"] dl > div {
+    padding-block: 6px;
+  }
+  .ri-body[aria-label="概览内容"] details {
+    margin-bottom: 4px;
+  }
+}
+@media (max-width: 1023px) and ((max-width: 759px) or (pointer: coarse)) {
+  .ri-body[aria-label="概览内容"] dl > div {
+    padding-block: 5px;
+  }
+  .ri-body[aria-label="概览内容"] details {
+    margin-bottom: 0;
+  }
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .st-workbench .rp-inspector :is(button.ri-link, button.ri-fill, button),
+  .rp-inspector summary {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .rp-inspector summary {
+    line-height: 44px;
+  }
+}
+.rp-inspector dl > div:has(.ri-recovery) {
+  flex-wrap: wrap;
+}
+.rp-inspector dd.ri-recovery {
+  flex: 0 0 100%;
+  font-weight: 400;
+  text-align: left;
+}
+.rp-inspector .ri-recovery .st-hint {
+  margin: 0;
+  padding: 8px;
+  gap: 8px;
+}
+
+.st-workbench .rp-inspector.ri-drawer {
+  border-color: #6ca8ff;
+  box-shadow: 0 6px 20px #04091329;
+}
+.ri-detail-head {
+  margin-bottom: 8px;
+}
+.ri-detail-head p {
+  color: var(--text);
+  font-weight: 600;
+}
+.ri-drawer .ri-body {
+  overscroll-behavior: contain;
+}
+@media (min-width: 1024px) {
+  .st-workbench .rp-inspector.ri-drawer {
+    justify-self: start;
+    margin-left: -8px;
+    width: clamp(320px, var(--ri-room, 320px), 460px);
+  }
+}

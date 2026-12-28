@@ -1,0 +1,157 @@
+.st-workbench.sc-library,
+.st-workbench.sc-demo {
+  max-width: 1288px;
+  padding: 16px 24px 32px;
+}
+.st-workbench.sc-library[hidden],
+.sc-stack[hidden] {
+  display: none;
+}
+.sc-stack {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sc-heading p {
+  margin: 4px 0 12px;
+}
+.sc-heading nav,
+.sc-demo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+.sc-heading button {
+  font-weight: 600;
+  min-width: 84px;
+}
+.sc-heading [aria-current] {
+  background: var(--surface-elevated);
+  border-color: #6ca8ff;
+}
+.sc-heading .st-primary {
+  margin-left: auto;
+  min-width: 100px;
+}
+.st-workbench.sc-demo {
+  padding-bottom: 0;
+  flex-wrap: wrap;
+  color: var(--muted);
+}
+@media (max-width: 759px) {
+  .st-workbench.sc-library,
+  .st-workbench.sc-demo {
+    padding: 12px;
+  }
+  .sc-heading nav {
+    flex-wrap: wrap;
+  }
+  .sc-heading button,
+  .sc-heading .st-primary {
+    min-width: 0;
+    padding: 0 10px;
+  }
+  .st-workbench.sc-library :is(button, select, input:not([type="checkbox"], [type="radio"])) {
+    min-height: 44px;
+  }
+}
+.sc-exit.st-card {
+  width: min(470px, calc(100% - 24px));
+  margin: auto;
+  color: inherit;
+  padding: 24px;
+  background: var(--surface-elevated);
+}
+.sc-exit::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+.sc-exit p {
+  margin: 12px 0 20px;
+}
+.sc-exit .st-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* AppShell owns the desktop rail from 1040px. Keep the disclosure in normal flow. */
+.sc-compact-nav {
+  display: none;
+}
+@media (width < 1040px) {
+  .sc-compact-nav {
+    display: block;
+    padding-inline: 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    color: var(--text);
+    font: 600 14px/20px var(--font-ui);
+  }
+  .sc-compact-nav summary,
+  .sc-compact-nav a {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .sc-compact-nav summary {
+    min-height: 48px;
+    justify-content: space-between;
+    list-style: none;
+  }
+  .sc-compact-nav summary::-webkit-details-marker {
+    display: none;
+  }
+  .sc-compact-nav nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 98px), 1fr));
+    gap: 4px;
+    padding-block: 4px 12px;
+  }
+  .sc-compact-nav a {
+    justify-content: center;
+    text-decoration: none;
+    color: var(--muted);
+  }
+  .sc-compact-nav a:hover,
+  .sc-compact-nav a[aria-current] {
+    color: var(--text);
+    background: var(--surface-elevated);
+  }
+  .sc-compact-nav a[aria-current] {
+    box-shadow: inset 0 0 0 1px #6ca8ff;
+  }
+  .sc-compact-nav :is(summary, a):focus-visible {
+    outline: 2px solid #9ec8ff;
+    outline-offset: -2px;
+  }
+}
+@media (max-width: 759px) {
+  .sc-compact-nav {
+    padding-inline: 12px;
+  }
+}
+
+/* Keep persistent selection separate from a momentary press. */
+@media (prefers-reduced-motion: no-preference) {
+  .st-workbench button:enabled:not(.st-primary, [aria-disabled="true"]) {
+    transition: background-color 120ms, border-color 120ms;
+  }
+}
+.st-workbench button:enabled:not(.st-primary, [aria-disabled="true"]):hover {
+  background-color: var(--surface-hover);
+}
+.st-workbench button:enabled:not(.st-primary, [aria-disabled="true"]):active {
+  background-color: var(--surface-selected);
+}
+.st-workbench :is(button, input, select, textarea):is(:disabled, [aria-disabled="true"]) {
+  color: #53647b;
+  border-color: #202b3a;
+  background-color: var(--surface);
+  opacity: 1;
+}

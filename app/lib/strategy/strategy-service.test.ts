@@ -76,6 +76,48 @@ describe("strategy run persistence", () => {
     expect(fourth.decisions.at(-1)?.reason).toContain("转为空仓");
   });
 
+  it("rejects a replay with the same idempotency key and a different expected revision", () => {
+    const db = database();
+    const strategy = makeStrategy(db);
+    const initial = createRun(db, strategy.id, {});
+
+    const first = advanceRun(db, initial.id, { expectedRevision: 0, idempotencyKey: "same-key" });
+    expect(first.revision).toBe(1);
+    expect(() => advanceRun(db, initial.id, { expectedRevision: 1, idempotencyKey: "same-key" }))
+      .toThrow("different expected revision");
+    expect(advanceRun(db, initial.id, { idempotencyKey: "same-key" }).revision).toBe(first.revision);
+  });
+
+  it("rolls back fills and the whole daily step when a checkpoint trigger fails, then retries cleanly", () => {
+    const db = database();
+    const strategy = makeStrategy(db);
+    const initial = createRun(db, strategy.id, {});
+    db.exec(`
+      CREATE TEMP TRIGGER test_fail_after_strategy_fill
+      BEFORE INSERT ON strategy_checkpoints
+      WHEN EXISTS (SELECT 1 FROM strategy_fills WHERE run_id = NEW.run_id AND date = NEW.date)
+      BEGIN
+        SELECT RAISE(ABORT, 'injected fill failure');
+      END;
+    `);
+
+    expect(() => advanceRun(db, initial.id, { expectedRevision: 0, idempotencyKey: "retry-after-fill-failure" }))
+      .toThrow("injected fill failure");
+    expect(db.prepare("SELECT status,view_date,last_complete_date,revision,last_idempotency_key FROM strategy_runs WHERE id=?").get(initial.id))
+      .toEqual({ status: "running", view_date: "2024-06-14", last_complete_date: "2024-06-14", revision: 0, last_idempotency_key: null });
+    expect(db.prepare("SELECT count(*) AS count FROM strategy_decisions WHERE run_id=?").get(initial.id)).toEqual({ count: 0 });
+    expect(db.prepare("SELECT count(*) AS count FROM strategy_orders WHERE run_id=?").get(initial.id)).toEqual({ count: 0 });
+    expect(db.prepare("SELECT count(*) AS count FROM strategy_fills WHERE run_id=?").get(initial.id)).toEqual({ count: 0 });
+    expect(db.prepare("SELECT count(*) AS count FROM strategy_holdings WHERE run_id=?").get(initial.id)).toEqual({ count: 0 });
+    expect(db.prepare("SELECT count(*) AS count FROM strategy_checkpoints WHERE run_id=?").get(initial.id)).toEqual({ count: 1 });
+
+    db.exec("DROP TRIGGER test_fail_after_strategy_fill");
+    const retried = advanceRun(db, initial.id, { expectedRevision: 0, idempotencyKey: "retry-after-fill-failure" });
+    expect(retried.viewDate).toBe("2024-06-17");
+    expect(db.prepare("SELECT count(*) AS count FROM strategy_fills WHERE run_id=?").get(initial.id)).toEqual({ count: 1 });
+    expect(db.prepare("SELECT count(*) AS count FROM strategy_checkpoints WHERE run_id=?").get(initial.id)).toEqual({ count: 2 });
+  });
+
   it("persists a historical view and blocks advancing until latest is restored", () => {
     const db = database();
     const strategy = makeStrategy(db);

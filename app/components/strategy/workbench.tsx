@@ -6,6 +6,8 @@ import { DefinitionEditor } from "./definition-editor";
 import { strategyApi as api, matchesSave, UnconfirmedSave } from "./strategy-api";
 import { RunPanel } from "./run-panel";
 import { LinkedReviews, readReviewPosition } from "./linked-reviews";
+import { ChecklistPreview, DemoPreview } from "./demo-preview";
+import type { StrategyDemoPreview } from "../../lib/strategy/strategy-demo-preview";
 import "./workbench.css";
 
 const storageKey = "strategy:selected";
@@ -13,7 +15,7 @@ function remember(id: string) {
   try { sessionStorage.setItem(storageKey, id); } catch { /* navigation still works */ }
 }
 
-export function StrategyWorkbench() {
+export function StrategyWorkbench({ demoPreview }: { demoPreview: StrategyDemoPreview }) {
   const [items, setItems] = useState<StrategyDefinition[]>([]);
   const [selected, setSelected] = useState<StrategyDefinition>();
   const [run, setRun] = useState<StrategyRun>();
@@ -133,11 +135,12 @@ export function StrategyWorkbench() {
     setEditor(undefined);
     setError("");
   };
+  const checklist = selected && selected.kind !== "daily-relative-strength-demo";
   return <main className="st-workbench">
     <header className="st-heading" onKeyDown={e => {
       if (e.key === "Enter" && e.repeat && e.target instanceof HTMLButtonElement) e.preventDefault();
     }}>
-      <div><h1>策略工作台</h1><p>日涨幅轮动（演示） · 双标的模拟行情 · 人民币</p></div>
+      <div><h1>策略工作台</h1><p>{checklist ? "复盘清单 · 历史绑定按版本保留" : "日涨幅轮动（演示） · 双标的模拟行情 · 人民币"}</p></div>
       <div className="st-actions">
         {selected && <>
           <select aria-label="选择策略" value={selected.id} disabled={busy}
@@ -168,21 +171,17 @@ export function StrategyWorkbench() {
     </div>}
     {editor && <DefinitionEditor definition={editor === "edit" ? selected : undefined}
       busy={busy} error={error} verify={pendingCheck ? verifySave : undefined} save={save} cancel={closeEditor} />}
-    {selected && run ? <RunPanel key={run.id} definition={selected} run={run}
+    {selected && run ? <RunPanel key={run.id} definition={selected} run={run} preview={demoPreview}
       busy={busy} suspended={linked || !!editor || !!error}
       advance={() => execute(async () => setRun(await api.advance(run)))}
       view={date => execute(async () => setRun(await api.view(run, date)))} /> :
-      <section className="st-card st-start">
-        <h2>{selected?.name ?? (busy ? "正在读取策略…" : error ? "策略暂不可用" : "尚未创建策略")}</h2>
-        {selected ? <>
-          <p>v{selected.version} · {selected.market} · {selected.currency}</p>
-          <dl>{(["entry", "risk", "exit"] as const).map((key, i) => <div key={key}>
-            <dt>{["入场", "风控", "退出"][i]}</dt><dd>{selected.rules[key].map(r => r.label).join(" · ")}</dd>
-          </div>)}</dl>
-          <button className="st-primary" disabled={busy || !!error}
-            onClick={() => void execute(async () => setRun(await api.start(selected)))}>开始回放</button>
-        </> : !busy && !error && <p>新建策略，保存入场、风控和退出检查清单后，观察逐日调仓。</p>}
-      </section>}
+      checklist ? <ChecklistPreview definition={selected} /> :
+      selected ? <DemoPreview definition={selected} preview={demoPreview} busy={busy || !!error}
+        start={() => void execute(async () => setRun(await api.start(selected)))} /> :
+        <section className="st-card st-start">
+          <h2>{busy ? "正在读取策略…" : error ? "策略暂不可用" : "尚未创建策略"}</h2>
+          {!busy && !error && <p>新建策略，保存入场、风控和退出检查清单后，观察逐日调仓。</p>}
+        </section>}
     <p className="st-caption">高市值 · 流动性 · 周线回撤 EMA20　暂缺可核验的历史市值与真实成交额，尚未开放运行。</p>
   </main>;
 }

@@ -12,6 +12,7 @@ import {
 import {
   summarizeGlobalMarketRefresh,
   type GlobalMarketRefreshFailureDetail,
+  type GlobalMarketRefreshPartialDetail,
   type GlobalMarketRefreshUnfinishedDetail,
 } from "../lib/market/refresh-summary";
 import { formatBeijingDateTime } from "../lib/replay/format-time";
@@ -39,6 +40,8 @@ export type GlobalMarketRefreshState = {
   retryableInstrumentIds?: string[];
   /** Optional identity-level result set used to verify partial/retry overlap. */
   partialInstrumentIds?: string[];
+  /** Per-interval evidence reconstructed from saved partially usable jobs. */
+  partialDetails?: GlobalMarketRefreshPartialDetail[];
   /** Number of provider operations currently in flight. */
   active?: number;
   /** Number of items that were in the snapshot but did not start. */
@@ -67,6 +70,7 @@ export const EMPTY_GLOBAL_MARKET_REFRESH: GlobalMarketRefreshState = {
   cancelled: 0,
   newlyImported: 0,
   failureDetails: [],
+  partialDetails: [],
   unfinishedDetails: [],
   unfinishedInstrumentIds: [],
   restored: false,
@@ -196,7 +200,7 @@ function uniqueInstrumentIds(ids: string[] | undefined) {
 }
 
 function completeInstrumentIds(ids: string[] | undefined, expected: number) {
-  if (!ids) return undefined;
+  if (!ids) return expected === 0 ? [] : undefined;
   const unique = uniqueInstrumentIds(ids);
   if (!unique || unique.length !== ids.length || unique.length !== expected) return undefined;
   return unique;
@@ -261,23 +265,62 @@ function overlapLabel(comparison: InstrumentSetComparison | undefined) {
   return `两组中有 ${comparison.overlap} 个相同标的；待重试独有 ${comparison.retryOnly.length} 个，部分可用独有 ${comparison.partialOnly.length} 个。`;
 }
 
-function overlapDetails(comparison: InstrumentSetComparison | undefined, workspace: boolean) {
+function overlapDetails(
+  comparison: InstrumentSetComparison | undefined,
+  workspace: boolean,
+  counts: {
+    partial: number;
+    retryable: number;
+    partialDetails: GlobalMarketRefreshPartialDetail[];
+  },
+) {
   if (!comparison || (comparison.retryOnly.length === 0 && comparison.partialOnly.length === 0)) return null;
+  const partialPeriods = [...new Set(comparison.partialOnly.flatMap(instrumentId => (
+    counts.partialDetails.find(item => item.instrumentId === instrumentId)?.intervals.map(interval => intervalLabel(interval.interval)) ?? []
+  )))].join("、") || "相关周期";
   return (
     <details className={styles.identityDetails}>
       <summary>{workspace ? "查看两组差异" : "查看各自独有标的（完整标识）"}</summary>
       <div className={styles.identityContent}>
         {comparison.retryOnly.length > 0 && (
-          <p>
+          <div className={styles.identityGroup}>
             <strong>待重试独有（{comparison.retryOnly.length}）</strong>
-            <span>{comparison.retryOnly.join("、")}</span>
-          </p>
+            <ul className={styles.identityItems}>
+              {comparison.retryOnly.map(instrumentId => (
+                <li key={instrumentId}>
+                  <strong>{instrumentId}</strong>
+                  <span>只在待重试名单中；可执行重试，具体受影响周期与原因见待重试明细。</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         {comparison.partialOnly.length > 0 && (
-          <p>
+          <div className={styles.identityGroup}>
             <strong>部分可用独有（{comparison.partialOnly.length}）</strong>
-            <span>{comparison.partialOnly.join("、")}</span>
-          </p>
+            <p className={styles.identityNote}>
+              共 {counts.partial} 只部分可用；本组 {comparison.partialOnly.length} 只不在待重试 {counts.retryable} 只范围。
+              这组的{partialPeriods}可能不连续，待来源补齐后用“更新全部”重新检查。
+            </p>
+            <ul className={styles.identityItems}>
+              {comparison.partialOnly.map(instrumentId => {
+                const detail = counts.partialDetails.find(item => item.instrumentId === instrumentId);
+                const evidence = detail?.intervals
+                  .map(item => `${intervalLabel(item.interval)} · ${item.reason.replace(/^\s*[^：:]+[：:]\s*/, "")}`)
+                  .join("；");
+                return (
+                  <li key={instrumentId}>
+                    <strong>{instrumentId}</strong>
+                    <span>
+                      {evidence
+                        ? evidence
+                        : "周期缺口或原因未随保存状态返回"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </div>
     </details>
@@ -1004,6 +1047,7 @@ export function GlobalMarketRefresh({
   // overlap only when they are complete, unique and agree with those counts.
   const retryableIds = completeInstrumentIds(state.retryableInstrumentIds, summary.retryable);
   const partialIds = completeInstrumentIds(state.partialInstrumentIds, summary.partial);
+  const partialDetails = state.partialDetails ?? [];
   const retryableCount = summary.retryable;
   const scopedRun = state.running && summary.total !== instrumentCount;
   const runningLabel = scopedRun ? "正在更新行情" : "正在更新全部行情";
@@ -1025,8 +1069,11 @@ export function GlobalMarketRefresh({
     detail.attemptedWithoutSave || detail.cancellationNotSaved
   ));
   const identityComparison = compareInstrumentSets(retryableIds, partialIds);
+  const hasPartialIdentity = summary.partial > 0 && Boolean(partialIds);
   const retryPurpose = identityComparison && summary.partial > 0
-    ? `其中 ${identityComparison.overlap} 只行情部分可用，可查看受影响的周期与原因`
+    ? identityComparison.overlap > 0
+      ? `其中 ${identityComparison.overlap} 只行情部分可用，可查看受影响的周期与原因`
+      : `待重试 ${retryableCount} 只与部分可用名单没有相同标的，可查看受影响的周期与原因`
     : identityComparison
       ? "待重试标的可查看受影响的周期与原因"
       : "名单未完整核对，可查看受影响的周期与原因";
@@ -1251,7 +1298,12 @@ export function GlobalMarketRefresh({
             {taskView && !comparing && retryExpanded && <span>待重试名单 · 搜索不改变重试范围</span>}
             {!taskView && (
               <>
-                {retryableCount > 0 && <span>待重试 {retryableCount} 个标的</span>}
+                {retryableCount > 0 && (
+                  <>
+                    <span>待重试 {retryableCount} 个标的</span>
+                    <span className={styles.retryPurpose}>{retryPurpose}</span>
+                  </>
+                )}
                 {summary.unfinished > 0 && <span>未完成 {summary.unfinished} 只</span>}
               </>
             )}
@@ -1384,23 +1436,36 @@ export function GlobalMarketRefresh({
                   <span className={styles.progressValue} style={{ width: `${progress}%` }} />
                 </div>
               )}
-              {!state.running && (retryableCount > 0 || (state.restored && summary.completed < summary.total)) && (
+              {!state.running && (retryableCount > 0 || hasPartialIdentity || (state.restored && summary.completed < summary.total)) && (
                 <>
                   <p className={styles.retryHint}>
                     {!recovery && state.restored && "读取任务状态不代表行情完整。"}
-                    {retryableCount > 0 && (
-                      <>{recovery && identityComparison ? (
+                    {(retryableCount > 0 || hasPartialIdentity) && (
+                      <>{retryableCount > 0 && recovery && identityComparison ? (
                         <span className={styles.overlap}>
                           {identityComparison.partialOnly.length > 0
-                            ? `部分可用的 ${summary.partial} 只中，有 ${identityComparison.partialOnly.length} 只未列入待重试名单`
+                            ? `部分可用 ${summary.partial} 只，${identityComparison.overlap} 只可重试，另 ${identityComparison.partialOnly.length} 只暂不能重试`
                             : identityComparison.retryOnly.length > 0
                               ? `待重试的 ${retryableCount} 只中，有 ${identityComparison.retryOnly.length} 只不属部分可用`
                               : "待重试与部分可用的名单相同"}
                         </span>
-                      ) : <>部分可用指数据不全或非最新，待重试指可再试的标的。{overlapLabel(identityComparison)}</>}</>
+                      ) : retryableCount > 0 ? (
+                        <>
+                          部分可用指数据不全或非最新，待重试指可再试的标的。{overlapLabel(identityComparison)}
+                          {identityComparison && identityComparison.partialOnly.length > 0
+                            ? `其中部分可用 ${summary.partial} 只，${identityComparison.overlap} 只可重试，另 ${identityComparison.partialOnly.length} 只暂不能重试。`
+                            : ""}
+                        </>
+                      ) : (
+                        <>部分可用 {summary.partial} 只，当前待重试名单为 0 只；以下名单仅说明已保存的部分可用状态。</>
+                      )}</>
                     )}
                   </p>
-                  {retryableCount > 0 && overlapDetails(identityComparison, Boolean(recovery))}
+                  {(retryableCount > 0 || hasPartialIdentity) && overlapDetails(identityComparison, Boolean(recovery), {
+                    partial: summary.partial,
+                    retryable: retryableCount,
+                    partialDetails,
+                  })}
                 </>
               )}
             </>

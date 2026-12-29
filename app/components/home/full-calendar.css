@@ -17,6 +17,10 @@
 .hp-full-calendar__header h3 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; }
 .hp-full-calendar__header span { display: block; margin-top: 2px; color: var(--muted, #a8b6cb); font-size: var(--font-size-helper, 12px); line-height: 16px; }
 .hp-full-calendar__levels { display: flex; flex: 0 0 auto; }
+.hp-full-calendar__scope-hint { margin: 6px 0 0; color: var(--muted, #a8b6cb); font-size: var(--font-size-helper, 12px); line-height: 18px; }
+.hp-full-calendar__restore { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 8px 10px; border: 1px solid #385274; border-radius: 6px; background: #162233; color: var(--muted, #a8b6cb); font-size: var(--font-size-helper, 12px); line-height: 18px; }
+.hp-full-calendar__restore button { flex: 0 0 auto; min-height: 30px; padding: 0 10px; border: 1px solid #6ca8ff; border-radius: 4px; background: #203b62; color: var(--text, #e6edf7); cursor: pointer; }
+.hp-full-calendar__restore button:disabled { cursor: wait; opacity: .6; }
 .hp-full-calendar__navigation { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 40px; margin-top: 2px; color: var(--text, #e6edf7); }
 .hp-full-calendar__navigation strong { min-width: 130px; text-align: center; font-size: 14px; }
 .hp-full-calendar__navigation button { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--line, #283448); border-radius: 6px; background: transparent; color: var(--muted, #a8b6cb); }
@@ -77,14 +81,17 @@
 .hp-full-calendar__status button { min-height: 32px; padding: 0 12px; border: 1px solid #385274; border-radius: 4px; background: #203b62; color: var(--text, #e6edf7); }
 .hp-full-calendar__note { margin: 12px 0 0; color: #ffc66d; }
 @media (max-width: 720px) {
-  .hp-full-calendar__body { padding-top: 52px; }
+  .hp-full-calendar__switch { position: static; transform: none; margin-bottom: 8px; }
+  .hp-full-calendar__body { padding-top: 16px; }
   .hp-full-calendar__header { align-items: flex-start; flex-direction: column; }
   .hp-full-calendar__levels { width: 100%; }
   .hp-full-calendar__levels button { flex: 1; padding: 0 8px; }
   .hp-full-calendar__cell { padding: 8px; }
   .hp-full-calendar__cell span { font-size: 12px; }
   .hp-full-calendar__grid--month,
-  .hp-full-calendar__grid--year { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hp-full-calendar__grid--year { grid-template-columns: repeat(auto-fit, minmax(max(30%, min(100px, 100%)), 1fr)); }
+  .hp-full-calendar__grid--month .hp-full-calendar__cell span,
+  .hp-full-calendar__grid--year .hp-full-calendar__cell span { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) { .hp-full-calendar * { scroll-behavior: auto; } }
 

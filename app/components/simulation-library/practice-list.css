@@ -8,6 +8,10 @@
 .practice-search:focus-within > svg { z-index: var(--z-content); }
 .practice-list-toolbar .toolbar > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .practice-search button, .practice-list-actions > button, .practice-sort, .practice-list-footer button { min-width: 36px; height: 36px; }
+.practice-search-hint { display: inline-flex; align-items: center; width: 110px; min-width: 110px; max-width: 110px; color: #a8b6cb; font-size: 11px; line-height: 36px; white-space: nowrap; }
+.practice-search-hint:not(:empty) { overflow: hidden; text-overflow: ellipsis; }
+.practice-search-hint[data-pending] { color: #f3ba2f; }
+.practice-search-submit { width: auto !important; min-width: 48px !important; padding-inline: 8px !important; font-size: 12px; }
 /* Keep the focus ring inside the scrollport and clear of the header text. */
 .practice-list-scroll .practice-sort { padding-inline: 5px; margin-inline: -5px; }
 .practice-sort:hover { color: #a8c5ff; }

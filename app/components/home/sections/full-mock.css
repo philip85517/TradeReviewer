@@ -107,3 +107,8 @@
 @media(max-width:600px) { .hpm-complete .hp-page-header { gap:8px; } .hpm-updated { font-size:10px; } .hpm-account-trigger { width:152px; } .hpm-account-options { width:152px; } .hpm-filter-panel { width: min(320px,calc(100vw - 96px)); right:0; padding:16px; } .hpm-search-backdrop { padding:24px 12px; } .hpm-search-dialog { max-height:calc(100dvh - 48px); } .hpm-search-result { padding:8px; } .hpm-search-result>span:last-child { font-size:12px; } }
 @media(pointer:coarse) { .hpm-icon,.hpm-account-trigger,.hpm-filter-panel label,.hpm-complete .hp-scope button { min-height:44px; } .hpm-icon { width:44px; } }
 .hpm-date-trades { display:block; margin:12px auto 0; height:36px; }
+@media(max-width:375px) {
+  .hpm-header-controls { width:100%; }
+  .hpm-account { flex:1; min-width:0; }
+  .hpm-account-trigger { width:100%; }
+}

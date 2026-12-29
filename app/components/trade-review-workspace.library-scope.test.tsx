@@ -39,9 +39,11 @@ describe("real workspace scoped library lifecycle",()=>{
     await user.type(input, "Alpha");
     expect(client.getBootstrap).toHaveBeenCalledTimes(1);
     expect(input).toHaveValue("Alpha");
+    expect(screen.getByText("搜索中 · 列表待更新")).toBeVisible();
     expect(screen.getByRole("button", { name: "清除交易库搜索" })).toBeVisible();
     await act(async () => full.resolve(bootstrap));
     await waitFor(() => expect(screen.getByRole("searchbox", { name: "搜索股票" })).toHaveValue("Alpha"));
+    expect(screen.queryByText("搜索中 · 列表待更新")).not.toBeInTheDocument();
   });
 
   it("renders real security rows without full/bootstrap/alias reads and retains search draft during upgrade",async()=>{

@@ -223,9 +223,14 @@ export class MarketDataRepo {
   getDailyCandles(instrumentId?: string, start?: string, end?: string): DailyCandleRecord[] {
     const clauses = [instrumentId ? "instrument_id = ?" : "", start ? "date >= ?" : "", end ? "date <= ?" : ""].filter(Boolean);
     const where = clauses.length ? `where ${clauses.join(" and ")}` : "";
-    const rows = this.database
-      .prepare(`select * from daily_candles ${where} order by instrument_id, date`)
-      .all(...[instrumentId, start, end].filter((value): value is string => Boolean(value))) as Row[];
+    const statement = this.database.prepare(`select
+      instrument_id, date, open, high, low, close, volume, currency,
+      provider, provider_symbol, adjustment_mode, fetched_at
+      from daily_candles ${where} order by instrument_id, date`);
+    statement.setReturnArrays(true);
+    const rows = statement.all(
+      ...[instrumentId, start, end].filter((value): value is string => Boolean(value)),
+    ) as unknown as unknown[][];
     return rows.map(mapDailyCandleRow);
   }
 

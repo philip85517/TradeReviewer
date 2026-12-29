@@ -465,6 +465,84 @@ describe("GlobalMarketRefresh", () => {
     expect(screen.getByText(/两组中有 0 个相同标的；待重试独有 2 个，部分可用独有 2 个/)).toBeVisible();
   });
 
+  it("explains the 7/24 retry and partial-only split from saved interval evidence", async () => {
+    const user = userEvent.setup();
+    const retryableIds = Array.from({ length: 7 }, (_, index) => `CN-SZ:R${index + 1}`);
+    const partialOnlyIds = Array.from({ length: 17 }, (_, index) => `CN-SZ:P${index + 1}`);
+    const partialDetails = partialOnlyIds.map((instrumentId, index) => ({
+      instrumentId,
+      symbol: instrumentId.slice(-2),
+      market: "CN-SZ",
+      requestedAt: "2026-12-27T03:00:00.000Z",
+      intervals: [{
+        interval: "1h" as const,
+        status: "partial" as const,
+        reason: index < 15 ? `1 小时：仍缺 ${index + 1} 根，未通过核验或来源无记录` : "1 小时：仍有缺口",
+      }],
+    }));
+
+    render(
+      <GlobalMarketRefresh
+        instrumentCount={238}
+        state={{
+          ...EMPTY_GLOBAL_MARKET_REFRESH,
+          total: 238,
+          processed: 238,
+          completed: 214,
+          partial: 24,
+          failed: 0,
+          retryable: 7,
+          retryableInstrumentIds: retryableIds,
+          partialInstrumentIds: [...retryableIds, ...partialOnlyIds],
+          partialDetails,
+        }}
+        onRefresh={vi.fn()}
+        onRetryFailed={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("待重试 7 个标的")).toBeVisible();
+    expect(screen.getAllByText("其中 7 只行情部分可用，可查看受影响的周期与原因").length).toBeGreaterThan(0);
+    expect(screen.getByText(/部分可用 24 只，7 只可重试，另 17 只暂不能重试/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "重试队列中的 7 个标的" })).toBeEnabled();
+
+    await user.click(screen.getByText("查看各自独有标的（完整标识）"));
+    expect(screen.getByText("CN-SZ:P1")).toBeVisible();
+    expect(screen.getByText("1 小时 · 仍缺 1 根，未通过核验或来源无记录")).toBeVisible();
+    expect(screen.getAllByText("1 小时 · 仍有缺口")).toHaveLength(2);
+    expect(screen.getAllByRole("listitem")).toHaveLength(17);
+  });
+
+  it("keeps a partial-only saved item visible when the retry list is empty", async () => {
+    const user = userEvent.setup();
+    render(
+      <GlobalMarketRefresh
+        instrumentCount={1}
+        state={{
+          ...EMPTY_GLOBAL_MARKET_REFRESH,
+          total: 1,
+          processed: 1,
+          partial: 1,
+          retryable: 0,
+          partialInstrumentIds: ["HK:7226"],
+          partialDetails: [{
+            instrumentId: "HK:7226",
+            symbol: "7226",
+            market: "HK",
+            requestedAt: "2026-12-27T03:00:00.000Z",
+            intervals: [{ interval: "1h", status: "partial", reason: "1 小时：仍有缺口" }],
+          }],
+        }}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/部分可用 1 只，当前待重试名单为 0 只/)).toBeVisible();
+    await user.click(screen.getByText("查看各自独有标的（完整标识）"));
+    expect(screen.getByText("HK:7226")).toBeVisible();
+    expect(screen.getByText("1 小时 · 仍有缺口")).toBeVisible();
+  });
+
   it("names each side's unique instruments when complete 119-item identities prove a 116-item overlap", async () => {
     const user = userEvent.setup();
     const retryableIds = Array.from({ length: 116 }, (_, index) => `CN-SZ:${String(index + 1).padStart(6, "0")}`)
@@ -493,8 +571,12 @@ describe("GlobalMarketRefresh", () => {
 
     expect(screen.getByText(/两组中有 116 个相同标的；待重试独有 3 个，部分可用独有 3 个/)).toBeVisible();
     await user.click(screen.getByText("查看各自独有标的（完整标识）"));
-    expect(screen.getByText("CN-SZ:900001、CN-SZ:900002、CN-SZ:900003")).toBeVisible();
-    expect(screen.getByText("CN-SZ:800001、CN-SZ:800002、CN-SZ:800003")).toBeVisible();
+    expect(screen.getByText("CN-SZ:900001")).toBeVisible();
+    expect(screen.getByText("CN-SZ:900002")).toBeVisible();
+    expect(screen.getByText("CN-SZ:900003")).toBeVisible();
+    expect(screen.getByText("CN-SZ:800001")).toBeVisible();
+    expect(screen.getByText("CN-SZ:800002")).toBeVisible();
+    expect(screen.getByText("CN-SZ:800003")).toBeVisible();
   });
 
   it("keeps both queue disclosures readable and their recovery actions available", async () => {

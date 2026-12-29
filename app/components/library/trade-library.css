@@ -30,6 +30,19 @@
   box-sizing: border-box;
 }
 
+.trade-library .library-start-review-preview {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 1060px) {
+  .trade-library .library-start-review-preview {
+    text-align: right;
+  }
+}
+
 .trade-library [data-content-rail] .library-shared-browse-controls {
   width: 100%;
   max-width: none;

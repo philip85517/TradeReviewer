@@ -20,6 +20,64 @@ export function buildWorkspaceScopedEntries(
   );
 }
 
+/**
+ * Render-local cache for the workspace-wide scope projection.
+ *
+ * Market publications commonly replace the outer library array while leaving
+ * most instrument entries untouched. Caching each entry independently keeps
+ * those unchanged entries from being re-filtered, while retaining the pure
+ * builder above as the reference implementation.
+ */
+export type WorkspaceScopedEntriesCache = {
+  rangeKey?: string;
+  scopeKey?: string;
+  byEntry: ReadonlyMap<TradeLibraryEntry, TradeLibraryEntry[]>;
+};
+
+function workspaceRangeKey(range: { from: string | null; to: string | null } | null): string {
+  return JSON.stringify([range?.from ?? null, range?.to ?? null]);
+}
+
+function workspaceScopeKey(scope: SharedScope): string {
+  return JSON.stringify([
+    scope.nature,
+    scope.simulationRunId,
+    scope.reportCurrency,
+    [...scope.accountIds].sort(),
+  ]);
+}
+
+export function buildWorkspaceScopedEntriesCached(
+  entries: readonly TradeLibraryEntry[],
+  homeActivityRange: { from: string | null; to: string | null } | null,
+  sharedScope: SharedScope,
+  cache: WorkspaceScopedEntriesCache,
+): { entries: TradeLibraryEntry[]; cache: WorkspaceScopedEntriesCache } {
+  const rangeKey = workspaceRangeKey(homeActivityRange);
+  const scopeKey = workspaceScopeKey(sharedScope);
+  const reusable = cache.rangeKey === rangeKey && cache.scopeKey === scopeKey;
+
+  // Preserve independent projection of duplicate references.
+  if (new Set(entries).size !== entries.length) {
+    return {
+      entries: buildWorkspaceScopedEntries(entries, homeActivityRange, sharedScope),
+      cache: { rangeKey, scopeKey, byEntry: new Map() },
+    };
+  }
+
+  const nextByEntry = new Map<TradeLibraryEntry, TradeLibraryEntry[]>();
+  const scoped: TradeLibraryEntry[] = [];
+  for (const entry of entries) {
+    let result = reusable ? cache.byEntry.get(entry) : undefined;
+    if (!result) {
+      result = buildWorkspaceScopedEntries([entry], homeActivityRange, sharedScope);
+    }
+    nextByEntry.set(entry, result);
+    scoped.push(...result);
+  }
+  return { entries: scoped, cache: { rangeKey, scopeKey, byEntry: nextByEntry } };
+}
+
 type LiveInstrumentRoundNumbers = (
   sources: TradeLibraryEntry["episodes"][],
 ) => Map<string, number>;

@@ -17,7 +17,8 @@ describe("RecallStoryboard", () => {
     expect(screen.getByText("缺少已留存全局版本组合，汇总不可用")).toBeInTheDocument();
     expect(screen.getByText(/决策 1 · 第 1 张/)).toBeInTheDocument();
     expect(screen.queryByText(/holding-image/)).not.toBeInTheDocument();
-    expect(screen.getByText("行情截止")).toBeInTheDocument();
+    expect(screen.getByText("最后可见 K 线")).toBeInTheDocument();
+    expect(screen.getByText("回放游标（客户端时区）")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("持仓过程代表快照"), { target: { value: "holding-image" } });
     expect(onChangeDocument.mock.calls[0][0]).toMatchObject({ storyboard: { holding: { snapshotId: "holding-image" } }, status: "in-progress" });
   });

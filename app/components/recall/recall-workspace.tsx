@@ -79,6 +79,7 @@ import "./recall-a.css";
 import "./recall-b.css";
 import { RecallLedger } from "./recall-ledger";
 import { marketZoneLabel } from "../../lib/market/format-market-time";
+import { formatReplayCursor, replayClientZoneLabel } from "../../lib/recall/replay-clock";
 
 export type {
   RecallChartHandle, RecallConfirmRequest, RecallLeaveDestination, RecallLeaveGuard,
@@ -323,16 +324,44 @@ export function RecallWorkspace({
   // The reconciliation button disappears on confirmation. Only return
   // focus if the user has not moved on while the save was in flight.
   const restoreSaveFocus = useRef(false);
+  const saveRetryFocusTarget = useRef<"header" | "inline">("header");
+  // Keep the actual field across repeated failures, never a selector that
+  // could match a new plan after the user has changed episodes.
+  const planSaveField = useRef<HTMLInputElement | null>(null);
+  const [retryAnchor, setRetryAnchor] = useState<{
+    episodeId: string; planOpen: boolean; label: string;
+  } | null>(null);
+  // A newly opened plan must never inherit a retry from the previous panel.
+  const samePanel = retryAnchor?.episodeId === episode.id && retryAnchor.planOpen === planOpen;
+  if (retryAnchor && !samePanel) setRetryAnchor(null);
+  const failedPlanField = samePanel ? retryAnchor.label : null;
   const cancelSaveFocus = () => { restoreSaveFocus.current = false; };
   useLayoutEffect(() => {
+    return () => {
+      restoreSaveFocus.current = false;
+      planSaveField.current = null;
+    };
+  }, [episode.id, planOpen]);
+  useLayoutEffect(() => {
     if (!restoreSaveFocus.current || changesOpen || (dirty && !draftFailure && !conflict)) return;
-    const selector = draftFailure ? '[aria-label="重试保存复盘草稿"]'
-      : conflict ? ".recall-save-error button" : '[aria-label="复盘工具"]';
-    const target = workspaceElementRef.current?.querySelector<HTMLButtonElement>(selector);
-    if (!target) return;
+    const root = workspaceElementRef.current;
+    const field = planSaveField.current;
+    const inlineRetry = failedPlanField
+      ? root?.querySelector<HTMLButtonElement>(".recall-plan-inline-retry")
+      : undefined;
+    const target = draftFailure
+      ? (saveRetryFocusTarget.current === "inline" ? inlineRetry : undefined)
+        ?? root?.querySelector('[aria-label="重试保存复盘草稿"]')
+      : conflict ? root?.querySelector(".recall-save-error button")
+      : field && root?.contains(field) && !field.disabled ? field
+      : root?.querySelector('[aria-label="复盘工具"]');
+    if (!(target instanceof HTMLElement)) return;
     restoreSaveFocus.current = false;
+    if (!draftFailure) {
+      planSaveField.current = null;
+    }
     target.focus({ preventScroll: true });
-  }, [changesOpen, conflict, dirty, draftFailure, saving]);
+  }, [changesOpen, conflict, dirty, draftFailure, failedPlanField, saving]);
   const fullscreen = useFullscreen(fullscreenTarget ?? workspaceElementRef);
   const planHasError = Object.values(planEdits).some(edit => edit.error);
   const structuredInputError = revisionInputError || evaluationInputError || manualEvaluationInputError
@@ -413,11 +442,11 @@ export function RecallWorkspace({
     const box = field.getBoundingClientRect();
     const header = panel.querySelector(".recall-record-overview")?.getBoundingClientRect();
     const footer = panel.querySelector(".recall-record-save")?.getBoundingClientRect();
-    const top = Math.max(bounds.top, header?.bottom ?? bounds.top);
-    const bottom = Math.min(bounds.bottom, footer?.top ?? bounds.bottom);
-    if (box.top - box.height < top || box.bottom > bottom) {
-      panel.scrollTop += (box.top + box.bottom - top - bottom) / 2;
-    }
+    const margin = 16;
+    const top = Math.max(bounds.top, header?.bottom ?? bounds.top) + margin;
+    const bottom = Math.min(bounds.bottom, footer?.top ?? bounds.bottom) - margin;
+    if (box.top < top) panel.scrollTop += box.top - top;
+    else if (box.bottom > bottom) panel.scrollTop += box.bottom - bottom;
   }, []);
   const requestPlanFocus = (label: string) => {
     if (planOpen) focusPlanField(label);
@@ -801,6 +830,8 @@ export function RecallWorkspace({
   const resolveReconciliation = useCallback(() => {
     if (!document?.reconciliation?.stale) return;
     try {
+      planSaveField.current = null;
+      setRetryAnchor(null);
       restoreSaveFocus.current = true;
       const resolved = resolveRecallReconciliation(document, {
         addedExecutionIds: document.reconciliation.addedExecutionIds,
@@ -819,7 +850,7 @@ export function RecallWorkspace({
       restoreSaveFocus.current = false;
       setError(resolveError instanceof Error ? resolveError.message : "行情变更尚未处理完成");
     }
-  }, [setError, setChangesOpen, setPhaseResolutionNotice, setDocument, document, markDirty, reconciliationOrphans, restoreWorkingFromDocument]);
+  }, [setRetryAnchor, setError, setChangesOpen, setPhaseResolutionNotice, setDocument, document, markDirty, reconciliationOrphans, restoreWorkingFromDocument]);
 
   const { complete, completionStatus } = useRecallCompletion({
     persistence, repository, episode, episodeRef, chartHandleRef, drawingHistoryRef,
@@ -998,6 +1029,8 @@ export function RecallWorkspace({
   const crossesYear = marketCutoff && visibleExecutionCutoff && alignedMarketCutoff.slice(0, 4) !== executionCutoff.slice(0, 4);
   const alignedMarketCutoffShort = alignedMarketCutoff.slice(crossesYear ? 0 : 5, 16);
   const executionCutoffShort = visibleExecutionCutoff && !dateOnlyExecution ? executionCutoff.slice(crossesYear ? 0 : 5, 16) : executionCutoff;
+  const replayCursorLabel = formatReplayCursor(replay.cursor);
+  const replayZoneLabel = replayClientZoneLabel();
   const phaseLabel = sidebarPhase === "pre-entry" ? preEntryLabel : sidebarPhase === "holding" ? "持仓过程" : "事后复盘";
   const orphanSource = document.reconciliation?.stale && currentDecision && !currentDecision.executionIds.length
     ? JSON.stringify([episode.id, phase, currentDecision.id, document.reconciliation.removedExecutionIds]) : null;
@@ -1036,7 +1069,7 @@ export function RecallWorkspace({
     });
   };
   const replayCutoff = (
-    <small className="recall-replay-cutoff" aria-label={showingFullHistory ? "完整历史" : `行情时间 ${alignedMarketCutoff}；${executionCutoff}`}>
+    <small className="recall-replay-cutoff" aria-label={showingFullHistory ? "完整历史" : `行情时间 ${alignedMarketCutoff}；${executionCutoff}`} aria-describedby={showingFullHistory ? undefined : "recall-replay-clock-details"}>
       {showingFullHistory ? <><History size={15} /><span className="recall-history-copy">本回合成交已全部显示</span><button type="button" onClick={toggleHistoryView}>返回回放</button></> : <><button
         type="button"
         ref={cutoffButton}
@@ -1044,7 +1077,8 @@ export function RecallWorkspace({
         aria-haspopup="dialog"
         aria-expanded={cutoffOpen}
         onClick={() => { setPlaying(false); setCutoffOpen(open => !open); }}
-      >{marketCutoff ? `回放至 ${alignedMarketCutoffShort} ${zoneLabel}` : "暂无已收盘行情"}</button>
+      >{marketCutoff ? `最后可见 K 线 ${alignedMarketCutoffShort} ${zoneLabel}` : "暂无已收盘行情"}</button>
+        <span id="recall-replay-clock-details" className="sr-only">{`最后可见 K 线 ${alignedMarketCutoff}；回放游标 ${replayCursorLabel}（${replayZoneLabel}）`}</span>
         <span title={executionCutoff}>{visibleExecutionCutoff ? `成交至 ${executionCutoffShort}` : executionCutoff}</span>
         {visibleExecution && <strong title={fillSummary} data-side={visibleExecution.side}>{fillSummary}</strong>}
         {pendingClose && <span>本周期尚未收盘</span>}
@@ -1063,7 +1097,15 @@ export function RecallWorkspace({
         if (playing && control && !control.matches(".recall-play, .recall-trades, .recall-plan-toggle, [aria-controls=recall-plan], .ledger-title button, .ledger-tabs button, .recall-speed button")) setPlaying(false);
       }}
       onFocusCapture={event => {
-        if ((event.target as HTMLElement).matches("input, textarea, select:not([aria-label='回放速度']), [contenteditable=true]")) setPlaying(false);
+        const target = event.target;
+        // Tabbing to Retry crosses other fields. Keep the edit target while the failure is visible.
+        if (!draftFailure && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+          planSaveField.current = target instanceof HTMLInputElement
+            && ["计划入场", "初始止损", "止盈目标"].includes(target.getAttribute("aria-label") ?? "") ? target : null;
+          const label = planSaveField.current?.getAttribute("aria-label");
+          setRetryAnchor(label ? { episodeId: episode.id, planOpen, label } : null);
+        }
+        if ((target as HTMLElement).matches("input, textarea, select:not([aria-label='回放速度']), [contenteditable=true]")) setPlaying(false);
       }}>
       <div className="recall-workspace-content" inert={Boolean(confirmation || exportOpen)}>
       <RecallHeader
@@ -1117,6 +1159,7 @@ export function RecallWorkspace({
         onOpenConfirm={openConfirm}
         onReloadEpisode={reloadEpisode}
         onRetryDraft={() => {
+          saveRetryFocusTarget.current = "header";
           restoreSaveFocus.current = true;
           saveBlockedRef.current = false;
           setDraftFailure(null);
@@ -1333,6 +1376,7 @@ export function RecallWorkspace({
               <MarketDataPopover
                 open={cutoffOpen}
                 cutoffLabel={alignedMarketCutoff}
+                replayCursorLabel={replayCursorLabel}
                 details={dataDetails}
                 onRefresh={onRefreshMarketData}
                 refreshDisabledReason={undefined}
@@ -1432,6 +1476,14 @@ export function RecallWorkspace({
               retained: Boolean(editingSnapshotId ? snapshotPlan : frozenPlan),
               onChange: editPlan, onClose: closePlan,
               knownQuantity: quantityAvailable ? position.quantity : undefined,
+              failedPlanField: draftFailure ? failedPlanField : null,
+              onRetryPlanSave: () => {
+                saveRetryFocusTarget.current = "inline";
+                restoreSaveFocus.current = true;
+                saveBlockedRef.current = false;
+                setDraftFailure(null);
+                void saveNow();
+              },
             }}
             phase={sidebarPhase}
             historyMode={showingFullHistory}

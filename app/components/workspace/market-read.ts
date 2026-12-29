@@ -1,3 +1,4 @@
+import type { DailyMarketDataRead } from "../../lib/storage/market-data-repository";
 import { noEligibleHours } from "../../lib/storage/market-job-contract";
 import { verifiedSessionExclusion } from "../../lib/market/verified-nontrading";
 import type { LiveDirectoryBootstrap } from "../../lib/storage/sqlite-contracts";
@@ -291,6 +292,7 @@ export async function readInstrumentMarketState(
   repository: MarketDataRepository,
   options: {
     includeIntraday?: boolean;
+    inventoryRead?: (item: { id: string; startDate: string; endDate: string }) => Promise<DailyMarketDataRead>;
     includeDaily?: boolean;
     rawEpisodes?: TradeEpisode[];
     openHint?: boolean;
@@ -317,7 +319,9 @@ export async function readInstrumentMarketState(
   const dailyCandlesKey = `${dailyKey}:candles`;
   const dailyCoverageKey = `${dailyKey}:coverage`;
   const readDaily = async (signal?: AbortSignal): Promise<InstrumentMarketState> => {
-    const dailyResult = repository.getDailyMarketData
+    const dailyResult = options.inventoryRead
+      ? await options.inventoryRead({ id: summary.instrument.id, startDate: ranges.daily.startDate, endDate: ranges.daily.endDate })
+      : repository.getDailyMarketData
       ? await scheduleRead(
           dailyKey,
           (readSignal) => repository.getDailyMarketData!(

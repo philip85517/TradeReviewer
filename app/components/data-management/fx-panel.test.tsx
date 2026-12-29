@@ -34,35 +34,58 @@ describe("FxPanel", () => {
     expect(screen.getByText("6.7521")).toBeVisible();
     expect(screen.getByText("HKD/CNY")).toBeVisible();
     expect(screen.getByText("0.8606")).toBeVisible();
+    const details = screen.getByText("查看来源与技术详情");
+    expect(details).toBeVisible();
+    expect(screen.getAllByText(/源发布时间/).every(element => !(element.closest("details") as HTMLDetailsElement).open)).toBe(true);
+    await user.click(details);
     expect(screen.getAllByText(/源发布时间/)).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "刷新汇率" }));
     expect(onRefresh).toHaveBeenCalledOnce();
   });
 
-  it("explains a partial or stale snapshot and preserves an original-currency warning", () => {
+  it("explains a partial or stale snapshot and preserves an original-currency warning", async () => {
     render(<FxPanel state={{ ...completeState, status: "partial", rates: { USD: "6.7521" }, error: "缺少港币汇率" }} loading={false} refreshing={false} error={null} onRefresh={vi.fn()} />);
 
+    expect(screen.getByText("已有 USD 汇率，缺少 HKD 汇率。")).toBeVisible();
+    expect(screen.queryByText(/沿用/)).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByText("查看来源与技术详情"));
     expect(screen.getByText("缺少港币汇率")).toBeVisible();
-    expect(screen.getByText(/未能完整汇总/)).toBeVisible();
   });
 
-  it("labels a failed refresh that is still using the last successful date", () => {
+  it("labels a failed refresh that is still using the last successful date", async () => {
     render(<FxPanel state={{ ...completeState, error: "更新失败：汇率源响应 502" }} loading={false} refreshing={false} error={null} onRefresh={vi.fn()} />);
 
-    expect(screen.getByText(/本次更新失败，沿用/)).toBeVisible();
+    expect(screen.getByText("未能获取新汇率，仍用 2026/09/19 11:00 的汇率。原币金额不变，请稍后重试。")).toBeVisible();
+    expect(screen.queryByText("更新失败：汇率源响应 502")).not.toBeVisible();
+    await userEvent.setup().click(screen.getByText("查看来源与技术详情"));
     expect(screen.getByText("更新失败：汇率源响应 502")).toBeVisible();
   });
 
-  it("keeps a long failure reason readable without dropping source or rate details", () => {
+  it("keeps a long failure reason readable without dropping source or rate details", async () => {
     const reason = "更新失败：汇率源响应 502；本次请求未完成，沿用最近一次成功获取的汇率，请稍后重试并保留原币金额。";
     render(<FxPanel state={{ ...completeState, error: reason }} loading={false} refreshing={false} error={null} onRefresh={vi.fn()} />);
 
-    expect(screen.getByRole("alert")).toHaveTextContent(reason);
+    await userEvent.setup().click(screen.getByText("查看来源与技术详情"));
+    expect(screen.getByText(reason)).toBeVisible();
     expect(screen.getByText("中国银行 · 中行折算价（源报价每100单位外币，以下换算为1外币）")).toBeVisible();
     expect(screen.getByText("6.7521")).toBeVisible();
     expect(screen.getByText("0.8606")).toBeVisible();
     expect(screen.getAllByText(/源发布时间/)).toHaveLength(2);
     expect(screen.getByRole("button", { name: "刷新汇率" })).toBeVisible();
+  });
+
+  it("does not claim to retain a value when a refresh fails without a prior quote", () => {
+    render(<FxPanel state={{ ...completeState, status: "missing", fetchedAt: null, publishedAt: null, rates: {}, publishedAtByCurrency: {}, error: "更新失败：fetch failed" }} loading={false} refreshing={false} error={null} onRefresh={vi.fn()} />);
+
+    expect(screen.getByText("未能获取新汇率，暂无可用汇率。原币金额会继续保留，请稍后重试。")).toBeVisible();
+    expect(screen.queryByText(/仍用/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a failure message when a retained quote has no usable fetch time", () => {
+    render(<FxPanel state={{ ...completeState, fetchedAt: "not-a-date", error: "更新失败：fetch failed" }} loading={false} refreshing={false} error={null} onRefresh={vi.fn()} />);
+
+    expect(screen.getByText("未能获取新汇率，仍保留当前汇率。原币金额不变，请稍后重试。")).toBeVisible();
+    expect(screen.queryByText(/not-a-date/)).not.toBeInTheDocument();
   });
 
   it("keeps the refresh action disabled while loading", () => {

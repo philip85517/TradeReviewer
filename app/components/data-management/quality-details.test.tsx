@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TradingRoomQualityModel } from "../../lib/reviews/trading-room-quality";
-import { QualityDetails } from "./quality-details";
+import { QualityDetails, qualityReadProgress } from "./quality-details";
 
 afterEach(cleanup);
 
@@ -127,6 +127,16 @@ function model(): TradingRoomQualityModel {
 }
 
 describe("QualityDetails", () => {
+  it("reports checked instruments including terminal read failures without calling them successful", () => {
+    const selected = [{ instrument: { id: "US:AAPL" } }, { instrument: { id: "HK:0700" } }, { instrument: { id: "US:MSFT" } }];
+    const progress = qualityReadProgress(selected, new Set(["US:AAPL", "HK:0700"]), {
+      "US:AAPL": {},
+      "HK:0700": { dailyReadFailed: true },
+    });
+    expect(progress).toBe("已检查 2 / 3 个标的（其中 1 个读取失败）");
+    expect(progress).not.toContain("成功");
+  });
+
   it("shows independent denominators, impact, time, and the action for each dimension", async () => {
     const user = userEvent.setup();
     const onOpenDataManagement = vi.fn();
@@ -432,4 +442,5 @@ it("advances through variable-height rows without skipping the final item", asyn
   expect(screen.getByText("AAPL（AAPL）· 25")).toBeInTheDocument();
   expect(screen.getByText(/当前所见 25–25 \/ 25 个回合/)).toBeInTheDocument();
   expect(next).toBeDisabled();
+  expect(screen.getByRole("button", { name: "上一组，交易盈亏可信度明细" })).toHaveFocus();
 });

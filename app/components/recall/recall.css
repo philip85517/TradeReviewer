@@ -629,8 +629,13 @@
 .recall-plan-sidebar p { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .recall-plan-sidebar button { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; background: transparent; border: 1px solid var(--line); color: var(--text); border-radius: 6px; }
 .recall-plan-fields { display: grid; gap: 12px; }
+.recall-plan-field-with-retry { position: relative; display: grid; gap: 4px; align-self: start; width: 100%; min-width: 0; }
 .recall-plan-fields label { display: grid; gap: 5px; min-width: 0; font-size: 12px; color: var(--muted); }
+.recall-plan-field-with-retry:has(.recall-plan-inline-retry) label > span { padding-right: 64px; }
+.recall-plan-pair:has(.recall-plan-inline-retry) label > span,
+.recall-plan-field-with-retry:has(.recall-plan-inline-retry) label > span { min-height: 30px; }
 .recall-plan-fields input, .recall-plan-fields select { width: 100%; min-width: 0; min-height: 36px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--text); background: var(--surface, #111b29); font-size: 14px; }
+.recall-plan-fields input, .recall-plan-fields select { scroll-margin-block: 16px; }
 .recall-plan-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 
 /* E10 keeps the three price fields readable while retaining direction and
@@ -698,6 +703,16 @@
   overflow-wrap: anywhere;
 }
 .recall-plan-sidebar .recall-plan-error { color: var(--negative, #ef5350); overflow-wrap: anywhere; }
+.recall-plan-sidebar .recall-plan-inline-retry {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-height: 30px;
+  padding: 4px;
+  border-color: color-mix(in srgb, var(--negative, #ef5350) 55%, var(--line));
+  color: var(--negative, #ef5350);
+  font-size: 12px;
+}
 @container recall-work (max-width: 1105px) {
  .recall-chart-and-plan.plan-open { grid-template-columns: minmax(0, 1fr); }
  .recall-chart-and-plan.plan-open .recall-chart-shell { position: sticky; top: 0; z-index: var(--z-chart-overlay); }

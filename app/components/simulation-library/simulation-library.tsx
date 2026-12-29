@@ -108,7 +108,24 @@ export function SimulationLibrary({ port, initialLocation, returnPath = '/trades
  }, [page, statistics, pending, key, desiredLocation.detail]);
  const change = (query: PracticeQuery) => { save(); changeQuery(query); };
  const isDetail = !!desiredLocation.detail;
- const showStats = !!port.readStatistics && !!(isDetail ? desiredLocation : appliedLocation).statistics;
+ // During a list/statistics transition, the applied result remains visible for
+ // failure recovery. The selected mode must nevertheless follow the pending
+ // target so a slow list read does not leave the old statistics chart looking
+ // like the list click was ignored. Once the request fails, fall back to the
+ // last applied result and keep its retry affordance.
+ const displayLocation = !pending && error ? appliedLocation : desiredLocation;
+ const showStats = !!port.readStatistics && !!(isDetail ? desiredLocation : displayLocation).statistics;
+ const modeSwitchFailed = !isDetail && !pending && !!error &&
+   Boolean(desiredLocation.statistics) !== Boolean(appliedLocation.statistics);
+ const modeRetryLabel = desiredLocation.statistics ? '重新打开统计' : '重新打开列表';
+ const modeSwitchMessage = modeSwitchFailed
+   ? `${desiredLocation.statistics ? '统计未打开，仍保留上次列表结果' : '列表未打开，仍保留上次统计结果'}：${error.replace(/^新范围未应用：/, '').replace(/^错误响应格式无效$/, '暂时无法读取数据，请重新打开')}`
+   : error;
+ const retryMode = () => {
+   restore.current = true;
+   ready.current = false;
+   changeStatistics(desiredLocation.statistics);
+ };
  const switchView = (next: boolean) => {
    if (next === showStats) {
      if (isDetail) backToList();
@@ -132,7 +149,7 @@ export function SimulationLibrary({ port, initialLocation, returnPath = '/trades
      homeHref={homeHref(encodePreviewLocation({ ...appliedLocation, detail: desiredLocation.detail }), returnPath)}
      onHome={save} onLive={save} query={isDetail ? desiredLocation.query : appliedLocation.query}
      statistics={showStats} onView={port.readStatistics ? switchView : undefined}
-     search={showStats && !isDetail && <PracticeSearch key={historyRevision} query={appliedLocation.query} onQueryChange={change} onRefresh={() => refresh()} />}
+     search={showStats && !isDetail && <PracticeSearch key={historyRevision} query={appliedLocation.query} onQueryChange={change} onRefresh={() => refresh()} pending={pending} error={error} />}
      importAction={liveHref && (isDetail || !showStats) && <PracticeImport onImported={symbol => {
        if (!symbol) { refresh(true); return; }
        if (showStats) { backToList(); return; }
@@ -164,19 +181,20 @@ export function SimulationLibrary({ port, initialLocation, returnPath = '/trades
        onPairRetry={pairError?.retryable ? retryPairs : undefined} />
        : showStats ? <section id="practice-stats-heading" tabIndex={-1} aria-label="模拟统计" aria-busy={pending}>
          {(error || pending || notice) && <div className={pending && statistics ? "practice-stats-pending" : "practice-list-status"} role="status">
-           {error ? <>{error} {listReadError?.retryable !== false && <button type="button" onClick={() => {
+           {error ? <>{modeSwitchMessage} {!modeSwitchFailed && listReadError?.retryable !== false && <button type="button" onClick={() => {
              retryFocus.current = true;
              retry();
-           }}>重试</button>}</> :
+           }}>重试</button>} {modeSwitchFailed && <button type="button" onClick={retryMode}>{modeRetryLabel}</button>}</> :
              pending ? '正在读取模拟统计…' : notice}
          </div>}
          {statistics && <StatisticsPanel report={statistics} searching={!!appliedLocation.query.search.trim()} onSelect={changeStatistics}
            onOpen={(member, button) => { if (member.practiceKey) open(member.practiceKey, button); }} />}
-       </section> : <PracticeList historyRevision={historyRevision} page={page} error={error} onRefresh={() => refresh()}
-         onRetry={listReadError?.retryable === false ? undefined : () => {
+       </section> : <PracticeList historyRevision={historyRevision} page={page} error={modeSwitchMessage} onRefresh={() => refresh()}
+         onRetry={modeSwitchFailed || listReadError?.retryable === false ? undefined : () => {
            host.current?.querySelector<HTMLElement>('#practice-list-heading')?.focus();
            retry();
-         }} pending={pending} notice={notice} confirmedImportReadFailure={confirmedImportReadFailure}
+         }} onModeRetry={modeSwitchFailed ? retryMode : undefined} modeRetryLabel={modeRetryLabel}
+         pending={pending} notice={notice} confirmedImportReadFailure={confirmedImportReadFailure}
          options={options} appliedQuery={appliedLocation.query} onQueryChange={change} onOpen={open} />}
    </SimulationShell>
  </div>;

@@ -1,7 +1,7 @@
 "use client";
 import { executionHasExactTime } from "../../lib/import/statement-evidence";
 import Decimal from "decimal.js";
-import type { InputHTMLAttributes, ReactNode } from "react";
+import type { FocusEvent, InputHTMLAttributes, ReactNode } from "react";
 import { useState } from "react";
 import { applyRecallSizing, resolveRecallSizing, switchRecallSizeMode } from "../../lib/recall/sizing";
 import { X } from "lucide-react";
@@ -51,6 +51,8 @@ type Props = {
     onSwitchPhase?: (phase: RecallPhase) => void | Promise<void>;
     recordTitle?: string;
     saveStatus?: string;
+    failedPlanField?: string | null;
+    onRetryPlanSave?: () => void;
 };
 export function emptyRecallPlanInput(currency: string): RecallPlanInput {
     return {
@@ -72,17 +74,37 @@ export function emptyRecallPlanInput(currency: string): RecallPlanInput {
         },
     };
 }
-function PriceField({ label, value, onChange, inputMode = "decimal", className }: {
+function keepPriceFieldVisible(event: FocusEvent<HTMLInputElement>) {
+    const field = event.currentTarget;
+    const panel = field.closest<HTMLElement>(".recall-plan-sidebar");
+    if (!panel) return;
+    requestAnimationFrame(() => {
+        if (!field.isConnected) return;
+        const panelRect = panel.getBoundingClientRect();
+        const footer = panel.querySelector<HTMLElement>(".recall-record-save")?.getBoundingClientRect();
+        const top = panelRect.top + 16;
+        const bottom = Math.min(panelRect.bottom, footer?.top ?? panelRect.bottom) - 16;
+        const fieldRect = field.getBoundingClientRect();
+        if (fieldRect.top < top) panel.scrollTop += fieldRect.top - top;
+        else if (fieldRect.bottom > bottom) panel.scrollTop += fieldRect.bottom - bottom;
+    });
+}
+
+function PriceField({ label, value, onChange, inputMode = "decimal", className, retry }: {
     label: string;
     value: string | null;
     onChange: (value: string | null) => void;
     inputMode?: InputHTMLAttributes<HTMLInputElement>["inputMode"];
     className?: string;
+    retry?: () => void;
 }) {
-    return (<label className={className}>
-      <span>{label}</span>
-      <input aria-label={label} inputMode={inputMode} value={value ?? ""} onChange={event => onChange(event.target.value || null)}/>
-    </label>);
+    return (<div className="recall-plan-field-with-retry">
+      <label className={className}>
+        <span>{label}</span>
+        <input aria-label={label} inputMode={inputMode} value={value ?? ""} onFocus={keepPriceFieldVisible} onChange={event => onChange(event.target.value || null)}/>
+      </label>
+      {retry && <button type="button" className="recall-plan-inline-retry" aria-label="重试保存整份复盘草稿" onClick={retry}>重试保存</button>}
+    </div>);
 }
 /** Display-only rounding: exact evidence is retained and keyboard/click reachable. */
 export function compactRecallDerivedNumber(value: string | null | undefined): string {
@@ -100,20 +122,20 @@ export function RecallDerivedNumber({ value, suffix = "" }: { value: string | nu
     const compact = exact.toDecimalPlaces(6);
     const approximate = !compact.eq(exact);
     const display = <>{approximate ? "≈" : ""}{compact.toString()}{suffix}</>;
-    if (!approximate) return <span className="recall-derived-number" title={value}>{display}</span>;
-    return <RecallApproximateNumber value={value} compact={display} suffix={suffix} />;
+    if (!approximate) return <span className="recall-derived-number" title={compact.toString()}>{display}</span>;
+    return <RecallApproximateNumber key={value} value={value} compact={display} suffix={suffix} />;
 }
 
 function RecallApproximateNumber({ value, compact, suffix }: { value: string; compact: ReactNode; suffix: string }) {
     const [expanded, setExpanded] = useState(false);
-    return <span className="recall-derived-number" title={value} style={{ overflowWrap: "anywhere" }}>
+    return <span className="recall-derived-number" title={expanded ? "点击收起" : "点击查看完整精度"} style={{ overflowWrap: "anywhere" }}>
       <button
         type="button"
         className="recall-derived-number__toggle"
         aria-expanded={expanded}
         aria-label={`查看完整数值 ${value}`}
         onClick={() => setExpanded(current => !current)}
-        onKeyDown={event => event.stopPropagation()}
+        onKeyDown={event => { event.stopPropagation(); if (event.key === "Escape") setExpanded(false); }}
       >{expanded ? <>{value}{suffix}</> : compact}</button>
     </span>;
 }
@@ -162,9 +184,11 @@ function CompactPlanSummary({ input, phase }: { input: RecallPlanInput; phase: R
       <div><span>{phase === "post-review" ? "计划规模 / 风险" : "当前计划规模 / 风险"}</span><strong>{quantityWithUnit} · {risk} · {calculation.expectedR.value === null ? "待补充" : <RecallDerivedNumber value={calculation.expectedR.value} suffix="R" />}</strong></div>
     </section>;
 }
-export function RecallPlanFields({ input, onChange }: {
+export function RecallPlanFields({ input, onChange, failedPlanField, onRetryPlanSave }: {
     input: RecallPlanInput;
     onChange: Props["onChange"];
+    failedPlanField?: string | null;
+    onRetryPlanSave?: () => void;
 }) {
     const sizing = resolveRecallSizing(input);
     const calculation = calculateRecallPlan(input);
@@ -194,17 +218,20 @@ export function RecallPlanFields({ input, onChange }: {
                 }), price
             }],
     });
+    const retryFor = (label: string) => failedPlanField === label
+      ? onRetryPlanSave
+      : undefined;
     return (<div className="recall-plan-fields">
       <div className="recall-plan-entry-row">
-        <PriceField className="recall-plan-primary-field" label="计划入场" value={input.entry} onChange={entry => change({
+        <PriceField className="recall-plan-primary-field" label="计划入场" value={input.entry} retry={retryFor("计划入场")} onChange={entry => change({
           entry
         })}/>
       </div>
       <div className="recall-plan-price-pair recall-plan-pair">
-        <PriceField className="recall-plan-price-field" label="初始止损" value={input.initialStop} onChange={initialStop => change({
+        <PriceField className="recall-plan-price-field" label="初始止损" value={input.initialStop} retry={retryFor("初始止损")} onChange={initialStop => change({
         initialStop
     })}/>
-        <PriceField className="recall-plan-price-field" label="止盈目标" value={input.targets[0]?.price ?? null} onChange={changeTarget}/>
+        <PriceField className="recall-plan-price-field" label="止盈目标" value={input.targets[0]?.price ?? null} retry={retryFor("止盈目标")} onChange={changeTarget}/>
       </div>
       <fieldset className="recall-size-mode">
         <legend>规模方式</legend>
@@ -284,7 +311,7 @@ export function RecallPlanFields({ input, onChange }: {
         <div><dt>预期收益 / 风险</dt><dd
           title={calculation.targetReward.value === null
             ? calculation.targetReward.reason ?? undefined
-            : `预期收益 ${calculation.targetReward.value}${calculation.targetReward.currency ? ` ${calculation.targetReward.currency}` : ""}`}
+            : `预期收益 ${compactRecallDerivedNumber(calculation.targetReward.value)}${calculation.targetReward.currency ? ` ${calculation.targetReward.currency}` : ""}`}
           aria-label={calculation.targetReward.value === null
             ? undefined
             : `预期收益 ${calculation.targetReward.value}${calculation.targetReward.currency ? ` ${calculation.targetReward.currency}` : ""}；预期 ${calculation.expectedR.value ?? "未知"}R；收益风险比 ${calculation.expectedR.value ?? "未知"}:1`}
@@ -296,7 +323,7 @@ export function RecallPlanFields({ input, onChange }: {
         : "计划超过参考资金；未自动截断。"}</p>}
     </div>);
 }
-export function RecallPlanSidebar({ input, phase, entryVerb = "入场", readOnly, compactReadOnly = false, onChange, onClose, error, knownQuantity, retained, missingReason, children, primaryContent, secondaryContent, hidden, recordLabel, latestExecution, onInspectFill, onAddText, stageNoteContent, onOpenLedger, revealedCount, onSwitchPhase, recordTitle, saveStatus }: Props) {
+export function RecallPlanSidebar({ input, phase, entryVerb = "入场", readOnly, compactReadOnly = false, onChange, onClose, error, knownQuantity, retained, missingReason, children, primaryContent, secondaryContent, hidden, recordLabel, latestExecution, onInspectFill, onAddText, stageNoteContent, onOpenLedger, revealedCount, onSwitchPhase, recordTitle, saveStatus, failedPlanField, onRetryPlanSave }: Props) {
     const calculation = input ? calculateRecallPlan(input) : null;
     const compact = compactReadOnly && readOnly && input;
     const [fullPlanOpen, setFullPlanOpen] = useState(false);
@@ -363,7 +390,7 @@ export function RecallPlanSidebar({ input, phase, entryVerb = "入场", readOnly
       {!input ? <p>{missingReason ?? "原计划未记录"}</p> : compact ? <>
         <CompactPlanSummary input={input} phase={phase}/>
         <details className="recall-plan-detail-group" onToggle={event => setFullPlanOpen(event.currentTarget.open)}><summary>完整原计划</summary>{fullPlanOpen && <PlanSummary input={input}/>}</details>
-      </> : readOnly ? <PlanSummary input={input}/> : <RecallPlanFields input={input} onChange={onChange}/>}
+      </> : readOnly ? <PlanSummary input={input}/> : <RecallPlanFields input={input} onChange={onChange} failedPlanField={failedPlanField} onRetryPlanSave={onRetryPlanSave}/>}
       {error && <p className="recall-plan-error" role="alert">{error}；输入已保留。</p>}
       {calculation && !compact && readOnly && (<dl className="recall-plan-metrics">
           <dt>初始风险</dt>

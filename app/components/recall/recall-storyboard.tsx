@@ -7,10 +7,10 @@ import { useRef, useState } from "react";
 import { getRecallStoryboard, selectRecallStageSnapshot, STORYBOARD_PHASE_LABELS, STORYBOARD_REASON_LABELS } from "../../lib/recall/storyboard";
 import type { RecallDocument } from "../../lib/recall/types";
 import { marketTimeLabel } from "../../lib/market/format-market-time";
-import { candleKnowledgeAt } from "../../lib/market/types";
 import { executionHasExactTime } from "../../lib/import/statement-evidence";
 import type { TradeExecution } from "../../lib/trades/types";
 import { NO_REVEALED_EXECUTIONS } from "../../lib/replay/recall-replay";
+import { formatReplayCursor, formatLastVisibleCandle } from "../../lib/recall/replay-clock";
 import "./recall-storyboard.css";
 
 export type RecallStoryboardProps = {
@@ -116,7 +116,8 @@ export function RecallStoryboard({ document, market, executions, visibleSnapshot
           {stage.snapshot && <dl className="recall-storyboard-snapshot-source">
             <div><dt>图源</dt><dd>{stage.selection === "default" ? "自动推荐" : "已选代表图"} · {decisionLabel(previewDocument, stage.snapshot.decisionId)} · 第 {previewDocument.snapshots.findIndex(image => image.id === stage.snapshot?.id) + 1} 张</dd></div>
             <div><dt>周期</dt><dd>{stage.snapshot.timeframe}</dd></div>
-            <div><dt>行情截止</dt><dd>{stage.snapshot.candles.length ? describeTime(candleKnowledgeAt(stage.snapshot.candles.at(-1)!)) : "暂无已收盘行情"}</dd></div>
+            <div><dt>最后可见 K 线</dt><dd>{market ? formatLastVisibleCandle(stage.snapshot, market) : stage.snapshot.candles.length ? describeTime(stage.snapshot.candles.at(-1)!.knowledgeAt ?? stage.snapshot.candles.at(-1)!.time) : "暂无已收盘行情"}</dd></div>
+            <div><dt>回放游标（客户端时区）</dt><dd>{formatReplayCursor(stage.snapshot.cursor)}</dd></div>
             <div><dt>成交截止</dt><dd>{describeExecution(stage.snapshot.executionCursor)}</dd></div>
             <div><dt>留存时间</dt><dd>{snapshotDate(stage.snapshot.createdAt)}</dd></div>
             {stage.snapshot.hasSeenFuture && <div><dt>边界</dt><dd>已看过后续行情 · 复盘补记</dd></div>}

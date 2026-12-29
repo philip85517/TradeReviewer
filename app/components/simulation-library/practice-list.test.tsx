@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PracticeList } from './practice-list';
+import { PracticeList, PracticeSearch } from './practice-list';
 import { createMockReadPort } from '../../lib/simulation-library/mock-read-port';
 import type { PracticeQuery } from '../../lib/simulation-library/contracts';
 
@@ -9,6 +9,35 @@ const load = () => createMockReadPort('reference').readPracticePage(query, { sig
 afterEach(cleanup);
 
 describe('practice list controls', () => {
+  it('distinguishes an in-flight submitted query from a newer unsubmitted draft', () => {
+    const change = vi.fn();
+    const { rerender } = render(<PracticeSearch query={query} onQueryChange={change} onRefresh={() => {}} pending error="" />);
+    const input = screen.getByLabelText('搜索');
+    input.focus();
+    fireEvent.change(input, { target: { value: 'ZZZZNONE' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByText('查询中…')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'ZZZZNEW' } });
+    expect(screen.getByText('待查询 · 回车提交')).toBeInTheDocument();
+    rerender(<PracticeSearch query={{ ...query, search: 'ZZZZNONE' }} onQueryChange={change} onRefresh={() => {}} pending error="" />);
+    expect(input).toHaveValue('ZZZZNEW');
+    expect(screen.getByText('待查询 · 回车提交')).toBeInTheDocument();
+  });
+
+  it('exposes a failed submitted query as retryable without losing focus or text', () => {
+    const change = vi.fn();
+    const { rerender } = render(<PracticeSearch query={query} onQueryChange={change} onRefresh={() => {}} pending error="" />);
+    const input = screen.getByLabelText('搜索');
+    input.focus();
+    fireEvent.change(input, { target: { value: 'ZZZZNONE' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    rerender(<PracticeSearch query={query} onQueryChange={change} onRefresh={() => {}} error="读取失败" />);
+    expect(screen.getByText('查询失败 · 可重试')).toBeInTheDocument();
+    expect(input).toHaveValue('ZZZZNONE');
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(change).toHaveBeenCalledTimes(2);
+  });
   it('discloses the full long identity and still opens its exact key', async () => {
     const page = await load(); const row = page.rows[0]; const name = '超长证券名称用于验证完整身份和标的显示';
     const longRow = { ...row, instrument: { ...row.instrument, name } }; const open = vi.fn();
@@ -37,6 +66,16 @@ describe('practice list controls', () => {
     fireEvent.compositionEnd(input); fireEvent.keyDown(input, { key: 'Enter' });
     expect(change).toHaveBeenCalledTimes(1);
     expect(change).toHaveBeenCalledWith({ ...query, search: '茅台', pageIndex: 1 });
+  });
+  it('exposes an explicit query action and marks an unsubmitted draft', async () => {
+    const page = await load(); const change = vi.fn();
+    render(<PracticeList page={page} error="" onRefresh={() => {}} appliedQuery={query} onQueryChange={change} />);
+    const input = screen.getByLabelText('搜索');
+    fireEvent.change(input, { target: { value: 'ZZZZNONE' } });
+    expect(screen.getByText('待查询 · 回车提交')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '查询' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查询' }));
+    expect(change).toHaveBeenCalledWith({ ...query, search: 'ZZZZNONE', pageIndex: 1 });
   });
   it('clears only search while retaining scope and sorting', async () => {
     const page = await load(); const change = vi.fn(); const applied = { ...query, search: '茅台', sort: 'date-desc' as const, pageIndex: 2 };

@@ -3,7 +3,14 @@ import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-libra
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { SimulationLibrary } from './simulation-library';
 import { createMockReadPort } from '../../lib/simulation-library/mock-read-port';
-import type { PracticePage } from '../../lib/simulation-library/contracts';
+import { LibraryReadError, type PracticePage } from '../../lib/simulation-library/contracts';
+import { buildStatistics } from '../../lib/library-statistics';
+import { defaultStatistics } from '../../lib/navigation/statistics-selection';
+
+const mockStatistics = (selection = defaultStatistics) => ({
+  ...buildStatistics([], 'simulation', selection, { from: '2026-10-15', to: '2026-10-19' }),
+  snapshotVersion: 'mock-2026-10',
+});
 
 afterEach(cleanup);
 describe('preview port wiring', () => {
@@ -37,6 +44,147 @@ describe('preview port wiring', () => {
     expect(await screen.findAllByText(/新结果/)).toHaveLength(2);
     resolveOld(oldPage);
     await waitFor(() => expect(screen.getAllByText(/新结果/)).toHaveLength(2));
+  });
+
+  it('shows the pending list target while leaving the applied statistics recoverable', async () => {
+    const port = createMockReadPort('reference');
+    const originalPage = port.readPracticePage;
+    const originalStats = port.readStatistics;
+    let pageCalls = 0;
+    let resolveList!: (page: PracticePage) => void;
+    port.readStatistics = vi.fn(async (query, selection, context) => {
+      if (originalStats) return originalStats(query, selection, context);
+      return mockStatistics(selection);
+    });
+    port.readPracticePage = vi.fn(async (query, context) => {
+      const page = await originalPage(query, context);
+      if (++pageCalls === 2) return new Promise<PracticePage>(resolve => { resolveList = resolve; });
+      return page;
+    });
+    render(<SimulationLibrary port={port} initialLocation="" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '统计' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '统计' }));
+    await screen.findByLabelText('当前统计');
+
+    fireEvent.click(screen.getByRole('button', { name: '列表' }));
+    expect(screen.getByRole('button', { name: '列表' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('status')).toHaveTextContent('加载中');
+    expect(window.location.search).not.toContain('stats=rate');
+
+    await waitFor(() => expect(resolveList).toBeDefined());
+    const page = await originalPage(vi.mocked(port.readPracticePage).mock.calls[1][0], { signal: new AbortController().signal });
+    resolveList(page);
+    await waitFor(() => expect(document.getElementById('practice-row-A')).toBeTruthy());
+    expect(screen.getByRole('button', { name: '列表' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('ignores a stale list response after a rapid return to statistics', async () => {
+    const port = createMockReadPort('reference');
+    const originalPage = port.readPracticePage;
+    const originalStats = port.readStatistics;
+    let pageCalls = 0;
+    let resolveList!: (page: PracticePage) => void;
+    port.readStatistics = vi.fn(async (query, selection, context) => {
+      if (originalStats) return originalStats(query, selection, context);
+      return mockStatistics(selection);
+    });
+    port.readPracticePage = vi.fn(async (query, context) => {
+      const page = await originalPage(query, context);
+      if (++pageCalls === 2) return new Promise<PracticePage>(resolve => { resolveList = resolve; });
+      return page;
+    });
+    render(<SimulationLibrary port={port} initialLocation="" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '统计' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '统计' }));
+    await screen.findByLabelText('当前统计');
+    fireEvent.click(screen.getByRole('button', { name: '列表' }));
+    await waitFor(() => expect(resolveList).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: '统计' }));
+    expect(window.location.search).toContain('stats=rate');
+    await screen.findByLabelText('当前统计');
+
+    const stale = await originalPage(vi.mocked(port.readPracticePage).mock.calls[1][0], { signal: new AbortController().signal });
+    await act(async () => { resolveList(stale); });
+    expect(screen.getByLabelText('当前统计')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '统计' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('keeps statistics on a list failure and retries the failed list target', async () => {
+    const port = createMockReadPort('reference');
+    const originalPage = port.readPracticePage;
+    const originalStats = port.readStatistics;
+    let pageCalls = 0;
+    port.readStatistics = vi.fn(async (query, selection, context) => {
+      if (originalStats) return originalStats(query, selection, context);
+      return mockStatistics(selection);
+    });
+    port.readPracticePage = vi.fn(async (query, context) => {
+      if (++pageCalls === 2) throw new Error('列表读取失败');
+      return originalPage(query, context);
+    });
+    render(<SimulationLibrary port={port} initialLocation="" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '统计' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '统计' }));
+    await screen.findByLabelText('当前统计');
+    fireEvent.click(screen.getByRole('button', { name: '列表' }));
+    expect(await screen.findByText(/列表读取失败/)).toBeInTheDocument();
+    expect(screen.getByLabelText('当前统计')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重新打开列表' }));
+    await waitFor(() => expect(document.getElementById('practice-row-A')).toBeTruthy());
+    expect(screen.queryByLabelText('当前统计')).not.toBeInTheDocument();
+  });
+
+  it('offers an explicit reopen-list action for a non-retryable mode failure', async () => {
+    const port = createMockReadPort('reference');
+    const originalPage = port.readPracticePage;
+    const originalStats = port.readStatistics;
+    let pageCalls = 0;
+    port.readStatistics = vi.fn(async (query, selection, context) => {
+      if (originalStats) return originalStats(query, selection, context);
+      return mockStatistics(selection);
+    });
+    port.readPracticePage = vi.fn(async (query, context) => {
+      if (++pageCalls === 2) throw new LibraryReadError('contract', '错误响应格式无效', false);
+      return originalPage(query, context);
+    });
+    render(<SimulationLibrary port={port} initialLocation="" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '统计' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '统计' }));
+    await screen.findByLabelText('当前统计');
+    fireEvent.click(screen.getByRole('button', { name: '列表' }));
+    expect(await screen.findByText(/暂时无法读取数据，请重新打开/)).toBeInTheDocument();
+    expect(screen.getByText(/列表未打开，仍保留上次统计结果/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新打开列表' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    expect(window.location.search).toContain('stats=rate');
+    fireEvent.click(screen.getByRole('button', { name: '重新打开列表' }));
+    await waitFor(() => expect(document.getElementById('practice-row-A')).toBeTruthy());
+    expect(screen.queryByLabelText('当前统计')).not.toBeInTheDocument();
+  });
+
+  it('offers an explicit reopen-statistics action for a non-retryable mode failure', async () => {
+    const port = createMockReadPort('reference');
+    let statsCalls = 0;
+    let rejectFirst!: (error: Error) => void;
+    port.readStatistics = vi.fn(async (_query, selection) => {
+      statsCalls++;
+      if (statsCalls === 1) {
+        await new Promise<never>((_resolve, reject) => { rejectFirst = reject; });
+      }
+      return mockStatistics(selection);
+    });
+    render(<SimulationLibrary port={port} initialLocation="" />);
+    await waitFor(() => expect(document.getElementById('practice-row-A')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '统计' }));
+    await waitFor(() => expect(rejectFirst).toBeDefined());
+    rejectFirst(new LibraryReadError('contract', '错误响应格式无效', false));
+    expect(await screen.findByText(/暂时无法读取数据，请重新打开/)).toBeInTheDocument();
+    expect(screen.getByText(/统计未打开，仍保留上次列表结果/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新打开统计' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重新打开统计' }));
+    await screen.findByLabelText('当前统计');
+    expect(statsCalls).toBe(2);
   });
 });
 

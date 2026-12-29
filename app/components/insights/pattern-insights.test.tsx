@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { InsightEpisodeFact } from "../../lib/insights/episode-facts";
+import type { InsightEpisodeExclusion, InsightEpisodeFact } from "../../lib/insights/episode-facts";
 import type {
   PatternInsight,
   PatternInsightReport,
@@ -187,6 +187,53 @@ describe("PatternInsights", () => {
     expect(screen.getByRole("button", { name: /查看回合 开放持仓股票/ })).toHaveAttribute("data-insight-target", "episode-open");
   });
 
+  it("jumps to exclusion details with Enter and restores focus to the sample explanation", async () => {
+    const user = userEvent.setup();
+    const onOpenEpisode = vi.fn();
+    const excluded: InsightEpisodeExclusion = {
+      episodeId: "episode-missing",
+      instrumentId: "US:MISSING",
+      instrumentName: "缺失数据股票",
+      startedAt: "2025-07-01T15:00:00Z",
+      endedAt: "2025-07-02T15:00:00Z",
+      reason: "missing-comparison-metric",
+      reasonLabel: "缺失成本基础",
+    };
+    render(
+      <PatternInsights
+        report={report({
+          sampleChain: {
+            rangeCount: 3,
+            eligibleCount: 2,
+            excludedCount: 2,
+            eligibleEpisodeIds: ["episode-win", "episode-loss"],
+            excluded: [
+              excluded,
+              { ...excluded, reason: "ipo-cost-incomplete", reasonLabel: "缺失持有时长" },
+            ],
+          },
+        })}
+        facts={facts}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={onOpenEpisode}
+      />,
+    );
+
+    const sampleLink = screen.getByRole("button", { name: "查看排除明细" });
+    sampleLink.focus();
+    await user.keyboard("{Enter}");
+    expect(document.querySelector("[data-insight-exclusion]")).toHaveFocus();
+    const returnButton = screen.getByRole("button", { name: "返回样本说明" });
+    await user.click(returnButton);
+    expect(sampleLink).toHaveFocus();
+    expect(screen.getByText(/缺失成本基础 1 个回合 · 缺失持有时长 1 个回合/)).toBeVisible();
+    expect(returnButton).toBeInTheDocument();
+  });
+
   it.each([
     ["r-multiple", "净盈亏 ÷ 计划风险金额"],
     ["return-percent", "净盈亏 ÷ 累计开仓金额"],
@@ -246,7 +293,7 @@ describe("PatternInsights", () => {
     expect(screen.getByText(/盈利侧：可可靠分类/)).toBeInTheDocument();
 
     await user.click(screen.getByText(/大赚 · 1 笔/));
-    await user.click(screen.getByRole("button", { name: "查看大赚 小鹏汽车 XPEV" }));
+    await user.click(screen.getByRole("button", { name: /查看大赚 小鹏汽车 XPEV，2025-01-02 23:00，收益 2%/ }));
     expect(onOpenEpisode).toHaveBeenCalledWith("US:XPEV", "episode-win");
   });
 
@@ -301,7 +348,9 @@ describe("PatternInsights", () => {
     expect(screen.queryByRole("region", { name: "新股来源拆分" })).not.toBeInTheDocument();
 
     await user.click(screen.getByText(/查看未知市场交易回合/));
-    await user.click(screen.getByRole("button", { name: "查看未知市场 盈利五" }));
+    await user.click(screen.getByRole("button", {
+      name: "查看未知市场 盈利五 P5，2025-01-02 23:00，收益 5%",
+    }));
     expect(onOpenEpisode).toHaveBeenCalledWith("US:P5", "profit-5");
   });
 
@@ -325,6 +374,39 @@ describe("PatternInsights", () => {
     const odds = screen.getByText("赔率", { selector: "dt" }).parentElement;
     expect(odds).toHaveTextContent("赔率—");
     expect(odds).not.toHaveTextContent("赔率0");
+  });
+
+  it("distinguishes same-day distribution rows with stable ordinals", async () => {
+    const user = userEvent.setup();
+    const duplicateDayFacts = [
+      fact("profit-1", "盈利一", "P1", "1"),
+      fact("profit-2", "盈利二", "P2", "2"),
+      fact("profit-3", "盈利三", "P3", "3"),
+      fact("profit-4", "盈利四", "P4", "4"),
+      fact("loss-1", "亏损一", "L1", "-1"),
+      fact("loss-2", "亏损二", "L2", "-2"),
+      fact("loss-3", "亏损三", "L3", "-3"),
+      fact("loss-4", "亏损四", "L4", "-4"),
+    ];
+    render(
+      <PatternInsights
+        report={report({ outcomeStructure: buildOutcomeStructureReport(duplicateDayFacts, []) })}
+        facts={duplicateDayFacts}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByText(/大赚 · 2 笔/));
+    const largeProfitRows = screen.getAllByRole("button", { name: /查看大赚/ });
+    expect(largeProfitRows.map(row => row.getAttribute("aria-label"))).toEqual([
+      "查看大赚 盈利三 P3，2025-01-02 23:00 · 第1笔，收益 3%",
+      "查看大赚 盈利四 P4，2025-01-02 23:00 · 第2笔，收益 4%",
+    ]);
   });
 
   it("keeps segmented choices scoped and supports keyboard focus without committing", async () => {
@@ -404,6 +486,7 @@ describe("PatternInsights", () => {
     expect(screen.getByText("基准 0.6R")).toBeInTheDocument();
     expect(screen.getByText("胜率 60%")).toBeInTheDocument();
     expect(screen.getByText("净盈亏 币种未知 +850")).toBeInTheDocument();
+    expect(screen.getByText("金额覆盖：标签样本 5 · 币种未知 原币")).toBeInTheDocument();
     expect(screen.getByText("MFE 8%")).toBeInTheDocument();
     expect(screen.getByText("MAE -3%")).toBeInTheDocument();
     expect(screen.getByText("回吐 2%")).toBeInTheDocument();
@@ -426,6 +509,54 @@ describe("PatternInsights", () => {
       "episode-win",
     );
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("marks the three evidence groups and disambiguates same-name same-day episodes", async () => {
+    const user = userEvent.setup();
+    const duplicateFacts = [
+      fact("same-1", "同名标的", "SAME", "1", {
+        startedAt: "2025-01-02T15:00:00Z",
+        endedAt: "2025-01-05T15:00:00Z",
+      }),
+      fact("same-2", "同名标的", "SAME", "2", {
+        startedAt: "2025-01-02T18:00:00Z",
+        endedAt: "2025-01-05T18:00:00Z",
+      }),
+    ];
+    render(
+      <PatternInsights
+        report={report({
+          formalInsights: [insight({
+            evidenceEpisodeIds: ["same-1", "same-2"],
+            counterexampleEpisodeIds: [],
+            baselineEpisodeIds: [],
+          })],
+        })}
+        facts={duplicateFacts}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+
+    const card = document.querySelector('[data-insight-card="tag:breakout"]');
+    expect(card).not.toBeNull();
+    const groups = card?.querySelectorAll(".insight-evidence-grid > details") ?? [];
+    expect(groups).toHaveLength(3);
+    expect(Array.from(groups).map((group) => group.getAttribute("data-insight-group"))).toEqual([
+      "evidence",
+      "counterexamples",
+      "baseline",
+    ]);
+    await user.click(screen.getByText("证据交易（2）"));
+    const rows = screen.getAllByRole("button", { name: /查看证据 同名标的 SAME/ });
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+      expect.stringContaining("第1个回合"),
+      expect.stringContaining("第2个回合"),
+    ]);
   });
 
   it("shows unavailable path aggregates as unknown rather than zero", () => {
@@ -453,7 +584,34 @@ describe("PatternInsights", () => {
     expect(screen.getByText("MFE —")).toBeInTheDocument();
     expect(screen.getByText("MAE —")).toBeInTheDocument();
     expect(screen.getByText("回吐 —")).toBeInTheDocument();
-    expect(screen.getByText("路径样本 0 / 5 · 日线不完整")).toBeInTheDocument();
+    expect(screen.getByText("路径样本 0 / 5 个标签样本 · 日线不完整")).toBeInTheDocument();
+  });
+
+  it("labels an incomplete path as loading while daily candles are hydrating", () => {
+    render(
+      <PatternInsights
+        report={report({
+          formalInsights: [insight({
+            pathSampleCount: 0,
+            medianMfePercent: null,
+            medianMaePercent: null,
+            medianGivebackPercent: null,
+          })],
+          excluded: [],
+        })}
+        facts={facts}
+        suggestions={[]}
+        episodeContexts={{}}
+        onConfirmSuggestion={vi.fn()}
+        onEditSuggestion={vi.fn()}
+        onRejectSuggestion={vi.fn()}
+        onOpenEpisode={vi.fn()}
+        pathDataState="loading"
+      />,
+    );
+
+    expect(screen.getByText("路径样本 0 / 5 个标签样本 · 正在核对日线")).toBeInTheDocument();
+    expect(screen.queryByText("路径样本 0 / 5 个标签样本 · 日线不完整")).not.toBeInTheDocument();
   });
 
   it("filters categories and labels early-only data without promoting it", async () => {

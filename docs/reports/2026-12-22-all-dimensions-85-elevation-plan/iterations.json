@@ -944,6 +944,573 @@
       "threshold": 48,
       "protected": false,
       "closed_at": 75
+    },
+    "窄屏交易库策略错误禁用": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "1039 与 1040 往返",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 76
+    },
+    "数据健康覆盖原因首次可操作": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "1280 同库各三次中位，实盘全范围",
+      "threshold": 1000,
+      "protected": false,
+      "closed_at": 76
+    },
+    "快照截止时区误标": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "FB 同一快照双时区",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 76
+    },
+    "模拟列表慢切刷新回退": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "1080、1440 延迟 900 ms 后 420 ms 刷新",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 76
+    },
+    "搜索框未说明结果尚未更新": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "实盘延后读取与模拟键入后等待 2650 ms",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 77
+    },
+    "非重试部分可用项缺逐只说明": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "只",
+      "sample": "238 个已导入标的，15 个有根数，2 个仅有缺口状态",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 77
+    },
+    "更新失败首层只见技术报错": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "设置保留旧报价的 503 场景",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 77
+    },
+    "阶段金额卡未列明确有效分母": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "港币交易 20 回合仅 18 笔纳入，卡内列 18/20",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 78
+    },
+    "刷新后检查栏落回概览": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "轮动样本 1280 的调仓记录和统计指标，日期及运行不变",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 78
+    },
+    "切年无预告及无法还原": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "近三月和自定义跨年区间两类均核对预告、恢复后四卡及焦点",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 79
+    },
+    "首页快捷期间横向超出": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "px",
+      "sample": "390×844 根宽 422 修复至不超视口，另测 360 和 412",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 79
+    },
+    "FB 进入复盘至可用中位": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "同服务静态包轮换 ABBAAB 及反序，每版六次。长任务中位 339 到 271 ms，画线 P95 中位 34 ms 不变",
+      "threshold": 20,
+      "protected": false,
+      "closed_at": 80
+    },
+    "主入口缺少队列起点说明": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "1080、1280、1440 下默认、勾选、反序、搜索的预告及实际进入标的核对",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 80
+    },
+    "review_preentry_disclosure": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "次",
+      "sample": "1280 同库模拟导入后从交易库开始黄金 ETF 复盘，稳定入场前出现详情的次数",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 81
+    },
+    "analysis_switch_peak_ms": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "1280×800 单独运行，USD 323 样本首轮范围、原币、模式三操作中最长任务峰值。",
+      "threshold": 50,
+      "protected": false,
+      "closed_at": 82
+    },
+    "home_quote_mixed_frames": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "帧",
+      "sample": "1280 主宽首页全缺与部分报价两态，同一帧上下市值混用数据的次数，仅衡量夹具。",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 83
+    },
+    "chart_ma_date_mismatch": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280×800 FB 三根历史柱与推进后指向上一柱，共四次图例日期错配。",
+      "threshold": 1,
+      "protected": false,
+      "closed_at": 84
+    },
+    "replay_crosshair_ma_axis_widths": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "FB 3 月 20 日三档横线与轴签价格错配",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 85
+    },
+    "home_period_missing_end_explanation": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "相同三个月，三个桌面宽度检查总额未知、88 个可计算日与图上说明。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 86
+    },
+    "plan_legend_focus_overlap": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280 同态输入 87.16 后制造保存失败，检查均线与价签交集和初始止损焦点框遮挡。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 87
+    },
+    "path_premature_missing": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "帧",
+      "sample": "1280 真实存储暂扣响应，检查初始与部分返回两帧是否提前宣称日线缺失。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 88
+    },
+    "narrow_strategy_return": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "固定 1039 宽，Enter 后策略导航不可见以及浏览器后退后原链接未回焦，两项分别检验。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 89
+    },
+    "home_precision_overlong": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280 黄金 ETF 两处成本与单日曲线聚焦直接透出长小数",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 90
+    },
+    "plan_precision_long_titles": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280 FB 计划非整除回报比的两处原生长提示",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 90
+    },
+    "plan_line_over_ma": {
+      "priority": 1,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "1080、1280、1440 同一回合核对穿过数字的虚线",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 91
+    },
+    "csv_focus_outside_preview": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "次",
+      "sample": "1280 同一有效文件选完后焦点是否留在外部按钮",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 92
+    },
+    "search_symbol_behind_substring": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "次",
+      "sample": "数据入口输入 fB 后第一项不是 FB 的次数",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 93
+    },
+    "fill_currency_context_missing": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280 同态切换后缺少可见计价范围说明",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 94
+    },
+    "retry_focus_leaves_plan": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "1280 与 1080 两档保存失败重试成功，初始止损焦点落到工具栏",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 95
+    },
+    "holding_amount_false_zero": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "格",
+      "sample": "1280 持仓极小负值 −10⁻¹⁸ 常驻格误读为零",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 95
+    },
+    "expanded_detail_overlap": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "档",
+      "sample": "360、390、600、601、900 成本原值覆盖市值或浮盈字段",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 95
+    },
+    "expanded_curve_overlap": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "390 曲线展开金额遮挡图形",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 95
+    },
+    "plan_retry_keyboard_steps": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "步",
+      "sample": "同一草稿失败后从初始止损到重试，旧路径反向 Tab，现路径 Tab。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 96
+    },
+    "plan_drag_escape_editor": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "次",
+      "sample": "在真实图上拖动按 Esc 再松手，意外打开价格编辑器的次数。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 96
+    },
+    "plan_badge_collision": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280 宽推进至 FB 首买时成交和计划文字的边界相交数。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 96
+    },
+    "summary_evidence_distance": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "px",
+      "sample": "1280 证据复选框到对应按钮的左边缘距离",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 97
+    },
+    "summary_save_hidden": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "同视口模拟失败后意见字段滚出屏幕",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 97
+    },
+    "summary_us_switch": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "改美元至双帧，旧单例与新三次中位",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 97
+    },
+    "patterns_peak_framegap": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "切模式最大帧间隔，旧单例与新三次中位，切换总耗时仍有波动",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 97
+    },
+    "health_report_ready": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "本地数据健康至完整就绪，各三次中位",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 97
+    },
+    "draft_field_mislabel": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "读屏名称把整份草稿的重试描述成单字段",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 97
+    },
+    "summary_return_collapse": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280×800，USD 第 80 行进入复盘返回，列表收起或焦点丢失。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 98
+    },
+    "bin_header_displacement": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "1280×800 首个区间展开，第二个区间标题被推至底端。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 99
+    },
+    "bin_identity_missing": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "条",
+      "sample": "小亏桶连续三笔 Netflix 无可见时间标识。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 99
+    },
+    "holding_title_clip": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "390×844 黄金 ETF 持仓详情标题裁切。",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 100
+    },
+    "patterns_all_ready": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "1280×800 USD 原币 323 笔，首切至散点与直方图可见后双帧，三个独立上下文。",
+      "threshold": 40,
+      "protected": true,
+      "closed_at": 100
+    },
+    "summary_503_false_cause": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "同一 503 被误报为可能并发冲突",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 101
+    },
+    "summary_conflict_movement": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "px",
+      "sample": "1280 宽，首版改动到最终版，真实 409 冲突时按钮位移",
+      "threshold": 5,
+      "protected": true,
+      "closed_at": 101
+    },
+    "home_missing_ambiguity": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "同一首页 503 无缺项说明",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 102
+    },
+    "home_narrow_warning_crop": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "px",
+      "sample": "首版至最终版 390 宽受控失败时提示的滚动差",
+      "threshold": 5,
+      "protected": true,
+      "closed_at": 102
+    },
+    "home_range_warning_crop": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "px",
+      "sample": "第二版至最终版 1080 宽有限日期范围、补齐一项后提示滚动差",
+      "threshold": 5,
+      "protected": true,
+      "closed_at": 102
+    },
+    "health_daily_array_read": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "同一快照，四对交替，点击到明细全部可用双帧，中位四舍五入",
+      "threshold": 100,
+      "protected": true,
+      "closed_at": 103
+    },
+    "market_empty_first": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "同一港股范围，首组是否无关且为空",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 104
+    },
+    "summary_indistinct_actions": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "个",
+      "sample": "同一美元范围，323 个证据按钮中与其他按钮重名的数量",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 104
+    },
+    "sim_stats_return": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "每请求延迟 900ms，120ms 间隔快速切换四次，最终一次列表点击至四行可见和双帧的中位数，取整",
+      "threshold": 500,
+      "protected": true,
+      "closed_at": 105
+    },
+    "health_main_thread": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "ms",
+      "sample": "相同 30 批 238 标的，预热后 AB BA BA AB，点击后最长任务的中位数，取整",
+      "threshold": 30,
+      "protected": true,
+      "closed_at": 105
+    },
+    "market_duplicate_names": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "个",
+      "sample": "港股范围内 15 个回合，华虹三项展开按钮原本同名",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 105
+    },
+    "d106-middle-axis": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "个视宽",
+      "sample": "AMD 第 39 点四宽中间屏指标与刻度缺失",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 106
+    },
+    "d106-pnl-ambiguous": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "个重复名",
+      "sample": "美元 323 笔贡献入口，总数减可区分名称数",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 106
+    },
+    "d106-reasons": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "港股 20 回合样本差额需到页底查明",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 106
+    },
+    "f107-draft": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "列表慢查询叠加待提交提示",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 107
+    },
+    "g107-edge": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "交易盈亏可信度明细末组失焦",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 107
+    },
+    "d107-dates": {
+      "priority": 2,
+      "direction": "lower",
+      "unit": "处",
+      "sample": "390 宽贡献回合日期拆行",
+      "threshold": 1,
+      "protected": true,
+      "closed_at": 107
     }
   },
   "rounds": [
@@ -1819,6 +2386,545 @@
         }
       },
       "outcome": "复盘版本提示、队列临时选择、设置和策略键盘焦点、数据页切签及行情原文。产品体验和性能预算独立记录。"
+    },
+    {
+      "round": 76,
+      "acceptance": "accepted/R76.md",
+      "metrics": {
+        "窄屏交易库策略错误禁用": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "数据健康覆盖原因首次可操作": {
+          "before": 5350,
+          "after": 2382,
+          "status": "comparable"
+        },
+        "快照截止时区误标": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "模拟列表慢切刷新回退": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "四项 P1 按票复验。策略可跨断点进入，健康页原因可操作中位 2.38 秒，快照分列收盘和游标，慢切列表刷新可恢复。"
+    },
+    {
+      "round": 77,
+      "acceptance": "accepted/R77.md",
+      "metrics": {
+        "搜索框未说明结果尚未更新": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "非重试部分可用项缺逐只说明": {
+          "before": 17,
+          "after": 0,
+          "status": "comparable"
+        },
+        "更新失败首层只见技术报错": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "实盘慢搜索与模拟待提交可辨认。24 只部分可用中标明 7 只可重试、另 17 只的原因，首页列明小计分母。汇率按旧值可用情况解释更新失败。"
+    },
+    {
+      "round": 78,
+      "acceptance": "accepted/R78.md",
+      "metrics": {
+        "阶段金额卡未列明确有效分母": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "刷新后检查栏落回概览": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "分析金额就近显示币种、有效样本与标签覆盖。调仓与统计按运行保留刷新前选择，撤回跨日误判。"
+    },
+    {
+      "round": 79,
+      "acceptance": "accepted/R79.md",
+      "metrics": {
+        "切年无预告及无法还原": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "首页快捷期间横向超出": {
+          "before": 32,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "切年说明联动并可恢复。手机宽度下日期与图表分行，历史层级复核撤回误报并补直接往返测试。"
+    },
+    {
+      "round": 80,
+      "acceptance": "accepted/R80.md",
+      "metrics": {
+        "FB 进入复盘至可用中位": {
+          "before": 1042,
+          "after": 946,
+          "status": "comparable"
+        },
+        "主入口缺少队列起点说明": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "FB 截止与画布可用中位缩短 96 ms。待复盘首项、数量单位、顺序与指定入队区分，三档实测与预告匹配。"
+    },
+    {
+      "round": 81,
+      "acceptance": "accepted/R81.md",
+      "metrics": {
+        "review_preentry_disclosure": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "跨页导入后留在交易库确认并复核同一回合，阻止提前打开标的详情。"
+    },
+    {
+      "round": 82,
+      "acceptance": "accepted/R82.md",
+      "metrics": {
+        "analysis_switch_peak_ms": {
+          "before": 846,
+          "after": 209,
+          "status": "comparable"
+        }
+      },
+      "outcome": "323 样本分析切换降低主线程开销，保留高负载波动记录。"
+    },
+    {
+      "round": 83,
+      "acceptance": "accepted/R83.md",
+      "metrics": {
+        "home_quote_mixed_frames": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "首页市值原矛盾源于巡检混用两版数据。改为整份聚合回放，三种覆盖状态上下市值相符。"
+    },
+    {
+      "round": 84,
+      "acceptance": "accepted/R84.md",
+      "metrics": {
+        "chart_ma_date_mismatch": {
+          "before": 4,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "回放十字线均线跟随所指日期，移出恢复截止。三档宽度 33 个状态与日线复算相符。"
+    },
+    {
+      "round": 85,
+      "acceptance": "accepted/R85.md",
+      "metrics": {
+        "replay_crosshair_ma_axis_widths": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "FB 复盘开启均线后，十字横线与蓝签使用同一吸附价格，关闭均线后保留价格避让。"
+    },
+    {
+      "round": 86,
+      "acceptance": "accepted/R86.md",
+      "metrics": {
+        "home_period_missing_end_explanation": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "首页在总额未知时标明曲线的日期数和累计起点，另验 390 窄屏。"
+    },
+    {
+      "round": 87,
+      "acceptance": "accepted/R87.md",
+      "metrics": {
+        "plan_legend_focus_overlap": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "复盘计划价签避开均线图例，Tab 后初始止损整框可见，异常保存可重试。"
+    },
+    {
+      "round": 88,
+      "acceptance": "accepted/R88.md",
+      "metrics": {
+        "path_premature_missing": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "模式分析区分日线读取中、读取失败和已读缺失，逐卡注明路径样本分母。"
+    },
+    {
+      "round": 89,
+      "acceptance": "accepted/R89.md",
+      "metrics": {
+        "narrow_strategy_return": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "策略页在窄屏保留导航，交易库内嵌链接返回时恢复焦点。"
+    },
+    {
+      "round": 90,
+      "acceptance": "accepted/R90.md",
+      "metrics": {
+        "home_precision_overlong": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        },
+        "plan_precision_long_titles": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "R90 用户补充 #28，持仓、曲线和复盘默认读数收短，保留主动查原数。"
+    },
+    {
+      "round": 91,
+      "acceptance": "accepted/R91.md",
+      "metrics": {
+        "plan_line_over_ma": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "复盘计划虚线避开均线数字，保留线价与拖动。"
+    },
+    {
+      "round": 92,
+      "acceptance": "accepted/R92.md",
+      "metrics": {
+        "csv_focus_outside_preview": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "CSV 预览首焦进入取消，支持键盘更换、退出和导入。"
+    },
+    {
+      "round": 93,
+      "acceptance": "accepted/R93.md",
+      "metrics": {
+        "search_symbol_behind_substring": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "全局搜索优先精确匹配当前股票代码。"
+    },
+    {
+      "round": 94,
+      "acceptance": "accepted/R94.md",
+      "metrics": {
+        "fill_currency_context_missing": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "成交表说明参考折算和成交原币的区别。"
+    },
+    {
+      "round": 95,
+      "acceptance": "accepted/R95.md",
+      "metrics": {
+        "retry_focus_leaves_plan": {
+          "before": 2,
+          "after": 0,
+          "status": "comparable"
+        },
+        "holding_amount_false_zero": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "expanded_detail_overlap": {
+          "before": 5,
+          "after": 0,
+          "status": "comparable"
+        },
+        "expanded_curve_overlap": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "重试后恢复计划字段，区分小额与零，窄屏展开原值避开相邻字段和曲线。"
+    },
+    {
+      "round": 96,
+      "acceptance": "accepted/R96.md",
+      "metrics": {
+        "plan_retry_keyboard_steps": {
+          "before": 41,
+          "after": 1,
+          "status": "comparable"
+        },
+        "plan_drag_escape_editor": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "plan_badge_collision": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "复盘计划出错后就近重试，拖动撤销不再打开编辑，成交标签避开计划价签。"
+    },
+    {
+      "round": 97,
+      "acceptance": "accepted/R97.md",
+      "metrics": {
+        "summary_evidence_distance": {
+          "before": 1077,
+          "after": 330,
+          "status": "comparable"
+        },
+        "summary_save_hidden": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "summary_us_switch": {
+          "before": 283,
+          "after": 48,
+          "status": "comparable"
+        },
+        "patterns_peak_framegap": {
+          "before": 250,
+          "after": 83,
+          "status": "comparable"
+        },
+        "health_report_ready": {
+          "before": 1916,
+          "after": 1731,
+          "status": "comparable"
+        },
+        "draft_field_mislabel": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "总结保存和证据就近排布，模式分析展开后可原位返回，减少重复计算，明确重试保存整份复盘草稿。"
+    },
+    {
+      "round": 98,
+      "acceptance": "accepted/R98.md",
+      "metrics": {
+        "summary_return_collapse": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "阶段总结从回合返回后恢复证据、勾选、焦点与行位置。"
+    },
+    {
+      "round": 99,
+      "acceptance": "accepted/R99.md",
+      "metrics": {
+        "bin_header_displacement": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "bin_identity_missing": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "区间和分类逐笔显示代码、开仓时间与收益，展开对齐并恢复组内浏览位置。"
+    },
+    {
+      "round": 100,
+      "acceptance": "accepted/R100.md",
+      "metrics": {
+        "holding_title_clip": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "patterns_all_ready": {
+          "before": 557,
+          "after": 443,
+          "status": "comparable"
+        }
+      },
+      "outcome": "持仓窄屏标题裁切消除，分析页 323 笔模式切换完整显示中位从 557 降至 443 ms，结果一致。"
+    },
+    {
+      "round": 101,
+      "acceptance": "accepted/R101.md",
+      "metrics": {
+        "summary_503_false_cause": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "summary_conflict_movement": {
+          "before": 12,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "阶段总结按实际保存结果提示恢复操作，明确草稿只留在当前页，固定反馈位置。"
+    },
+    {
+      "round": 102,
+      "acceptance": "accepted/R102.md",
+      "metrics": {
+        "home_missing_ambiguity": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "home_narrow_warning_crop": {
+          "before": 10,
+          "after": 0,
+          "status": "comparable"
+        },
+        "home_range_warning_crop": {
+          "before": 6,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "首页修复反馈列明已知缺价数，区分人工核对项，保留修复范围及重试提示，长文案不再截断。"
+    },
+    {
+      "round": 103,
+      "acceptance": "accepted/R103.md",
+      "metrics": {
+        "health_daily_array_read": {
+          "before": 2122,
+          "after": 1605,
+          "status": "comparable"
+        }
+      },
+      "outcome": "数据健康页减少日线逐行对象转换，四组交替中位缩短 517 ms，日线、覆盖与五类分页一致，仍有长任务。"
+    },
+    {
+      "round": 104,
+      "acceptance": "accepted/R104.md",
+      "metrics": {
+        "market_empty_first": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "summary_indistinct_actions": {
+          "before": 323,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "分析页单市场先展示有样本的市场，区分长名单入口，修正窄屏两处复盘返回位置。"
+    },
+    {
+      "round": 105,
+      "acceptance": "accepted/R105.md",
+      "metrics": {
+        "sim_stats_return": {
+          "before": 2382,
+          "after": 1367,
+          "status": "comparable"
+        },
+        "health_main_thread": {
+          "before": 147,
+          "after": 92,
+          "status": "comparable"
+        },
+        "market_duplicate_names": {
+          "before": 3,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "模拟盘快速切回列表省去重复请求，数据健康页减少末段阻塞，点图测宽限定在子组件，并补市场同名按钮识别。"
+    },
+    {
+      "round": 106,
+      "acceptance": "accepted/R106.md",
+      "metrics": {
+        "d106-middle-axis": {
+          "before": 4,
+          "after": 0,
+          "status": "comparable"
+        },
+        "d106-pnl-ambiguous": {
+          "before": 267,
+          "after": 0,
+          "status": "comparable"
+        },
+        "d106-reasons": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "分析页密集点图保留指标与标尺，分布、贡献可分辨同名回合。总结和模式分析说明样本差异，可定位明细并返回。"
+    },
+    {
+      "round": 107,
+      "acceptance": "accepted/R107.md",
+      "metrics": {
+        "f107-draft": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "g107-edge": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        },
+        "d107-dates": {
+          "before": 1,
+          "after": 0,
+          "status": "comparable"
+        }
+      },
+      "outcome": "模拟盘区分提交、草稿和失败，数据健康页翻到首末组保留焦点。贡献日期和分类可读性复验通过。并发主线程未达标，#54 继续处理。"
     }
   ],
   "reviews": {
@@ -1830,6 +2936,13 @@
     "55": "REVIEW-R51-R55.md",
     "60": "REVIEW-R56-R60.md",
     "65": "REVIEW-R61-R65.md",
-    "70": "REVIEW-R66-R70.md"
+    "70": "REVIEW-R66-R70.md",
+    "75": "REVIEW-R71-R75.md",
+    "80": "REVIEW-R76-R80.md",
+    "85": "REVIEW-R81-R85.md",
+    "90": "REVIEW-R86-R90.md",
+    "95": "REVIEW-R91-R95.md",
+    "100": "REVIEW-R96-R100.md",
+    "105": "REVIEW-R101-R105.md"
   }
 }

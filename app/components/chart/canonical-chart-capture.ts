@@ -553,6 +553,26 @@ export function cursorBadge(anchor: number, height: number, spacing: number, fix
     return { y: Math.round(Math.max(half, Math.min(height - half, anchor))), half, inPlot: true };
 }
 
+/** Pick the same nearest plotted price used by the crosshair magnet. */
+export function nearestCursorCoordinate(
+    pointer: number,
+    prices: readonly number[],
+    toCoordinate: (price: number) => number | null,
+) {
+    let nearest: number | null = null;
+    let distance = Infinity;
+    for (const price of prices) {
+        const coordinate = toCoordinate(price);
+        if (coordinate === null || !Number.isFinite(coordinate)) continue;
+        const nextDistance = Math.abs(coordinate - pointer);
+        if (nextDistance < distance) {
+            nearest = coordinate;
+            distance = nextDistance;
+        }
+    }
+    return nearest;
+}
+
 /** One native axis layout per chart, including the independent 2x capture. */
 export function createReplayPlot(
     library: Pick<typeof import('lightweight-charts'), 'createChartEx' | 'defaultHorzScaleBehavior' | 'CandlestickSeries' | 'customSeriesDefaultOptions'>,
@@ -711,23 +731,23 @@ export function createReplayPlot(
     };
     const timeViews: IPrimitivePaneView[] = [{ zOrder: () => 'top', renderer: () => timeMask }];
     series.attachPrimitive?.({ priceAxisViews, paneViews: () => paneViews, priceAxisPaneViews: () => views, timeAxisPaneViews: () => timeViews });
-    function moveCursor(event: MouseEventParams<Time>) {
+    function moveCursor(event: MouseEventParams<Time>, movingAverageSeries: readonly ISeriesApi<'Line'>[] = []) {
         time = event.point ? event.time : undefined;
         cursor = event.point?.y ?? null;
         if (cursor === null) return;
-        // MagnetOHLC emits the raw pointer. Snap to the same revealed candle
-        // and tie order as the chart, leaving whitespace at its pointer value.
+        // MagnetOHLC emits the raw pointer. Snap to the same revealed value
+        // candidates as the chart. This includes visible line series such as
+        // moving averages, which the SDK also considers when magnetizing.
         const bar = event.seriesData.get(series);
-        if (!bar || !('close' in bar)) return;
         const pointer = cursor;
-        let distance = Infinity;
-        for (const price of [bar.open, bar.high, bar.low, bar.close]) {
-            const y = series.priceToCoordinate(price);
-            if (y !== null && Math.abs(y - pointer) < distance) {
-                cursor = y;
-                distance = Math.abs(y - pointer);
-            }
+        const candidates: number[] = [];
+        if (bar && 'close' in bar) candidates.push(bar.open, bar.high, bar.low, bar.close);
+        for (const line of movingAverageSeries) {
+            const value = event.seriesData.get(line);
+            if (value && 'value' in value && typeof value.value === 'number') candidates.push(value.value);
         }
+        const snapped = nearestCursorCoordinate(pointer, candidates, price => series.priceToCoordinate(price));
+        if (snapped !== null) cursor = snapped;
     }
     return { chart, series, moveCursor };
 }

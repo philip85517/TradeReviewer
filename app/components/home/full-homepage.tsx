@@ -2,7 +2,7 @@
 import { previewReturn } from '../../lib/navigation/library-preview-bridge';
 import {useEffect,useLayoutEffect,useRef,useState,useCallback,useMemo,useSyncExternalStore} from 'react';
 import {useRoomShell, type Room} from '../shell/app-shell';
-import {missingReasonText} from './missing-reasons';
+import {missingDetailText,missingReasonText} from './missing-reasons';
 import {LinkedRoomRail} from '../room-navigation';
 import type {Period} from './display-contract';
 import {catalogIdentity} from './display-contract';
@@ -239,6 +239,20 @@ export function FullHomepage() {
  },[result]);
  const missingReasons=result?[...result.core.reasons,...result.history.coverage.reasons,...result.contribution.coverage.reasons]:[];
  const missingText=missingReasonText(missingReasons);
+ const missingPartial = result?.core.metrics.currentMarketValue.partial;
+ const missingDetail = missingPartial
+  ? missingDetailText(
+    missingPartial.missing,
+    Math.max(0, missingPartial.coverage.total - missingPartial.coverage.available),
+    missingReasons,
+   )
+  : '';
+ const failureText = error
+  ? (/503|服务暂不可用|unavailable|temporar/i.test(error) ? '服务暂不可用' : /超时|timeout/i.test(error) ? '读取超时' : '读取失败')
+  : '';
+ const readStatusText = error
+  ? `${view?'新选择未应用，仍显示原范围。':''}${failureText}，请稍后重试。`
+  : [state.repairMessage, missingText ? `${missingDetail || '仍缺' + missingText}。未知值不计作零。` : ''].filter(Boolean).join('。');
  const canLocateRepair=!!view&&!!missingText&&!pending&&!state.repairing;
  const locateRepair=useCallback(()=>{
   requestAnimationFrame(()=>{
@@ -270,7 +284,7 @@ export function FullHomepage() {
         {view?<MetricCards view={view} status={{kind:'ready'}} onLocateRepair={canLocateRepair?locateRepair:undefined}/>:<MetricCards view={null} placeholderCurrency="CNY" status={pending?{kind:'pending',reason:'读取中'}:{kind:'error',reason:unavailableReason!}}/>}
         <FullCalendarPanel {...calendar} active={!!result&&calendar.active} pending={pending||calendar.pending}
           period={request.period} today={today} allRange={view?.dataRange??null} onPeriod={applyPeriod}>
-          <PerformanceChart chartRef={chartRef} interactionKey={JSON.stringify([request.market,request.accountId,request.period,request.filters])} series={view?.series??null} reportCurrency="CNY" onOpenDateTrades={(date,trigger,gap)=>openLibrary(trigger,undefined,date,gap)} unavailableReason={!view?(pending?'图表加载中…':'首页尚未就绪，图表暂不可用'):undefined}/>
+          <PerformanceChart chartRef={chartRef} interactionKey={JSON.stringify([request.market,request.accountId,request.period,request.filters])} series={view?.series??null} reportCurrency="CNY" summaryIncomplete={view?.metrics.net.value === null} onOpenDateTrades={(date,trigger,gap)=>openLibrary(trigger,undefined,date,gap)} unavailableReason={!view?(pending?'图表加载中…':'首页尚未就绪，图表暂不可用'):undefined}/>
         </FullCalendarPanel>
       </section>
       <div className="hp-read-status" aria-live="polite" aria-busy={pending||state.repairing}>
@@ -280,7 +294,7 @@ export function FullHomepage() {
         </div>}
         {(!pending||marketPending||state.repairing)&&(error||!!missingText||state.repairMessage)&&
           <div className={error?'hp-read-error':state.repairing?'':'hp-read-warning'}>
-            <span>{error?`${view?'新选择未应用，仍显示原范围。':'首页暂不可用。'}${error}`:state.repairMessage??`仍缺${missingText}，未知值不计作零。`}</span>
+            <span>{readStatusText}</span>
             {state.repairing&&pending&&slowPending&&<button ref={restoreRepairOnRemoval} onClick={state.cancel}>取消读取</button>}
             {view&&missingText?<button ref={repairButton} type="button" className="hp-repair"
               onKeyDown={event=>{if(event.key==='Enter'&&event.repeat)event.preventDefault();}}

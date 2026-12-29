@@ -11,6 +11,7 @@ import type { EpisodeReviewState } from "./review-storage";
 import type { ChartSettings } from "./chart-settings";
 import type { MarketDataJob } from "./market-data-jobs";
 import type {
+  DailyMarketDataRead,
   IntervalMarketDataCommit,
   MarketDataCommit,
 } from "./market-data-repository";
@@ -50,6 +51,8 @@ export type MarketDataRead = {
 export type MarketDataWrite =
   | { kind: "daily"; result: MarketDataCommit }
   | { kind: "interval"; result: IntervalMarketDataCommit };
+
+export type DailyMarketDataBatchItem = { id: string; startDate: string; endDate: string };
 
 export type { MergeTradeDataInput } from "./sqlite-contracts";
 
@@ -127,6 +130,12 @@ function instrumentMetadataUrl(instrumentIds: readonly string[]): string {
   return `/api/storage/instruments/metadata?${params.toString()}`;
 }
 
+function validDailyBatchItem(item: DailyMarketDataBatchItem): boolean {
+  const validDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+  return Boolean(item.id?.trim()) && validDay(item.startDate) && validDay(item.endDate) && item.startDate <= item.endDate;
+}
+
 export type LiveEntryRead = StorageBootstrap | (Omit<StorageBootstrap,"executions"> & {
   liveEffective: import("../trades/live-effective").EffectiveArchive;
 });
@@ -154,6 +163,7 @@ export function createSqliteHttpClient(fetcher: Fetcher = fetch): {
     end?: string;
     dailyOnly?: boolean;
   }, signal?: AbortSignal): Promise<MarketDataRead>;
+  getDailyMarketBatch?(items: DailyMarketDataBatchItem[], signal?: AbortSignal): Promise<Map<string, DailyMarketDataRead>>;
   putMarketData(input: MarketDataWrite): Promise<{ ok: true }>;
   putMarketDataJob(job: MarketDataJob): Promise<MarketDataJob>;
   getSettings(options?: ReadOptions): Promise<ChartSettings>;
@@ -203,6 +213,39 @@ export function createSqliteHttpClient(fetcher: Fetcher = fetch): {
       return result.providerSymbol ?? undefined;
     },
     getMarketData: async (input, signal) => read(`GET ${marketDataUrl(input)}`, () => fetcher(marketDataUrl(input), { cache: "no-store", ...(signal ? { signal } : {}) }).then(parseResponse<MarketDataRead>), { signal }),
+    getDailyMarketBatch: async (items, signal) => {
+      if (items.length < 1 || items.length > 8 || new Set(items.map(item => item.id)).size !== items.length || !items.every(validDailyBatchItem)) {
+        throw new Error("Invalid daily market batch");
+      }
+      const requested = [...items].sort((left, right) =>
+        `${left.id}\u0000${left.startDate}\u0000${left.endDate}`.localeCompare(`${right.id}\u0000${right.startDate}\u0000${right.endDate}`));
+      const key = `POST /api/storage/market-data daily-batch ${JSON.stringify(requested)}`;
+      return read(key, async () => {
+        const body = await parseResponse<{ items?: unknown }>(await fetcher(
+          "/api/storage/market-data",
+          { ...jsonRequest("POST", { items: requested }), ...(signal ? { signal } : {}) },
+        ));
+        if (!Array.isArray(body.items)) throw new StorageHttpError(200, "invalid-response", "Invalid daily market batch response");
+        const expected = new Map(requested.map(item => [item.id, item]));
+        const result = new Map<string, DailyMarketDataRead>();
+        for (const candidate of body.items) {
+          if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+            throw new StorageHttpError(200, "invalid-response", "Invalid daily market batch item");
+          }
+          const item = candidate as Record<string, unknown>;
+          if (typeof item.id !== "string" || typeof item.startDate !== "string" || typeof item.endDate !== "string" ||
+              !Array.isArray(item.candles) || !Array.isArray(item.coverage)) {
+            throw new StorageHttpError(200, "invalid-response", "Invalid daily market batch item");
+          }
+          const request = expected.get(item.id);
+          if (!request || request.startDate !== item.startDate || request.endDate !== item.endDate || result.has(item.id)) {
+            throw new StorageHttpError(200, "invalid-response", "Mismatched daily market batch item");
+          }
+          result.set(item.id, { candles: item.candles as DailyMarketDataRead["candles"], coverage: item.coverage as DailyMarketDataRead["coverage"] });
+        }
+        return result;
+      }, { signal });
+    },
     putMarketData: async (input) => write(() => fetcher("/api/storage/market-data", jsonRequest("PUT", input)).then(parseResponse<{ ok: true }>)),
     putMarketDataJob: async (job) => write(() => fetcher("/api/storage/market-data", jsonRequest("PUT", { kind: "job", job })).then(parseResponse<MarketDataJob>)),
     getSettings: async (options) => read("GET /api/storage/settings", () => fetcher("/api/storage/settings", { cache: "no-store" }).then(parseResponse<ChartSettings>), options),

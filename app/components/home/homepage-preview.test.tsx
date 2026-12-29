@@ -218,12 +218,15 @@ describe('homepage mock journey', () => {
     fireEvent.compositionEnd(search);
     expect(await screen.findByText('共 1 条持仓')).toBeTruthy();
   });
-  it('exposes the full decimal when a compact table amount receives focus', async () => {
+  it('shows a rounded table amount on focus and the exact amount on demand', async () => {
     render(<HomepagePreview initialScenario="extreme" />);
     const trigger = await screen.findByRole('button', { name: /查看贵州茅台.*详情/ });
     const row = trigger.closest('tr')!;
     const value = within(row).getAllByRole('cell')[5];
     fireEvent.focus(value);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('123,456,789,012.35');
+    expect(screen.getByRole('tooltip')).not.toHaveTextContent('123456789012.3456789');
+    fireEvent.click(value);
     expect(screen.getByRole('tooltip')).toHaveTextContent('123456789012.3456789');
   });
   it('restores a direct detail URL', async () => {
@@ -288,7 +291,7 @@ describe('homepage mock journey', () => {
       expect(within(dialog).getByRole('button', { name: '重试读取交易' })).toBeEnabled();
     } finally { vi.useRealTimers(); }
   });
-  it('shows full detail precision on keyboard focus and locks background scrolling', async () => {
+  it('shows full detail precision on Enter and locks background scrolling', async () => {
     render(<HomepagePreview initialScenario="extreme" />);
     await userEvent.click(await screen.findByRole('button', { name: /查看贵州茅台.*详情/ }));
     const dialog = await screen.findByRole('dialog');
@@ -297,6 +300,8 @@ describe('homepage mock journey', () => {
     const amount = card.querySelector('p')!;
     act(() => amount.focus());
     const readout = screen.getByRole('tooltip');
+    expect(readout).toHaveTextContent('123,456,789,012.35');
+    await userEvent.keyboard('{Enter}');
     expect(readout).toHaveTextContent('123456789012.3456789');
     expect(amount).toHaveAttribute('aria-describedby', readout.id);
     await userEvent.keyboard('{Escape}');
@@ -348,6 +353,15 @@ describe('homepage mock journey', () => {
     expect(zero.getAttribute('title')).not.toMatch(/-0\.00|e-43/);
     expect(zero).toHaveAttribute('data-raw-value', '-1e-43');
     fireEvent.focus(amount);
+    expect(document.getElementById(amount.getAttribute('aria-describedby')!)).toHaveTextContent('点击或按 Enter 查看原始精度');
+    expect(document.getElementById(amount.getAttribute('aria-describedby')!)).not.toHaveTextContent('原始金额：-4380.745 CNY');
+    fireEvent.keyDown(amount, { key: 'Enter' });
+    expect(document.getElementById(amount.getAttribute('aria-describedby')!)).toHaveTextContent('原始金额：-4380.745 CNY');
+    fireEvent.keyDown(amount, { key: 'Escape' });
+    expect(document.getElementById(amount.getAttribute('aria-describedby')!)).not.toHaveTextContent('原始金额：-4380.745 CNY');
+    fireEvent.mouseEnter(zero);
+    fireEvent.mouseLeave(zero);
+    fireEvent.keyDown(amount, { key: 'Enter' });
     expect(document.getElementById(amount.getAttribute('aria-describedby')!)).toHaveTextContent('原始金额：-4380.745 CNY');
   });
   it('explains normalized invalid URL values', async () => {

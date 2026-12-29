@@ -1,3 +1,6 @@
+import { useId } from "react";
+import { instrumentPresentation } from "../../lib/instruments/instrument-presentation";
+import type { Instrument } from "../../lib/trades/types";
 import type { KeyboardEvent, MutableRefObject, ReactNode, RefObject } from "react";
 import { X } from "lucide-react";
 
@@ -99,6 +102,7 @@ export type LibraryHeaderData = {
   showingFills: boolean;
   statistics: boolean;
   pendingCount: number;
+  firstPending?: Instrument;
   hasImportedEntries: boolean;
   directoryMounted: boolean;
   scopeNotice?: ReactNode;
@@ -150,6 +154,10 @@ export type LibraryHeaderProps = {
 };
 
 export function LibraryHeader({ data, state, actions }: LibraryHeaderProps) {
+  const previewId = useId();
+  const order = data.effectiveSort === "newest" ? "最近成交在前"
+    : data.effectiveSort === "oldest" ? "最早成交在前"
+    : REVIEW_QUEUE_SORT_OPTIONS.find(option => option.value === data.effectiveSort)?.label;
   const { browseState, draftQuery, filterDrawerOpen, mobileFiltersOpen } = state;
   const { advancedFilterTriggerRef, searchInput, browseTabFocusMode: browseTabFocusModeRef } = actions;
   const {
@@ -316,7 +324,9 @@ export function LibraryHeader({ data, state, actions }: LibraryHeaderProps) {
         </label>
         <div className="library-shared-search">
           <label>
-            <span>搜索</span>
+            <span aria-live="polite">
+              {draftQuery !== null && draftQuery !== query ? "搜索中 · 列表待更新" : "搜索"}
+            </span>
             <input
               ref={searchInput}
               type="search"
@@ -421,6 +431,7 @@ export function LibraryHeader({ data, state, actions }: LibraryHeaderProps) {
           <button
             type="button"
             data-library-focus="start-review"
+            aria-describedby={previewId}
             className="primary-action"
             onClick={actions.onStartReview}
             disabled={!data.pendingCount}
@@ -429,6 +440,14 @@ export function LibraryHeader({ data, state, actions }: LibraryHeaderProps) {
           </button>
         )}
       </div>
+      {!data.statistics && (
+        <div className="library-start-review-preview" id={previewId} role="status">
+          {data.firstPending
+            ? <>待复盘 {data.pendingCount} 个回合 · {order} · 从 {instrumentPresentation(data.firstPending).primaryName}（{data.firstPending.symbol}）开始</>
+            : "当前筛选没有待复盘回合"}
+          {browseState.mode === "queue" && !data.showingFills && " · 只复盘勾选项，请点「加入本次复盘队列」"}
+        </div>
+      )}
       {filterDrawer}
       {allSharedAccountsSelected && (
         <p className="library-all-accounts-summary">

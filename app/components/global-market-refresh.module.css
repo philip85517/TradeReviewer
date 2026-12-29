@@ -371,6 +371,18 @@
   margin: 0;
 }
 
+.identityGroup {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.identityNote {
+  margin: 2px 0 0;
+  color: var(--refresh-muted);
+  overflow-wrap: anywhere;
+}
+
 .identityContent strong {
   color: #d8e3f1;
 }
@@ -380,6 +392,39 @@
   color: #b7d2f5;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.identityItems {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  margin: 3px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.identityItems li {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
+  gap: 6px;
+  padding: 4px 5px;
+  border-radius: 4px;
+  background: rgba(47, 128, 237, 0.08);
+}
+
+.identityItems li > strong {
+  overflow-wrap: anywhere;
+}
+
+.identityItems li > span {
+  color: #d8e3f1;
+}
+
+.retryPurpose {
+  min-width: 0;
+  color: var(--refresh-muted);
+  overflow-wrap: anywhere;
 }
 
 /* Long desktop queues can be narrowed without changing the queue itself. The

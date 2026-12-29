@@ -1,3 +1,4 @@
+import { formatInsightNumber } from "./insight-number";
 import type { InsightEpisodeFact } from "../../lib/insights/episode-facts";
 import type {
   OutcomeDiagnostic,
@@ -22,7 +23,7 @@ function display(value: string | null, suffix = "") {
   if (value === null) return "—";
   const number = Number(value);
   return Number.isFinite(number)
-    ? `${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2, useGrouping: false }).format(number)}${suffix}`
+    ? `${formatInsightNumber(number)}${suffix}`
     : "—";
 }
 

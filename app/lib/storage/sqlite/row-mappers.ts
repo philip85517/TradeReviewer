@@ -171,20 +171,25 @@ export function mapReviewStateRow(row: Row): EpisodeReviewState {
   };
 }
 
-export function mapDailyCandleRow(row: Row): DailyCandleRecord {
+/** Matches the ordered SELECT list in MarketDataRepo.getDailyCandles. */
+export function mapDailyCandleRow(row: readonly unknown[]): DailyCandleRecord {
+  const [
+    instrumentId, date, open, high, low, close, volume, currency,
+    provider, providerSymbol, adjustmentMode, fetchedAt,
+  ] = row;
   return {
-    instrumentId: asString(row.instrument_id, "instrument id"),
-    tradingDate: asString(row.date, "date"),
-    open: asString(row.open, "open"),
-    high: asString(row.high, "high"),
-    low: asString(row.low, "low"),
-    close: asString(row.close, "close"),
-    volume: typeof row.volume === "string" ? row.volume : "",
-    currency: asString(row.currency, "currency"),
-    provider: asString(row.provider, "provider") as DailyCandleRecord["provider"],
-    providerSymbol: asString(row.provider_symbol, "provider symbol"),
-    adjustmentMode: asString(row.adjustment_mode, "adjustment mode") as "raw",
-    fetchedAt: asString(row.fetched_at, "fetched at"),
+    instrumentId: asString(instrumentId, "instrument id"),
+    tradingDate: asString(date, "date"),
+    open: asString(open, "open"),
+    high: asString(high, "high"),
+    low: asString(low, "low"),
+    close: asString(close, "close"),
+    volume: typeof volume === "string" ? volume : "",
+    currency: asString(currency, "currency"),
+    provider: asString(provider, "provider") as DailyCandleRecord["provider"],
+    providerSymbol: asString(providerSymbol, "provider symbol"),
+    adjustmentMode: asString(adjustmentMode, "adjustment mode") as "raw",
+    fetchedAt: asString(fetchedAt, "fetched at"),
   };
 }
 

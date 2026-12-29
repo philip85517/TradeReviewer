@@ -150,6 +150,7 @@ export function LiveFillTable({
               onClick={() => requestPage(page.page + 1, "next")}>下一页</button>
           </nav>
         </div>
+        <p className={styles.currencyHint}>报告计价仅影响参考折算，成交价格和费用保留原币。</p>
         <div className={styles.head}>
           <button type="button" disabled={busy} onClick={onSort}>
             成交日期 {descending ? "↓" : "↑"}

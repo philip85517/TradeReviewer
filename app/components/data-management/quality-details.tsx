@@ -3,7 +3,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type Ref, type ReactNode } from "react";
 
 import { sharedScopeMatchesEntry, type SharedScope } from "../../lib/reviews/shared-scope";
-import { buildTradingRoomModel, createDefaultRoomScope, type RoomScope, type TradingRoomMetadataInput } from "../../lib/reviews/trading-room-scope";
+import { buildTradingRoomRows, createDefaultRoomScope, type RoomScope, type TradingRoomMetadataInput } from "../../lib/reviews/trading-room-scope";
 import { buildTradingRoomQuality, type TradingRoomQualityBuildOptions, type TradingRoomQualityModel } from "../../lib/reviews/trading-room-quality";
 import { buildCurrentPortfolio } from "../../lib/reviews/trading-room-portfolio";
 import type { TradingRoomQuote } from "../../lib/reviews/trading-room-holdings";
@@ -12,6 +12,19 @@ import styles from "./quality-details.module.css";
 import { QualityPendingRows } from "./quality-pending-rows";
 
 type QualityDimensionId = "transaction" | "holdings" | "historical" | "fx";
+
+type QualityProgressEntry = { instrument: { id: string } };
+
+export function qualityReadProgress(
+  selected: readonly QualityProgressEntry[],
+  hydratedIds: ReadonlySet<string>,
+  marketStates: Readonly<Record<string, { dailyReadFailed?: boolean } | undefined>>,
+): string | undefined {
+  if (!selected.length) return undefined;
+  const checked = selected.filter(entry => hydratedIds.has(entry.instrument.id));
+  const failed = checked.filter(entry => marketStates[entry.instrument.id]?.dailyReadFailed).length;
+  return `已检查 ${checked.length} / ${selected.length} 个标的${failed ? `（其中 ${failed} 个读取失败）` : ""}`;
+}
 
 export type QualityDetailsProps = {
   accountLabelsByEpisode?: ReadonlyMap<string, string>;
@@ -76,7 +89,7 @@ export function ScopedQualityDetails({
     };
     const fxSnapshot = input.fxSnapshot?.status === "complete" && sharedScope.reportCurrency !== "original" ? input.fxSnapshot : undefined;
     const targetCurrency = sharedScope.reportCurrency === "original" ? undefined : sharedScope.reportCurrency;
-    const { rows } = buildTradingRoomModel(selected, { scope, instrumentMetadata, fxSnapshot, targetCurrency });
+    const rows = buildTradingRoomRows(selected, { scope, instrumentMetadata });
     if (!rows.length) return null;
     const { holdings } = buildCurrentPortfolio(selected, {
       ...input, scope: { ...scope, period: { preset: "custom", startDate: asOf, endDate: asOf } },
@@ -113,11 +126,12 @@ export function ScopedQualityDetails({
     else focusForRetry(headingRef.current);
   }, [pending]);
 
+  const progress = qualityReadProgress(selected, hydratedIds, marketStates);
   const notice = accountState === "error" ? "账户范围恢复失败，请在页顶重试。"
     : accountState === "loading" ? "正在恢复账户范围…"
     : sharedScope.nature === "unknown" ? "交易性质尚未核实，请先核对账本性质。"
     : !selected.length ? "当前范围没有交易回合，请检查账户或切换账本。"
-    : pending ? "正在读取当前范围的行情和汇率…"
+    : pending ? `正在读取当前范围的行情和汇率…${progress ? ` ${progress}` : ""}`
     : "截至 " + asOf + "，当前范围没有可检查的交易回合。";
   const reading = pending && accountState !== "error" && sharedScope.nature !== "unknown" && (accountState === "loading" || selected.length > 0);
   const reserveSpace = sharedScope.nature === "live"
@@ -156,19 +170,21 @@ const statusLabel = {
   "needs-check": "需检查",
 } as const;
 
+const asOfFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function formatAsOf(value: string | null | undefined): string | null {
   if (!value) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed)) return value;
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(parsed));
+  return asOfFormatter.format(new Date(parsed));
 }
 
 function idsForIssue(dimension: QualityDetailsProps["model"]["dimensions"][number], issue: QualityDetailsProps["model"]["dimensions"][number]["issues"][number]): string[] {
@@ -280,28 +296,63 @@ function scrollIssueRow(node: HTMLUListElement, row: Element, align: "start" | "
 
 function IssueList({ dimension, children }: { dimension: Dimension; children: ReactNode }) {
   const list = useRef<HTMLUListElement>(null);
+  const previousButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const pendingBoundaryFocus = useRef<"previous" | "next" | null>(null);
   const total = dimension.issues.length;
   const [range, setRange] = useState<IssueRange | null>(null);
   useLayoutEffect(() => {
     const node = list.current;
-    if (!node) return;
-    const syncRange = () => setRange(visibleIssueRange(node));
-    syncRange();
-    const rows = Array.from(node.children);
-    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(syncRange, {
-      threshold: [0, 0.001, 1],
-    });
-    rows.forEach(row => observer?.observe(row));
-    node.addEventListener("scroll", syncRange, { passive: true });
-    window.addEventListener("scroll", syncRange, { passive: true });
-    window.addEventListener("resize", syncRange);
+    const detail = node?.closest("details");
+    if (!node || !detail) return;
+    let stopTracking: (() => void) | undefined;
+    const stop = (resetRange = true) => {
+      stopTracking?.();
+      stopTracking = undefined;
+      if (resetRange) setRange(null);
+    };
+    const start = () => {
+      if (stopTracking || !detail.open) return;
+      const syncRange = () => setRange(visibleIssueRange(node));
+      syncRange();
+      const rows = Array.from(node.children);
+      const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(syncRange, {
+        threshold: [0, 0.001, 1],
+      });
+      rows.forEach(row => observer?.observe(row));
+      node.addEventListener("scroll", syncRange, { passive: true });
+      window.addEventListener("scroll", syncRange, { passive: true });
+      window.addEventListener("resize", syncRange);
+      stopTracking = () => {
+        observer?.disconnect();
+        node.removeEventListener("scroll", syncRange);
+        window.removeEventListener("scroll", syncRange);
+        window.removeEventListener("resize", syncRange);
+      };
+    };
+    const onToggle = () => {
+      if (detail.open) start();
+      else stop();
+    };
+    detail.addEventListener("toggle", onToggle);
+    if (detail.open) start();
     return () => {
-      observer?.disconnect();
-      node.removeEventListener("scroll", syncRange);
-      window.removeEventListener("scroll", syncRange);
-      window.removeEventListener("resize", syncRange);
+      detail.removeEventListener("toggle", onToggle);
+      stop(false);
     };
   }, [dimension.issues]);
+
+  // A native button which becomes disabled can lose focus. Only navigation
+  // initiated by a button schedules recovery; ordinary range/scroll updates
+  // never move focus.
+  useLayoutEffect(() => {
+    const target = pendingBoundaryFocus.current;
+    if (!target) return;
+    pendingBoundaryFocus.current = null;
+    const button = target === "previous" ? previousButton.current : nextButton.current;
+    if (!button || button.disabled) return;
+    button.focus({ preventScroll: true });
+  }, [range]);
 
   const count = `${total} 个${issueUnit(dimension)}`;
   const rangeLabel = range ? `当前所见 ${range.first + 1}–${range.last + 1} / ${count}` : `当前所见 — / ${count}`;
@@ -316,7 +367,11 @@ function IssueList({ dimension, children }: { dimension: Dimension; children: Re
     if (!target) return;
     node.scrollIntoView?.({ block: "nearest" });
     scrollIssueRow(node, target, direction > 0 ? "start" : "end");
-    setRange(visibleIssueRange(node) ?? { first: targetIndex, last: targetIndex });
+    const nextRange = visibleIssueRange(node) ?? { first: targetIndex, last: targetIndex };
+    if ((direction > 0 && nextRange.last >= total - 1) || (direction < 0 && nextRange.first === 0)) {
+      pendingBoundaryFocus.current = direction > 0 ? "previous" : "next";
+    }
+    setRange(nextRange);
   };
   return (
     <>
@@ -324,9 +379,9 @@ function IssueList({ dimension, children }: { dimension: Dimension; children: Re
         <span>待处理明细</span>
         <div className={styles.issueNavigation} aria-label={`${dimension.label}明细浏览`}>
           <span data-quality-range aria-live="polite">{rangeLabel}</span>
-          <button type="button" className={styles.issueNavButton} aria-label={`上一组，${dimension.label}明细`}
+          <button ref={previousButton} type="button" className={styles.issueNavButton} aria-label={`上一组，${dimension.label}明细`}
             aria-controls={`quality-issues-${dimension.id}`} disabled={!range || range.first === 0} onClick={() => moveGroup(-1)}>上一组</button>
-          <button type="button" className={styles.issueNavButton} aria-label={`下一组，${dimension.label}明细`}
+          <button ref={nextButton} type="button" className={styles.issueNavButton} aria-label={`下一组，${dimension.label}明细`}
             aria-controls={`quality-issues-${dimension.id}`} disabled={!range || range.last >= total - 1} onClick={() => moveGroup(1)}>下一组</button>
         </div>
       </div>

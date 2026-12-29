@@ -88,6 +88,19 @@ it('preserves a pinned chart date when a new publication replaces its values',as
  expect(screen.queryByText('已固定')).not.toBeInTheDocument();
 });
 
+it('labels a usable daily trend when the period total is incomplete',async()=>{
+ const source=createMockSource({scenario:'normal',delayMs:0});
+ const home=await source.readHome(DEFAULT_REQUEST,new AbortController().signal);
+ render(<PerformanceChart
+   series={home.series}
+   reportCurrency={home.stamp.reportCurrency}
+   interactionKey='CN/all/last-3-months'
+   summaryIncomplete
+ />);
+ expect(screen.getByText(/按 \d+ 个可计算日期绘制 · 从期初累计 · 期末总额待补/)).toBeInTheDocument();
+ expect(screen.getAllByTestId('hp-chart-segment').length).toBeGreaterThan(0);
+});
+
 it('keeps an expired frozen link explicit until the user requests a fresh homepage',async()=>{
  const base=createMockSource({scenario:'normal',delayMs:0});
  const home=await base.readHome(DEFAULT_REQUEST,new AbortController().signal);

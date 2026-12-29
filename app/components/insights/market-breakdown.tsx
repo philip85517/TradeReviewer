@@ -1,11 +1,14 @@
+import { formatInsightNumber } from "./insight-number";
 import type { InsightEpisodeFact } from "../../lib/insights/episode-facts";
 import type {
   MarketBreakdownGroup,
   MarketBreakdownReport,
 } from "../../lib/insights/market-breakdown";
 import { OutcomeDiagnostics } from "./outcome-diagnostics";
-import { Metric, OddsWinRatePlot } from "./outcome-structure";
+import { episodeDateLabels, Metric, OddsWinRatePlot } from "./outcome-structure";
+import { alignScrollReturn } from "./scroll-return";
 import styles from "./outcome-structure.module.css";
+import marketStyles from "./market-breakdown.module.css";
 
 type Props = {
   report: MarketBreakdownReport;
@@ -38,7 +41,8 @@ function marketSection(element: Element) {
   }
   if (element.hasAttribute("data-insight-strip")) return JSON.stringify([source, "overall-strip"]);
   const market = element.closest<HTMLElement>("[data-insight-market]")?.dataset.insightMarket;
-  const section = element.closest("details")?.dataset.insightSection;
+  const section = element.closest("details")?.dataset.insightSection
+    ?? element.closest<HTMLElement>("[data-insight-section]")?.dataset.insightSection;
   return JSON.stringify([source, market ?? null, section ?? null]);
 }
 
@@ -57,6 +61,16 @@ export function captureMarketReturn(page: HTMLElement | null, episodeId: string,
     suggestionId: trigger.getAttribute("data-insight-suggestion-id"),
     view: view as OutcomeView,
     open,
+    // Lazy groups must have their links mounted before focus is restored.
+    episodeGroups: [
+      ...Array.from(page.querySelectorAll<HTMLDetailsElement>("details[open][data-episode-group]"),
+        group => group.dataset.insightSection ?? ""),
+      ...(trigger.closest('[data-insight-section="outcome-pnl"]') ? ["outcome:pnl"] : []),
+    ],
+    episodeScrolls: Array.from(page.querySelectorAll<HTMLElement>("[data-insight-scroll]"), node => ({
+      section: node.dataset.insightScroll ?? "",
+      top: node.scrollTop,
+    })),
     top: trigger.getBoundingClientRect().top,
   };
 }
@@ -81,43 +95,50 @@ export function restoreMarketReturn(page: HTMLElement, position: NonNullable<Ret
     if (key && position.open.includes(key)) section.open = true;
   }
   target.focus({ preventScroll: true });
-  const workspace = page.parentElement;
-  if (!workspace) return;
-  const align = () => {
-    const rect = target.getBoundingClientRect();
-    const bounds = workspace.getBoundingClientRect();
-    const top = Math.max(bounds.top, Math.min(position.top, bounds.bottom - rect.height));
-    workspace.scrollTop += rect.top - top;
+  const align = () => alignScrollReturn(target, position.top, page);
+  const restoreNestedScroll = () => {
+    for (const node of page.querySelectorAll<HTMLElement>("[data-insight-scroll]")) {
+      const section = node.dataset.insightScroll;
+      const saved = section && position.episodeScrolls?.find(item => item.section === section);
+      if (saved) node.scrollTop = saved.top;
+    }
   };
-  if (position.view === "overall") {
-    // Wait for the strip to commit the measured button sizes and lane positions.
-    requestAnimationFrame(() => {
-      if (target.isConnected && page.ownerDocument.activeElement === target) align();
-    });
-  } else {
+  const restore = () => {
+    if (!target.isConnected || page.ownerDocument.activeElement !== target) return;
+    restoreNestedScroll();
     align();
-  }
+  };
+  // Layout and the parent workspace can reset scroll on the next frame after
+  // an episode returns. Re-apply the same target position without assuming a
+  // desktop-only workspace scroller.
+  if (position.view === "overall") requestAnimationFrame(restore);
+  else restore();
+  requestAnimationFrame(restore);
 }
 
 function displayNumber(value: string | null, suffix = "") {
   if (value === null) return "—";
   const number = Number(value);
   const displayed = Number.isFinite(number)
-    ? new Intl.NumberFormat("zh-CN", {
-        maximumFractionDigits: 2,
-        useGrouping: false,
-      }).format(number)
+    ? formatInsightNumber(number)
     : value;
   return displayed + suffix;
+}
+
+function priorityMarket(groups: MarketBreakdownGroup[]) {
+  const active = groups.filter((group) => group.facts.length > 0 || group.excluded.length > 0);
+  return active.length === 1 ? active[0].market : null;
 }
 
 function BucketLinks({
   group,
   bucket,
+  dateLabels,
   onOpenEpisode,
 }: {
   group: MarketBreakdownGroup;
   bucket: MarketBreakdownGroup["report"]["buckets"][number];
+  dateLabels: Map<string, string>;
   onOpenEpisode: Props["onOpenEpisode"];
 }) {
   const factsByEpisode = new Map(group.facts.map((fact) => [fact.episodeId, fact]));
@@ -126,41 +147,61 @@ function BucketLinks({
     .filter((fact): fact is InsightEpisodeFact => Boolean(fact));
   return facts.length === 0 ? <span>—</span> : (
     <div>
-      {facts.map((fact) => (
-        <button
-          key={`${group.market}:${bucket.id}:${fact.episodeId}`}
-          type="button"
-          aria-label={`查看${group.label}${bucket.label} ${fact.instrumentName}`}
-          data-insight-target={fact.episodeId}
-          onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
-        >
-          {fact.instrumentName} · {displayNumber(fact.returnPercent, "%")}
-        </button>
-      ))}
+      {facts.map((fact) => {
+        const returnLabel = displayNumber(fact.returnPercent, "%");
+        const dateLabel = dateLabels.get(fact.episodeId) ?? "日期未知";
+        return (
+          <button
+            key={`${group.market}:${bucket.id}:${fact.episodeId}`}
+            type="button"
+            aria-label={`查看${group.label}${bucket.label} ${fact.instrumentName} ${fact.instrumentSymbol}，${dateLabel}，收益 ${returnLabel}`}
+            title={`${fact.instrumentName}（${fact.instrumentSymbol}） · ${dateLabel} · ${returnLabel}`}
+            data-insight-target={fact.episodeId}
+            onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
+          >
+            {fact.instrumentName} · {returnLabel}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
 function GroupCard({
   group,
+  priority = false,
   onOpenEpisode,
 }: {
   group: MarketBreakdownGroup;
+  priority?: boolean;
   onOpenEpisode: Props["onOpenEpisode"];
 }) {
+  const factsByEpisode = new Map(group.facts.map((fact) => [fact.episodeId, fact]));
+  const dateLabels = episodeDateLabels(group.facts.map((fact) => fact.episodeId), factsByEpisode);
   return (
-    <article className={styles.marketGroup} data-insight-market={group.market} aria-label={`${group.label}收益结构`}>
-      <header>
-        <h3>{group.label}</h3>
-        <span>{group.sampleCount} 个合格回合</span>
+    <article
+      className={[styles.marketGroup, marketStyles.marketGroup].filter(Boolean).join(" ")}
+      data-insight-market={group.market}
+      data-market-priority={priority}
+      aria-label={`${group.label}收益结构`}
+    >
+      <header className={marketStyles.groupHeader}>
+        <div>
+          {priority && <span className={marketStyles.groupMarker}>当前市场</span>}
+          <h3>{group.label}</h3>
+        </div>
+        <div className={marketStyles.groupMeta}>
+          <span>{group.sampleCount} 个合格回合</span>
+          <small>范围 {group.report.sampleChain.rangeCount} · 排除 {group.excluded.length}</small>
+        </div>
       </header>
-      <p>{group.description}</p>
-      <p>口径：收益率口径</p>
+      <p className={marketStyles.groupDescription}>{group.description}</p>
+      <p className={marketStyles.groupBasis}>口径：收益率口径</p>
       {group.descriptiveOnly && (
-        <p>仅描述统计：样本少于 3，不生成诊断或排名。</p>
+        <p className={marketStyles.groupStatus}>仅描述统计：样本少于 3，不生成诊断或排名。</p>
       )}
       {group.excluded.length > 0 && (
-        <p>另有 {group.excluded.length} 个回合排除；缺失收益率显示为未知。</p>
+        <p className={marketStyles.groupStatus}>另有 {group.excluded.length} 个回合排除；缺失收益率显示为未知。</p>
       )}
       <dl className={styles.metricGrid} aria-label={`${group.label}核心指标`}>
         <Metric
@@ -199,27 +240,32 @@ function GroupCard({
                 <td>{bucket.label}</td>
                 <td>{bucket.count}</td>
                 <td>{displayNumber(bucket.medianReturnPercent, "%")}</td>
-                <td><BucketLinks group={group} bucket={bucket} onOpenEpisode={onOpenEpisode} /></td>
+                <td><BucketLinks group={group} bucket={bucket} dateLabels={dateLabels} onOpenEpisode={onOpenEpisode} /></td>
               </tr>
             ))}
           </tbody>
         </table>
       </details>
-      <p>金额口径：跨币种不合并金额；仅在原币或 FX 可比较时显示。</p>
+      <p className={marketStyles.groupBasis}>金额口径：跨币种不合并金额；仅在原币或 FX 可比较时显示。</p>
       <OutcomeDiagnostics report={group.diagnostics} facts={group.facts} onOpenEpisode={onOpenEpisode} />
       <details data-insight-section="rounds">
         <summary>查看{group.label}交易回合（{group.facts.length}）</summary>
-        {group.facts.map((fact) => (
-          <button
-            key={fact.episodeId}
-            type="button"
-            aria-label={`查看${group.label} ${fact.instrumentName}`}
-            data-insight-target={fact.episodeId}
-            onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
-          >
-            {fact.instrumentName} · {displayNumber(fact.returnPercent, "%")}
-          </button>
-        ))}
+        {group.facts.map((fact) => {
+          const returnLabel = displayNumber(fact.returnPercent, "%");
+          const dateLabel = dateLabels.get(fact.episodeId) ?? "日期未知";
+          return (
+            <button
+              key={fact.episodeId}
+              type="button"
+              aria-label={`查看${group.label} ${fact.instrumentName} ${fact.instrumentSymbol}，${dateLabel}，收益 ${returnLabel}`}
+              title={`${fact.instrumentName}（${fact.instrumentSymbol}） · ${dateLabel} · ${returnLabel}`}
+              data-insight-target={fact.episodeId}
+              onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
+            >
+              {fact.instrumentName} · {returnLabel}
+            </button>
+          );
+        })}
         {group.facts.length === 0 && <p>暂无可打开的回合。</p>}
       </details>
     </article>
@@ -228,20 +274,38 @@ function GroupCard({
 
 export function MarketBreakdown({ report, facts, onOpenEpisode }: Props) {
   const factsByEpisode = new Map(facts.map((fact) => [fact.episodeId, fact]));
+  const selectedMarket = priorityMarket(report.groups);
+  const groups = selectedMarket
+    ? [...report.groups].sort((a, b) => Number(b.market === selectedMarket) - Number(a.market === selectedMarket))
+    : report.groups;
+  const selectedGroup = selectedMarket ? report.groups.find((group) => group.market === selectedMarket) : null;
+  const activeGroupCount = report.groups.filter((group) => group.facts.length > 0 || group.excluded.length > 0).length;
+  const scopeLabel = selectedGroup
+    ? `当前市场 · ${selectedGroup.label}`
+    : activeGroupCount === 0
+      ? "当前范围无数据"
+      : "混合市场范围";
   return (
-    <section aria-label="分市场收益结构">
-      <header>
+    <section className={marketStyles.marketBreakdown} aria-label="分市场收益结构">
+      <header className={marketStyles.marketHeader}>
+        <div>
         <span>Market Breakdown</span>
         <h2>分市场表现</h2>
         <p>
           各组复用收益结构报告的分布、胜率、赔率和排除口径；这是描述统计，不代表因果或交易建议。
         </p>
         <p>跨币种仅合并可比较的收益率和比例指标；金额不可用时显示未知。</p>
+        </div>
+        <div className={marketStyles.scopeSummary} aria-label="当前市场范围">
+          <strong>{scopeLabel}</strong>
+          <span>{report.overall.sampleCount} 个合格回合</span>
+        </div>
       </header>
-      <div>
-        {report.groups.map((group) => (
+      <div className={marketStyles.marketGroups}>
+        {groups.map((group) => (
           <GroupCard
             key={group.market}
+            priority={group.market === selectedMarket}
             group={{
               ...group,
               facts: group.facts

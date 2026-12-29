@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { buildTradeEpisodes } from "../../lib/trades/episodes";
 import type { TradeExecution } from "../../lib/trades/types";
 import { createRecallDocument } from "../../lib/recall/document";
@@ -105,8 +105,11 @@ it("formats only monetary readouts to two decimals while retaining raw precision
   expect(formatRecallActualMetricValue({ ...metrics.metrics.actualR, value: "1.234567" })).toBe("1.234567R");
   expect(formatRecallActualMetricValue({ ...metrics.metrics.quantityDeviation, value: "0.123456" })).toBe("12.3456%");
   render(<RecallActualMetricsPanel phase="post-review" metrics={metrics} />);
-  expect(screen.getByText("+885.51 USD")).toHaveAttribute("title", "885.505142353 USD");
-  expect(screen.getByText("-31,912.52 USD")).toHaveAttribute("data-pnl", "negative");
+  const precise = screen.getByRole("button", { name: "查看完整精度：+885.51 USD" });
+  expect(precise).toHaveAttribute("title", "点击查看完整精度");
+  fireEvent.click(precise);
+  expect(precise).toHaveTextContent("885.505142353 USD");
+  expect(screen.getByText("-31,912.52 USD").closest("[data-pnl]")).toHaveAttribute("data-pnl", "negative");
   expect(metrics.metrics.netPnl.value).toBe("885.505142353");
 });
 
@@ -116,13 +119,17 @@ it("uses the displayed cents for P&L signs while keeping fees and rounded zero n
   metrics.metrics.unrealizedGross.value = "0.004";
   metrics.exitAllocations[0].netPnl.value = "-0.005";
   render(<RecallActualMetricsPanel phase="holding" metrics={metrics} compact />);
-  for (const raw of ["-0.004", "0.004"]) {
-    const zero = screen.getByTitle(raw + " USD");
+  for (const [index, raw] of ["-0.004", "0.004"].entries()) {
+    const zero = screen.getAllByRole("button", { name: /查看完整精度：0\.00 USD/ })[index];
     expect(zero).toHaveTextContent(/^0\.00 USD$/);
-    expect(zero).toHaveAttribute("data-pnl", "zero");
+    expect(zero.closest("[data-pnl]")).toHaveAttribute("data-pnl", "zero");
+    fireEvent.click(zero);
+    expect(zero).toHaveTextContent(raw + " USD");
+    fireEvent.keyDown(zero, { key: "Escape" });
+    expect(zero).toHaveTextContent("0.00 USD");
   }
-  expect(screen.getByText("-0.01 USD")).toHaveAttribute("data-pnl", "negative");
-  expect(screen.getByText("+20.00 USD")).toHaveAttribute("data-pnl", "positive");
+  expect(screen.getByText("-0.01 USD").closest("[data-pnl]")).toHaveAttribute("data-pnl", "negative");
+  expect(screen.getByText("+20.00 USD").closest("[data-pnl]")).toHaveAttribute("data-pnl", "positive");
   for (const fee of screen.getAllByText("2.00 USD")) expect(fee).not.toHaveAttribute("data-pnl");
 });
 

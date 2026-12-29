@@ -4,6 +4,7 @@ import { displayTradeNature, resolvedTradeScopeKey, tradingNatureLabel } from ".
 import Decimal from "decimal.js";
 
 import type { DailyCandleRecord } from "../market/contracts";
+import { isImmutableDailyCandles } from "../market/immutable-daily-candles";
 import type { MarketDataSyncStatus } from "../market/sync-status";
 import { marketTradingDate } from "../market/trading-date";
 import {
@@ -225,6 +226,11 @@ function canScanMarket(instrument: Instrument, candles: readonly DailyCandleReco
       !hasOwnStringFields(instrument, ["id", "currency"]) ||
       !Array.isArray(candles) || Object.getPrototypeOf(candles) !== Array.prototype ||
       Object.hasOwn(candles, Symbol.iterator) || Object.hasOwn(candles, "filter") || Object.hasOwn(candles, "sort")) return false;
+  // Immutable daily candles have already passed the same ordinary-record and
+  // string-field checks while being copied and frozen. Keep the structural
+  // checks above for the instrument and array, then avoid repeating them for
+  // every row on the hot path. Unowned inputs retain the defensive scan below.
+  if (isImmutableDailyCandles(candles)) return true;
   for (let index = 0; index < candles.length; index++) {
     const item = Object.getOwnPropertyDescriptor(candles, index);
     if (!item || !("value" in item) || !item.value || typeof item.value !== "object" ||

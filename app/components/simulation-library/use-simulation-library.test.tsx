@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReadPort } from '../../lib/simulation-library/mock-read-port';
 import { decodePreviewLocation, encodePreviewLocation } from '../../lib/simulation-library/preview-url';
 import { libraryModeHref } from '../../lib/navigation/library-mode';
-import type { LibraryOptions, PracticePage } from '../../lib/simulation-library/contracts';
+import { LibraryReadError, type LibraryOptions, type PracticePage } from '../../lib/simulation-library/contracts';
+import { buildStatistics } from '../../lib/library-statistics';
 import { useSimulationLibrary } from './use-simulation-library';
 
 beforeEach(() => { window.history.replaceState({}, '', '/library-preview'); });
@@ -35,6 +36,74 @@ describe('library request state', () => {
     expect(result.current.appliedLocation.query.search).toBe('');
     act(() => result.current.retry());
     await waitFor(() => expect(result.current.appliedLocation.query.search).toBe('new'));
+  });
+
+  it('reuses matching options when returning from statistics to the list', async () => {
+    const port = createMockReadPort('reference');
+    port.readOptions = vi.fn(port.readOptions);
+    port.readPracticePage = vi.fn(port.readPracticePage);
+    const selection = { metric: 'rate' as const, bucket: null, page: 1 };
+    port.readStatistics = vi.fn(async (query, chosen) => ({
+      ...buildStatistics([], 'simulation', chosen, { from: query.from, to: query.to }),
+      snapshotVersion: 'mock-2026-10',
+    }));
+    const { result } = renderHook(() => useSimulationLibrary(port));
+    await waitFor(() => expect(result.current.page).not.toBeNull());
+    act(() => result.current.changeStatistics(selection));
+    await waitFor(() => expect(result.current.statistics).not.toBeUndefined());
+    act(() => result.current.changeStatistics());
+    await waitFor(() => expect(result.current.appliedLocation.statistics).toBeUndefined());
+    expect(port.readOptions).toHaveBeenCalledTimes(1);
+    expect(port.readPracticePage).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes options once after a reused snapshot expires', async () => {
+    const port = createMockReadPort('reference');
+    port.readOptions = vi.fn(port.readOptions);
+    const originalPage = port.readPracticePage;
+    const selection = { metric: 'rate' as const, bucket: null, page: 1 };
+    port.readStatistics = vi.fn(async (query, chosen) => ({
+      ...buildStatistics([], 'simulation', chosen, { from: query.from, to: query.to }),
+      snapshotVersion: 'mock-2026-10',
+    }));
+    let pageCalls = 0;
+    port.readPracticePage = vi.fn(async (query, context) => {
+      if (++pageCalls === 2) throw new LibraryReadError('version-expired', '快照已过期', false);
+      return originalPage(query, context);
+    });
+    const { result } = renderHook(() => useSimulationLibrary(port));
+    await waitFor(() => expect(result.current.page).not.toBeNull());
+    act(() => result.current.changeStatistics(selection));
+    await waitFor(() => expect(result.current.statistics).not.toBeUndefined());
+    act(() => result.current.changeStatistics());
+    await waitFor(() => expect(result.current.appliedLocation.statistics).toBeUndefined());
+    expect(port.readOptions).toHaveBeenCalledTimes(2);
+    expect(port.readPracticePage).toHaveBeenCalledTimes(3);
+    expect(result.current.error).toBe('');
+  });
+
+  it('does not loop on a 503 during a reused list read', async () => {
+    const port = createMockReadPort('reference');
+    port.readOptions = vi.fn(port.readOptions);
+    const originalPage = port.readPracticePage;
+    const selection = { metric: 'rate' as const, bucket: null, page: 1 };
+    port.readStatistics = vi.fn(async (query, chosen) => ({
+      ...buildStatistics([], 'simulation', chosen, { from: query.from, to: query.to }),
+      snapshotVersion: 'mock-2026-10',
+    }));
+    let pageCalls = 0;
+    port.readPracticePage = vi.fn(async (query, context) => {
+      if (++pageCalls === 2) throw new LibraryReadError('network', '503 Service Unavailable', true);
+      return originalPage(query, context);
+    });
+    const { result } = renderHook(() => useSimulationLibrary(port));
+    await waitFor(() => expect(result.current.page).not.toBeNull());
+    act(() => result.current.changeStatistics(selection));
+    await waitFor(() => expect(result.current.statistics).not.toBeUndefined());
+    act(() => result.current.changeStatistics());
+    await waitFor(() => expect(result.current.error).toContain('503 Service Unavailable'));
+    expect(port.readOptions).toHaveBeenCalledTimes(1);
+    expect(port.readPracticePage).toHaveBeenCalledTimes(2);
   });
 
   it('ignores a late noncooperative page', async () => {

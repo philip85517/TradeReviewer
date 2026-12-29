@@ -127,7 +127,7 @@ input:focus-visible {
   gap: 6px;
 }
 
-.app-nav button {
+.app-nav :is(button, a) {
   position: relative;
   padding: 0 14px;
   border: 0;
@@ -135,14 +135,15 @@ input:focus-visible {
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
+  text-decoration: none;
 }
 
-.app-nav button:hover,
-.app-nav button.active {
+.app-nav :is(button, a):hover,
+.app-nav :is(button, a).active {
   color: var(--text);
 }
 
-.app-nav button.active::after {
+.app-nav :is(button, a).active::after {
   content: "";
   position: absolute;
   left: 14px;

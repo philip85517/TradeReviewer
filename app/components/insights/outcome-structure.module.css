@@ -101,6 +101,28 @@
   font-weight: 700;
 }
 
+.exclusionAction {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid #385372;
+  border-radius: 6px;
+  color: #a7ccff;
+  background: #172436;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.exclusionAction:hover {
+  background: #243d5a;
+}
+
+.exclusionAction:focus-visible {
+  outline: 2px solid #8bd5ff;
+  outline-offset: 2px;
+}
+
 .subsection {
   margin-top: 16px;
 }
@@ -113,7 +135,15 @@
 
 .histogram {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  align-items: end;
+  align-items: start;
+}
+
+.histogram details {
+  min-width: 0;
+}
+
+.histogramDetailsBody {
+  min-width: 0;
 }
 
 .histogram details,
@@ -313,6 +343,7 @@
 
 .bucketGrid {
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  align-items: start;
 }
 
 .bucket {
@@ -331,6 +362,32 @@
   padding: 0 8px 8px;
 }
 
+.contributionList {
+  display: grid;
+  gap: 14px;
+}
+
+.contributionGroup {
+  min-width: 0;
+  padding: 0 8px 8px;
+  border: 1px solid #29425a;
+  border-radius: 7px;
+  background: #111f2e;
+}
+
+.contributionGroup h4 {
+  margin: 0 -8px 0;
+  padding: 8px;
+  color: #c1d4e9;
+  font-size: 12px;
+}
+
+.episodeList {
+  max-height: min(320px, 45vh);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
 .episode {
   display: flex;
   width: 100%;
@@ -347,15 +404,88 @@
   font-size: 11px;
 }
 
+.episodeList .distributionEpisode {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: start;
+  row-gap: 2px;
+  column-gap: 5px;
+  padding: 5px 6px;
+}
+
+.contributionGroup .contributionEpisode {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: start;
+  row-gap: 2px;
+  column-gap: 8px;
+  padding: 6px 4px;
+}
+
+.contributionGroup .contributionEpisode:focus {
+  background: #19354c;
+  outline: 2px solid #8bd5ff;
+  outline-offset: -2px;
+}
+
 .episode:hover,
 .episode:focus-visible {
   color: #fff;
 }
 
 .episode span {
+  min-width: 0;
+}
+
+.episodeIdentity {
+  display: contents;
+  min-width: 0;
+}
+
+.episodeNameLine {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 5px;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.episodeName {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.episodeSymbol {
+  flex: 0 0 auto;
+  color: #8fc0ed;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.episodeDate {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  color: #8fa5bd;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.episode b {
+  flex: 0 0 auto;
+  grid-column: 2;
+  grid-row: 1;
+  white-space: nowrap;
+}
+
+.episodeList .distributionEpisode:focus-visible {
+  outline: 2px solid #8bd5ff;
+  outline-offset: -2px;
 }
 
 .accessibleTable {
@@ -397,6 +527,75 @@
     display: block;
     overflow-x: auto;
   }
+
+  .histogram {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contributionGroup .contributionEpisode {
+    column-gap: 5px;
+  }
+}
+
+.bucketHeading,
+.stripTick,
+.stripGridLine {
+  display: none;
+}
+
+@media (min-width: 641px) {
+  .bucketGrid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .bucketHeading {
+    display: block;
+    padding: 6px;
+    color: #b9c7d8;
+  }
+
+  .histogram {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  /* Keep all seven interval headings on one row. An expanded body uses the
+     full chart width so its links remain readable instead of becoming a
+     narrow eighth column. The wrapper also gives older browsers one child
+     to span when details display: contents is supported. */
+  .bucketGrid > details,
+  .histogram > details {
+    display: contents;
+  }
+
+  .bucketGrid > details > summary,
+  .histogram > details > summary {
+    grid-column: auto;
+    grid-row: 1;
+    min-width: 0;
+    border: 1px solid #29425a;
+    border-radius: 7px;
+    background: #111f2e;
+  }
+
+  .bucketGrid > details[open] > .bucketBody,
+  .histogram > details[open] > .histogramDetailsBody {
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: 0 8px 8px;
+    border: 1px solid #29425a;
+    border-top: 0;
+    border-radius: 0 0 7px 7px;
+    background: #111f2e;
+  }
+
+  /* Chromium exposes the native details content wrapper through this pseudo
+     element. Keep it on the spanning row when the wrapper is present. */
+  .bucketGrid > details[open]::details-content,
+  .histogram > details[open]::details-content {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
 }
 
 .stripPoint {
@@ -405,18 +604,175 @@
   min-width: 36px;
   min-height: 36px;
   box-sizing: border-box;
+  overflow: visible;
   background: #74b3ff !important;
   border: 2px solid #c2ddff !important;
   box-shadow: 0 0 0 1px #111a2b;
   cursor: pointer;
 }
-.stripPoint:hover, .stripPoint:focus-visible {
+
+.stripGuide {
+  position: sticky;
+  top: 8px;
+  z-index: var(--z-local-raised);
+  display: grid;
+  gap: 3px;
+  min-height: 46px;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--border, #455) 80%, #75b5ff 20%);
+  border-radius: 6px;
+  color: var(--text-muted, #b9c7d8);
+  background: #111f2e;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+@media (min-width: 1060px) {
+  .stripGuide {
+    grid-template-columns: auto 1fr;
+    align-content: start;
+  }
+
+  .stripGuideScale {
+    justify-content: flex-end;
+  }
+
+  .stripTick {
+    display: block;
+    position: absolute;
+    bottom: 5px;
+    transform: translateX(-50%);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stripGridLine {
+    display: block;
+    position: absolute;
+    inset-block: 52px 24px;
+    border-left: 1px dashed #2c4359;
+    pointer-events: none;
+  }
+}
+
+.stripRuler {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: #35536e;
+}
+
+.stripRuler i {
+  position: absolute;
+  bottom: 0;
+  height: 5px;
+  width: 2px;
+  background: #b9c7d8;
+}
+
+.stripRuler .zeroTick {
+  background: #f0c674;
+}
+
+.stripGuideHeader,
+.stripGuideScale {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.stripGuide strong {
+  color: var(--text, #f3f8ff);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.stripGuide span {
+  white-space: nowrap;
+}
+
+.stripGuideHeader > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stripGuideScale {
+  flex-wrap: wrap;
+  color: var(--text-muted, #b9c7d8);
+  font-size: 11px;
+}
+
+.stripGuideZero {
+  color: #f0c674;
+  font-weight: 700;
+}
+
+.stripPoint {
+  scroll-margin-top: 64px;
+}
+.section .stripPoint:hover {
+  background: #ffffff !important;
+  outline: 2px solid #75b5ff;
+  outline-offset: 2px;
+  z-index: var(--z-local-raised);
+}
+
+.section .stripPoint:focus {
   background: #ffffff !important;
   outline: 2px solid #f0c674;
   outline-offset: 2px;
   z-index: var(--z-local-raised);
 }
 
+.section .stripPoint::after {
+  content: "点击 " attr(data-strip-label);
+  position: absolute;
+  z-index: var(--z-local-raised);
+  top: 50%;
+  left: calc(100% + 8px);
+  display: none;
+  width: max-content;
+  max-width: min(180px, calc(100vw - 24px));
+  padding: 4px 6px;
+  border: 1px solid #6b88a8;
+  border-radius: 4px;
+  color: #f3f8ff;
+  background: #111f2e;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.section .stripPoint[data-strip-label-side="left"]::after {
+  right: calc(100% + 8px);
+  left: auto;
+}
+
+.stripPlot .stripPoint:hover::after {
+  display: block;
+}
+
+.stripPlot:has(.stripPoint:focus):not(:has(.stripPoint:hover:focus)) .stripPoint:hover::after {
+  content: "点击 " attr(data-strip-label) "\A回车 " var(--strip-keyboard);
+}
+
+.stripPlot:not(:has(.stripPoint:hover)) .stripPoint:focus::after {
+  content: "回车 " attr(data-strip-label);
+  display: block;
+}
+
 @media (max-width: 640px), (pointer: coarse) {
-  .stripPoint { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .stripPoint { width: 44px; height: 44px; min-width: 44px; min-height: 44px; scroll-margin-top: 74px; }
+  .section .stripPoint::after { max-width: min(108px, calc(50vw - 52px)); }
+  .stripGuide { gap: 2px; padding: 4px 6px; }
+  .stripGuideHeader, .stripGuideScale { gap: 5px; }
+  .stripGuideHeader > span:last-child { display: none; }
+  .stripGuideScale { font-size: 10px; }
 }

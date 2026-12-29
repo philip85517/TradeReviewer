@@ -28,7 +28,7 @@ export function ReadReasons({reasons,view}:{reasons:readonly string[];view?:Home
   <summary ref={trigger}>查看原因</summary>
   <section ref={panel} aria-label="数据缺失原因" className="hp-read-reasons-panel">
    <header><strong>数据缺失原因</strong><button type="button" aria-label="关闭原因说明" onClick={close}>关闭</button></header>
-   <p>完整总额仍为未知。卡片中的“已确认小计”只包含可计算对象，各指标的覆盖范围可能不同。</p>
+   <p>完整总额仍为未知。每个账户中的每只证券算一项。各项小计只包含可计算的部分，覆盖数可能不同。</p>
    <ul>{reasons.map(reason=><li key={reason}>{reason}</li>)}</ul>
    {view&&([['currentMarketValue','当前市值'],['net','期间净盈亏']] as const).map(([key,label])=>{
     const partial=view.metrics[key].partial;if(!partial||view.metrics[key].value!==null)return null;

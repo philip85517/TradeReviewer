@@ -1,6 +1,6 @@
 import { RefreshCw, Search, X } from 'lucide-react';
 import Decimal from 'decimal.js';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LibraryOptions, PracticeKey, PracticePage, PracticeQuery } from '../../lib/simulation-library/contracts';
 import { formatMoney } from '../../lib/simulation-library/format';
 import { MetricValue } from './metric-value';
@@ -18,6 +18,8 @@ type Props = {
   appliedQuery?: PracticeQuery;
   onQueryChange?: (query: PracticeQuery) => void;
   onRetry?: () => void;
+  onModeRetry?: () => void;
+  modeRetryLabel?: string;
   confirmedImportReadFailure?: boolean;
   onOpen?: (key: PracticeKey, target: HTMLElement) => void;
 };
@@ -37,13 +39,22 @@ function scopeCurrency(page: PracticePage | null) {
   return page.scopeNet.reasonCode === 'missing-fx' ? 'CNY' : '';
 }
 
-export function PracticeSearch({ query, onQueryChange, onRefresh }: Pick<Props, 'onQueryChange' | 'onRefresh'> & {query: PracticeQuery}) {
-  const [draft, setDraft] = useState({ applied: query.search, text: query.search, submitted: null as string | null });
+export function PracticeSearch({ query, onQueryChange, onRefresh, pending = false, error = '' }: Pick<Props, 'onQueryChange' | 'onRefresh' | 'pending' | 'error'> & {query: PracticeQuery}) {
+  const [draft, setDraft] = useState({ applied: query.search, text: query.search, submitted: query.search as string | null });
   // A response can confirm an earlier Enter while the next word is being typed.
-  if (draft.applied !== query.search) {
-    const text = draft.submitted === query.search ? draft.text : query.search;
-    setDraft({ applied: query.search, text, submitted: null });
-  }
+  // Keep this reconciliation out of render so an async response cannot overwrite
+  // a newer draft (or make an in-flight request look like an unsubmitted edit).
+  useEffect(() => {
+    setDraft(current => {
+      if (current.applied === query.search) return current;
+      const confirmed = current.submitted === query.search;
+      return {
+        applied: query.search,
+        text: confirmed ? current.text : query.search,
+        submitted: confirmed ? current.submitted : null,
+      };
+    });
+  }, [query.search]);
   const composing = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const submit = (search: string) => {
@@ -51,19 +62,31 @@ export function PracticeSearch({ query, onQueryChange, onRefresh }: Pick<Props, 
     setDraft({ applied: query.search, text: search, submitted: search });
     onQueryChange({ ...query, search, pageIndex: 1 });
   };
+  // `null` means the last request did not apply (or the query changed outside
+  // this field); the server's applied query is then the only useful baseline.
+  const hasUnsubmittedSearch = draft.submitted === null
+    ? draft.text !== query.search
+    : draft.text !== draft.submitted;
+  const awaitingResponse = draft.submitted !== null && draft.text === draft.submitted && draft.submitted !== query.search;
+  const submitting = awaitingResponse && pending;
+  const failedSubmission = awaitingResponse && !pending && Boolean(error);
+  const hasPendingSearch = hasUnsubmittedSearch || failedSubmission;
+  const hint = submitting ? '查询中…' : failedSubmission ? '查询失败 · 可重试' : hasPendingSearch ? '待查询 · 回车提交' : '回车查询';
   return (
         <div className="toolbar-actions practice-list-actions">
           <div className="practice-search">
             <Search size={18} aria-hidden="true" />
-            <input ref={input} id="practice-control-search" aria-label="搜索" placeholder="搜索练习" value={draft.text} aria-disabled={!onQueryChange || undefined} aria-describedby={!onQueryChange ? 'practice-query-reason' : undefined} readOnly={!onQueryChange} onChange={event => setDraft({ ...draft, text: event.target.value })} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) submit(draft.text); }} />
+            <input ref={input} id="practice-control-search" aria-label="搜索" placeholder="搜索练习" title="输入后按 Enter 查询，也可以点击“查询”" value={draft.text} aria-disabled={!onQueryChange || undefined} aria-describedby={!onQueryChange ? 'practice-query-reason' : undefined} readOnly={!onQueryChange} onChange={event => setDraft({ ...draft, text: event.target.value })} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) submit(draft.text); }} />
             <button type="button" id="practice-control-clear" aria-label="清除搜索" aria-describedby={!onQueryChange ? 'practice-query-reason' : undefined} aria-disabled={!onQueryChange || undefined} onClick={() => { if (onQueryChange) { input.current?.focus(); submit(''); } }}><X size={16} aria-hidden="true" /></button>
           </div>
+          <span className="practice-search-hint" data-pending={hasPendingSearch || submitting || undefined} aria-live="polite">{hint}</span>
+          <button type="button" id="practice-control-submit" className="practice-search-submit" aria-label="查询" aria-disabled={!onQueryChange || undefined} onClick={() => submit(draft.text)}>查询</button>
           <button type="button" onClick={onRefresh} id="practice-control-refresh" aria-label="刷新"><RefreshCw size={16} aria-hidden="true" /></button>
         </div>
   );
 }
 
-export function PracticeList({ historyRevision, page, error, onRefresh, pending = false, notice = '', options = null, appliedQuery, onQueryChange, onRetry, confirmedImportReadFailure = false, onOpen }: Props) {
+export function PracticeList({ historyRevision, page, error, onRefresh, pending = false, notice = '', options = null, appliedQuery, onQueryChange, onRetry, onModeRetry, modeRetryLabel, confirmedImportReadFailure = false, onOpen }: Props) {
   const query = appliedQuery ?? page?.query ?? defaultQuery;
   const update = (changes: Partial<PracticeQuery>) => onQueryChange?.({ ...query, ...changes });
   const label = (value: string, items: readonly { id: string; label: string }[] | undefined, all: string) => value === 'all' || !value ? all : items?.find(item => item.id === value)?.label ?? value;
@@ -81,7 +104,7 @@ export function PracticeList({ historyRevision, page, error, onRefresh, pending 
             <h2 id="practice-list-heading" tabIndex={-1}>{page?.totalCount ?? '—'} 次练习</h2>
             <div className="scope-summary">已生效：{dates} · {label(query.market, options?.markets, '全部市场')} · {label(query.accountId, options?.accounts, '全部账户')} · {query.search ? `搜索：${query.search}` : '无搜索条件'}</div>
           </div>
-          <PracticeSearch key={historyRevision} query={query} onRefresh={onRefresh} onQueryChange={onQueryChange} />
+          <PracticeSearch key={historyRevision} query={query} onRefresh={onRefresh} onQueryChange={onQueryChange} pending={pending} error={error} />
         </div>
         <div className="practice-list-total">
           <span>范围总盈亏{scopeCurrency(page) && `（${scopeCurrency(page)}）`}</span>
@@ -93,7 +116,7 @@ export function PracticeList({ historyRevision, page, error, onRefresh, pending 
         <div className="practice-list-feedback">
           {page && (error ? <span>{confirmedImportReadFailure ? '仍显示上次结果' : '上次结果 · 更新未生效'}</span> : pending ? <span>上次结果 · 更新中</span> : null)}
           <div className="practice-list-status" role="status">
-            {error ? <>{confirmedImportReadFailure ? `导入已确认，列表读取失败${confirmedImportError ? `：${confirmedImportError}` : ''}` : error} {onRetry && <button type="button" onClick={onRetry}>{confirmedImportReadFailure ? '重试读取' : '重试'}</button>}</> : pending ? '加载中…' : notice || (!page ? '加载中…' : !page.rows.length ? (query.search ? '没有匹配的练习' : '暂无练习') : '')}
+            {error ? <>{confirmedImportReadFailure ? `导入已确认，列表读取失败${confirmedImportError ? `：${confirmedImportError}` : ''}` : error} {onRetry && <button type="button" onClick={onRetry}>{confirmedImportReadFailure ? '重试读取' : '重试'}</button>} {onModeRetry && <button type="button" onClick={onModeRetry}>{modeRetryLabel}</button>}</> : pending ? '加载中…' : notice || (!page ? '加载中…' : !page.rows.length ? (query.search ? '没有匹配的练习' : '暂无练习') : '')}
           </div>
         </div>
       </div>

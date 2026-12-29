@@ -1,3 +1,4 @@
+import { formatInsightNumber } from "./insight-number";
 import { formatMarketTradingDate } from "../../lib/market/trading-date";
 import type { InsightEpisodeFact } from "../../lib/insights/episode-facts";
 import type { IpoBreakdownGroup, IpoBreakdownReport } from "../../lib/insights/ipo-breakdown";
@@ -14,7 +15,7 @@ type Props = {
 function display(value: string | null, suffix = "") {
   if (value === null) return "—";
   const number = Number(value);
-  return `${Number.isFinite(number) ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2, useGrouping: false }).format(number) : value}${suffix}`;
+  return `${Number.isFinite(number) ? formatInsightNumber(number) : value}${suffix}`;
 }
 
 function EpisodeButton({

@@ -39,8 +39,7 @@ describe('PPTX export action', () => {
         expect(screen.getByText('entry-shot')).toBeInTheDocument();
         expect(screen.getByText('hold-shot')).toBeInTheDocument();
         expect(screen.getByText(/决策 1 · 快照 1/)).toBeInTheDocument();
-        expect(screen.getByText(/行情截止 2026\/01\/01 09:00:00/)).toBeInTheDocument();
-        expect(screen.getByText(/行情截止 2026\/01\/01 10:00:00/)).toBeInTheDocument();
+        expect(screen.getAllByText(/最后可见 K 线 暂无已收盘 K 线 · 回放游标/)).toHaveLength(2);
         expect(screen.getByText(/execution-unknown（未找到对应成交记录）/)).toBeInTheDocument();
         expect(screen.getByText(/当前草稿的已留存快照/)).toBeInTheDocument();
         expect(screen.queryByText(/上次完成版本/)).not.toBeInTheDocument();

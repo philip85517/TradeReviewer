@@ -304,6 +304,26 @@ it("isolates crosshair HUD updates and preserves date-only execution precision",
   expect(executionDisplayTime({ ...execution, executedAt: "2026-02-13T01:02:03Z", source: { ...execution.source, timePrecision: "second" as const } })).toContain("2026年02月13日");
 });
 
+it("reads moving averages from the hovered candle and shows warm-up gaps", async () => {
+  stubResize();
+  const candles = Array.from({ length: 5 }, (_, index) => ({
+    ...candle(`2026-02-${String(index + 1).padStart(2, "0")}T00:00:00Z`),
+    close: index + 1,
+  }));
+  const { container } = render(<ReplayChart {...props({ candles, quoteMarket: "US", showMA: true })} />);
+  await waitFor(() => expect(engine.candleSeriesKey).not.toBeNull());
+  await waitFor(() => expect(engine.crosshairHandler).not.toBeNull());
+
+  const legend = container.querySelector<HTMLElement>(".chart-ma-legend");
+  expect(legend?.textContent).toContain("MA5 3.00");
+  expect(legend?.style.backgroundColor).toBe("inherit");
+  act(() => engine.crosshairHandler?.({
+    time: Date.parse(candles[0].time) / 1000,
+    seriesData: new Map([[engine.candleSeriesKey!, candles[0]]]),
+  }));
+  await waitFor(() => expect(container.querySelector(".chart-ma-legend")?.textContent).toContain("MA5 —"));
+});
+
 it("passes real plot bounds to Text editing without shrinking the full chart", async () => {
   stubResize(640, 220);
   engine.timeScaleWidth = 560;
@@ -620,6 +640,27 @@ it("repositions plan controls after scale movement, edits, and resize", async ()
   const resizedControl = within(container).getByRole("button", { name: "入场 110，查看计划" });
   expect(resizedControl).toBeVisible();
   expect(resizedControl.style.top).toBe("142px");
+});
+
+it("moves a top plan label clear of the moving-average legend", async () => {
+  stubResize(640, 240);
+  engine.controlY = 43;
+  const { container } = render(<ReplayChart {...props({
+    showMA: true,
+    quoteMarket: "US",
+    planPriceLines: [{ id: "entry", title: "计划入场", price: 87.16 }],
+  })} />);
+  const stage = container.querySelector<HTMLElement>(".chart-stage")!;
+  const legend = container.querySelector<HTMLElement>(".chart-ma-legend")!;
+  vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({ left: 100, top: 200, right: 740, bottom: 440, width: 640, height: 240 } as DOMRect);
+  vi.spyOn(legend, "getBoundingClientRect").mockReturnValue({ left: 116, top: 234, right: 300, bottom: 252, width: 184, height: 18 } as DOMRect);
+  const control = await waitFor(() => {
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="计划入场 87.16，查看计划"]');
+    if (!button) throw new Error("plan label not mounted");
+    return button;
+  });
+  fireEvent.pointerMove(stage);
+  await waitFor(() => expect(Number.parseFloat(control.style.left)).toBeGreaterThan(8));
 });
 
 it("re-probes drawing coordinates after a height resize without plan prices or pointer movement", async () => {

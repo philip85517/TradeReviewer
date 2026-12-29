@@ -118,6 +118,7 @@
 .st-tabs button { padding: 0 10px; }
 .st-details { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; margin: 0 -8px 12px 0; padding-right: 8px; }
 .st-details dl { margin: 0 0 12px; }
+.st-empty-state { margin: 8px 0 24px; color: var(--muted); }
 .st-details dd { font-weight: 600; font-variant-numeric: tabular-nums; }
 .st-details dt { color: var(--text); }
 .st-actions .st-identity { flex: 1 1 100px; }

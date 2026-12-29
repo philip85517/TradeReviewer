@@ -490,6 +490,16 @@ export function buildPatternInsightReport(
     .map((definition) => buildInsight(definition, facts, metricBasis, [...upstreamExclusions, ...missing, ...ambiguous]))
     .filter((insight): insight is PatternInsight => insight !== null);
 
+  const outcomeStructure = buildOutcomeStructureReport(inputFacts, upstreamExclusions);
+  const outcomeDiagnostics = buildOutcomeDiagnosticsReport(outcomeStructure, inputFacts);
+  const ipoBreakdown = buildIpoBreakdownReport(inputFacts, upstreamExclusions);
+  const marketBreakdown = buildMarketBreakdownReport(
+    inputFacts,
+    upstreamExclusions,
+    outcomeStructure,
+    outcomeDiagnostics,
+  );
+
   return {
     metricBasis,
     formalInsights: candidates
@@ -517,19 +527,10 @@ export function buildPatternInsightReport(
       eligibleEpisodeIds: facts.map(({ episodeId }) => episodeId),
       excluded: [...upstreamExclusions, ...missing, ...ambiguous],
     },
-    outcomeStructure: buildOutcomeStructureReport(
-      inputFacts,
-      upstreamExclusions,
-    ),
-    outcomeDiagnostics: buildOutcomeDiagnosticsReport(
-      buildOutcomeStructureReport(inputFacts, upstreamExclusions),
-      inputFacts,
-    ),
-    ipoBreakdown: buildIpoBreakdownReport(inputFacts, upstreamExclusions),
-    marketBreakdown: buildMarketBreakdownReport(
-      inputFacts,
-      upstreamExclusions,
-    ),
+    outcomeStructure,
+    outcomeDiagnostics,
+    ipoBreakdown,
+    marketBreakdown,
     calculationVersion: 1,
   };
 }

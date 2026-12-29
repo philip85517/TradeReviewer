@@ -52,6 +52,7 @@ function CalendarHarness({
       {null}
     </FullCalendarPanel>
     <output data-testid="calls">{calls}</output>
+    <output data-testid="period">{period.preset}:{period.from}:{period.to}</output>
   </>;
 }
 
@@ -198,4 +199,47 @@ it.each([
     allRange={{from: '2026-01-01', to: '2026-12-31'}} level="day" data={null} pending
     error={null} onRetry={vi.fn()} onPeriod={vi.fn()}>{null}</FullCalendarPanel>);
   expect(screen.getByRole('status').parentElement?.style.getPropertyValue('--calendar-weeks')).toBe(String(weeks));
+});
+
+it('warns about the linked homepage year and restores the exact prior period', () => {
+  vi.useFakeTimers();
+  render(<CalendarHarness initial={{preset: 'last-3-months', from: '2026-10-01', to: '2026-12-20'}} level="day" allRange={{from: '2024-01-01', to: '2026-12-20'}} />);
+
+  const year = screen.getByRole('button', {name: '年'});
+  expect(screen.getByText('选择“年”会将首页期间切换至 2026 年。')).toBeVisible();
+  fireEvent.click(year);
+  expect(screen.getByRole('button', {name: '恢复原期间'})).toBeDisabled();
+  expect(screen.getByText('正在更新首页期间…')).toBeVisible();
+
+  act(() => { vi.advanceTimersByTime(20); });
+  expect(screen.getByTestId('period')).toHaveTextContent('ytd:2026-01-01:2026-12-31');
+  expect(screen.getByText('日历已切换至 2026 年，首页期间已更新。')).toBeVisible();
+  const restore = screen.getByRole('button', {name: '恢复原期间'});
+  expect(restore).toBeEnabled();
+  fireEvent.click(restore);
+  expect(restore).toBeDisabled();
+  act(() => { vi.advanceTimersByTime(20); });
+  expect(screen.getByTestId('period')).toHaveTextContent('last-3-months:2026-10-01:2026-12-20');
+  expect(screen.queryByRole('button', {name: '恢复原期间'})).toBeNull();
+  expect(screen.getByText('2026-10-01 至 2026-12-20')).toHaveFocus();
+});
+
+it('names the target year from the end of a past cross-year custom period', () => {
+  render(<FullCalendarPanel active onActive={vi.fn()}
+    period={{preset: 'custom', from: '2024-11-01', to: '2025-02-01'}} today="2026-12-31"
+    allRange={{from: '2024-01-01', to: '2026-12-31'}} level="day" data={data} pending={false}
+    error={null} onRetry={vi.fn()} onPeriod={vi.fn()}>{null}</FullCalendarPanel>);
+
+  expect(screen.getByRole('button', {name: '年'})).toHaveAccessibleDescription('选择“年”会将首页期间切换至 2025 年。');
+  expect(screen.getByText('选择“年”会将首页期间切换至 2025 年。')).toBeVisible();
+});
+
+it('does not announce success or offer a redundant restore when the year request fails', () => {
+  vi.useFakeTimers();
+  render(<CalendarHarness initial={{preset: 'last-3-months', from: '2026-10-01', to: '2026-12-20'}} level="day" allRange={{from: '2024-01-01', to: '2026-12-20'}} fail />);
+  fireEvent.click(screen.getByRole('button', {name: '年'}));
+  act(() => { vi.advanceTimersByTime(20); });
+  expect(screen.getByTestId('period')).toHaveTextContent('last-3-months:2026-10-01:2026-12-20');
+  expect(screen.queryByText(/首页期间已更新/)).toBeNull();
+  expect(screen.queryByRole('button', {name: '恢复原期间'})).toBeNull();
 });

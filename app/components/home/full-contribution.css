@@ -43,6 +43,9 @@ button.hp-contrib-segment:hover::before{filter:brightness(1.08)}
 }
 @media(max-width:1100px){.hp-contrib-controls{flex-wrap:wrap}}
 @media(max-width:600px){
+  .hp-contrib-controls .hp-contrib-category{min-width:0;width:min(264px,100%)}
+  .hp-contribution .hp-contrib-category button{min-width:0;padding-inline:2px}
+
   .hp-contribution .hp-contrib-heading{flex-direction:column;gap:8px}
   .hp-contribution .hp-contrib-heading>strong{white-space:normal;overflow-wrap:anywhere}
 }

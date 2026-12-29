@@ -19,6 +19,32 @@ export type Candle = {
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 const ONE_HOUR = 60 * 60 * 1000;
 
+// Daily candles are rebuilt repeatedly while a replay workspace advances. The
+// derived knowledge timestamp depends only on these three immutable inputs, so
+// keep a bounded memo of the finished string without retaining candle data.
+const DAILY_KNOWLEDGE_AT_CACHE_LIMIT = 4_096;
+const DAILY_KNOWLEDGE_AT_CACHE = new Map<string, string>();
+
+function dailyKnowledgeAt(
+  tradingDate: string,
+  close: string,
+  timeZone: string,
+) {
+  const key = `${timeZone}|${tradingDate}|${close}`;
+  const cached = DAILY_KNOWLEDGE_AT_CACHE.get(key);
+  if (cached !== undefined) return cached;
+
+  const knowledgeAt = marketLocalTimestampToIso(
+    `${tradingDate} ${close}`,
+    timeZone,
+  );
+  if (DAILY_KNOWLEDGE_AT_CACHE.size >= DAILY_KNOWLEDGE_AT_CACHE_LIMIT) {
+    DAILY_KNOWLEDGE_AT_CACHE.delete(DAILY_KNOWLEDGE_AT_CACHE.keys().next().value!);
+  }
+  DAILY_KNOWLEDGE_AT_CACHE.set(key, knowledgeAt);
+  return knowledgeAt;
+}
+
 export function candleKnowledgeAt(candle: Candle) {
   return candle.knowledgeAt ?? candle.time;
 }
@@ -30,10 +56,11 @@ export function dailyRecordToChartCandle(
   // Conservative regular-session cutoff (HK includes closing auction).
   // Early-close sessions remain hidden until this cutoff, never revealed early.
   const close = market === "HK" ? "16:10:00" : market.startsWith("CN-") ? "15:00:00" : "16:00:00";
+  const timeZone = marketTimeZone(market);
   return {
     time: `${record.tradingDate}T00:00:00.000Z`,
     tradingDates: [record.tradingDate],
-    knowledgeAt: marketLocalTimestampToIso(`${record.tradingDate} ${close}`, marketTimeZone(market)),
+    knowledgeAt: dailyKnowledgeAt(record.tradingDate, close, timeZone),
     open: Number(record.open),
     high: Number(record.high),
     low: Number(record.low),

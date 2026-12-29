@@ -265,7 +265,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
 
     const handleCrosshairMove: ReplayChartCrosshairHandler = (param) => {
       if (disposed) return;
-      chartMoveCursor(param);
+      chartMoveCursor(param, movingAverageSeries);
       const hoveredId = param.hoveredObjectId;
       const nextHoveredId = typeof hoveredId === "string" && refs.visibleExecutionIds.current.has(hoveredId)
         ? hoveredId

@@ -480,6 +480,8 @@ export function TradeReviewWorkspace({
     needsInsightEpisodeContexts: needsTagSuggestions,
     marketDataCandles,
     marketDataStatuses,
+    marketDataDailyStatuses,
+    hydratedMarketIds,
     suggestionDecisions,
     dailyCoverageByInstrument,
   });
@@ -887,7 +889,7 @@ export function TradeReviewWorkspace({
                 libraryFocusRestoreOverride, libraryFocusByNature, libraryFocusReturnTrigger, selectRoom,
                 returnToDashboardSource, clearHomeActivityRange, requireAuthoritative, saveEpisodeReview,
                 openDataCheck, startMarketDataUpdate, localizeLibraryPage, changeLibraryScope, claimDirectoryMount,
-                requireCurrentStock, setDetailDailyId, deferNavigation, withCurrentTrades, showSearchResult,
+                requireCurrentStock, setDetailDailyId, deferNavigation, withCurrentTrades,
                 importedInstruments, selectImportedSummary, setNavigationNotice, setReviewQueueIds, setLibraryCandidateIds,
                 queueSelection: libraryQueueSelection, onQueueSelectionChange: setLibraryQueueSelection,
                 setHistoryMode, setActivePanelTab, setReviewReturnView, setLibraryTarget, setActiveView,
@@ -933,7 +935,8 @@ export function TradeReviewWorkspace({
               onEditSuggestion: editSuggestion,
               onRejectSuggestion: rejectSuggestion,
               onRevokeSuggestion: revokeSuggestion,
-              initialOutcomeView: resumeMarket ?? "overall",
+              initialOutcomeView: resumeMarket?.view ?? "overall",
+              initialEpisodeGroups: resumeMarket?.episodeGroups,
             }}
           />
         ) : activeView === "review" ? (

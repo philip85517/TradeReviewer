@@ -25,6 +25,9 @@
 }
 .hp-performance-chart__heading h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 20px; }
 .hp-performance-chart__heading span { color: #a8b6cb; font-size: 12px; line-height: 16px; }
+.hp-performance-chart__coverage { color: #ffc66d; font-size: 12px; line-height: 18px; }
+.hp-performance-chart__heading .hp-performance-chart__coverage { margin-left: 8px; }
+.hp-performance-chart > .hp-performance-chart__coverage { display: block; padding: 0 16px 12px; }
 .hp-performance-chart__graph, .hp-performance-chart__gap-layer { position: absolute; inset: 0; width: 100%; height: 100%; }
 .hp-performance-chart__graph:focus-visible { outline: 2px solid #a9c8ff; outline-offset: 2px; border-radius: 8px; }
 .hp-performance-chart svg { overflow: visible; }
@@ -65,7 +68,7 @@
   left: 12px;
   top: 12px;
   width: 264px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100% - 24px);
   height: auto;
   max-height: calc(100dvh - 24px);
   overflow: auto;
@@ -100,6 +103,19 @@
 .hp-performance-chart__pin { color: #6ca8ff; white-space: nowrap; font-size: 12px; line-height: 16px; }
 .hp-performance-chart__detail .hpm-date-trades { margin-top: 8px; }
 .hp-performance-chart__sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 900px) {
+  /* A precision expansion is part of the chart's reading flow on narrow
+     screens. It grows the chart card and pushes the next control/module down,
+     while hover previews remain floating and do not cause layout movement. */
+  .hp-performance-chart__detail[data-precision-expanded="true"] {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    width: calc(100% - 24px);
+    max-width: none;
+    margin: 12px;
+  }
+}
 @media (prefers-reduced-motion: reduce) { .hp-performance-chart__locator circle { animation: none; } }
 
 @media (min-width: 1040px) {

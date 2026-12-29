@@ -10,6 +10,23 @@ it('leaves unknown prices blank and preserves invalid decimal text with an error
     fireEvent.change(screen.getByLabelText('计划入场'), { target: { value: 'oops' } });
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ entry: 'oops' }));
 });
+it('places a keyboard retry for the whole draft beside the focused plan field', () => {
+    const onRetryPlanSave = vi.fn();
+    render(<RecallPlanSidebar
+        input={emptyRecallPlanInput('USD')}
+        phase="pre-entry"
+        readOnly={false}
+        onChange={() => {}}
+        onClose={() => {}}
+        failedPlanField="初始止损"
+        onRetryPlanSave={onRetryPlanSave}
+    />);
+    const stop = screen.getByLabelText('初始止损');
+    const retry = screen.getByRole('button', { name: '重试保存整份复盘草稿' });
+    expect(retry.closest('.recall-plan-field-with-retry')).toContainElement(stop);
+    fireEvent.click(retry);
+    expect(onRetryPlanSave).toHaveBeenCalledTimes(1);
+});
 it('holding is read only and post-review separates execution evaluation', () => {
     render(<RecallPlanSidebar input={null} phase="post-review" readOnly onChange={() => { }} onClose={() => { }}/>);
     expect(screen.getByText('原计划未记录')).toBeInTheDocument();
@@ -34,10 +51,13 @@ it('compacts long derived evidence while preserving its exact tooltip and primar
  const input=applyRecallSizing({...emptyRecallPlanInput('CNY'),entry:'56',sizeInputMode:'amount',sizeInputValue:'56050',sizing:{quantityStep:'100',stepSource:'manual-reference',rounding:'floor',derivedUnroundedQuantity:null,roundingDelta:null}});
  render(<RecallPlanSidebar input={input} phase="pre-entry" readOnly={false} onChange={()=>{}} onClose={()=>{}}/>);
  fireEvent.click(screen.getByText('币种、价格口径、参考资金与数量步长'));
- const exact=input.sizing!.derivedUnroundedQuantity!;
- expect(screen.getByTitle(exact)).toHaveTextContent('≈1000.892857');
+
+ expect(screen.getByText('≈1000.892857')).toBeInTheDocument();
  expect(screen.getByLabelText('计划名义金额')).toHaveValue('56050');
- expect(screen.getByTitle(exact).parentElement).toHaveStyle({overflowWrap:'anywhere'});
+ const compact = screen.getByText('≈1000.892857');
+ expect(compact.closest('.recall-derived-number')).toHaveAttribute('title', '点击查看完整精度');
+ fireEvent.click(compact);
+ expect(compact).toHaveTextContent(input.sizing!.derivedUnroundedQuantity!);
 });
 
 it('limits long R values to six decimals and reveals the exact value by keyboard or click', () => {
@@ -57,7 +77,7 @@ it('limits long R values to six decimals and reveals the exact value by keyboard
  expect(compact).toBeInTheDocument();
  const toggle = screen.getByRole('button', { name: '查看完整数值 4.6818181818181818182' });
  expect(toggle).toHaveTextContent('≈4.681818R');
- expect(toggle.parentElement).toHaveAttribute('title', '4.6818181818181818182');
+ expect(toggle.parentElement).toHaveAttribute('title', '点击查看完整精度');
  fireEvent.keyDown(toggle, { key: ' ', code: 'Space' });
  expect(toggle).toHaveTextContent('≈4.681818R');
  fireEvent.click(toggle);
@@ -208,7 +228,7 @@ it('limits long R values to six decimals and reveals the exact value by keyboard
  expect(compact).toBeInTheDocument();
  const toggle = screen.getByRole('button', { name: '查看完整数值 4.6818181818181818182' });
  expect(toggle).toHaveTextContent('≈4.681818R');
- expect(toggle.parentElement).toHaveAttribute('title', '4.6818181818181818182');
+ expect(toggle.parentElement).toHaveAttribute('title', '点击查看完整精度');
  fireEvent.keyDown(toggle, { key: ' ', code: 'Space' });
  expect(toggle).toHaveTextContent('≈4.681818R');
  fireEvent.click(toggle);

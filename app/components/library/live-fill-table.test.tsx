@@ -128,6 +128,17 @@ it("restores focus to the available pagination control after page two returns to
   expect(screen.getByRole("button", { name: "下一页" })).toHaveFocus();
 });
 
+it("keeps the report-currency explanation visible beside live fills", () => {
+  render(<LiveFillTable page={page(1, 1)} busy={false}
+    instrument={() => stock} state={() => "pending"} from="" to=""
+    descending={false} expandedId={undefined} onToggle={vi.fn()} onSort={vi.fn()} onDates={vi.fn()}
+    onPage={vi.fn()}>
+    <aside>详情</aside>
+  </LiveFillTable>);
+
+  expect(screen.getByText("报告计价仅影响参考折算，成交价格和费用保留原币。")).toBeVisible();
+});
+
 it("supports keyboard pagination and keeps the native disabled state while busy", async () => {
   const user = userEvent.setup();
   const onPage = vi.fn();

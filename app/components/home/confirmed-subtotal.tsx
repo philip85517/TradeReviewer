@@ -27,7 +27,7 @@ export function SubtotalEvidence({partial,accounts=[]}:{partial:ConfirmedSubtota
    <dt>小计原币</dt><dd>{Object.entries(partial.originals).map(([code,value])=><EvidenceAmount key={code} value={value} currency={code}/>)}</dd>
    <dt>小计汇率</dt><dd>{partial.fxSource}</dd>
   </dl>
-  <p className="hp-metric-cards__context">仅限已导入范围，不代表券商全部历史。各指标独立计算覆盖；净盈亏只计入已实现与两端浮盈均可计算的同一批对象。</p>
+  <p className="hp-metric-cards__context">同一证券在不同账户分别计数，行情维护按证券去重。仅限已导入数据，不代表券商全部历史。净盈亏要求已实现盈亏和期初、期末浮盈均可计算。</p>
   {partial.missing.length>0&&<>
    <h5>尚未计入小计：{c.total-c.available} 项</h5>
    <ul className="hp-subtotal-missing">{partial.missing.map(item=><li key={`${item.accountId}/${item.code}`}>

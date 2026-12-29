@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import { fingerprintBytes } from '../../lib/import/file-fingerprint';
 import './practice-import.css';
 
@@ -26,6 +26,8 @@ export function PracticeImport({ onImported }: { onImported?: (symbol: string) =
   const root = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const previewDialog = useRef<HTMLElement>(null);
+  const previewCancel = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
@@ -33,6 +35,12 @@ export function PracticeImport({ onImported }: { onImported?: (symbol: string) =
   const [failed, setFailed] = useState(false);
   const [reading, setReading] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+
+  const cancelPreview = useCallback(() => {
+    if (pending) return;
+    restoreFocus.current = true;
+    setPreview(null);
+  }, [pending]);
 
   useEffect(() => {
     if (!message || pending || failed || holding) return;
@@ -43,17 +51,36 @@ export function PracticeImport({ onImported }: { onImported?: (symbol: string) =
   useLayoutEffect(() => {
     if (!preview) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || pending || !root.current?.contains(document.activeElement)) return;
-      event.preventDefault();
-      setPreview(null);
-      trigger.current?.focus();
+      if (event.key === 'Escape') {
+        if (pending || !previewDialog.current?.contains(document.activeElement)) return;
+        event.preventDefault();
+        cancelPreview();
+        return;
+      }
+      if (event.key !== 'Tab' || !previewDialog.current?.contains(document.activeElement)) return;
+      const focusable = Array.from(previewDialog.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pending, preview]);
+  }, [cancelPreview, pending, preview]);
 
   useLayoutEffect(() => {
-    if (!restoreFocus.current || pending || reading) return;
+    if (!preview || pending || reading) return;
+    previewCancel.current?.focus();
+  }, [pending, preview, reading]);
+
+  useLayoutEffect(() => {
+    if (!restoreFocus.current || pending || reading || preview) return;
     restoreFocus.current = false;
     trigger.current?.focus();
   }, [pending, preview, reading]);
@@ -107,13 +134,6 @@ export function PracticeImport({ onImported }: { onImported?: (symbol: string) =
     }
   };
 
-  const cancelPreview = () => {
-    if (pending) return;
-    restoreFocus.current = true;
-    setPreview(null);
-    trigger.current?.focus();
-  };
-
   const upload = async () => {
     if (!preview || pending) return;
     const file = preview.file;
@@ -153,13 +173,13 @@ export function PracticeImport({ onImported }: { onImported?: (symbol: string) =
 
   return <span ref={root} className="practice-import">
     <input ref={input} id="practice-import-file" type="file" accept=".csv,text/csv" className="sr-only" tabIndex={-1} onChange={readFile} aria-describedby="practice-import-feedback" />
-    <button ref={trigger} id="simulation-import-button" type="button" onClick={choose}
+    <button ref={trigger} id="simulation-import-button" type="button" onClick={preview ? () => previewCancel.current?.focus() : choose}
       onKeyDown={e => {
         if ((e.key === 'Enter' || e.key === ' ') && (pending || reading || e.repeat)) e.preventDefault();
       }} aria-disabled={pending || reading} aria-busy={pending || reading}>
-      {pending ? '导入中…' : reading ? '正在核验…' : preview ? '更换文件' : '导入模拟 CSV'}
+      {pending ? '导入中…' : reading ? '正在核验…' : preview ? '核对导入' : '导入模拟 CSV'}
     </button>
-    {preview && <section className="practice-import-preview" role="dialog" aria-modal="false" aria-labelledby="practice-import-preview-title">
+    {preview && <section ref={previewDialog} className="practice-import-preview" role="dialog" aria-modal="false" aria-labelledby="practice-import-preview-title">
       <div className="practice-import-preview-heading">
         <strong id="practice-import-preview-title">确认导入模拟盘 CSV</strong>
         <button type="button" className="practice-import-preview-close" aria-label="取消导入核对" onClick={cancelPreview} disabled={pending} aria-disabled={pending}>×</button>
@@ -173,7 +193,8 @@ export function PracticeImport({ onImported }: { onImported?: (symbol: string) =
       {preview.warnings.length > 0 && <p className="practice-import-preview-warning">文件提示：{preview.warnings.join('；')}</p>}
       <p className="practice-import-preview-note">{pending ? '正在写入模拟成交，请稍候。' : '确认前不会写入交易库；取消或更换文件均不会产生写入。'}</p>
       <div className="practice-import-preview-actions">
-        <button type="button" onClick={cancelPreview} disabled={pending} aria-disabled={pending}>取消</button>
+        <button type="button" onClick={choose} disabled={pending}>更换文件</button>
+        <button ref={previewCancel} type="button" onClick={cancelPreview} disabled={pending} aria-disabled={pending}>取消</button>
         <button type="button" className="primary" onClick={() => void upload()} aria-disabled={pending} aria-busy={pending}>确认并导入</button>
       </div>
     </section>}

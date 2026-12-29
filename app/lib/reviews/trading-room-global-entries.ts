@@ -149,7 +149,12 @@ export function searchGlobalFacts(rows: readonly GlobalEpisodeFact[], query: str
         pendingEpisodeCount: ordered.filter(row => row.status === "closed" && row.pending).length,
       };
     })
-    .sort((left, right) => left.name.localeCompare(right.name, "zh-CN") || left.symbol.localeCompare(right.symbol));
+    .sort((left, right) => {
+      // Rank the symbol the user can see, even if older episodes used an alias.
+      const exact = (symbol: string) => Number(Boolean(needle) && normalized(symbol) === needle);
+      return exact(right.symbol) - exact(left.symbol) ||
+        left.name.localeCompare(right.name, "zh-CN") || left.symbol.localeCompare(right.symbol);
+    });
 }
 
 export function globalDataIssue(item: TradeLibraryEpisode): string | null {

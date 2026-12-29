@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
 import type { NormalizedDrawing } from '../../lib/chart/drawings';
-import { cursorBadge, reservedPriceCenters, cursorLabelCenter, CANONICAL_CAPTURE_FRAME, captureDrawingProjection, copyChartOptions, captureRasterOptions, drawExecutionMarkers, createExecutionMarkerPainter } from './canonical-chart-capture';
+import { nearestCursorCoordinate, cursorBadge, reservedPriceCenters, cursorLabelCenter, CANONICAL_CAPTURE_FRAME, captureDrawingProjection, copyChartOptions, captureRasterOptions, drawExecutionMarkers, createExecutionMarkerPainter } from './canonical-chart-capture';
 import { paintDrawingScene } from './drawing-canvas';
 
 vi.mock('lightweight-charts', () => ({
@@ -455,4 +455,13 @@ it('keeps the hovered price between 10.58 and 10.34, even when vertical padding 
     expect(cursorBadge(407, 580, 18, [377, 410])).toEqual({ y: 394, half: 7, inPlot: false });
     expect(cursorBadge(407, 580, 18, [390, 410])).toEqual({ y: 407, half: 9, inPlot: true });
     expect(cursorBadge(432, 580, 18, [390, 410])).toEqual({ y: 432, half: 9, inPlot: false });
+});
+
+it('matches the replay magnet on a moving average and falls back to OHLC without it', () => {
+    const candle = [83.39, 84.60, 83.07, 83.80];
+    const y = (price: number) => (90 - price) * 20;
+    expect(nearestCursorCoordinate(y(78), [...candle, 80.98, 79.71, 77.90], y)).toBe(y(77.90));
+    expect(nearestCursorCoordinate(y(78), candle, y)).toBe(y(83.07));
+    expect(nearestCursorCoordinate(y(78), [79, 77], y)).toBe(y(79));
+    expect(nearestCursorCoordinate(y(78), [], y)).toBeNull();
 });

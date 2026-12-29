@@ -22,6 +22,7 @@ import type {
 } from "./market-data-repository";
 import {
   StorageHttpError,
+  type DailyMarketDataBatchItem,
   type SqliteHttpClient,
 } from "./sqlite-http-client";
 import {
@@ -117,6 +118,18 @@ export class ApiMarketDataRepository implements MarketDataRepository {
       candles: result.dailyCandles ?? [],
       coverage: result.coverage ?? [],
     };
+  }
+
+  get supportsDailyMarketBatch() {
+    return typeof this.client.getDailyMarketBatch === "function";
+  }
+
+  async getDailyMarketBatch(
+    items: DailyMarketDataBatchItem[],
+    signal: AbortSignal,
+  ): Promise<Map<string, DailyMarketDataRead>> {
+    if (!this.client.getDailyMarketBatch) throw new Error("当前客户端不支持批量读取日线");
+    return this.client.getDailyMarketBatch(items, signal);
   }
 
   async getCoverage(instrumentId: string, signal?: AbortSignal): Promise<CoverageSegment[]> {

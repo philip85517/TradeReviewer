@@ -187,6 +187,7 @@ export function useMarketRefreshController({
         failed: summary.failed,
         retryable: summary.retryable,
         partialInstrumentIds: summary.partialInstrumentIds,
+        partialDetails: summary.partialDetails,
         retryableInstrumentIds: summary.retryableInstrumentIds,
         failureDetails: summary.failureDetails,
         unfinishedInstrumentIds: summary.unfinishedInstrumentIds,
@@ -1045,6 +1046,9 @@ export function useMarketRefreshController({
             : (current.retryable ?? current.failed),
           partialInstrumentIds: finalSummary.total > 0
             ? finalSummary.partialInstrumentIds
+            : undefined,
+          partialDetails: finalSummary.total > 0
+            ? finalSummary.partialDetails
             : undefined,
           // Use the final queue result plus rejected workers. Do not carry a
           // previous snapshot's identities into the settled state.

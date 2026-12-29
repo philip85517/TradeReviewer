@@ -4,6 +4,7 @@ import { fileFor } from "../import/__fixtures__/tradingview";
 import { describe, expect, it, vi } from "vitest";
 
 import type { DailyCandleRecord } from "../market/contracts";
+import { createImmutableDailyCandles } from "../market/immutable-daily-candles";
 import type { EpisodeReviewRecord } from "../reviews/types";
 import { buildInstrumentTradeSummaries } from "./instruments";
 import { buildTradeEpisodes } from "./episodes";
@@ -70,6 +71,20 @@ function candle(
 }
 
 describe("selectTradeLibraryMarket", () => {
+  it("reuses immutable candle validation without rescanning each frozen row", () => {
+    const rows = createImmutableDailyCandles([
+      candle(xpev.id, "2025-01-01", "10"),
+      candle(xpev.id, "2025-01-03", "12"),
+    ]);
+    const descriptor = vi.spyOn(Object, "getOwnPropertyDescriptor");
+    try {
+      expect(selectTradeLibraryMarket(xpev, rows)).toEqual({ latestCandle: rows[1], holdingCandle: rows[1] });
+      expect(descriptor.mock.calls.some(([target]) => target === rows[0] || target === rows[1])).toBe(false);
+    } finally {
+      descriptor.mockRestore();
+    }
+  });
+
   it("keeps the latest quote and last valid holding while avoiding obsolete date validation", () => {
     const early = candle(xpev.id, "2025-01-01", "10");
     const middle = candle(xpev.id, "2025-01-02", "11");

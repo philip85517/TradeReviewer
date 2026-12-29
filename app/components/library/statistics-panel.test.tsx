@@ -52,6 +52,16 @@ describe("StatisticsPanel", () => {
     expect(screen.getByRole("button", { name: /盈利 0–5%/ })).toHaveAttribute("data-stat-bucket", "3");
   });
 
+  it("explains known and pending trend values in the legend", () => {
+    render(<StatisticsPanel report={report({trend: [
+      {date: "2026-10-03", value: "48", unknown: 2},
+      {date: "2026-10-05", value: null, unknown: 1},
+    ]})} onSelect={vi.fn()} onOpen={vi.fn()} />);
+    expect(screen.getByRole("img")).toHaveAttribute("aria-label", expect.stringContaining("1 个可计算点"));
+    expect(screen.getByLabelText("趋势图例")).toHaveTextContent("已知净额");
+    expect(screen.getByLabelText("趋势图例")).toHaveTextContent("待确认数量（净额未知）");
+  });
+
   it("shows practice-level denominators and no fake bars when capital is missing", () => {
     render(<StatisticsPanel report={report({mode: "simulation", total: 6, rated: 0, counts: [0,0,0,0,0]})}
       onSelect={vi.fn()} onOpen={vi.fn()} />);

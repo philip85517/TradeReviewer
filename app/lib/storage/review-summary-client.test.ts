@@ -31,6 +31,11 @@ describe("review summary client", () => {
     );
   });
 
+  it("does not unlock a blank editor for an unrelated 404", async () => {
+    const client = createReviewSummaryClient(vi.fn().mockResolvedValue(Response.json({}, { status: 404 })));
+    await expect(client.get(note.scopeId, note.rangeId)).rejects.toMatchObject({ status: 404 });
+  });
+
   it("round trips a saved note and surfaces stale conflicts", async () => {
     const fetcher = vi
       .fn()
@@ -57,4 +62,19 @@ describe("review summary client", () => {
     await expect(client.put(note)).rejects.toMatchObject({code: "invalid-response"});
   });
 
+});
+
+it("binds the write to the last read version and only accepts a fresh version for that content", async () => {
+  const revision = "rev:78297f33-e8e0-4445-8622-3338ec206a6a";
+  const fresh = "rev:08c89b26-66fb-4020-aebb-ae4b91dbbca1";
+  const draft = { ...note, revision };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json(draft))
+    .mockResolvedValueOnce(Response.json({ ...draft, revision: fresh, keep: "another write" }))
+    .mockResolvedValueOnce(Response.json({ ...draft, revision: fresh }));
+  const client = createReviewSummaryClient(fetcher);
+  await expect(client.put(draft, revision)).rejects.toMatchObject({ code: "invalid-response" });
+  await expect(client.put(draft, revision)).rejects.toMatchObject({ code: "invalid-response" });
+  await expect(client.put(draft, revision)).resolves.toMatchObject({ revision: fresh });
+  expect(fetcher.mock.calls[2][1].headers["x-summary-base"]).toBe(revision);
 });

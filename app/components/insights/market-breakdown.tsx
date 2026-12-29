@@ -208,7 +208,7 @@ function GroupCard({
           label="盈利 / 亏损 / 持平"
           value={`${group.report.distribution.profitCount} / ${group.report.distribution.lossCount} / ${group.report.distribution.flatCount}`}
         />
-        <Metric label="总胜率（含持平）" value={displayNumber(group.report.metrics.totalWinRate, "%")} />
+        <Metric label="有效样本胜率（含持平）" value={displayNumber(group.report.metrics.totalWinRate, "%")} />
         <Metric label="非持平胜率" value={displayNumber(group.report.metrics.nonFlatWinRate, "%")} />
         <Metric label="平均盈利" value={displayNumber(group.report.metrics.averageProfitPercent, "%")} />
         <Metric label="中位盈利" value={displayNumber(group.report.metrics.medianProfitPercent, "%")} />

@@ -2,8 +2,10 @@
 
 import { lazy, Suspense, type ComponentProps, type ReactNode, type RefObject } from "react";
 
+import { LibraryScopeControls } from "../library/library-scope-controls";
 import type { ReviewSummaryRange } from "../../lib/reviews/review-summary";
 import type { useWorkspaceInsights } from "./use-workspace-insights";
+import type { WorkspaceInsightsPatternsProps } from "./workspace-insights-patterns";
 import type { PatternInsights } from "../insights/pattern-insights";
 import type { ReviewSummary } from "../insights/review-summary";
 
@@ -13,7 +15,8 @@ const LazyWorkspaceInsightsPatterns = lazy(() => import("./workspace-insights-pa
 type ReviewSummaryProps = ComponentProps<typeof ReviewSummary>;
 
 type SummaryProps = Pick<ReviewSummaryProps,
-  | "scopeControls"
+  | "fxSnapshot"
+  | "fxLoading"
   | "globalTools"
   | "scopeTools"
   | "onImport"
@@ -30,7 +33,7 @@ type PatternProps = Pick<PatternInsightsProps,
   | "onRevokeSuggestion"
   | "initialOutcomeView"
   | "initialEpisodeGroups"
-> & {
+> & Pick<WorkspaceInsightsPatternsProps, "historyReadIssue" | "onRetryHistory"> & {
   suggestions: ReturnType<typeof useWorkspaceInsights>["patternInputs"]["suggestionDecisions"];
   suggestionsReady: boolean;
 };
@@ -58,6 +61,8 @@ export function WorkspaceInsightsPage({
           range={range}
           summaryScope={insights.summaryScope}
           strategyReturn={insights.strategyReturn}
+          historyReadIssue={pattern.historyReadIssue}
+          onRetryHistory={pattern.onRetryHistory}
           suggestions={pattern.suggestions}
           suggestionsReady={pattern.suggestionsReady}
           insightEpisodeContexts={insights.insightEpisodeContexts}
@@ -80,6 +85,11 @@ export function WorkspaceInsightsPage({
       <Suspense fallback={fallback}>
         <LazyReviewSummary
           {...summary}
+          today={insights.today}
+          analysis={insights.analysis}
+          scopeControls={<LibraryScopeControls analysis scope={insights.analysis.scope}
+            accountOptions={insights.analysis.accountOptions} simulationRunOptions={insights.analysis.runOptions}
+            originalCurrency={insights.analysis.leaf?.scope.currency} onChange={insights.analysis.changeScope} />}
           unifiedHeader
           activeTab={insights.insightsTab}
           onTabChange={insights.setInsightsTab}

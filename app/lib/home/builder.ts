@@ -26,7 +26,7 @@ import {nativeOrdering,validateNativeOrdering} from './full-window';
 import {metricObjectVersion} from './metric-objects';
 import {compactSeries,NativeSeriesAccumulator} from './native-series';
 import {resolveIpoAcquisitionCost} from '../trades/ipo-cost';
-import {fullHash} from './full-projection';
+import {fullHash} from './full-serialization';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const HOME_SOURCE_FIFO_PROOF_VERSION = 'source-fifo-proof-v3-confirmed-gift-source-lots';
@@ -114,7 +114,20 @@ function sourceFifoProofFor(group:Group, state:NativePosition, source:SourceSnap
 }
 
 /** CPU-only construction. HTTP reads never call this module. */
-export function buildRelease(source: SourceSnapshot, id: string, options: {cache?:ProjectionCache;reusePublished?:boolean;stats?:{reused:number;built:number};timings?:Record<string,number>} = {}): ReleaseInput {
+type BuildOptions = {cache?:ProjectionCache;reusePublished?:boolean;stats?:{reused:number;built:number};timings?:Record<string,number>};
+export function buildRelease(source: SourceSnapshot, id: string, options: BuildOptions = {}): ReleaseInput {
+  return project(source, id, options, 'release');
+}
+
+// A contribution partition needs the same native boundaries as a release,
+// but has no published scopes, category breakdowns or trade sets of its own.
+export function buildPositionMetrics(source: SourceSnapshot) {
+  return project(source, 'contribution-partition', {}, 'metrics');
+}
+
+function project(source: SourceSnapshot, id: string, options: BuildOptions, mode: 'metrics'): Projection['metric'][];
+function project(source: SourceSnapshot, id: string, options: BuildOptions, mode: 'release'): ReleaseInput;
+function project(source: SourceSnapshot, id: string, options: BuildOptions, mode: 'release' | 'metrics'): ReleaseInput | Projection['metric'][] {
   let phaseStart=performance.now();
   const phase=(name:string)=>{const now=performance.now();if(options.timings)options.timings[name]=now-phaseStart;phaseStart=now;};
   const executionRefs = new Map<string,import('./execution-content-ref').ExecutionContentRef>();
@@ -180,7 +193,10 @@ export function buildRelease(source: SourceSnapshot, id: string, options: {cache
   const dates: string[] = []; for (let day=first;day<=source.businessDate;day=nextDay(day)) dates.push(day);
   if (!dates.length) throw new Error('源材料的起点晚于本次计算时间');
   const candlesByInstrument=new Map<string,typeof source.candles>();
-  for(const candle of source.candles){const rows=candlesByInstrument.get(candle.instrumentId)??[];rows.push(candle);candlesByInstrument.set(candle.instrumentId,rows);}
+  const relevant = mode === 'metrics' ? new Set([...groups.values()].map(group => group.instrument.id)) : undefined;
+  for(const candle of source.candles){
+    if(relevant && !relevant.has(candle.instrumentId)) continue;
+    const rows=candlesByInstrument.get(candle.instrumentId)??[];rows.push(candle);candlesByInstrument.set(candle.instrumentId,rows);}
   const rawByInstrument=new Map([...candlesByInstrument].map(([id,rows])=>[id,rows.filter(c=>c.adjustmentMode==='raw').sort((a,b)=>a.tradingDate.localeCompare(b.tradingDate))]));
   const completed = new Map<string,string|null>();
   const quoteAt = (group: Group, cursor: string) => {
@@ -216,13 +232,15 @@ export function buildRelease(source: SourceSnapshot, id: string, options: {cache
     }
   };
   const accept=(group:Group,projection:import('./projection-cache').ObjectProjection)=>{
-    const baseKey=scopeId(marketOf(group.instrument.market),group.accountId);
-    let base=baseSeries.get(baseKey);
-    if(!base){base={accountId:group.accountId,market:marketOf(group.instrument.market),series:new NativeSeriesAccumulator()};baseSeries.set(baseKey,base);}
-    base.series.add(projection.days);
-    for(const account of new Set(['all',group.accountId]))for(const market of new Set<Market>(['all',marketOf(group.instrument.market)])){
-      const key=scopeId(market,account);
-      const current=aggregateCurrent.get(key)??{date:source.businessDate,buckets:{},fx:source.currentFx,reasons:[]};add(current,projection.current);aggregateCurrent.set(key,current);
+    if (mode === 'release') {
+      const baseKey=scopeId(marketOf(group.instrument.market),group.accountId);
+      let base=baseSeries.get(baseKey);
+      if(!base){base={accountId:group.accountId,market:marketOf(group.instrument.market),series:new NativeSeriesAccumulator()};baseSeries.set(baseKey,base);}
+      base.series.add(projection.days);
+      for(const account of new Set(['all',group.accountId]))for(const market of new Set<Market>(['all',marketOf(group.instrument.market)])){
+        const key=scopeId(market,account);
+        const current=aggregateCurrent.get(key)??{date:source.businessDate,buckets:{},fx:source.currentFx,reasons:[]};add(current,projection.current);aggregateCurrent.set(key,current);
+      }
     }
     const {days:unusedDays,...small}=projection;
     void unusedDays;
@@ -351,7 +369,7 @@ export function buildRelease(source: SourceSnapshot, id: string, options: {cache
     const days=dates.map(date=>nativeDay(date,date===source.businessDate?source.asOf:`${date}T15:59:59.999Z`));
     const current=nativeDay(source.businessDate,source.asOf,true), state=stateAt(source.asOf);
     const categoryCurrent:import('./projection-cache').CategoryProjection[]=[];
-    for(const category of ['long','ipo'] as const){
+    if (mode === 'release') for(const category of ['long','ipo'] as const){
       const projected=days.map(day=>{const cursor=day.date===source.businessDate?source.asOf:`${day.date}T15:59:59.999Z`;return canonicalCategoryNativeDay(stateAt(cursor),day,category,group.instrument.currency,splitValuationQuote(group.instrument.id,cursor,completed.get(`${group.instrument.market}/${cursor}`),quoteAt(group,cursor)).price)}).filter((day):day is NativeDay=>!!day);
       const rawCurrentCategory=canonicalCategoryNativeDay(state,current,category,group.instrument.currency,splitValuationQuote(group.instrument.id,source.asOf,completed.get(`${group.instrument.market}/${source.asOf}`),quoteAt(group,source.asOf)).price);
       // Category metric objects follow the native metric cache contract: the
@@ -370,6 +388,7 @@ export function buildRelease(source: SourceSnapshot, id: string, options: {cache
     accept(group,projection);
   }
   }
+  if (mode === 'metrics') return projections.map(p => p.metric);
   phase('objects');
   for(const [key,base]of baseSeries){
     const rows=base.series.finish(dates,date=>fxByDay.get(date)??{});
@@ -394,8 +413,6 @@ export function buildRelease(source: SourceSnapshot, id: string, options: {cache
     catch(error){if(!(error instanceof CalendarOutOfRangeError))throw error;}
   }
   const accounts=[{id:'all',name:'全部实盘账户'},...[...new Set([...groups.values()].map(g=>g.accountId).concat(fees.map(f=>f.accountId),unknown.map(e=>e.accountId)))].sort().map(accountId=>({id:accountId,name:source.executions.find(e=>e.accountId===accountId)?.accountLabel||unknown.find(e=>e.accountId===accountId)?.accountLabel||accountId}))];
-  const labelCounts=new Map<string,number>();for(const account of accounts)labelCounts.set(account.name,(labelCounts.get(account.name)??0)+1);
-  for(const account of accounts)if(labelCounts.get(account.name)!>1)account.name+=`（${account.id.slice(-6)}）`;
   const tradeSets=projections.map(p=>{
     const trades=p.group.executions.filter(e=>executionBusinessDay(e)<=source.businessDate && Date.parse(nativeExecutionAt(e))<=Date.parse(source.asOf)).sort((a,b)=>a.executedAt.localeCompare(b.executedAt)||a.id.localeCompare(b.id)).map(e=>({id:e.id,date:executionBusinessDay(e),side:e.side==='buy'?'买入':'卖出',quantity:e.quantity,price:e.price,currency:e.instrument.currency,feeBasis:homeExecutionFeeBasis(e),...(executionRefs.has(e.id)?{sourceRef:executionRefs.get(e.id)!}:{})}));
     return {id:digest([HOME_POLICY,p.group.key,trades]),positionKey:p.group.key,accountId:p.group.accountId,market:marketOf(p.group.instrument.market),trades};

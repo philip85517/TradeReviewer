@@ -1,3 +1,4 @@
+import { marketCurrency } from "../market-currency";
 import type { DatabaseSync } from "node:sqlite";
 
 import { withSqliteTransaction } from "../../../../db/sqlite";
@@ -16,11 +17,6 @@ import type { StoredInstrument } from "../sqlite-contracts";
 import { type Row, asRecord, assertJsonSafe, assertStringFields, json } from "./values";
 import { mapExecutionInstrument, mapInstrumentRow } from "./row-mappers";
 
-export function marketCurrency(market: string): string {
-  if (market === "HK") return "HKD";
-  if (market === "CN-SH" || market === "CN-SZ") return "CNY";
-  return "USD";
-}
 
 function resolvedAtTimestamp(value: string | undefined): number | undefined {
   if (typeof value !== "string") return undefined;

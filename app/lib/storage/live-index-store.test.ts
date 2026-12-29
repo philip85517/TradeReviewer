@@ -10,9 +10,12 @@ import { GET as getEntry } from "../../api/storage/bootstrap/route";
 import { GET as getDirectory } from "../../api/storage/live-directory/route";
 import { createFxService } from "../fx/fx-service";
 import { FX_SETTINGS_KEY } from "../fx/room-contracts";
+import { CASH_SETTINGS_KEY } from "../cash/cash-model";
+import { PRINCIPAL_SETTINGS_KEY } from "../principal/principal-model";
 import { createRecallDocument } from "../recall/document";
 import { RecallEvidenceIndex } from "../recall/evidence-index";
 import { saveRecallDocument } from "../recall/server-repository";
+import { reviewSummarySettingKey, type ReviewSummaryNote } from "../reviews/review-summary";
 import { buildTradeEpisodes } from "../trades/episodes";
 import { buildLiveDetail, buildLiveDirectory } from "../trades/live-directory";
 import { takeEffective } from "../trades/live-effective";
@@ -869,4 +872,82 @@ it("respects a running lease at startup and recovers after its expiry", () => {
   db.exec("UPDATE live_index_job SET expires=0");
   expect(worker.runOnce()).toMatchObject({ queue: "live", result: "published" });
   expect(liveIndexStatus(db).state).toBe("ready");
+});
+
+it("keeps scoped summaries out of indexed and stale fallback reads while preserving domain settings", () => {
+  const { db, store } = fixture();
+  const accountA = { ...buy, id: "account-a-buy", accountId: "A", accountLabel: "A" };
+  const accountAExit = { ...sell, id: "account-a-sell", accountId: "A", accountLabel: "A" };
+  store.mergeTradeData({ executions: [buy, sell, accountA, accountAExit] });
+
+  const summary = (scopeId: string, rangeId: string, marker: string): ReviewSummaryNote => ({
+    version: 1,
+    scopeId,
+    rangeId,
+    updatedAt: "2026-12-29T00:00:00.000Z",
+    keep: marker,
+    change: `${marker}-change`,
+    next: `${marker}-next`,
+    evidenceEpisodeIds: [`${marker}-episode`],
+  });
+  const notes = [
+    summary("review-scope:v1:account-a", "period-1", "synthetic-summary-a-1"),
+    summary("review-scope:v1:account-a", "period-2", "synthetic-summary-a-2"),
+    summary("review-scope:v1:account-b", "period-1", "synthetic-summary-b-1"),
+    summary("review-scope:v1:account-b", "period-2", "synthetic-summary-b-2"),
+  ];
+  store.putSettings({
+    chart: { showGrid: true },
+    [CASH_SETTINGS_KEY]: { version: 1, records: [] },
+    [FX_SETTINGS_KEY]: { id: "fx:test", status: "complete", rates: { USD: "7.1", HKD: "0.91" } },
+    [PRINCIPAL_SETTINGS_KEY]: { version: 1, records: [] },
+    ...Object.fromEntries(notes.map(note => [reviewSummarySettingKey(note.scopeId, note.rangeId), note])),
+  });
+
+  const containsSummaryBody = (value: unknown) => {
+    const wire = JSON.stringify(value);
+    for (const note of notes) {
+      expect(wire).not.toContain(note.keep);
+      expect(wire).not.toContain(note.change);
+      expect(wire).not.toContain(note.next);
+    }
+  };
+  for (const note of notes) {
+    expect(store.getReviewSummary(note.scopeId, note.rangeId)).toEqual(note);
+  }
+  expect(store.getReviewSummary(notes[0].scopeId, "missing-period")).toBeUndefined();
+
+  requestLiveIndex(db);
+  expect(runLiveIndexJob(db)).toBe("published");
+  const hit = JSON.parse(store.getBootstrapJson(true));
+  expect(hit.livePairIndex).toBeDefined();
+  expect(hit.livePairIndex.groups.length).toBeGreaterThan(0);
+  expect(hit.liveEffective).toBeDefined();
+  const rawHit = JSON.parse(store.getBootstrapJson(false));
+  expect(rawHit.executions).toHaveLength(4);
+  expect(hit.settings).toMatchObject({
+    chart: { showGrid: true },
+    [CASH_SETTINGS_KEY]: { version: 1, records: [] },
+    [FX_SETTINGS_KEY]: { id: "fx:test", status: "complete" },
+    [PRINCIPAL_SETTINGS_KEY]: { version: 1, records: [] },
+  });
+  containsSummaryBody(hit);
+  containsSummaryBody(rawHit);
+
+  const directory = store.getLiveDirectory();
+  expect(directory?.liveDirectoryRevision).toBeTruthy();
+  containsSummaryBody(directory);
+  containsSummaryBody(store.getLiveDetail(instrument.id, directory!.liveDirectoryRevision));
+
+  db.exec("UPDATE instruments SET name='stale-index-fixture' WHERE id='US:AAA'");
+  expect(liveIndexStatus(db).state).toBe("dirty");
+  const fallback = JSON.parse(store.getBootstrapJson(true));
+  expect(fallback.livePairIndex).toBeUndefined();
+  expect(fallback.settings).toMatchObject({
+    chart: { showGrid: true },
+    [CASH_SETTINGS_KEY]: { version: 1, records: [] },
+    [FX_SETTINGS_KEY]: { id: "fx:test", status: "complete" },
+    [PRINCIPAL_SETTINGS_KEY]: { version: 1, records: [] },
+  });
+  containsSummaryBody(fallback);
 });

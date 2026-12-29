@@ -47,6 +47,11 @@
 .gap { top: -10px; color: #eabc75; }
 .chartDate { top: calc(100% + 20px); }
 .chartNote { margin: 0; color: #a8b6cb; font-size: 12px; }
+.chartLegend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; color: #a8b6cb; font-size: 12px; }
+.chartLegend span { display: inline-flex; align-items: center; gap: 6px; }
+.chartLegend i { width: 8px; height: 8px; display: inline-block; border-radius: 50%; }
+.legendKnown { background: #6ca8ff; }
+.legendPending { background: #eabc75; }
 .panel .empty { display: grid; place-items: center; min-height: 174px; color: #a8b6cb; font-size: 14px; }
 .distribution { min-height: 290px; }
 .segmented { display: flex; }

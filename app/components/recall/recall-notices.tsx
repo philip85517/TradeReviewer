@@ -1,6 +1,6 @@
 import { CircleAlert, X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Timeframe } from "../../lib/market/types";
+import type { MarketReadIssue, Timeframe } from "../../lib/market/types";
 import type { RecallDecision } from "../../lib/recall/types";
 import { unmatchedSnapshotReason } from "./recall-format";
 import type { RecallWorkspaceProps } from "./recall-workspace-types";
@@ -44,14 +44,15 @@ export function MarketReadNotice({
 }: {
   timeframe: Timeframe;
   provider?: string | null;
-  issue?: "denied" | "failed";
+  issue?: MarketReadIssue;
   empty: boolean;
   unmatched: boolean;
   retry: RecallWorkspaceProps["onRetryMarketRead"];
 }) {
   const [attempt, setAttempt] = useState<"idle" | "reading" | "done" | "failed">("idle");
   const reading = attempt === "reading";
-  const reason = issue === "denied" ? "无权限读取行情"
+  const reason = issue === "calendar" ? "交易日历信息不足，暂不能确认该周期行情"
+    : issue === "denied" ? "无权限读取行情"
     : issue === "failed" || attempt === "failed" ? "行情读取失败"
     : empty ? "本地暂无行情数据" : "部分成交缺少对应行情";
   async function readAgain() {
@@ -70,9 +71,11 @@ export function MarketReadNotice({
         <strong><CircleAlert size={15} aria-hidden="true" />{timeframe} · {reading ? "正在重新读取行情…" : <>{attempt === "done" && "重试结果 · "}{reason}</>}</strong>
         <span>来源：本地行情库{provider && ` · ${provider}`} · 数据集版本未知</span>
         {unmatched && <span>{unmatchedSnapshotReason}</span>}
-        <span>{issue === "denied" ? "请确认访问权限后重试。" : "打开顶部「复盘工具」中的「检查/修复数据」核对行情。"}</span>
+        <span>{issue === "calendar"
+          ? "日历核实前，暂时无法使用该周期的图表和回放。"
+          : issue === "denied" ? "请确认访问权限后重试。" : "打开顶部「复盘工具」中的「检查/修复数据」核对行情。"}</span>
       </div>
-      {retry && <button type="button" aria-label="重新读取行情" aria-disabled={reading} aria-busy={reading} onClick={readAgain}>
+      {retry && issue !== "calendar" && <button type="button" aria-label="重新读取行情" aria-disabled={reading} aria-busy={reading} onClick={readAgain}>
         {reading ? "读取中…" : "重新读取行情"}
       </button>}
     </div>

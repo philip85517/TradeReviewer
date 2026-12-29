@@ -1,4 +1,6 @@
 import Decimal from "decimal.js";
+import { entryEpisodeNature } from "./shared-scope";
+import { buildRoomMoneyView, type RoomDisplayCurrency, type RoomFxSnapshot } from "./trading-room-scope";
 
 import { marketTradingDate } from "../market/trading-date";
 import type {
@@ -47,6 +49,8 @@ export type ReviewSummaryNote = {
   scopeId: string;
   rangeId: string;
   updatedAt: string;
+  revision?: string;
+  authoredCurrency?: RoomDisplayCurrency;
   keep: string;
   change: string;
   next: string;
@@ -71,8 +75,13 @@ export type ReviewPhaseSummary = {
   episodeCount: number;
   reviewedCount: number;
   trustedClosedCount: number;
-  netPnl: string;
-  fees: string;
+  netPnl: string | null;
+  fees: string | null;
+  originalNet: Record<string, string>;
+  originalFees: Record<string, string>;
+  convertedCount: number;
+  missingCurrencies: string[];
+  excluded: Array<{ episodeId: string; instrumentId: string; label: string; reason: string }>;
   wins: number;
   losses: number;
   planAdherence: {
@@ -107,14 +116,15 @@ function episodeScope(
   const episode = item.episode;
   const businessScope = tradingViewEpisodeBusinessScope(episode);
   const accountId = businessScope?.accountId ?? episode.accountId;
+  const tradeNature = entryEpisodeNature(entry, episode);
   return {
     accountId,
     accountLabel: accountLabels?.get(accountId) ?? episode.accountLabel,
     market: episode.instrument.market,
-    tradeNature: businessScope?.tradeNature ?? entry.tradeNature ?? episode.tradeNature ?? "unknown",
-    simulationRunId: businessScope
-      ? businessScope.simulationRunId
-      : episode.simulationRunId ?? entry.simulationRunId ?? null,
+    tradeNature,
+    simulationRunId: tradeNature === "simulation" && !businessScope
+      ? episode.simulationRunId ?? entry.simulationRunId ?? null
+      : null,
     currency: episode.instrument.currency,
   };
 }
@@ -134,6 +144,24 @@ export function reviewScopeId(scope: ReviewScope) {
   ]
     .map(encodeURIComponent)
     .join(":")}`;
+}
+
+/** Aggregate identities cannot collide with five-part legacy market keys. */
+export function reviewAggregateId(nature: ReviewScope["tradeNature"], run: string | null, account: string | null) {
+  return "review-scope:v1:aggregate:" + encodeURIComponent(JSON.stringify([nature, run, account]));
+}
+
+function matchesScope(scope: ReviewScope, id: string) {
+  const { tradeNature, simulationRunId, accountId } = scope;
+  return id === reviewScopeId(scope)
+    || id === reviewAggregateId(tradeNature, simulationRunId, null)
+    || id === reviewAggregateId(tradeNature, simulationRunId, accountId);
+}
+
+function aggregateLabel(scope: ReviewScope, id: string) {
+  if (id === reviewScopeId(scope)) return scopeLabel(scope);
+  const all = id === reviewAggregateId(scope.tradeNature, scope.simulationRunId, null);
+  return [natureLabel(scope.tradeNature), scope.simulationRunId, all ? "全部账户" : scope.accountLabel, "全部市场"].filter(Boolean).join(" · ");
 }
 
 function scopeLabel(scope: ReviewScope) {
@@ -191,12 +219,15 @@ export function filterTradeLibraryEntriesByScope(
   scopeId: string,
   range?: ReviewSummaryRange,
 ): TradeLibraryEntry[] {
+  const seen = new Set<string>();
   return entries.flatMap((entry) => {
     const episodes = entry.episodes.filter(
       (item) => {
-        if (reviewScopeId(episodeScope(entry, item)) !== scopeId) return false;
+        if (seen.has(item.episode.id) || !matchesScope(episodeScope(entry, item), scopeId)) return false;
         const date = marketTradingDate(item.episode.endedAt ?? item.episode.startedAt, item.episode.instrument.market);
-        return !range || ((!range.startDate || date >= range.startDate) && (!range.endDate || date <= range.endDate));
+        if (range && ((range.startDate && date < range.startDate) || (range.endDate && date > range.endDate))) return false;
+        seen.add(item.episode.id);
+        return true;
       },
     );
     if (episodes.length === 0) return [];
@@ -328,30 +359,18 @@ export function buildReviewPhaseSummary(
   scopeId: string,
   range: ReviewSummaryRange,
   accountOptions?: readonly ReviewAccountOption[],
+  currency: RoomDisplayCurrency = "original",
+  snapshot?: RoomFxSnapshot,
 ): ReviewPhaseSummary {
-  const accountLabels = accountLabelLookup(accountOptions);
-  const scope = reviewScopeOptions(entries, accountOptions).find(({ id }) => id === scopeId);
-  if (!scope) {
-    return {
-      scopeId,
-      scopeLabel: "当前范围",
-      range,
-      episodeCount: 0,
-      reviewedCount: 0,
-      trustedClosedCount: 0,
-      netPnl: "0",
-      fees: "0",
-      wins: 0,
-      losses: 0,
-      planAdherence: { followed: 0, deviated: 0, noPlan: 0, unassessed: 0 },
-      episodeIds: [],
-      trackedRules: [],
-    };
-  }
-  const selected = contexts(entries, accountLabels)
-    .filter(
-      (context) => context.scopeId === scopeId && withinRange(context, range),
-    )
+  const all = contexts(entries, accountLabelLookup(accountOptions));
+  const scoped = all.filter(({ scope }) => matchesScope(scope, scopeId));
+  const seen = new Set<string>();
+  const selected = scoped.filter(context => {
+    const id = context.item.episode.id;
+    if (!withinRange(context, range) || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  })
     .sort(
       (a, b) =>
         b.rangeDate.localeCompare(a.rangeDate) ||
@@ -363,6 +382,42 @@ export function buildReviewPhaseSummary(
       item.metrics.pnlAvailable !== false &&
       item.metrics.netPnl !== null,
   );
+  const included = new Set(trusted.map(({ item }) => item.episode.id));
+  const excluded = selected.filter(({ item }) => !included.has(item.episode.id)).map(({ item, entry, scope, rangeDate }) => ({
+    episodeId: item.episode.id,
+    instrumentId: entry.instrument.id,
+    label: [scope.accountLabel, entry.instrument.name, rangeDate].join(" · "),
+    reason: item.episode.status !== "closed" ? "未平仓" : "净盈亏不可核实",
+  }));
+  const missing = new Set<string>();
+  let convertedCount = 0;
+  function total(field: "netPnl" | "fees") {
+    const original = new Map<string, Decimal>();
+    let sum = new Decimal(0);
+    let complete = trusted.length > 0;
+    for (const { item, scope } of trusted) {
+      const amount = item.metrics[field]!;
+      const source = scope.currency;
+      original.set(source, (original.get(source) ?? new Decimal(0)).plus(amount));
+      if (currency === "original") continue;
+      const converted = buildRoomMoneyView([{ currency: source, amount }], snapshot, currency).converted;
+      if (converted == null) {
+        complete = false;
+        missing.add(source);
+      } else {
+        if (field === "netPnl") convertedCount++;
+        // Reconcile the report to the same rounded episodes at every drill level.
+        sum = sum.plus(new Decimal(converted).toDecimalPlaces(2));
+      }
+    }
+    const amounts = Object.fromEntries([...original].map(([key, value]) => [key, value.toString()]));
+    const value = currency === "original"
+      ? original.size === 1 ? Object.values(amounts)[0] : null
+      : complete ? sum.toString() : null;
+    return { value, amounts };
+  }
+  const net = total("netPnl");
+  const fees = total("fees");
   const planAdherence = {
     followed: 0,
     deviated: 0,
@@ -378,25 +433,20 @@ export function buildReviewPhaseSummary(
   }
   return {
     scopeId,
-    scopeLabel: scope.label,
+    scopeLabel: scoped.length ? aggregateLabel(scoped[0].scope, scopeId) : "当前范围",
     range,
     episodeCount: selected.length,
     reviewedCount: selected.filter(
       ({ item }) => item.review?.review.completed,
     ).length,
     trustedClosedCount: trusted.length,
-    netPnl: trusted
-      .reduce(
-        (sum, { item }) => sum.plus(item.metrics.netPnl as string),
-        new Decimal(0),
-      )
-      .toString(),
-    fees: trusted
-      .reduce(
-        (sum, { item }) => sum.plus(item.metrics.fees),
-        new Decimal(0),
-      )
-      .toString(),
+    netPnl: net.value,
+    fees: fees.value,
+    originalNet: net.amounts,
+    originalFees: fees.amounts,
+    convertedCount,
+    missingCurrencies: [...missing],
+    excluded,
     wins: trusted.filter(
       ({ item }) => new Decimal(item.metrics.netPnl as string).greaterThan(0),
     ).length,
@@ -405,7 +455,7 @@ export function buildReviewPhaseSummary(
     ).length,
     planAdherence,
     episodeIds: selected.map(({ item }) => item.episode.id),
-    trackedRules: trackedRulesForContexts(selected, contexts(entries, accountLabels)),
+    trackedRules: trackedRulesForContexts(selected, all),
   };
 }
 
@@ -420,6 +470,8 @@ export function isReviewSummaryNote(value: unknown): value is ReviewSummaryNote 
     note.rangeId.length > 0 &&
     typeof note.updatedAt === "string" &&
     Number.isFinite(Date.parse(note.updatedAt)) &&
+    (note.revision === undefined || isReviewSummaryRevision(note.revision)) &&
+    (note.authoredCurrency === undefined || note.authoredCurrency === "CNY" || note.authoredCurrency === "HKD" || note.authoredCurrency === "original") &&
     typeof note.keep === "string" &&
     typeof note.change === "string" &&
     typeof note.next === "string" &&
@@ -433,6 +485,14 @@ export function isReviewSummaryNote(value: unknown): value is ReviewSummaryNote 
     && (note.followUpStartDate === undefined || note.followUpStartDate === null || (typeof note.followUpStartDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(note.followUpStartDate)))
     && (note.followUpEndDate === undefined || note.followUpEndDate === null || (typeof note.followUpEndDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(note.followUpEndDate)))
   );
+}
+
+export function isReviewSummaryRevision(value: unknown): value is string {
+  return typeof value === "string" && /^rev:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+}
+
+export function reviewSummaryBase(note: ReviewSummaryNote | undefined): string {
+  return note?.revision ?? note?.updatedAt ?? "";
 }
 
 export function reviewSummarySettingKey(scopeId: string, rangeId: string) {

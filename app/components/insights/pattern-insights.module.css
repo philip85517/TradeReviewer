@@ -283,3 +283,17 @@
     overflow: clip visible;
   }
 }
+
+.readIssue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(245, 185, 93, .08);
+  color: #f5c882;
+  font-size: 13px;
+  line-height: 1.6;
+}

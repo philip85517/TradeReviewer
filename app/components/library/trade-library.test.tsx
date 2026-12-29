@@ -311,6 +311,7 @@ describe("TradeLibrary", () => {
       reviewsHydrated: true,
       sharedScope: { nature: "live" as const, accountIds: [] as string[], reportCurrency: "original" as const, simulationRunId: null },
       onSharedScopeChange,
+      sharedAccountOptions: [{ id: "account-a", label: "富途（账户8UDLCP6）" }],
       sharedSimulationRunOptions: [
         { id: "legacy-run-a", label: "运行 A" },
         { id: "legacy-run-b", label: "运行 B" },
@@ -320,7 +321,12 @@ describe("TradeLibrary", () => {
 
     expect(screen.getByRole("combobox", { name: "交易性质" })).toHaveValue("live");
     expect(screen.getByRole("combobox", { name: "交易性质" }).closest("[data-scope-field='nature']")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "共享账户" }).closest("[data-scope-field='account']")).toBeInTheDocument();
+    const account = screen.getByRole("combobox", { name: "共享账户" });
+    expect(account.closest("[data-scope-field='account']")).toBeInTheDocument();
+    const choice = within(account).getByRole("option", { name: "富途（账户8UDLCP6）" });
+    expect(choice).toHaveAttribute("label", "富途 8UDLCP6");
+    await user.selectOptions(account, choice);
+    expect(onSharedScopeChange).toHaveBeenCalledWith({ accountIds: ["account-a"] });
     expect(screen.getByRole("combobox", { name: "报告计价" }).closest("[data-scope-field='currency']")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "交易性质" })).toHaveDisplayValue("实盘");
     expect(screen.getByRole("combobox", { name: "交易性质" })).toContainHTML("来源未知");
@@ -1449,17 +1455,17 @@ describe("TradeLibrary", () => {
     expect(summary).toHaveTextContent("实盘");
 
     await user.click(screen.getByRole("button", { name: "高级筛选" }));
-    expect(screen.getByRole("checkbox", { name: "富途（账户1）" })).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "富途（账户2）" })).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "富途（账户1）" }));
+    expect(screen.getByRole("checkbox", { name: "富途（账户8UDLCP6）" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "富途（账户VJN79NN）" })).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "富途（账户8UDLCP6）" }));
     await user.click(screen.getByRole("button", { name: "应用筛选" }));
-    expect(screen.getByRole("button", { name: /复盘小鹏汽车 2025\/1\/2 富途（账户1）/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /复盘小鹏汽车 2025\/1\/2 富途（账户8UDLCP6）/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /复盘小鹏汽车 2025\/2\/2/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "移除账户：富途（账户1）" }));
+    await user.click(screen.getByRole("button", { name: "移除账户：富途（账户8UDLCP6）" }));
     await user.click(screen.getByRole("button", { name: "高级筛选" }));
-    await user.click(screen.getByRole("checkbox", { name: "富途（账户2）" }));
+    await user.click(screen.getByRole("checkbox", { name: "富途（账户VJN79NN）" }));
     await user.click(screen.getByRole("button", { name: "应用筛选" }));
-    expect(screen.getByRole("button", { name: /复盘小鹏汽车 2025\/2\/2 富途（账户2）/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /复盘小鹏汽车 2025\/2\/2 富途（账户VJN79NN）/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /复盘小鹏汽车 2025\/1\/2/ })).not.toBeInTheDocument();
   });
 

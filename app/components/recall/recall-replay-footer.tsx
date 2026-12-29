@@ -5,7 +5,7 @@ import {
   GripVertical, History, Trash2, Undo2, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
-import { candleKnowledgeAt, type Candle } from "../../lib/market/types";
+import { candleKnowledgeAt, type Candle, type MarketReadIssue } from "../../lib/market/types";
 import { formatPrice } from "../../lib/market/format-price";
 import type { projectRecallSplitUnits } from "../../lib/recall/split-valuation";
 import type { RecallDecision, RecallDocument, RecallPhase, RecallPlanInput, RecallSnapshot } from "../../lib/recall/types";
@@ -51,7 +51,7 @@ type RecallReplayFooterProps = {
     hasNextDecision: boolean;
     revealedCount: number;
     candleCount: number;
-    marketIssue?: "denied" | "failed";
+    marketIssue?: MarketReadIssue;
     fillBeforeFirstClose: boolean;
     rewind: () => void;
     togglePlaying: () => void;
@@ -226,7 +226,8 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
         ? recordLabel
         : "选择一笔成交";
   const showExecutionTotal = !editingSnapshotId && (historyMode || phase === "post-review");
-  const emptyMarketReason = marketIssue === "denied" ? "无权限读取行情，请确认访问权限。"
+  const emptyMarketReason = marketIssue === "calendar" ? "交易日历信息不足，暂时无法回放。"
+    : marketIssue === "denied" ? "无权限读取行情，请确认访问权限。"
     : marketIssue === "failed" ? "行情读取失败，请重新读取行情。"
     : "本地暂无行情数据，请检查或补齐行情。";
   const atReplayEnd = revealedCount >= candleCount;
@@ -278,7 +279,7 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
   const showFirstCloseHint = fillBeforeFirstClose && !reviewingEarlier && !showReplayControlReason;
 
   const railPhaseLabel = phase === "pre-entry" ? preEntryLabel : phase === "holding" ? "持仓中" : "事后复盘";
-  const emptyMarketLabel = marketIssue === "denied" ? "无权限" : marketIssue === "failed" ? "读取失败" : "暂无行情";
+  const emptyMarketLabel = marketIssue === "calendar" ? "日历待核实" : marketIssue === "denied" ? "无权限" : marketIssue === "failed" ? "读取失败" : "暂无行情";
   const railPlaybackLabel = !candleCount ? emptyMarketLabel : historyMode ? "完整历史" : playing ? "播放中" : atReplayEnd ? "回放结束" : "已暂停";
   const returnTitle = canReturnToPreEntry
     ? `回到${preEntryLabel}：恢复入场前图表与记录上下文，不清除已看后续信息`

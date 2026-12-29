@@ -97,7 +97,7 @@ export function ScopeChoiceGroup<Value extends string>(props: ScopeChoiceGroupPr
   );
 }
 
-export type ScopeSelectOption = { value: string; label: string };
+export type ScopeSelectOption = { value: string; label: string; compactLabel?: string };
 
 export type ScopeSelectProps = {
   label: string;
@@ -129,7 +129,14 @@ export function ScopeSelect({
     >
       <span>{label}</span>
       <select data-control-size="standard" aria-label={ariaLabel} required={required} value={value} onChange={event => onChange(event.target.value)}>
-        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        {options.map(option => (
+          <option
+            key={option.value}
+            value={option.value}
+            label={option.compactLabel}
+            aria-label={option.compactLabel ? option.label : undefined}
+          >{option.label}</option>
+        ))}
       </select>
     </label>
   );

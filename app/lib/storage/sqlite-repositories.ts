@@ -1,3 +1,4 @@
+import { marketCurrency } from "./market-currency";
 import { canonicalInstrumentId } from "../instruments/display-name";
 import type { ResolvedInstrument } from "../instruments/metadata-contracts";
 import type {
@@ -30,11 +31,6 @@ import {
   type TagSuggestionRepository,
 } from "./tag-suggestion-repository";
 
-function marketCurrency(market: string): string {
-  if (market === "HK") return "HKD";
-  if (market === "CN-SH" || market === "CN-SZ") return "CNY";
-  return "USD";
-}
 
 function readMarketData(
   client: SqliteHttpClient,

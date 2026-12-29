@@ -2,7 +2,7 @@ import { freezeRecallExitEvaluations, assertRecallExitEvaluationImmutability } f
 import { assertRecallManualEvaluationImmutability, freezeRecallManualEvaluations } from './manual-evaluations';
 import { executionBoundaryForCursor } from '../replay/recall-replay';
 import type { TradeEpisode } from '../trades/types';
-import { cloneRecallDocument } from './document';
+import { cloneRecallDocument } from './validation-primitives';
 import { freezeRecallPlanDraft, recallPlanRiskBaseline, planError, planRecord, planString, planTimestamp } from './plans';
 import { sha256 } from './retained-digest';
 import type { RecallDocument, RecallExecutionEvidence, RecallSnapshot } from './types';

@@ -5,7 +5,7 @@ import type {MetricObject} from './contracts';
 import {canonicalInstrumentId} from '../instruments/display-name';
 import {hasVerifiedIpoImportEvidence} from '../trades/nature-resolution';
 import {nativeExecutionAt,nativeExecutionDay} from '../replay/native-boundary';
-import {buildRelease} from './builder';
+import {buildPositionMetrics} from './builder';
 import {decimal} from './period';
 import {isExecutionBackedIpoAllocation} from '../import/statement-evidence';
 import {resolveIpoAcquisitionCost} from '../trades/ipo-cost';
@@ -116,7 +116,7 @@ export function buildContributionMetrics(executions:TradeExecution[],source:Sour
   const monthly=source.monthly.map(m=>({...m,positions:m.positions.filter(zeroOpening),events:carryGiftAcquisitionEvidence(m.events,executions.flatMap(e=>e.source.positionEvents??[])).filter(keepEvent)})).filter(m=>m.positions.length||m.events.length);
   const projectedMembers=members.map(e=>({...e,source:{...e.source,statementPositions:e.source.statementPositions?.filter(zeroOpening),openingPosition:e.source.openingPosition&&zeroOpening(e.source.openingPosition)?e.source.openingPosition:undefined,...(e.source.positionEvents?{positionEvents:carryGiftAcquisitionEvidence(e.source.positionEvents,source.monthly.flatMap(m=>m.events)).filter(keepEvent)}:{})}}));
   const snapshot={...source,executions:projectedMembers,executionRefs:source.executionRefs?.filter(r=>members.some(e=>e.id===r.executionId)),monthly,unclassified:[],classification:{live:members.length,unknown:0,simulation:0}};
-  const built=buildRelease(snapshot,'contribution-partition'),metric=built.scopes.find(s=>s.market==='all'&&s.accountId==='all')?.metricObjects?.find(o=>o.positionKey===original.positionKey);
+  const metric=buildPositionMetrics(snapshot).find(o=>o.positionKey===original.positionKey);
   if(!metric)return null;metrics.push({category,executionIds:members.map(e=>e.id),metric});
  }
  // Every monetary boundary must retain the original result, including missing

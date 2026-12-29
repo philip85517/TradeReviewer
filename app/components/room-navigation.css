@@ -1,0 +1,67 @@
+.room-mobile-nav { display:none; }
+@media (width < 1040px) {
+  .room-mobile-nav {
+    display:block;
+    position:relative;
+    z-index:2;
+    padding-inline:16px;
+    background:var(--surface);
+    border-bottom:1px solid var(--line);
+    color:var(--text);
+    font:600 14px/20px var(--font-ui);
+  }
+  .room-mobile-nav summary,
+  .room-mobile-nav :is(a,button) {
+    display:flex;
+    align-items:center;
+    gap:8px;
+    min-height:44px;
+    border-radius:6px;
+    cursor:pointer;
+  }
+  .room-mobile-nav summary {
+    min-height:56px;
+    justify-content:space-between;
+    list-style:none;
+  }
+  .room-mobile-nav summary > span {
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+    min-height:44px;
+    padding-inline:10px;
+    border:1px solid var(--line);
+    border-radius:7px;
+    background:var(--surface-elevated);
+  }
+  .room-mobile-nav summary::-webkit-details-marker { display:none; }
+  .room-mobile-nav nav {
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,98px),1fr));
+    gap:4px;
+    padding-block:4px 12px;
+  }
+  .room-mobile-nav :is(a,button) {
+    justify-content:center;
+    text-decoration:none;
+    color:var(--muted);
+    background:transparent;
+    border:0;
+    font:inherit;
+  }
+  .room-mobile-nav :is(a,button):hover,
+  .room-mobile-nav :is(a,button)[aria-current="page"] {
+    color:var(--text);
+    background:var(--surface-elevated);
+  }
+  .room-mobile-nav :is(a,button)[aria-current="page"] {
+    box-shadow:inset 0 0 0 1px #6ca8ff;
+  }
+  .room-mobile-nav :is(summary,a,button):focus-visible {
+    outline:2px solid #9ec8ff;
+    outline-offset:-2px;
+  }
+}
+@media (max-width:600px) {
+  .room-mobile-nav { padding-inline:12px; }
+}

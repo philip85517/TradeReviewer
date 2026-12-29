@@ -1,6 +1,5 @@
 "use client";
-import { Menu } from "lucide-react";
-import { RoomNavIcon } from "../room-navigation";
+import { CompactRoomNavigation } from "../room-navigation";
 import { moveSegmentFocus } from "./segment-keys";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -42,61 +41,6 @@ async function request<T>(options: RequestInit = {}): Promise<T> {
   if (!Array.isArray(catalog?.methods) || !Array.isArray(catalog?.packages)) throw new Error(fallback);
   return data as T;
 }
-const rooms = [
-  ["首页", "/home"],
-  ["交易库", "/trades"],
-  ["分析", "/trades?view=insights"],
-  ["策略", "/strategy"],
-  ["数据", "/trades?view=data"],
-  ["设置", "/trades?view=settings"],
-] as const;
-
-function CompactNavigation({ editing }: { editing: boolean }) {
-  return (
-    <details
-      className="sc-compact-nav"
-      onKeyDown={(event) => {
-        // The native disclosure owns Space even when replay shortcuts are active.
-        if (event.key === " ") event.stopPropagation();
-        if (event.key !== "Escape" || !event.currentTarget.open) return;
-        event.preventDefault();
-        event.currentTarget.open = false;
-        event.currentTarget.querySelector("summary")?.focus();
-      }}
-    >
-      <summary aria-label="主导航">
-        策略台
-        <Menu size={22} aria-hidden="true" />
-      </summary>
-      <nav aria-label="主导航">
-        {rooms.map(([name, href]) => (
-          <a
-            key={href}
-            href={href}
-            aria-current={name === "策略" ? "page" : undefined}
-            onClick={(event) => {
-              if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-              if (name === "策略") {
-                event.preventDefault();
-                const menu = event.currentTarget.closest("details");
-                if (menu) {
-                  menu.open = false;
-                  menu.querySelector("summary")?.focus();
-                }
-              } else if (editing && !window.confirm("离开策略组装？未保存的修改将丢失。")) {
-                event.preventDefault();
-              }
-            }}
-          >
-            <RoomNavIcon name={name} />
-            {name}
-          </a>
-        ))}
-      </nav>
-    </details>
-  );
-}
-
 export function StrategyHome({ demoPreview }: { demoPreview: StrategyDemoPreview }) {
   const [catalog, setCatalog] = useState<Catalog>();
   const [error, setError] = useState("");
@@ -185,7 +129,7 @@ export function StrategyHome({ demoPreview }: { demoPreview: StrategyDemoPreview
   }
   return (
     <>
-      <CompactNavigation editing={!!editing} />
+      <CompactRoomNavigation current="strategy" editing={!!editing} />
       <main className="st-workbench sc-library" hidden={(tab !== "library" && !!catalog) || tab === "demo"}>
         <div
           hidden={!!editing}

@@ -6,6 +6,60 @@ import type {HomeRequest} from './display-contract';
 import { FULL_CONTEXT_KEY } from './full-library';
 export { FULL_CONTEXT_KEY };
 export type FullMemories=Record<'current'|'historical',FullRequestV1['contribution']>;
+export type FullHomeRestore={request:FullRequestV1;memories:FullMemories};
+function isRecord(value:unknown):value is Record<string,unknown>{return !!value&&typeof value==='object'&&!Array.isArray(value);}
+function isContribution(value: unknown, mode: keyof FullMemories): value is FullRequestV1['contribution'] {
+ if (!isRecord(value) || value.mode !== mode) return false;
+ const {category, localOpenOnly, drillMarket, sort, direction, page} = value;
+ return typeof category === 'string' && ['all', 'long', 'short', 'ipo'].includes(category)
+  && typeof localOpenOnly === 'boolean' && !(mode === 'historical' && localOpenOnly)
+  && typeof drillMarket === 'string' && ['all', 'CN', 'HK', 'US'].includes(drillMarket)
+  && (sort === 'name' || sort === 'net') && (direction === 'asc' || direction === 'desc')
+  && typeof page === 'number' && Number.isInteger(page) && page > 0 && page <= 1_000_000;
+}
+function isFullRequest(value:unknown):value is FullRequestV1{
+ if(!isRecord(value)||value.schema!=='full-home-query-v1'||!isRecord(value.selection)||!isRecord(value.currentPeriod)||!isRecord(value.historyRange)||!isRecord(value.holdings)||!isRecord(value.contribution))return false;
+ const mode=value.contribution.mode;
+ return (mode==='current'||mode==='historical')&&isContribution(value.contribution,mode);
+}
+function defaultFullMemories(first:FullRequestV1):FullMemories{
+ return {current:{...first.contribution,mode:'current'},historical:{...first.contribution,mode:'historical'}};
+}
+function mergeInactiveMemory(base:FullMemories,raw:unknown,active:'current'|'historical'):FullMemories{
+ if(!isRecord(raw))return base;
+ const inactive = active === 'current' ? 'historical' : 'current';
+ const memory = raw[inactive];
+ return isContribution(memory, inactive) ? {...base, [inactive]: memory} : base;
+}
+export function restoreFullHomeState(first:FullRequestV1,search:string,readSession:()=>string|null):FullHomeRestore{
+ const params=new URLSearchParams(search),defaults=defaultFullMemories(first);
+ let explicit:FullRequestV1|null=null;
+ try{const encoded=params.get('state');if(encoded){const parsed=JSON.parse(encoded);if(isFullRequest(parsed))explicit=parsed;}}catch{/* A broken URL state falls back to the normal session path. */}
+ let request=explicit??first,memories:FullMemories={...defaults};
+ if(!explicit){
+  try{
+   const raw=readSession(),context=raw?JSON.parse(raw):null;
+   if(isRecord(context)&&isFullRequest(context.request)){
+    request=context.request;
+    memories=mergeInactiveMemory(defaults,context.memories,request.contribution.mode);
+   }
+  }catch{/* Storage and JSON failures must not block URL/default restoration. */}
+ }
+ try{
+  const encoded=params.get('contributionState');
+  if(encoded)memories=mergeInactiveMemory(memories,JSON.parse(encoded),request.contribution.mode);
+ }catch{/* A broken optional memory link is equivalent to the default memory. */}
+ memories[request.contribution.mode]=request.contribution;
+ return {request,memories};
+}
+export function serializeFullHomeState(request:FullRequestV1,memories:FullMemories,first:FullRequestV1):{state:string;contributionState?:string}{
+ const inactive=request.contribution.mode==='current'?'historical':'current';
+ const defaults=defaultFullMemories(first);
+ const state=JSON.stringify(request);
+ return JSON.stringify(memories[inactive])===JSON.stringify(defaults[inactive])
+  ? {state}
+  : {state,contributionState:JSON.stringify({[inactive]:memories[inactive]})};
+}
 function sameRepairRange(a:FullRequestV1['currentPeriod'],b:FullRequestV1['currentPeriod']){
  return a.from===b.from&&a.to===b.to;
 }
@@ -92,7 +146,7 @@ export function useFullHome(){
   setError(null);
   return readSelection(request,reload);
  },[readSelection]);
- useEffect(()=>{let request=first;try{const raw=sessionStorage.getItem(FULL_CONTEXT_KEY);if(raw){const context=JSON.parse(raw);if(context.request?.schema==='full-home-query-v1'){request=context.request;if(context.memories)memories.current=context.memories;}}const encoded=new URLSearchParams(window.location.search).get('state');if(encoded){const r=JSON.parse(encoded);if(r.schema==='full-home-query-v1')request=r;}const encodedMemories=new URLSearchParams(window.location.search).get('contributionState');if(encodedMemories){const m=JSON.parse(encodedMemories);if(m.current?.mode==='current'&&m.historical?.mode==='historical')memories.current=m;}}catch{}void readSelection(request,true);return abortRead;},[first,readSelection,abortRead]);
+ useEffect(()=>{const restored=restoreFullHomeState(first,window.location.search,()=>sessionStorage.getItem(FULL_CONTEXT_KEY));memories.current=restored.memories;void readSelection(restored.request,true);return abortRead;},[first,readSelection,abortRead]);
  useEffect(()=>{
   if(result||!error||!autoRecover)return;
   let disposed=false,timer:ReturnType<typeof setTimeout>|undefined,active:AbortController|null=null;
@@ -148,12 +202,14 @@ export function useFullHome(){
  useEffect(()=>{
   if(!result)return;
   const url=new URL(window.location.href);
-  url.searchParams.set('state',JSON.stringify(result.request));
-  url.searchParams.set('contributionState',JSON.stringify(memories.current));
+  const encoded=serializeFullHomeState(result.request,memories.current,first);
+  url.searchParams.set('state',encoded.state);
+  if(encoded.contributionState)url.searchParams.set('contributionState',encoded.contributionState);
+  else url.searchParams.delete('contributionState');
   const entry={...window.history.state};
   if(entry.tradeHomePosition?.href!==url.href)delete entry.tradeHomePosition;
   window.history.replaceState(entry,'',url);
- },[result]);
+ },[result,first]);
  const change=useCallback((patch:Partial<HomeRequest>)=>{
   const r=desired.current,applied=current.current;
   const selection:FullRequestV1['selection']={...r.selection,...(patch.market?{market:patch.market}:{}),...(patch.accountId?{accountId:patch.accountId}:{}),...(patch.filters?{assetTypes:patch.filters.assetTypes.map(value=>value==='股票'?'stock':value==='ETF'?'etf':value),globalOpenOnly:patch.filters.openOnly,review:patch.filters.review}: {})};

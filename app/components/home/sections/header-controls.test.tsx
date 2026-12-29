@@ -12,7 +12,40 @@ it('keeps the selected account identity in the trigger name and visible focus hi
   trigger.focus();
   expect(trigger).not.toHaveAttribute('title');
   fireEvent.click(trigger);
-  expect(screen.getByRole('option',{name:'示例券商 · 尾号9001'})).toHaveAttribute('data-account-full-label','示例券商 · 尾号9001');
+  const option=screen.getByRole('option',{name:'示例券商 · 尾号9001'});
+  expect(option).toHaveAttribute('data-account-full-label','示例券商 · 尾号9001');
+});
+it('keeps stable duplicate markers and numeric tails visible when filtering or reordering',()=>{
+  const directory=[
+    {id:'all',name:'全部实盘账户'},
+    {id:'futu-a',name:'富途（账户K7UEA5E）'},
+    {id:'futu-b',name:'富途（账户3DBXYKN）'},
+    {id:'china-a',name:'招商证券 · 尾号1849'},
+  ];
+  const {rerender}=render(<HeaderControls request={{...DEFAULT_REQUEST,accountId:'futu-a'}} accounts={directory} accountOptions={directory} instruments={[]} pending={false} error={null} onChange={vi.fn()} onOpenInstrument={vi.fn()}/>);
+  const compact=(id:string)=>screen.getByRole('option',{name:directory.find(account=>account.id===id)!.name}).textContent!.replace(/\s/g,'');
+  fireEvent.click(screen.getByRole('button',{name:/实盘账户/}));
+  expect(compact('futu-a')).toBe('富途K7UEA5E');
+  expect(compact('futu-b')).toBe('富途3DBXYKN');
+  expect(compact('china-a')).toBe('招商证券·1849');
+  expect(screen.getByRole('option',{name:'富途（账户K7UEA5E）'})).toHaveAttribute('data-account-full-label','富途（账户K7UEA5E）');
+  fireEvent.click(screen.getByRole('button',{name:/实盘账户/}));
+  rerender(<HeaderControls request={{...DEFAULT_REQUEST,accountId:'futu-a'}} accounts={directory} accountOptions={[directory[2],directory[1]]} instruments={[]} pending={false} error={null} onChange={vi.fn()} onOpenInstrument={vi.fn()}/>);
+  fireEvent.click(screen.getByRole('button',{name:/实盘账户/}));
+  expect(screen.getByRole('option',{name:'富途（账户K7UEA5E）'}).textContent!.replace(/\s/g,'')).toBe('富途K7UEA5E');
+  expect(screen.getByRole('option',{name:'富途（账户3DBXYKN）'}).textContent!.replace(/\s/g,'')).toBe('富途3DBXYKN');
+});
+it('preserves an explicit alias while keeping the identity suffix separate',()=>{
+  const accounts=[{id:'all',name:'全部实盘账户'},{id:'alias',name:'我的富途（账户K7UEA5E）'}];
+  const {rerender}=render(<HeaderControls request={{...DEFAULT_REQUEST,accountId:'alias'}} accounts={accounts} instruments={[]} pending={false} error={null} onChange={vi.fn()} onOpenInstrument={vi.fn()}/>);
+  const trigger=screen.getByRole('button',{name:'实盘账户 · 我的富途（账户K7UEA5E）'});
+  expect(trigger.textContent!.replace(/\s/g,'')).toContain('我的富途K7UEA5E');
+  expect(trigger).toHaveAttribute('data-account-full-label','我的富途（账户K7UEA5E）');
+  const renamed=[{id:'all',name:'全部实盘账户'},{id:'alias',name:'主账户（账户K7UEA5E）'}];
+  rerender(<HeaderControls request={{...DEFAULT_REQUEST,accountId:'alias'}} accounts={renamed} instruments={[]} pending={false} error={null} onChange={vi.fn()} onOpenInstrument={vi.fn()}/>);
+  const renamedTrigger=screen.getByRole('button',{name:'实盘账户 · 主账户（账户K7UEA5E）'});
+  expect(renamedTrigger.textContent!.replace(/\s/g,'')).toContain('主账户K7UEA5E');
+  expect(renamedTrigger).toHaveAttribute('data-account-full-label','主账户（账户K7UEA5E）');
 });
 it('keeps unapplied draft on Escape from the trigger', async()=>{
   const change=vi.fn();render(<HeaderControls request={DEFAULT_REQUEST} accounts={accounts} instruments={mockInstruments('normal')} pending={false} error={null} onChange={change} onOpenInstrument={vi.fn()}/>);

@@ -589,16 +589,6 @@ export function LibraryStockRounds({
         <span className={`${styles.sortHeaderCell} ${styles.amountSort}`}>
           <button
             type="button"
-            aria-label={sortButtonLabel("收益率", sort, "return-high", "return-low")}
-            aria-pressed={sort === "return-high" || sort === "return-low"}
-            disabled={performanceSortDisabled}
-            title={performanceSortDisabled ? performanceSortAvailability.reason ?? "绩效排序不可用" : undefined}
-            onClick={() => toggleSort("return-high", "return-low")}
-          >
-            {sort === "return-high" ? "↓ " : sort === "return-low" ? "↑ " : ""}收益率
-          </button>
-          <button
-            type="button"
             aria-label={sortButtonLabel("净盈亏", sort, "net-profit", "net-loss")}
             aria-pressed={sort === "net-profit" || sort === "net-loss"}
             disabled={performanceSortDisabled}
@@ -606,6 +596,16 @@ export function LibraryStockRounds({
             onClick={() => toggleSort("net-profit", "net-loss")}
           >
             {sort === "net-profit" ? "↓ " : sort === "net-loss" ? "↑ " : ""}净盈亏
+          </button>
+          <button
+            type="button"
+            aria-label={sortButtonLabel("加权收益率", sort, "return-high", "return-low")}
+            aria-pressed={sort === "return-high" || sort === "return-low"}
+            disabled={performanceSortDisabled}
+            title={performanceSortDisabled ? performanceSortAvailability.reason ?? "绩效排序不可用" : undefined}
+            onClick={() => toggleSort("return-high", "return-low")}
+          >
+            {sort === "return-high" ? "↓ " : sort === "return-low" ? "↑ " : ""}收益率
           </button>
         </span>
         <span />

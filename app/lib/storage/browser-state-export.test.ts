@@ -25,6 +25,7 @@ import {
   transactionDone,
 } from "./legacy-indexeddb/indexeddb-schema";
 import { SqliteStore } from "./sqlite-store";
+import { FOUR_MARKET_METADATA, HK_EXPLICIT_METADATA } from "./__fixtures__/market-metadata";
 
 const DATABASE = "trade-reviewer";
 
@@ -58,6 +59,36 @@ beforeEach(() => localStorage.clear());
 afterEach(async () => { localStorage.clear(); await deleteDatabase(); });
 
 describe("exportLegacyBrowserState", () => {
+  it("maps new markets and preserves a different recorded execution currency", async () => {
+    const explicitExecution: TradeExecution = {
+      ...execution,
+      id: "execution-usd",
+      instrument: { id: "HK:701", symbol: "701", name: "港币原币样本", market: "HK", currency: "USD" },
+    };
+    localStorage.setItem("trade-reviewer:executions:v1", JSON.stringify({ version: 1, executions: [execution, explicitExecution] }));
+    for (const record of FOUR_MARKET_METADATA) {
+      await seedStore(INSTRUMENT_METADATA, { instrumentId: `${record.market}:${record.symbol}`, ...record });
+    }
+    await seedStore(INSTRUMENT_METADATA, { instrumentId: "HK:701", ...HK_EXPLICIT_METADATA });
+
+    const payload = await exportLegacyBrowserState();
+    const currencies = Object.fromEntries(payload!.instruments.map((item) => [item.id, item.currency]));
+    expect(currencies).toEqual({ "CN-SH:600000": "CNY", "CN-SZ:000001": "CNY", "HK:700": "HKD", "HK:701": "USD", "US:SPY": "USD" });
+    expect(payload!.instruments.find((item) => item.id === "HK:701")).toMatchObject({
+      currency: "USD",
+      metadata: HK_EXPLICIT_METADATA,
+    });
+  });
+
+  it("rejects an unknown legacy instrument market instead of guessing currency", async () => {
+    await seedStore(INSTRUMENT_METADATA, {
+      instrumentId: "JP:7203", market: "JP", symbol: "7203", name: "未知市场样本",
+      assetType: "stock", source: "statement", confidence: "statement", resolvedAt: "2025-01-02T03:04:05.000Z",
+    });
+
+    await expect(exportLegacyBrowserState()).rejects.toThrow("Invalid legacy instrument metadata");
+  });
+
   it("exports every legacy browser store and leaves rollback data untouched", async () => {
     localStorage.setItem("trade-reviewer:executions:v1", JSON.stringify({ version: 1, executions: [execution] }));
     localStorage.setItem("trade-reviewer:import-history:v1", JSON.stringify([{ id: "batch-1", fileName: "trades.csv", sourceLabel: "Broker", importedAt: "2025-01-02T03:04:05.000Z", tradeCount: 1, instrumentCount: 1, excludedInstrumentCount: 0 }]));

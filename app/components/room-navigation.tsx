@@ -1,5 +1,7 @@
-import { Settings2 } from "lucide-react";
-import type { MouseEventHandler } from "react";
+import "./room-navigation.css";
+import { Menu, Settings2 } from "lucide-react";
+import { useRef, useState } from "react";
+import type { KeyboardEventHandler, MouseEventHandler } from "react";
 import { PRIMARY_NAV_HREFS } from "./navigation-contract";
 
 // The same glyphs and visible names on the homepage and both library routes.
@@ -11,12 +13,107 @@ const paths = {
   策略: "M6 3v18M6 7h8a4 4 0 0 1 4 4v6M15 14l3 3 3-3",
 };
 
+type RoomName = keyof typeof paths | "设置";
+
+const compactRooms = [
+  ["首页", "/home"],
+  ["交易库", "/trades"],
+  ["分析", "/trades?view=insights"],
+  ["策略", PRIMARY_NAV_HREFS.strategy],
+  ["数据", "/trades?view=data"],
+  ["设置", "/trades?view=settings"],
+] as const satisfies ReadonlyArray<readonly [RoomName, string]>;
+
 export function RoomNavIcon({ name }: { name: keyof typeof paths | "设置" }) {
   return name === "设置" ? <Settings2 aria-hidden="true" size={24} strokeWidth={1.5} /> : (
     <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none"
       stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       <path d={paths[name]} />
     </svg>
+  );
+}
+
+export type CompactRoomNavigationProps = {
+  current: "home" | "strategy";
+  editing?: boolean;
+  onLibrary?: MouseEventHandler<HTMLButtonElement>;
+};
+
+/** The single narrow-screen entry point shared by homepage and strategy. */
+export function CompactRoomNavigation({ current, editing = false, onLibrary }: CompactRoomNavigationProps) {
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  const close = () => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    menu.open = false;
+    setOpen(false);
+    menu.querySelector("summary")?.focus();
+  };
+  const onKeyDown: KeyboardEventHandler<HTMLDetailsElement> = (event) => {
+    if (event.key === " ") event.stopPropagation();
+    if (event.key !== "Escape" || !event.currentTarget.open) return;
+    event.preventDefault();
+    close();
+  };
+  const active = current === "strategy" ? "策略" : "首页";
+
+  return (
+    <details
+      ref={menuRef}
+      className="room-mobile-nav"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onKeyDown={onKeyDown}
+    >
+      <summary aria-label="导航">
+        <strong>TradeReview</strong>
+        <span><Menu size={18} aria-hidden="true" />导航</span>
+      </summary>
+      <nav aria-label="主导航">
+        {compactRooms.map(([name, href]) => {
+          const isLibraryAction = current === "home" && name === "交易库";
+          if (isLibraryAction) {
+            return (
+              <button
+                key={href}
+                type="button"
+                onClick={(event) => {
+                  close();
+                  onLibrary?.(event);
+                }}
+              >
+                <RoomNavIcon name={name} />
+                {name}
+              </button>
+            );
+          }
+          return (
+            <a
+              key={href}
+              href={current === "home" && name === "首页" ? "#performance-heading" : href}
+              aria-current={name === active ? "page" : undefined}
+              onClick={(event) => {
+                if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                if (name === active) {
+                  event.preventDefault();
+                  close();
+                  return;
+                }
+                if (editing && !window.confirm("离开策略组装？未保存的修改将丢失。")) {
+                  event.preventDefault();
+                  return;
+                }
+                close();
+              }}
+            >
+              <RoomNavIcon name={name} />
+              {name}
+            </a>
+          );
+        })}
+      </nav>
+    </details>
   );
 }
 

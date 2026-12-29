@@ -22,6 +22,7 @@ import {
   type MarketDataSyncStatus,
 } from "../../lib/market/sync-status";
 import { requiredMarketDataRange } from "../../lib/market/sync-range";
+import type { MarketReadIssue } from "../../lib/market/types";
 import { CalendarOutOfRangeError } from "../../lib/market/calendar";
 import { statementReplayBounds } from "../../lib/market/statement-range";
 import { clipVerifiedListingDailyRange, clipVerifiedListingIntradayRange } from "../../lib/market/verified-listing-window";
@@ -48,8 +49,8 @@ const SUPPORTED_MARKETS = new Set<SupportedMarket>([
 export type InstrumentMarketState = {
   /** A local read failed. A saved provider error is not a read failure. */
   dailyReadFailed?: boolean;
-  dailyReadIssue?: "denied" | "failed";
-  intradayReadIssue?: "denied" | "failed";
+  dailyReadIssue?: MarketReadIssue;
+  intradayReadIssue?: MarketReadIssue;
   daily: DailyCandleRecord[];
   intraday: MarketCandleRecord[];
   intradayInterval: NativeIntradayInterval;
@@ -180,7 +181,7 @@ export function marketReadFailure(
 
 export function failedMarketRead(previous: InstrumentMarketState, intraday: boolean, error: unknown): InstrumentMarketState {
   const denied = error instanceof StorageHttpError && (error.status === 401 || error.status === 403);
-  const issue = denied ? "denied" : "failed";
+  const issue: MarketReadIssue = error instanceof CalendarOutOfRangeError ? "calendar" : denied ? "denied" : "failed";
   const failure = marketReadFailure(
     error instanceof CalendarOutOfRangeError || error instanceof DOMException ? error : undefined,
     "storage-error",

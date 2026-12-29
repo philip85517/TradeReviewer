@@ -195,39 +195,33 @@ export function OddsWinRatePlot({
   return (
     <div className={styles.oddsPlot}>
       <h4>胜率—赔率关系</h4>
-      <svg
-        viewBox="0 0 100 100"
-        role="img"
-        aria-label="胜率—赔率散点图，含盈亏平衡线"
-      >
-        <line className={styles.oddsPlotGrid} x1="0" x2="100" y1="25" y2="25" />
-        <line className={styles.oddsPlotGrid} x1="0" x2="100" y1="50" y2="50" />
-        <line className={styles.oddsPlotGrid} x1="0" x2="100" y1="75" y2="75" />
-        <polyline
-          className={styles.breakEvenLine}
-          points={linePoints}
-          aria-label="盈亏平衡线"
-        />
+      <div className={styles.oddsCanvas}>
+        <svg
+          viewBox="0 0 100 100"
+          role="img"
+          aria-label="胜率—赔率散点图，含盈亏平衡线"
+        >
+          <line className={styles.oddsPlotGrid} x1="0" x2="100" y1="25" y2="25" />
+          <line className={styles.oddsPlotGrid} x1="0" x2="100" y1="50" y2="50" />
+          <line className={styles.oddsPlotGrid} x1="0" x2="100" y1="75" y2="75" />
+          <polyline
+            className={styles.breakEvenLine}
+            points={linePoints}
+            aria-label="盈亏平衡线"
+          />
+        </svg>
         {pointCoordinates && (
-          <circle
+          <button
+            type="button"
+            disabled={!firstFact}
             className={styles.oddsPoint}
             data-insight-target={firstFact?.episodeId}
-            cx={pointCoordinates.split(",")[0]}
-            cy={pointCoordinates.split(",")[1]}
-            r="3"
-            role="button"
-            tabIndex={0}
+            style={{ left: pointCoordinates.split(",")[0] + "%", top: pointCoordinates.split(",")[1] + "%" }}
             aria-label={`${point.label}，非持平胜率 ${displayNumber(point.winRatePercent, "%")}，赔率 ${displayNumber(point.odds)}，${point.sampleCount} 个回合`}
             onClick={openPoint}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                openPoint();
-              }
-            }}
           />
         )}
-      </svg>
+      </div>
       <p className={styles.plotNote}>
         横轴为非持平胜率，纵轴为平均盈利与平均亏损绝对值之比。虚线为盈亏平衡线。
         {pointCoordinates
@@ -305,6 +299,7 @@ function OutcomeReturnStrip({
     [report.strip.medianPercent],
   );
   const zeroPosition = Number(report.histogram.zeroPositionPercent ?? 50);
+  const plotHeight = laneHeight + 80;
   const { minimumLabel, maximumLabel, ticks } = useMemo(() => {
     let low = Infinity;
     let high = -Infinity;
@@ -329,7 +324,8 @@ function OutcomeReturnStrip({
 
   if (!pointRows.length) return <p className={styles.note}>当前范围没有可绘制的费用后收益率。</p>;
   return (
-    <div ref={stripRef} className={styles.stripPlot} role="group" aria-label="逐回合费用后收益率点图，含零收益线和中位数刻度" style={{ position: "relative", height: laneHeight + 80, margin: "16px 8px" }}>
+    <div className={styles.stripViewport} data-insight-scroll="overall-strip" role="group" tabIndex={0} aria-label="逐回合费用后收益率点图，含零收益线和中位数刻度">
+    <div ref={stripRef} className={styles.stripPlot} style={{ position: "relative", height: plotHeight }}>
       <div className={styles.stripGuide} aria-label="点图坐标说明">
         <div className={styles.stripGuideHeader}>
           <strong>费用后收益率</strong>
@@ -353,9 +349,10 @@ function OutcomeReturnStrip({
       <div aria-label="点图零收益参考线 0%" style={{ position: "absolute", left: `${zeroPosition}%`, top: 52, height: laneHeight + 2, borderLeft: "2px solid #d4a72c" }} />
       {pointRows.map(({ point, index, fact, returnLabel }) => {
         if (!fact) return null;
-        return <button className={styles.stripPoint} key={point.episodeId} data-insight-strip="" data-insight-target={fact.episodeId} data-strip-label={`${fact.instrumentSymbol} · ${returnLabel}`} data-strip-label-side={Number(point.positionPercent) >= 50 ? "left" : "right"} type="button" aria-label={`查看收益率 ${returnLabel} ${fact.instrumentName}`} onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)} onFocus={() => stripRef.current?.style.setProperty("--strip-keyboard", JSON.stringify(`${fact.instrumentSymbol} · ${returnLabel}`))} onBlur={() => stripRef.current?.style.removeProperty("--strip-keyboard")} style={{ position: "absolute", left: `${point.positionPercent}%`, top: 55 + lanes[index] * (targetSize.height + 6), borderRadius: "50%", padding: 0, transform: "translateX(-50%)" }} />;
+        return <button className={styles.stripPoint} key={point.episodeId} data-insight-strip="" data-insight-target={fact.episodeId} data-strip-label={`${fact.instrumentSymbol} · ${returnLabel}`} data-strip-label-side={Number(point.positionPercent) >= 50 ? "left" : "right"} type="button" aria-label={`查看收益率 ${returnLabel} ${fact.instrumentName}`} onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)} onFocus={(event) => { event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" }); stripRef.current?.style.setProperty("--strip-keyboard", JSON.stringify(`${fact.instrumentSymbol} · ${returnLabel}`)); }} onBlur={() => stripRef.current?.style.removeProperty("--strip-keyboard")} style={{ position: "absolute", left: `${point.positionPercent}%`, top: 55 + lanes[index] * (targetSize.height + 6), borderRadius: "50%", padding: 0, transform: "translateX(-50%)" }} />;
       })}
       {medianLabel !== null && <span style={{ position: "absolute", left: `${medianPosition}%`, top: laneHeight + 58, fontSize: 12, whiteSpace: "nowrap", transform: medianPosition > 90 ? "translateX(-100%)" : undefined }}>中位 {medianLabel}</span>}
+    </div>
     </div>
   );
 }
@@ -390,7 +387,7 @@ export function OutcomeStructure({ report, facts, onOpenEpisode, initialEpisodeG
 
       <dl className={styles.metricGrid} aria-label="收益结构核心指标">
         <Metric label="盈利 / 亏损 / 持平" value={report.distribution.profitCount + " / " + report.distribution.lossCount + " / " + report.distribution.flatCount} />
-        <Metric label="总胜率（含持平）" value={displayNumber(report.metrics.totalWinRate, "%")} />
+        <Metric label="有效样本胜率（含持平）" value={displayNumber(report.metrics.totalWinRate, "%")} />
         <Metric label="非持平胜率" value={displayNumber(report.metrics.nonFlatWinRate, "%")} />
         <Metric label="平均盈利" value={displayNumber(report.metrics.averageProfitPercent, "%")} />
         <Metric label="中位盈利" value={displayNumber(report.metrics.medianProfitPercent, "%")} />

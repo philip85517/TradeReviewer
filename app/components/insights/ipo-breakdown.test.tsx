@@ -71,6 +71,13 @@ describe("IpoBreakdown", () => {
     expect(screen.getByRole("article", { name: "新股 / IPO" })).toBeVisible();
     expect(screen.getByRole("article", { name: "非新股" })).toBeVisible();
     expect(screen.getByRole("article", { name: "无法判定" })).toBeVisible();
+    for (const [name, rate] of [["新股 / IPO", "100%"], ["非新股", "0%"]]) {
+      const group = within(screen.getByRole("article", { name }));
+      expect(group.getByText("有效样本胜率（含持平）").nextElementSibling).toHaveTextContent(rate);
+      const table = within(group.getByRole("table", { name: /胜率—赔率关系/ }));
+      expect(table.getAllByRole("cell").map(cell => cell.textContent)).toEqual([name, rate, "—", "1"]);
+      expect(group.queryByRole("button", { name: /，赔率 / })).toBeNull();
+    }
     expect(screen.getByText(/历史库存缺口/)).toBeVisible();
     expect(screen.getByText(/IPO 配售 \/ 获配/)).toBeVisible();
 

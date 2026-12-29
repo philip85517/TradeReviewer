@@ -1,23 +1,19 @@
-import Decimal from 'decimal.js';
 import type { Amount, Point } from '../contracts/home-display';
 import type { FxRates, NativeBucket, NativeDay } from './contracts';
 import {feeWindowsAmount} from './fees';
-
-const D = Decimal.clone({ precision: 48 });
-export const nextDay = (day: string, offset = 1) => new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
-export function validDay(day: string) { return /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day; }
-export function decimal(value: string) { const d = new D(value); if (!d.isFinite()) throw new Error('invalid decimal'); return d; }
+import {decimal, nextDay, validDay} from './valuation-primitives';
+export {decimal, nextDay, validDay} from './valuation-primitives';
 
 export function convertNative(values: Record<string, string | null>, currency: string, fx: FxRates, reasons: string[] = []): Amount {
-  let value = new D(0), available = 0;
+  let value = decimal('0'), available = 0;
   const valuationNotes = [...new Set(reasons.filter(isValuationNote))];
   const errors = new Set(reasons.filter(reason=>!isValuationNote(reason))), sources = new Set<string>(), originals: Record<string, string> = {};
   for (const [code, raw] of Object.entries(values)) {
     if (raw === null) { errors.add('原币金额缺少完整依据'); continue; }
     const amount = decimal(raw); originals[code] = amount.toString();
     if (code === currency || amount.isZero()) { value = value.plus(amount); available++; continue; }
-    const source = code === 'CNY' ? new D(1) : fx[code] ? decimal(fx[code].rate) : null;
-    const target = currency === 'CNY' ? new D(1) : fx[currency] ? decimal(fx[currency].rate) : null;
+    const source = code === 'CNY' ? decimal('1') : fx[code] ? decimal(fx[code].rate) : null;
+    const target = currency === 'CNY' ? decimal('1') : fx[currency] ? decimal(fx[currency].rate) : null;
     if (!source?.isPositive() || !target?.isPositive()) { errors.add(`${code}/${currency} 边界汇率缺失`); continue; }
     value = value.plus(amount.mul(source).div(target)); available++;
     if (fx[code]) sources.add(`${fx[code].source} · ${fx[code].asOf}`);

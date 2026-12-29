@@ -104,6 +104,105 @@ describe("CatalogPanel", () => {
     expect(screen.getByText("没有符合条件的策略")).toBeInTheDocument();
   });
 
+  it("states sort direction in words and returns to the first page when changed", () => {
+    const methods = Array.from({ length: 6 }, (_, index) => ({
+      ...method,
+      id: `method-${index}`,
+      name: `策略 ${index}`,
+      publishedAt: `2024-06-${String(index + 1).padStart(2, "0")}`,
+    }));
+    render(<CatalogPanel catalog={{ ...catalog, methods }} manage={vi.fn()} reload={vi.fn()} edit={vi.fn()} />);
+
+    const sort = screen.getByRole("combobox", { name: "排序方式" });
+    expect(Array.from(sort.querySelectorAll("option")).map(option => option.textContent)).toEqual([
+      "版本发布 · 最新优先",
+      "版本发布 · 最早优先",
+      "名称 · 升序",
+      "名称 · 降序",
+      "引用数 · 由多到少",
+      "引用数 · 由少到多",
+    ]);
+    sort.focus();
+    expect(sort).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(screen.getByText("策略 0")).toBeInTheDocument();
+
+    fireEvent.change(sort, { target: { value: "nameDesc" } });
+    expect(screen.getByText("策略 5")).toBeInTheDocument();
+    expect(screen.queryByText("策略 0")).not.toBeInTheDocument();
+  });
+
+  it("keeps the package manual-order option explicit without an arrow", () => {
+    render(<CatalogPanel catalog={catalog} manage={vi.fn()} reload={vi.fn()} edit={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "标的筛选" }));
+    const options = Array.from(screen.getByRole("combobox", { name: "排序方式" }).querySelectorAll("option"));
+    expect(options.map((option) => option.textContent)).toEqual([
+      "版本发布 · 最新优先",
+      "版本发布 · 最早优先",
+      "名称 · 升序",
+      "名称 · 降序",
+      "引用数 · 由多到少",
+      "引用数 · 由少到多",
+      "置顶优先 · 手动顺序",
+    ]);
+    expect(options.some(option => option.textContent?.includes("↑") || option.textContent?.includes("↓"))).toBe(false);
+  });
+
+  it("sorts complete strategies in both reference directions with missing values last and stable ties", () => {
+    const methods = [
+      { ...method, id: "m1", name: "A", experiments: 1 },
+      { ...method, id: "m2", name: "B", experiments: null },
+      { ...method, id: "m3", name: "C", experiments: 1 },
+      { ...method, id: "m4", name: "D", experiments: 0 },
+      { ...method, id: "m5", name: "E", experiments: null },
+    ];
+    render(<CatalogPanel catalog={{ ...catalog, methods }} manage={vi.fn()} reload={vi.fn()} edit={vi.fn()} />);
+    const sort = screen.getByRole("combobox", { name: "排序方式" });
+    const names = () => screen.getAllByRole("button", { name: /^查看/ }).map((button) => button.textContent);
+
+    fireEvent.change(sort, { target: { value: "referencesAsc" } });
+    expect(names()).toEqual(["D", "A", "C", "B", "E"]);
+    fireEvent.change(sort, { target: { value: "references" } });
+    expect(names()).toEqual(["A", "C", "D", "B", "E"]);
+  });
+
+  it("sorts package references with pinned priority, stable ties, and remembers each tab's sort", () => {
+    const packages = [
+      { ...pkg("screen", "p1", "P1"), references: { ...pkg("screen", "p1", "P1").references, latest: 1 } },
+      { ...pkg("screen", "p2", "P2"), references: { ...pkg("screen", "p2", "P2").references, latest: null } },
+      {
+        ...pkg("screen", "p3", "P3"),
+        pinned: true,
+        references: { ...pkg("screen", "p3", "P3").references, latest: 1 },
+      },
+      { ...pkg("screen", "p4", "P4"), references: { ...pkg("screen", "p4", "P4").references, latest: 0 } },
+      { ...pkg("screen", "p5", "P5"), references: { ...pkg("screen", "p5", "P5").references, latest: null } },
+    ].map((item, index) => ({ ...item, order: index + 1 }));
+    const methods = Array.from({ length: 6 }, (_, index) => ({
+      ...method,
+      id: `method-${index}`,
+      name: `策略 ${index}`,
+      publishedAt: `2024-06-${String(index + 1).padStart(2, "0")}`,
+    }));
+    render(
+      <CatalogPanel catalog={{ ...catalog, methods, packages }} manage={vi.fn()} reload={vi.fn()} edit={vi.fn()} />,
+    );
+    const sort = screen.getByRole("combobox", { name: "排序方式" });
+    const names = () => screen.getAllByRole("button", { name: /^查看/ }).map((button) => button.textContent);
+
+    fireEvent.change(sort, { target: { value: "nameDesc" } });
+    fireEvent.click(screen.getByRole("tab", { name: "标的筛选" }));
+    expect(sort).toHaveValue("recent");
+    fireEvent.change(sort, { target: { value: "referencesAsc" } });
+    expect(names()).toEqual(["P3", "P4", "P1", "P2", "P5"]);
+    fireEvent.change(sort, { target: { value: "manual" } });
+    expect(names()).toEqual(["P3", "P1", "P2", "P4", "P5"]);
+    fireEvent.click(screen.getByRole("tab", { name: "完整策略" }));
+    expect(sort).toHaveValue("nameDesc");
+    fireEvent.click(screen.getByRole("tab", { name: "标的筛选" }));
+    expect(sort).toHaveValue("manual");
+  });
+
   it("keeps package filter edits local until applied and restores the active values on cancellation", () => {
     render(<CatalogPanel catalog={catalog} manage={vi.fn()} reload={vi.fn()} edit={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: "标的筛选" }));

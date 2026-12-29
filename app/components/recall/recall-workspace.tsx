@@ -612,7 +612,7 @@ export function RecallWorkspace({
   const markFullDataSeen = useRecallSession({
     onPendingSplitLeave: splitChanged ? promptSplit : undefined,
     episode, repository, episodeRef, revealEpisodeRef, revealLoadRef, loadEpisode, reviewStateSave,
-    onLeaveGuardChange, onFullDataRevealHandlerChange, persistence, confirmRoomLeave, hasLocalEdits: Boolean(localEditIssue),
+    onLeaveGuardChange, onFullDataRevealHandlerChange, persistence, confirmRoomLeave, confirmationOpen: Boolean(confirmation), hasLocalEdits: Boolean(localEditIssue),
   });
 
   const episodeUnavailable = loading || document?.episodeId !== episode.id;
@@ -881,7 +881,10 @@ export function RecallWorkspace({
   if (document?.episodeId !== episode.id || !replay) {
     return <section className="recall-workspace recall-loading" role="alert">
       <CircleAlert size={20} /><strong>{typeof error === "string" ? error : "复盘草稿不可用"}</strong>
-      <button type="button" className="recall-secondary-action" onClick={reloadEpisode}>重试读取复盘草稿</button>
+      <div className="recall-load-actions">
+        <button type="button" className="recall-secondary-action" onClick={reloadEpisode}>重试读取复盘草稿</button>
+        {returnAction}
+      </div>
     </section>;
   }
 

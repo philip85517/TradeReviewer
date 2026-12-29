@@ -14,18 +14,19 @@ type SessionOptions = Pick<RecallWorkspaceProps,
   loadEpisode: (episode: TradeEpisode, cancelled: () => boolean, reason: "select" | "refresh") => Promise<void>;
   persistence: RecallPersistence;
   hasLocalEdits: boolean;
+  confirmationOpen: boolean;
   onPendingSplitLeave?: () => void;
-  confirmRoomLeave: (destination: RecallLeaveDestination, blocked: boolean) => Promise<boolean>;
+  confirmRoomLeave: (destination: RecallLeaveDestination, blocked: boolean, discardLocalDraft?: () => boolean) => Promise<boolean>;
 };
 
 export function useRecallSession({
   episode, repository, episodeRef, revealEpisodeRef, revealLoadRef, loadEpisode, reviewStateSave,
   onLeaveGuardChange, onFullDataRevealHandlerChange, persistence,
-  confirmRoomLeave, hasLocalEdits, onPendingSplitLeave,
+  confirmRoomLeave, hasLocalEdits, confirmationOpen, onPendingSplitLeave,
 }: SessionOptions) {
   const {
     saveNow, dirtyRef, dirty, document, draftGenerationRef, saveQueueRef,
-    draftRef, setDocument, saveBlockedRef, markDirty,
+    draftRef, setDocument, saveBlockedRef, markDirty, discardLocalDraft,
   } = persistence;
   const previousEpisodeIdRef = useRef<string | null>(null);
   const saveDocumentRef = useRef<typeof saveNow | null>(null);
@@ -56,7 +57,16 @@ export function useRecallSession({
     if (destination) {
       const blocked = hasLocalEdits || saveBlockedRef.current || reviewFailed;
       if (blocked || dirtyRef.current || reviewPending) {
-        if (!await confirmRoomLeave(destination, blocked)) return false;
+        const canDiscard = !reviewPending;
+        let discarded = false;
+        const discard = canDiscard
+          ? () => {
+              discarded = discardLocalDraft();
+              return discarded;
+            }
+          : undefined;
+        if (!await confirmRoomLeave(destination, blocked, discard)) return false;
+        if (discarded) return episodeRef.current.id === episodeId;
         if (blocked || episodeRef.current.id !== episodeId) return false;
       }
     }
@@ -65,7 +75,7 @@ export function useRecallSession({
     else await saveQueueRef.current;
     if (waitForReviewState && !await waitForReviewState(episodeId)) return false;
     return episodeRef.current.id === episodeId && !dirtyRef.current && !saveBlockedRef.current;
-  }, [confirmRoomLeave, dirtyRef, episodeRef, hasLocalEdits, onPendingSplitLeave, reviewFailed, reviewPending, saveBlockedRef, saveNow, saveQueueRef, waitForReviewState]);
+  }, [confirmRoomLeave, dirtyRef, discardLocalDraft, episodeRef, hasLocalEdits, onPendingSplitLeave, reviewFailed, reviewPending, saveBlockedRef, saveNow, saveQueueRef, waitForReviewState]);
 
   const markFullDataSeen = useCallback((episodeId: string) => {
     const draft = draftRef.current;
@@ -106,14 +116,15 @@ export function useRecallSession({
   }, [episode.id, episodeRef, flushDirtyDraft, loadEpisode, repository]);
 
   useEffect(() => {
-    if (!document || !dirty) return;
+    // Do not autosave the draft while the user is deciding whether to discard it.
+    if (!document || !dirty || confirmationOpen) return;
     const documentAtSchedule = document;
     const generationAtSchedule = draftGenerationRef.current;
     const timer = window.setTimeout(() => {
       void saveNow(documentAtSchedule, false, generationAtSchedule);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [document, dirty, draftGenerationRef, saveNow]);
+  }, [document, dirty, confirmationOpen, draftGenerationRef, saveNow]);
 
   useEffect(() => flushDirtyDraft, [flushDirtyDraft]);
 

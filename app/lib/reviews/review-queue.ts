@@ -9,6 +9,7 @@ import {
   type TradeLibraryEpisode,
 } from "../trades/library";
 import Decimal from "decimal.js";
+export { stableAccountDisplayLabels } from "./account-display-labels";
 
 export type ReviewQueueSort =
   | "newest"
@@ -133,25 +134,6 @@ export function reviewQueueBrokerOptions(entries: TradeLibraryEntry[]): ReviewQu
     }
   }
   return [...tags.values()].sort(sortBrokerTags);
-}
-
-export function stableAccountDisplayLabels(
-  accounts: ReadonlyArray<{ id: string; label: string }>,
-) {
-  const idsByLabel = new Map<string, string[]>();
-  for (const { id, label } of accounts) {
-    const ids = idsByLabel.get(label) ?? [];
-    if (!ids.includes(id)) ids.push(id);
-    idsByLabel.set(label, ids);
-  }
-  for (const ids of idsByLabel.values()) {
-    ids.sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
-  }
-  return new Map(accounts.map(({ id, label }) => {
-    const ids = idsByLabel.get(label) ?? [];
-    if (ids.length < 2) return [id, label] as const;
-    return [id, `${label}（账户${ids.indexOf(id) + 1}）`] as const;
-  }));
 }
 
 export function reviewState(item: Pick<TradeLibraryEpisode, "review" | "recallReview">) {

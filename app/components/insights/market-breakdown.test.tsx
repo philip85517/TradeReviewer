@@ -39,7 +39,7 @@ describe("MarketBreakdown", () => {
   afterEach(cleanup);
 
   it("shows each market's sample count, shared core metrics, and descriptive-only warning", () => {
-    const facts = [fact("us-a", "US", "3"), fact("us-b", "US", "-1"), fact("hk-a", "HK", "2")];
+    const facts = [fact("us-a", "US", "12"), fact("us-b", "US", "-1"), fact("hk-a", "HK", "2")];
     render(
       <MarketBreakdown
         report={buildMarketBreakdownReport(facts, [])}
@@ -58,6 +58,10 @@ describe("MarketBreakdown", () => {
     expect(screen.getAllByText("口径：收益率口径")).toHaveLength(5);
     expect(screen.getByText("跨币种仅合并可比较的收益率和比例指标；金额不可用时显示未知。")).toBeInTheDocument();
     const hk = within(screen.getByRole("article", { name: "港股收益结构" }));
+    const us = within(screen.getByRole("article", { name: "美股收益结构" }));
+    expect(us.getByText("有效样本胜率（含持平）").nextElementSibling).toHaveTextContent("50%");
+    expect(us.getByRole("button", { name: "美股，非持平胜率 50%，赔率 12，2 个回合" }))
+      .toHaveStyle({ left: "50%", top: "0%" });
     expect(hk.getByRole("img", { name: /胜率—赔率/ })).toBeInTheDocument();
     expect(hk.queryByText(/点击点可打开/)).not.toBeInTheDocument();
   });
@@ -92,8 +96,8 @@ describe("MarketBreakdown", () => {
     const us = within(screen.getByRole("article", { name: "美股收益结构" }));
     expect(us.getByRole("table", { name: "胜率—赔率关系的可读替代表格" })).toBeInTheDocument();
     const point = us.getByRole("button", { name: "美股，非持平胜率 50%，赔率 3，2 个回合" });
-    expect(point).toHaveAttribute("cx", "50");
-    expect(Number(point.getAttribute("cy"))).toBeCloseTo(100 - 3 / 9 * 100);
+    expect(point).toHaveStyle({ left: "50%" });
+    expect(Number.parseFloat(point.style.top)).toBeCloseTo(100 - 3 / 9 * 100);
     await user.click(point);
     point.focus();
     await user.keyboard("{Enter} ");

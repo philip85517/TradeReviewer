@@ -213,8 +213,12 @@ export class BrowserMigrationService {
         );
         this.market.putProviderSymbol(providerSymbol);
       }
+      // Browser migration is an explicit complete-state path. Ordinary settings
+      // reads intentionally omit review summaries, so do not use that projection
+      // for duplicate/conflict classification here.
+      const existingSettings = this.settings.getSettingsForMigration();
       for (const [key, value] of Object.entries(payload.settings)) {
-        classifyMigrationRecord(counts, this.settings.getSettings()[key], value);
+        classifyMigrationRecord(counts, existingSettings[key], value);
         this.settings.putSetting(key, value);
       }
       const validationDigest = createHash("sha256").update(json(payload, "browser state")).digest("hex");

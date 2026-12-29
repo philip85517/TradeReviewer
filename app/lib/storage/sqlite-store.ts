@@ -262,8 +262,8 @@ export class SqliteStore {
     return this.settings.putSettings(settings);
   }
 
-  putReviewSummary(record: ReviewSummaryNote): boolean {
-    return this.settings.putReviewSummary(record);
+  putReviewSummary(record: ReviewSummaryNote, expectedBase?: string): ReviewSummaryNote | false {
+    return this.settings.putReviewSummary(record, expectedBase);
   }
 
   putMarketDataJob(job: MarketDataJob): void {

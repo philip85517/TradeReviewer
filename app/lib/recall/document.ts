@@ -5,6 +5,7 @@ import { validateRecallPlans, recallPlanAssociationBoundary } from "./plans";
 import { validateRecallRetainedState, validateWorkerRetainedVersions } from "./retained-bundles";
 import { validateRecallStoryboard } from "./storyboard";
 import { RecallStrategyBindingValidationError, validateRecallStrategyBinding } from "./strategy-binding";
+import { RecallValidationError, cloneRecallDocument, cloneRecallValue as clone } from "./validation-primitives";
 import { Temporal } from "@js-temporal/polyfill";
 
 import type { TradeEpisode } from "../trades/types";
@@ -27,15 +28,7 @@ import {
 export const RECALL_VERSION = 1 as const;
 export const RECALL_TIMEFRAMES = ["15m", "1h", "4h", "1D", "1W"] as const;
 export const MAX_RECALL_IMAGE_DATA_URL_LENGTH = 16_000_000;
-
-export class RecallValidationError extends Error {
-  readonly code = "invalid-recall-document";
-
-  constructor(message: string) {
-    super(message);
-    this.name = "RecallValidationError";
-  }
-}
+export { RecallValidationError, cloneRecallDocument } from "./validation-primitives";
 
 function invalid(message: string): never {
   throw new RecallValidationError(message);
@@ -105,20 +98,6 @@ export function assertRecallJsonSafe(
     }
   }
   seen.delete(object);
-}
-
-function clone<T>(value: T): T {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((item) => clone(item)) as T;
-  const output: Record<string, unknown> = {};
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (child !== undefined) output[key] = clone(child);
-  }
-  return output as T;
-}
-
-export function cloneRecallDocument(document: RecallDocument): RecallDocument {
-  return clone(document);
 }
 
 function validTimeframe(value: unknown, field: string): void {

@@ -2,6 +2,8 @@ import type { DailyCandleRecord, MarketCandleRecord } from "./contracts";
 import { marketTimeZone } from "./trading-date";
 import { marketLocalTimestampToIso } from "./providers/errors";
 
+export type MarketReadIssue = "denied" | "failed" | "calendar";
+
 export type Timeframe = "15m" | "1h" | "4h" | "1D" | "1W";
 
 export type Candle = {

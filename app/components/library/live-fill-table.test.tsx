@@ -139,6 +139,32 @@ it("keeps the report-currency explanation visible beside live fills", () => {
   expect(screen.getByText("报告计价仅影响参考折算，成交价格和费用保留原币。")).toBeVisible();
 });
 
+it("describes the current and next fill-date sort order without renaming the control", async () => {
+  const onSort = vi.fn();
+  const { rerender } = render(<LiveFillTable page={page(1, 1)} busy={false}
+    instrument={() => stock} state={() => "pending"} from="" to=""
+    descending={false} expandedId={undefined} onToggle={vi.fn()} onSort={onSort} onDates={vi.fn()}
+    onPage={vi.fn()}>
+    <aside>详情</aside>
+  </LiveFillTable>);
+
+  const ascending = screen.getByRole("button", { name: "成交日期 ↑" });
+  expect(ascending).toHaveAttribute("title", "当前按成交日期升序，点击切换为降序");
+  expect(ascending).toHaveAccessibleDescription("当前按成交日期升序，点击后切换为降序");
+  await userEvent.setup().click(ascending);
+  expect(onSort).toHaveBeenCalledOnce();
+
+  rerender(<LiveFillTable page={page(1, 1)} busy={false}
+    instrument={() => stock} state={() => "pending"} from="" to=""
+    descending expandedId={undefined} onToggle={vi.fn()} onSort={onSort} onDates={vi.fn()}
+    onPage={vi.fn()}>
+    <aside>详情</aside>
+  </LiveFillTable>);
+  const descending = screen.getByRole("button", { name: "成交日期 ↓" });
+  expect(descending).toHaveAttribute("title", "当前按成交日期降序，点击切换为升序");
+  expect(descending).toHaveAccessibleDescription("当前按成交日期降序，点击后切换为升序");
+});
+
 it("supports keyboard pagination and keeps the native disabled state while busy", async () => {
   const user = userEvent.setup();
   const onPage = vi.fn();

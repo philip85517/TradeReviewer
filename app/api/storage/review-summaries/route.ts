@@ -1,5 +1,5 @@
 import { openSqliteDatabase } from "../../../../db/sqlite";
-import { isReviewSummaryNote } from "../../../lib/reviews/review-summary";
+import { isReviewSummaryNote, isReviewSummaryRevision } from "../../../lib/reviews/review-summary";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
 import { assertSameOriginMutation, readBoundedJson, apiErrorResponse, DEFAULT_JSON_BODY_LIMIT } from "../../../lib/http";
 
@@ -47,9 +47,17 @@ export async function PUT(request: Request) {
     return apiErrorResponse(error);
   }
   if (!isReviewSummaryNote(body)) return error("invalid-request", 400);
+  const base = request.headers.get("x-summary-base");
+  if (base !== null && base !== "absent" && !isReviewSummaryRevision(base) && !Number.isFinite(Date.parse(base))) {
+    return error("invalid-request", 400);
+  }
   try {
-    return getSqliteStore(openSqliteDatabase()).putReviewSummary(body)
-      ? response(body)
+    const store = getSqliteStore(openSqliteDatabase());
+    const saved = base === null
+      ? store.putReviewSummary(body)
+      : store.putReviewSummary(body, base === "absent" ? "" : base);
+    return saved
+      ? response(saved)
       : error("conflict", 409);
   } catch (caught) {
     if (

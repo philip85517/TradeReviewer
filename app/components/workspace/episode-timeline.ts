@@ -20,6 +20,7 @@ import {
   type Timeframe,
 } from "../../lib/market/types";
 import { requiredMarketDataRange } from "../../lib/market/sync-range";
+import { CalendarOutOfRangeError } from "../../lib/market/calendar";
 import { intradayReplayRestriction } from "../../lib/replay/replay-precision";
 import type { MarketDataJob } from "../../lib/storage/market-data-jobs";
 import type { TradeEpisode } from "../../lib/trades/types";
@@ -255,7 +256,22 @@ export function resolveEpisodeTimeframeAvailability(
       intradayInterval: state.intradayInterval,
     });
   }
-  const window = episodeWindow(state, episode);
+  let window: ReturnType<typeof episodeWindow>;
+  try {
+    window = episodeWindow(state, episode);
+  } catch (error) {
+    // A calendar boundary that is out of range or not yet verified is a known
+    // availability gap. Do not invent a session close or expose data whose
+    // episode window cannot be established; unrelated errors must still throw.
+    if (!(error instanceof CalendarOutOfRangeError)) throw error;
+    const reason = `交易日历无法确认该回合的可用周期：${error.message}`;
+    return Object.fromEntries(
+      (Object.keys(ALL_TIMEFRAMES) as Timeframe[]).map((timeframe) => [
+        timeframe,
+        { enabled: false, reason },
+      ]),
+    ) as TimeframeAvailability;
+  }
   const intradayCandles = state.intraday.filter(
     (candle) =>
       candle.timestamp <= window.intradayEnd &&

@@ -3,7 +3,7 @@ import { previewReturn } from '../../lib/navigation/library-preview-bridge';
 import {useEffect,useLayoutEffect,useRef,useState,useCallback,useMemo,useSyncExternalStore} from 'react';
 import {useRoomShell, type Room} from '../shell/app-shell';
 import {missingDetailText,missingReasonText} from './missing-reasons';
-import {LinkedRoomRail} from '../room-navigation';
+import {CompactRoomNavigation,LinkedRoomRail} from '../room-navigation';
 import type {Period} from './display-contract';
 import {catalogIdentity} from './display-contract';
 import type {FullDetail,FullCatalogItem} from '../../lib/home/full-contracts';
@@ -19,6 +19,7 @@ import {HeaderControls,FilterChips,type SavedSearch} from './sections/header-con
 import {FullHistoryPanel} from './full-history';
 import {FullContributionPanel} from './full-contribution';
 import {FullDetailPanel} from './full-detail';
+import {stableAccountDisplayLabels} from '../../lib/reviews/account-display-labels';
 import './homepage-preview.css';
 import './sections/full-mock.css';
 import './business-pairing-confirmation.css';
@@ -53,26 +54,19 @@ function restoreHomeFocus(focus:ReturnType<typeof homeTriggerFocus> | string | u
 }
 
 function accountDisplayLabels(source:{id:string;name:string}[]){
+ // Published catalogs predating the shared labels suffixed *all* namesakes.
+ // Restore only matching groups, leaving isolated aliases untouched.
+ const legacy = source.map(({id, name}) => {
+  const suffix = `（${id.slice(-6)}）`;
+  return name.endsWith(suffix) ? name.slice(0, -suffix.length) : undefined;
+ });
+ const displayLabels=stableAccountDisplayLabels(source.map(({id,name}, index)=>{
+  const base = legacy[index];
+  return {id, label: base && legacy.some((other, i) => i !== index && other === base) ? base : name};
+ }));
  return source.map(account=>{
-  const same=source.filter(other=>other.name===account.name);
-  if(same.length<2)return {...account,fullLabel:account.name};
-  const identifier=(id:string)=>id.slice(id.indexOf(':')+1),value=identifier(account.id);
-  let compact=value;
-  if(value.length>8){
-   const peers=same.filter(other=>other.id!==account.id).map(other=>identifier(other.id));
-   const prefix=Math.max(0,...peers.map(peer=>{let n=0;while(n<value.length&&n<peer.length&&value[n]===peer[n])n++;return n;}));
-   const start=Math.max(0,prefix-1);let end=Math.min(value.length,prefix+1);
-   while(end<value.length&&peers.some(peer=>peer.slice(start,end)===value.slice(start,end)))end++;
-   compact=peers.some(peer=>peer.slice(start,end)===value.slice(start,end))?value.slice(-6):value.slice(start,end)+(end<value.length?'…':'');
-  }
-  const broker=account.name.replace(/[（(].*$/,'').trim();
-  return {...account,name:`${broker} · ${compact}`,fullLabel:`${account.name} · ${compact}`};
- }).map((account,_,labels)=>{
-  // A short broker label can collide across different account groups.
-  const matches=labels.filter(other=>other.name===account.name);
-  if(matches.length===1)return account;
-  const number=matches.map(other=>other.id).sort().indexOf(account.id)+1;
-  return {...account,name:`${account.name} #${number}`,fullLabel:`${account.fullLabel} #${number}`};
+  const displayLabel=displayLabels.get(account.id) ?? account.name;
+  return {...account,name:displayLabel,fullLabel:displayLabel};
  });
 }
 function readSavedSearch():SavedSearch|undefined {
@@ -274,11 +268,18 @@ export function FullHomepage() {
  const applyPeriod=(period:Period)=>{setPeriodOpen(false);change({period});};
   return <div className="hp-preview hpm-complete" data-home-source="real" data-home-ready={!!view} data-home-version={result?.releaseId} data-home-pending={pending}>
     <div className="hp-canvas" inert={!!detail||searchOpen}>
-      {!shell.shared&&<LinkedRoomRail current="home" onLibrary={e=>{
-        const target=previewReturn(window.location.search);
-        if(target) shell.push(target);
-        else openLibrary(e.currentTarget);
-      }}/>}
+      {!shell.shared&&<>
+        <LinkedRoomRail current="home" onLibrary={e=>{
+          const target=previewReturn(window.location.search);
+          if(target) shell.push(target);
+          else openLibrary(e.currentTarget);
+        }}/>
+        <CompactRoomNavigation current="home" onLibrary={e=>{
+          const target=previewReturn(window.location.search);
+          if(target) shell.push(target);
+          else openLibrary(e.currentTarget);
+        }}/>
+      </>}
       <div className="hp-workspace"><header className="hp-page-header"><h1>我的交易室</h1><div className="hp-scope" aria-label="市场范围">{([['all','全部'],['CN','A股'],['HK','港股'],['US','美股']] as const).map(([market,label])=><button type="button" key={market} aria-pressed={request.market===market} onClick={()=>{if(pending||request.market!==market)state.change({market});}}>{label}</button>)}</div><HeaderControls showNativeCurrency request={request} accounts={accounts} accountOptions={marketAccounts} instruments={[]} onSearch={releaseId?search:undefined} retryInitialRead={releaseId?undefined:state.reload} detailOpen={!!detail} initialSearch={restoredSearch} onSearchContextChange={rememberSearch} capabilities={result?{...result.capabilities,assetTypeValues:['股票','ETF']}:undefined} pending={pending} error={error}  onChange={state.change} onOpenInstrument={openDetail} onSearchOpenChange={setSearchOpen}/><time className="hpm-updated" dateTime={result?.manifest.asOf}>{result?new Date(result.manifest.asOf).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour:"2-digit",minute:"2-digit"})+" 更新":""}</time></header>
       <main className="hp-main"><FilterChips request={request} pending={pending} onChange={state.change}/><section className="hp-performance" aria-labelledby="performance-heading"><div className="hp-section-toolbar"><h2 id="performance-heading" tabIndex={-1}>当前表现</h2><PeriodSelector applied={request.period} draft={draft} open={periodOpen} pending={pending} error={null} showLastThreeMonths today={today} effectiveCutoff={effectiveCutoff} allRange={view?.dataRange??null} onDraftChange={setDraft} onOpenChange={open=>{if(open)setDraft({from:request.period.from,to:request.period.to});setPeriodOpen(open);}} onApply={applyPeriod}/></div>
         {view?<MetricCards view={view} status={{kind:'ready'}} onLocateRepair={canLocateRepair?locateRepair:undefined}/>:<MetricCards view={null} placeholderCurrency="CNY" status={pending?{kind:'pending',reason:'读取中'}:{kind:'error',reason:unavailableReason!}}/>}

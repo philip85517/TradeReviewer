@@ -3,7 +3,7 @@ import Decimal from 'decimal.js';
 import { validateRecallSizing } from './sizing';
 import { executionBoundaryForCursor } from '../replay/recall-replay';
 import type { TradeEpisode } from '../trades/types';
-import { cloneRecallDocument, RecallValidationError } from './document';
+import { cloneRecallDocument, RecallValidationError } from './validation-primitives';
 import type { RecallDecision, RecallDocument, RecallPlanCalculation, RecallPlanDraft, RecallPlanInput, RecallPlanMetric } from './types';
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 export function planError(field: string, message: string): never {

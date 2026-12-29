@@ -4,6 +4,7 @@ import { buildInstrumentTradeSummaries } from "../trades/instruments";
 import type { TradeExecution } from "../trades/types";
 import type { TradeLibraryEntry } from "../trades/library";
 import { createEmptyEpisodeReviewRecord } from "./review-metrics";
+import { compactAccountLabel } from "./compact-account-label";
 import {
   buildReviewQueue,
   reviewQueueBrokerOptions,
@@ -89,16 +90,114 @@ describe("review queue", () => {
     }], { status: "all", brokers: ["china-merchants"] })).toHaveLength(0);
   });
 
-  it("disambiguates duplicate account labels with stable private ordinals", () => {
-    const labels = stableAccountDisplayLabels([
+  it("disambiguates duplicate account labels with stable private markers", () => {
+    const initial = [
       { id: "acct-z", label: "富途" },
       { id: "acct-a", label: "富途" },
       { id: "acct-other", label: "其他账户" },
+    ];
+    const labels = stableAccountDisplayLabels(initial);
+    const reordered = stableAccountDisplayLabels([...initial].reverse());
+    const withFourth = stableAccountDisplayLabels([
+      ...initial,
+      { id: "acct-fourth", label: "富途" },
     ]);
-    expect(labels.get("acct-a")).toBe("富途（账户1）");
-    expect(labels.get("acct-z")).toBe("富途（账户2）");
-    expect([...labels.values()]).not.toContain("acct-a");
-    expect([...labels.values()]).not.toContain("acct-z");
+
+    expect(labels.get("acct-a")).toMatch(/^富途（账户[A-Z2-9]{7}）$/);
+    expect(labels.get("acct-z")).toMatch(/^富途（账户[A-Z2-9]{7}）$/);
+    expect(labels.get("acct-a")).toBe(reordered.get("acct-a"));
+    expect(labels.get("acct-z")).toBe(reordered.get("acct-z"));
+    expect(labels.get("acct-a")).toBe(withFourth.get("acct-a"));
+    expect(labels.get("acct-z")).toBe(withFourth.get("acct-z"));
+    expect(labels.get("acct-a")).not.toContain("acct-a");
+    expect(labels.get("acct-z")).not.toContain("acct-z");
+    expect(new Set([labels.get("acct-a"), labels.get("acct-z")]).size).toBe(2);
+  });
+
+  it("keeps aliases and identity keys across rename and filtered views", () => {
+    const full = stableAccountDisplayLabels([
+      { id: "acct-a", label: "富途" },
+      { id: "acct-b", label: "富途" },
+      { id: "acct-c", label: "富途" },
+    ]);
+    const renamed = stableAccountDisplayLabels([
+      { id: "acct-a", label: "主账户" },
+      { id: "acct-b", label: "富途" },
+      { id: "acct-c", label: "富途" },
+    ]);
+    const narrow = new Map([
+      ["acct-b", full.get("acct-b")],
+      ["acct-c", full.get("acct-c")],
+    ]);
+
+    expect([...full.keys()]).toEqual(["acct-a", "acct-b", "acct-c"]);
+    expect(renamed.get("acct-a")).toBe("主账户");
+    expect(renamed.get("acct-b")).toBe(full.get("acct-b"));
+    expect(renamed.get("acct-c")).toBe(full.get("acct-c"));
+    expect(narrow.get("acct-b")).toBe(full.get("acct-b"));
+    expect(narrow.get("acct-c")).toBe(full.get("acct-c"));
+  });
+
+  it("preserves a unique explicit alias when it matches a generated marker", () => {
+    const base = stableAccountDisplayLabels([
+      { id: "acct-a", label: "示例" },
+      { id: "acct-b", label: "示例" },
+    ]);
+    const collision = stableAccountDisplayLabels([
+      { id: "acct-a", label: "示例" },
+      { id: "acct-b", label: "示例" },
+      { id: "acct-c", label: base.get("acct-a")! },
+    ]);
+    const reordered = stableAccountDisplayLabels([
+      { id: "acct-c", label: base.get("acct-a")! },
+      { id: "acct-b", label: "示例" },
+      { id: "acct-a", label: "示例" },
+    ]);
+
+    expect(collision.get("acct-c")).toBe(base.get("acct-a"));
+    expect(collision.get("acct-a")).not.toBe(base.get("acct-a"));
+    expect(collision.get("acct-b")).toBe(base.get("acct-b"));
+    expect([...collision.keys()]).toEqual(["acct-a", "acct-b", "acct-c"]);
+    expect([...reordered.keys()]).toEqual(["acct-c", "acct-b", "acct-a"]);
+    for (const id of ["acct-a", "acct-b", "acct-c"]) {
+      expect(reordered.get(id)).toBe(collision.get(id));
+    }
+    expect(new Set(collision.values()).size).toBe(3);
+  });
+
+  it("resolves generated marker collisions independently of input order", () => {
+    const first = stableAccountDisplayLabels([
+      { id: "x55312", label: "示例" },
+      { id: "x58446", label: "示例" },
+    ]);
+    const reversed = stableAccountDisplayLabels([
+      { id: "x58446", label: "示例" },
+      { id: "x55312", label: "示例" },
+    ]);
+
+    expect(first.get("x55312")).toMatch(/^示例（账户[A-Z2-9]{7}）$/);
+    expect(first.get("x58446")).toMatch(/^示例（账户[A-Z2-9]{7}）$/);
+    expect(first.get("x55312")).toBe(reversed.get("x55312"));
+    expect(first.get("x58446")).toBe(reversed.get("x58446"));
+    expect(first.get("x55312")).not.toBe(first.get("x58446"));
+  });
+
+  it("avoids compact alias collisions with generated markers", () => {
+    const base = stableAccountDisplayLabels([
+      { id: "acct-a", label: "示范" },
+      { id: "acct-b", label: "示范" },
+    ]);
+    const compactAlias = compactAccountLabel(base.get("acct-a")!);
+    const collision = stableAccountDisplayLabels([
+      { id: "acct-a", label: "示范" },
+      { id: "acct-b", label: "示范" },
+      { id: "acct-c", label: compactAlias },
+    ]);
+
+    expect(collision.get("acct-c")).toBe(compactAlias);
+    expect(compactAccountLabel(collision.get("acct-a")!)).not.toBe(compactAlias);
+    expect(compactAccountLabel(collision.get("acct-b")!)).not.toBe(compactAlias);
+    expect(new Set(collision.values()).size).toBe(3);
   });
 
   it("accepts legacy account display labels without making accounts part of summary identity", () => {

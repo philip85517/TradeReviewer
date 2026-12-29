@@ -11,6 +11,7 @@ import {
   ApiTagSuggestionRepository,
 } from "./sqlite-repositories";
 import { SqliteStore } from "./sqlite-store";
+import { FOUR_MARKET_METADATA, HK_EXPLICIT_METADATA } from "./__fixtures__/market-metadata";
 
 const client = (overrides: Partial<SqliteHttpClient> = {}) => ({
   getStatus: vi.fn(),
@@ -260,6 +261,17 @@ describe("SQLite API repository adapters", () => {
       confidence: "official",
       resolvedAt: "2025-02-01T00:00:00.000Z",
     });
+  });
+
+  it("derives fallback-write currencies for every supported market and rejects unknown markets", async () => {
+    const getBootstrap = vi.fn().mockResolvedValue({ instruments: [{ id: "HK:701", market: "HK", symbol: "701", name: "历史原币", currency: "USD" }] });
+    const mergeExecutions = vi.fn().mockResolvedValue({ inserted: 1, duplicate: 0, conflict: 0 });
+    const repository = new ApiInstrumentMetadataRepository(client({ getBootstrap, mergeExecutions }));
+    for (const record of FOUR_MARKET_METADATA) await repository.put(record);
+    await repository.put(HK_EXPLICIT_METADATA);
+
+    expect(mergeExecutions.mock.calls.map(([input]) => input.instruments[0].currency)).toEqual(["CNY", "CNY", "HKD", "USD", "USD"]);
+    await expect(repository.put({ ...FOUR_MARKET_METADATA[0], market: "JP" } as unknown as Parameters<ApiInstrumentMetadataRepository["put"]>[0])).rejects.toThrow("Unsupported instrument market");
   });
 
   it("replaces the persisted overlay consistently on successive metadata refreshes", async () => {

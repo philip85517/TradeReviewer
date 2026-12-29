@@ -59,6 +59,12 @@ function signedNumber(value: string | null, suffix: string): string {
   return `${sign}${parsed.abs().toFixed(2)}${suffix}`;
 }
 
+function unsignedNumber(value: string | null, suffix: string): string {
+  const parsed = numeric(value);
+  if (parsed === null) return "不可用";
+  return `${parsed.toFixed(2)}${suffix}`;
+}
+
 function currencyPrefix(currency: string): string {
   const normalized = currency.trim().toUpperCase();
   if (normalized === "CNY") return "¥";
@@ -301,9 +307,9 @@ export function LibraryPerformanceSummaryView({
         <MetricCard
           label="胜率"
           pending={pendingConversion}
-          value={winRate ? signedNumber(String(winRate.wins / winRate.denominator * 100), "%") : "不可用"}
+          value={winRate ? unsignedNumber(String(winRate.wins / winRate.denominator * 100), "%") : "不可用"}
           detail={winRate ? `胜 ${winRate.wins}/${winRate.denominator} · 保本 ${breakEven}` : `保本 ${breakEven}`}
-          tone={winRate ? "positive" : styles.neutral}
+          tone={winRate ? toneClass(String(winRate.wins / winRate.denominator * 100)) : styles.neutral}
         />
         <MetricCard
           label="复盘进度"

@@ -24,8 +24,22 @@ describe("Recall browser repository", () => {
   it("loads a nullable document from the GET endpoint", async () => {
     const fetcher = async () => new Response(JSON.stringify(document), { status: 200 });
     await expect(fetchRecallDocument("episode", fetcher)).resolves.toEqual(document);
-    const missing = async () => new Response(JSON.stringify({ error: { code: "not-found" } }), { status: 404 });
+    const missing = async () => new Response(JSON.stringify({ error: { code: "not-found", message: "Recall document not found" } }), { status: 404 });
     await expect(fetchRecallDocument("episode", missing)).resolves.toBeNull();
+  });
+
+  it("does not turn non-canonical 404s or service failures into an empty draft", async () => {
+    const cases = [
+      { status: 404, body: { error: { code: "storage-unavailable", message: "upstream failed" } } },
+      { status: 404, body: { error: { code: "episode-not-found", message: "round not found" } } },
+      { status: 404, body: { error: { message: "unexpected not found" } } },
+      { status: 503, body: { error: { code: "storage-unavailable", message: "storage offline" } } },
+    ];
+
+    for (const result of cases) {
+      const fetcher = async () => Response.json(result.body, { status: result.status });
+      await expect(fetchRecallDocument("episode", fetcher)).rejects.toMatchObject({ status: result.status });
+    }
   });
 
   it("rejects a valid document that does not acknowledge this episode and revision", async () => {

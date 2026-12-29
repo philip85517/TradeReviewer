@@ -25,7 +25,7 @@ export const DEFAULT_SHARED_SCOPE: SharedScope = {
   simulationRunId: null,
 };
 
-function entryEpisodeNature(entry: TradeLibraryEntry, episode: TradeLibraryEntry["episodes"][number]["episode"]): SharedTradeNature {
+export function entryEpisodeNature(entry: TradeLibraryEntry, episode: TradeLibraryEntry["episodes"][number]["episode"]): SharedTradeNature {
   const episodeNature = resolvedEpisodeTradeNatureOf(episode);
   if (episode.executions.length || episodeNature !== "unknown") return episodeNature;
   return entry.tradeNature ?? "unknown";

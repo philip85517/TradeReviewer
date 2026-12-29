@@ -1,5 +1,6 @@
-import { StrategyWorkbench } from "../components/strategy/workbench";
+import { StrategyHome } from "../components/strategy/strategy-home";
+import { buildStrategyDemoPreview } from "../lib/strategy/strategy-demo-preview";
 
 export default function StrategyPage() {
-  return <StrategyWorkbench />;
+  return <StrategyHome demoPreview={buildStrategyDemoPreview()} />;
 }

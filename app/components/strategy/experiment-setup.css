@@ -1,0 +1,1303 @@
+.ew,
+.ew-stage,
+.ew-box,
+.ew-funds,
+.ew-dialog[open],
+.ew-dialog section,
+.ew label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.ew {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ew > header {
+  min-width: 0;
+  margin-inline-end: auto;
+}
+.ew > .st-actions {
+  min-width: 0;
+}
+.ew > :is(nav, fieldset) {
+  width: 100%;
+}
+.ew > nav {
+  margin-block: 4px;
+}
+/* Only move the actions after Undo in reading order. Keep the heading first. */
+.ew:has(.ew-undo) {
+  reading-flow: flex-flow;
+}
+.ew:has(.ew-undo) > .st-actions {
+  reading-order: 1;
+}
+.ew header p {
+  margin-top: 4px;
+}
+.ew h1 {
+  scroll-margin-top: 88px;
+}
+.ew-spread,
+.ew-row,
+.ew-list-head,
+.ew-search,
+.ew label.ew-check {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ew-spread > *,
+.ew-row > * {
+  min-width: 0;
+}
+.ew-steps,
+.ew-fields,
+.ew-pair,
+.ew-selection,
+.ew-amounts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.ew-steps {
+  gap: 12px;
+}
+.ew-steps > * {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  min-height: 40px;
+}
+.ew-steps [aria-current] {
+  background: var(--surface-elevated);
+  border-color: #6ca8ff;
+  color: var(--text);
+  font-weight: 600;
+}
+.ew-steps [aria-current] small {
+  color: inherit;
+}
+.ew .ew-stage {
+  margin: 0;
+  padding: 24px;
+  gap: 20px;
+}
+.ew label {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ew :is(input, select) {
+  min-width: 0;
+  max-width: none;
+  width: 100%;
+  background: var(--surface-soft);
+  font: 400 14px/20px var(--font-ui);
+}
+.ew label.ew-check {
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 36px;
+  flex-wrap: nowrap;
+  color: var(--text);
+  cursor: pointer;
+}
+.ew-row input[type="checkbox"] {
+  width: 18px;
+}
+.ew input[type="checkbox"] {
+  accent-color: #6ca8ff;
+  margin: 0;
+}
+.ew-pair,
+.ew-amounts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.ew-box {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 20px;
+  gap: 10px;
+}
+.ew-box dl {
+  margin: 0;
+}
+.ew-box dl > div {
+  padding: 10px 0;
+}
+.ew-box dt {
+  flex-shrink: 0;
+}
+.ew p {
+  line-height: 22px;
+}
+.ew footer {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.ew footer p {
+  flex: 1;
+  text-align: right;
+}
+.ew .ew-warning {
+  color: var(--text);
+  font-size: 13px;
+}
+.ew-selection {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  --selection-gap: 20px;
+  gap: var(--selection-gap) 24px;
+  align-items: start;
+}
+.ew-lookup,
+.ew-selection > footer {
+  grid-column: 1/-1;
+}
+.ew-lookup {
+  order: -2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: inherit;
+}
+/* Bound sticky positioning to the funding rows above the footer. */
+.ew-selection > .ew-candidates {
+  order: -1;
+  align-self: stretch;
+  min-width: 0;
+}
+.ew-selection > footer {
+  order: 1;
+}
+.ew-search {
+  align-items: end;
+  justify-content: start;
+}
+.ew-search label {
+  flex: 1 1 240px;
+  max-width: 460px;
+}
+.ew-search select {
+  width: auto;
+}
+.ew-search span {
+  display: flex;
+  gap: 4px;
+}
+.ew-search > button {
+  white-space: nowrap;
+}
+.ew-row > .st-actions {
+  gap: 4px;
+}
+.ew-row > .st-actions > button {
+  padding-inline: 7px;
+  white-space: nowrap;
+}
+.ew .ew-row label.ew-check:has(:checked) {
+  justify-content: center;
+  min-width: 44px;
+}
+/* The number identifies the allocation even when colors repeat or are overridden. */
+.ew-selection [data-tone="0"] {
+  --group-color: #9ec8ff;
+}
+.ew-selection [data-tone="1"] {
+  --group-color: #c6b2ff;
+}
+.ew-selection [data-tone="2"] {
+  --group-color: #83dfc7;
+}
+.ew .ew-row .ew-jump,
+.ew-group-id {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--group-color);
+}
+.ew .ew-row .ew-jump {
+  background: var(--surface-elevated);
+  border-color: color-mix(in srgb, var(--group-color) 55%, var(--line));
+}
+.ew .ew-row .ew-jump:hover {
+  border-color: currentColor;
+}
+.ew-selection .ew-funds {
+  border-top-color: var(--group-color);
+}
+.ew-selection .ew-funds:focus-within,
+.ew-selection .ew-row[data-linked] {
+  outline: 2px solid var(--group-color);
+  outline-offset: 3px;
+  background: color-mix(in srgb, var(--group-color) 9%, transparent);
+}
+.ew-selection .ew-row[data-linked] {
+  outline-offset: -2px;
+}
+/* Invert ink and fill together, including when focus moves under the pointer. */
+.ew .ew-selection button:is(.ew-group-id, .ew-jump):enabled {
+  transition: none;
+}
+.ew .ew-selection .ew-row[data-linked] .ew-jump,
+.ew .ew-selection .ew-funds:focus-within button.ew-group-id {
+  color: #101b2a;
+  background: var(--group-color);
+  border-color: var(--group-color);
+}
+.ew .ew-selection .ew-row[data-linked] .ew-jump:hover,
+.ew .ew-selection .ew-funds:focus-within button.ew-group-id:hover {
+  border-color: white;
+}
+.ew-row[data-linked] strong,
+.ew-funds:focus-within > strong,
+.ew-amounts label:focus-within .ew-field-caption {
+  color: var(--group-color);
+}
+.ew-amounts label:focus-within .ew-field-caption {
+  font-weight: 600;
+}
+.ew .ew-amounts input:focus {
+  background: color-mix(in srgb, var(--group-color) 16%, var(--surface-soft));
+  outline-color: var(--group-color);
+}
+.ew .ew-funds:focus-within label[data-empty] input,
+.ew .ew-funds:focus-within label[data-empty] input::placeholder {
+  border-color: #f2bc70;
+  color: #f2bc70;
+}
+.ew-edit-id {
+  display: none;
+}
+/* The card heading identifies the strategy. Keep just the active group
+   beside the input when the heading can scroll out of view. */
+.ew-many .ew-amounts label:focus-within .ew-field-group {
+  display: inline-block;
+  margin-inline-end: 4px;
+  font-size: 12px;
+  color: var(--group-color);
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (min-width: 1024px) {
+  .ew-many .ew-amounts {
+    position: relative;
+  }
+  .ew-many .ew-amounts:focus-within label:first-child .ew-field-caption {
+    padding-left: 2.75em;
+  }
+  .ew-many .ew-amounts label:focus-within .ew-field-group {
+    position: absolute;
+    inset: 0 auto auto 0;
+  }
+  .ew-many .ew-funds[data-long] > strong {
+    font-size: 13px;
+    line-height: 18px;
+    word-break: break-all;
+  }
+}
+.ew .ew-number input:placeholder-shown {
+  border-style: dashed;
+}
+.ew .ew-number input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.ew-field-group {
+  display: none;
+}
+.ew-number input {
+  scroll-margin-block: 80px;
+}
+/* Keep the complete strategy beside the fees when the group heading is offscreen. */
+@media (max-width: 759px) and (max-height: 480px) {
+  .ew-edit-id {
+    display: block;
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+    color: var(--group-color);
+  }
+  .ew-number input {
+    scroll-margin-block: 60px 40px;
+  }
+}
+.ew-number {
+  container-type: inline-size;
+  position: relative;
+  min-width: 0;
+}
+.ew .ew-number input,
+.ew-number > span {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding-inline: 7px;
+}
+.ew-number > span {
+  position: absolute;
+  inset: 0 1px;
+  align-content: center;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 16px;
+  pointer-events: none;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.ew-number > span::before {
+  content: attr(data-integer);
+}
+.ew-number > span::after {
+  content: attr(data-fraction);
+}
+@container (max-width: 180px) {
+  .ew-number > span {
+    font-size: 12px;
+    padding-inline: 2px;
+  }
+}
+@media (forced-colors: active) {
+  .ew-number > span {
+    display: none;
+  }
+  .ew .ew-number input:not(:focus):has(+ span) {
+    color: FieldText;
+  }
+}
+.ew-number input:focus + span {
+  display: none;
+}
+.ew-number input:not(:focus):has(+ span) {
+  color: transparent;
+}
+.ew-list,
+.ew-plan {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.ew-list-head,
+.ew-plan-head {
+  background: var(--surface-soft);
+  color: var(--muted);
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 12px;
+  border-radius: 6px 6px 0 0;
+}
+.ew-row {
+  min-height: 72px;
+  border-top: 1px solid var(--line);
+  padding: 10px 16px;
+}
+.ew-row > div:first-child {
+  flex: 1 1 280px;
+}
+.ew-row .ew-match {
+  color: var(--text);
+  line-height: 1.4;
+}
+.ew-row p,
+.ew-funds p,
+.ew-quote p {
+  font-size: 13px;
+}
+.ew .ew-row label.ew-check {
+  min-height: 44px;
+  min-width: 64px;
+}
+.ew-row label:has(input:disabled) {
+  cursor: default;
+  opacity: 0.65;
+}
+.ew-row:has(input:checked) {
+  background: var(--surface-soft);
+  box-shadow: inset 3px 0 var(--group-color);
+}
+.ew-funds,
+.ew-dialog section {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+}
+.ew-funds > button {
+  justify-self: start;
+}
+.ew-amounts {
+  gap: 10px;
+}
+.ew .ew-dialog {
+  width: min(480px, 94vw);
+  text-align: left;
+}
+.ew-dialog > button {
+  justify-self: end;
+}
+.ew .ew-stage:has(.ew-plan) {
+  gap: 10px;
+  padding-block: 14px;
+}
+.ew-stage:has(.ew-plan) > p {
+  margin-top: -6px;
+}
+.ew-stage:has(.ew-plan) .ew-box {
+  gap: 2px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.ew-stage:has(.ew-plan) footer {
+  padding-top: 10px;
+}
+.ew-current-lock {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  font-variant-numeric: tabular-nums;
+}
+.ew-current-lock p {
+  font-size: 13px;
+}
+.ew-current-lock > strong + p {
+  color: var(--text);
+  font-size: 14px;
+}
+.ew-current-lock strong,
+.ew-locked .ew-funds:has(> .ew-row) > strong {
+  color: #9ec8ff;
+}
+.ew-locked .ew-locator ~ .ew-funds {
+  padding-top: 10px;
+  gap: 4px 12px;
+}
+@media (min-width: 480px) {
+  .ew-locked .ew-locator ~ .ew-funds:has(> button) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ew-locked .ew-locator ~ .ew-funds > button {
+    grid-area: 1 / 2 / 3;
+    align-self: center;
+  }
+  .ew-locked .ew-locator ~ .ew-funds > p:last-of-type {
+    grid-column: 1/-1;
+  }
+}
+.ew-to-confirm {
+  grid-column: 1/-1;
+  justify-self: end;
+}
+.ew-confirm-review {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  font-variant-numeric: tabular-nums;
+}
+.ew-confirm-review > div {
+  display: grid;
+  gap: 4px;
+}
+.ew-confirm-review strong {
+  color: #9ec8ff;
+}
+.ew-confirm-review p {
+  color: var(--text);
+}
+.ew-confirm-review + footer[tabindex] {
+  scroll-margin-bottom: 24px;
+}
+.ew-confirm-review + footer:focus-visible {
+  outline: 2px solid #9ec8ff;
+  outline-offset: 3px;
+}
+/* Keep the assumptions beside long version lists, bounded by the row above the footer. */
+@media (min-width: 1024px) and (min-height: 720px) {
+  .ew-locked:has(.ew-funds:nth-child(3 of .ew-funds)) > .ew-box:last-child {
+    align-self: start;
+    position: sticky;
+    top: 12px;
+  }
+}
+@media (760px <= width < 1024px) and (min-height: 720px) {
+  .ew-locked:has(.ew-locator) > .ew-box:last-child {
+    align-self: start;
+    position: sticky;
+    top: 12px;
+  }
+}
+@media (min-width: 1024px) and (max-height: 840px) {
+  .ew .ew-stage:has(> .ew-locked) {
+    gap: 10px;
+    padding-block: 14px;
+  }
+  .ew-locked > .ew-box {
+    padding-block: 14px;
+  }
+  :is(.ew-locked, .ew-confirm-review) + footer {
+    padding-top: 10px;
+  }
+}
+/* Keep the accepted coverage warning and both locked groups above the actions in normal flow. */
+@media (min-width: 1024px) and (max-height: 960px) {
+  .ew .ew-stage:has(> .ew-coverage + .ew-locked .ew-funds:nth-child(2 of .ew-funds):last-child) {
+    --confirm-gap: clamp(5px, 5vh - 35px, 10px);
+    gap: calc(var(--confirm-gap) + 3px);
+    padding-block: 10px;
+
+    & .ew-box {
+      padding: calc(var(--confirm-gap) + 3px) 14px;
+      gap: var(--confirm-gap);
+    }
+    & .ew-coverage {
+      grid-template-columns: fit-content(25%) 1fr;
+      column-gap: 16px;
+    }
+    & .ew-coverage > p {
+      grid-column: 2;
+    }
+    & .ew-quality {
+      grid-column: 1/-1;
+      grid-template-columns: 0.7fr repeat(3, 1fr);
+      column-gap: 8px;
+    }
+    /* Before the navigation moves to the side rail, avoid extra sample and snapshot lines. */
+    @media (width < 1040px) {
+      & .ew-locked {
+        grid-template-columns: minmax(0, 1fr) 550px;
+      }
+    }
+    & .ew-locked dl > div {
+      padding-block: var(--confirm-gap);
+    }
+    & .ew-funds {
+      padding-top: 6px;
+      gap: min(var(--confirm-gap), 8px);
+    }
+    & footer {
+      padding-top: 8px;
+    }
+  }
+}
+.ew-plan-groups,
+.ew-plan-filter,
+.ew-plan-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.ew .ew-plan-groups button,
+.ew .ew-plan-filter button {
+  height: auto;
+  min-height: 34px;
+  padding: 5px 10px;
+}
+.ew-plan-groups button {
+  flex: 1 1 280px;
+}
+.ew .ew-plan-groups select {
+  flex: 1 1 180px;
+  max-width: 320px;
+  text-overflow: ellipsis;
+}
+.ew-plan-groups strong {
+  flex: 2 1 280px;
+  min-width: 0;
+}
+.ew-plan-info,
+.ew-plan-filter {
+  padding: 8px 16px;
+  font-size: 13px;
+}
+.ew-plan-info {
+  justify-content: space-between;
+  padding-bottom: 0;
+}
+.ew-plan-info strong {
+  color: var(--text);
+}
+.ew-plan-filter strong {
+  margin-inline-start: auto;
+}
+.ew-plan .ew-plan-head {
+  min-height: 32px;
+  border-radius: 0;
+}
+.ew-plan-rows {
+  height: clamp(120px, calc(100dvh - 676px), 300px);
+  overflow-y: auto;
+}
+@media (min-width: 760px) {
+  .ew-plan[data-compact="true"] .ew-plan-rows {
+    height: 140px;
+  }
+}
+.ew-plan-rows > p {
+  padding: 16px;
+}
+.ew-plan-rows summary {
+  cursor: pointer;
+  color: #9ec8ff;
+  font-size: 13px;
+}
+.ew-plan-rows:focus-visible,
+.ew-plan-rows summary:focus-visible {
+  outline: 2px solid #9ec8ff;
+  outline-offset: -2px;
+}
+.ew-plan-head,
+.ew-quote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px 130px minmax(180px, 22%);
+  gap: 20px;
+  align-items: center;
+}
+.ew-quote {
+  min-height: 48px;
+  padding: 7px 16px;
+  border-top: 1px solid var(--line);
+}
+.ew-quote small {
+  display: none;
+}
+.ew :is(.ew-plan-head, .ew-quote) > span:not(:first-child, :last-child) {
+  text-align: right;
+}
+@media (max-width: 1023px) {
+  .ew-selection {
+    grid-template-columns: minmax(0, 1fr);
+    --selection-gap: 16px;
+    column-gap: 16px;
+  }
+  .ew-pair {
+    gap: 16px;
+  }
+  .ew-box {
+    padding: 16px;
+  }
+  .ew-plan-head,
+  .ew-quote {
+    grid-template-columns: minmax(0, 1fr) 132px 100px 160px;
+    gap: 12px;
+  }
+  .ew .ew-stage {
+    padding: 16px;
+  }
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .ew :is(button, select, input),
+  .ew label.ew-check,
+  .ew-steps > * {
+    min-height: 44px;
+  }
+}
+@media (max-width: 759px) {
+  .ew-steps,
+  .ew-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .ew-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ew-steps > * {
+    gap: 6px;
+    padding-inline: 4px;
+  }
+  .ew .ew-stage,
+  .ew-box {
+    padding: 12px;
+    gap: 12px;
+  }
+  .ew .ew-selection {
+    --selection-gap: 12px;
+  }
+  .ew-search label {
+    flex-basis: calc(100% - 114px);
+    max-width: none;
+  }
+  .ew-search select {
+    flex: 1;
+  }
+  .ew footer p {
+    order: -1;
+    flex-basis: 100%;
+    text-align: left;
+  }
+  .ew footer p:empty {
+    display: none;
+  }
+  .ew-plan-rows {
+    height: 230px;
+  }
+  .ew .ew-plan-filter button,
+  .ew .ew-plan-groups button {
+    min-height: 44px;
+    padding-inline: 6px;
+  }
+  .ew-plan-filter {
+    padding-inline: 8px;
+    gap: 6px;
+  }
+  .ew-plan-filter strong {
+    margin-inline-start: 0;
+  }
+  .ew-plan-head {
+    display: none;
+  }
+  .ew-quote {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 12px;
+  }
+  .ew-quote > div,
+  .ew-quote > span:last-child {
+    grid-column: 1/-1;
+  }
+  .ew-quote small {
+    display: inline;
+  }
+  .ew .ew-plan .ew-quote > span:nth-child(2) {
+    text-align: left;
+  }
+  .ew-row {
+    padding: 10px;
+  }
+  .ew-row .st-actions {
+    margin-left: auto;
+  }
+  .ew .ew-list-head {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .ew-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ew-steps > *,
+  .ew .ew-steps button {
+    font-size: 13px;
+    padding-inline: 2px;
+  }
+  .ew footer button {
+    width: 100%;
+  }
+  .ew footer .st-primary {
+    order: 0;
+  }
+  .ew-box dt {
+    flex-shrink: 1;
+  }
+  .ew-amounts {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  }
+}
+.ew-coverage h3 {
+  color: #f2bc70;
+}
+.ew-quality {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 4px 16px;
+}
+/* Step two puts preview immediately after the final funding action in keyboard order. */
+.ew footer .st-primary + button {
+  order: -1;
+}
+.ew-funding-tail > button,
+.ew-selection > footer > button {
+  scroll-margin-block: 12px;
+}
+.ew-funding-head,
+.ew-fund-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+.ew-funding-head {
+  justify-content: space-between;
+}
+.ew-locator {
+  display: grid;
+  grid-column: 1/-1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.ew .ew-locator select {
+  max-width: none;
+  text-overflow: ellipsis;
+}
+.ew .ew-funds button.ew-group-id {
+  padding-inline: 6px;
+  color: var(--group-color);
+  background: var(--surface-elevated);
+  border-color: color-mix(in srgb, var(--group-color) 55%, var(--line));
+  font-weight: 600;
+}
+.ew-costs {
+  gap: 4px 8px;
+}
+.ew-costs > :last-child {
+  min-height: 36px;
+  min-width: min(100%, 184px);
+  align-content: center;
+  text-align: center;
+}
+.ew .ew-costs > button {
+  padding-inline: 6px;
+}
+.ew-costs p,
+.ew-fund-keys {
+  font-size: 13px;
+}
+.ew-fund-keys > span {
+  text-wrap: balance;
+}
+.ew-fund-keys kbd {
+  white-space: nowrap;
+  font: inherit;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-soft);
+  padding: 1px 5px;
+}
+.ew-funding-tail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ew button.ew-quick-add {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .ew button.ew-quick-add {
+    min-height: 44px;
+  }
+}
+.ew-undo {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding-inline-start: 8px;
+  border-radius: 6px;
+  background: var(--surface-soft);
+  gap: 8px;
+}
+.ew-undo p {
+  padding-block: 5px;
+  flex: 1 1 150px;
+  font-size: 13px;
+}
+.ew-selection > aside > .ew-undo {
+  flex-flow: column nowrap;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 10px;
+  border: 1px dashed var(--line);
+}
+.ew-selection > aside > .ew-undo p {
+  flex: none;
+  width: 100%;
+  padding: 0;
+}
+.ew-undo p > strong,
+.ew-undo p > span {
+  display: block;
+  color: var(--text);
+}
+.ew .ew-added {
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ew-selection .ew-funds {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+}
+.ew-selection .ew-funds > strong {
+  line-height: 1.4;
+  align-self: center;
+}
+.ew-selection .ew-funds > :is(p, .ew-amounts) {
+  grid-column: 1/-1;
+}
+.ew-funds > .ew-remove {
+  scroll-margin-block: 8px;
+  grid-area: 1 / 2;
+  align-self: center;
+}
+.ew-funds .ew-amounts label:is(:first-child, :last-of-type) {
+  grid-column: 1/-1;
+}
+.ew-selection.ew-many {
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+}
+@container (min-width: 560px) {
+  .ew-many > aside {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 20px;
+  }
+  .ew-many > aside > :is(.ew-funding-head, p, .ew-funding-tail) {
+    grid-column: 1/-1;
+  }
+  /* Match title, version summary, fields and warning across each row of groups. */
+  .ew-many > aside > .ew-undo {
+    grid-row: span 4;
+  }
+  .ew-many .ew-funds {
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+  }
+  .ew-many .ew-amounts {
+    grid-row: 3;
+  }
+  /* Reserve the extra height below neighboring fields when one group needs a retry. */
+  .ew-many > aside:has(.ew-review-save) .ew-amounts {
+    align-content: start;
+  }
+}
+@container (min-width: 800px) {
+  .ew-many > aside[data-pair="false"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* Keep the input rows anchored as short titles wrap in a third column. */
+  .ew-many .ew-funds > strong {
+    min-height: 2lh;
+    align-content: center;
+  }
+}
+@media (min-width: 1024px) {
+  /* Keep search and the list stationary as the second strategy is selected. */
+  .ew:has(.ew-lookup > h2) {
+    row-gap: 8px;
+  }
+  .ew:has(.ew-lookup > h2) > nav {
+    margin-block: 0;
+  }
+  .ew .ew-selection:has(.ew-lookup > h2) {
+    --selection-gap: 8px;
+  }
+  .ew .ew-stage:has(.ew-lookup > h2) {
+    padding-block: 12px;
+  }
+  .ew-lookup:has(> h2) {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 20px;
+  }
+  .ew-selection:has(.ew-lookup > h2) > footer {
+    padding-top: 8px;
+  }
+  /* Preserve the input rows when a third group joins the pair. */
+  .ew-funding-tail:has(.ew-quick-add) > button {
+    padding-inline: 5px;
+  }
+  .ew-selection > aside:has(.ew-funds),
+  .ew-many .ew-box {
+    row-gap: 5px;
+    padding: 10px 14px;
+  }
+  .ew-many .ew-funds {
+    padding-top: 6px;
+    row-gap: 5px;
+    column-gap: 4px;
+  }
+  .ew-many .ew-funds > p,
+  .ew-many .ew-undo p {
+    line-height: 18px;
+  }
+  .ew-many .ew-amounts {
+    row-gap: 6px;
+  }
+  .ew-many .ew-amounts label {
+    gap: 4px;
+  }
+  /* Align each percentage beside its label, with the same rows for two and three groups. */
+  .ew-many .ew-amounts label:not(:first-child) {
+    grid-column: 1/-1;
+    grid-template-columns: 7.25em minmax(0, 1fr);
+    align-items: center;
+  }
+  /* Reserve the full title row and align removal with metadata for every group. */
+  .ew-many .ew-funds > strong {
+    grid-column: 1/-1;
+  }
+  .ew-many .ew-funds > p:not(.ew-warning) {
+    grid-area: 2 / 1;
+  }
+  .ew-many .ew-funds > .ew-remove {
+    grid-row: 2;
+    padding-inline: 7px;
+  }
+  .ew-selection.ew-many {
+    grid-template-columns: minmax(300px, 34%) minmax(0, 1fr);
+    column-gap: 16px;
+  }
+  .ew-many .ew-row {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  /* Give long names the full list width instead of a few characters per line. */
+  .ew-many .ew-row[data-long] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .ew-many .ew-row[data-long] > div:first-child {
+    display: contents;
+  }
+  .ew-many .ew-row[data-long] > :first-child > :is(strong, .ew-match, .ew-warning) {
+    grid-column: 1/-1;
+  }
+  .ew-many .ew-row[data-long] > .st-actions {
+    grid-area: 2 / 2;
+  }
+  .ew-many .ew-row > .st-actions {
+    flex: none;
+  }
+  .ew-many > aside {
+    column-gap: 14px;
+  }
+}
+@media (min-width: 1024px) and (min-height: 560px) {
+  .ew-many:has(.ew-locator) .ew-candidates > .ew-box {
+    position: sticky;
+    top: 12px;
+    max-height: calc(100dvh - 24px);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+  .ew-many:has(.ew-locator) .ew-list {
+    overflow-y: auto;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .ew-many .ew-resume-field {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .ew-many .ew-candidates > .ew-box {
+    padding-inline: 10px;
+  }
+  .ew-many .ew-funding-head > p,
+  .ew-many .ew-candidates > .ew-box > p {
+    font-size: 13px;
+  }
+  .ew-many .ew-amounts label {
+    font-size: 12px;
+    align-self: end;
+  }
+  .ew-many .ew-amounts label:not(:first-child) {
+    grid-template-columns: 5.25em minmax(0, 1fr);
+  }
+  .ew-many .ew-tax > span {
+    display: none;
+  }
+}
+.ew .ew-skip {
+  position: fixed;
+  z-index: 100;
+  inset: auto auto 16px 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.ew .ew-skip:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.ew-review-save {
+  /* Render after the fields while keeping retry next to the edited input in tab order. */
+  order: 1;
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.ew-review-save .ew-save-check {
+  display: grid;
+  gap: 8px;
+  padding-block: 6px;
+}
+.ew-review-save [role="alert"] {
+  color: var(--text);
+}
+.ew-review-save [role="alert"] span,
+.ew-amounts label[data-review] {
+  display: grid;
+  color: var(--group-color);
+  font-weight: 600;
+}
+.ew footer .ew-save-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  order: -2;
+  flex-basis: 100%;
+}
+.ew footer .ew-save-check p {
+  flex: 0 1 auto;
+}
+.ew footer [role="alert"] {
+  order: -2;
+  flex-basis: 100%;
+  text-align: left;
+  color: var(--text);
+}
+.ew .ew-signature summary {
+  cursor: pointer;
+  min-height: 36px;
+  padding-block: 8px;
+  color: var(--muted);
+}
+.ew :is(summary, [role="alert"], [role="status"]):focus-visible {
+  outline: 2px solid #9ec8ff;
+  outline-offset: 2px;
+}
+@media (max-width: 759px) {
+  /* Reserve its place beside Save so keyboard resume never covers the list. */
+  .ew:has(.ew-selection) .ew-step-action {
+    position: static;
+    transform: none;
+  }
+  .ew .ew-signature summary {
+    min-height: 44px;
+  }
+}
+
+/* Undo follows the candidates in tab order but closes the same funding card. */
+.ew-selection:has(> .ew-funding-tail) > aside {
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  padding-bottom: 0;
+}
+/* Retain one funding row gap at the join, including for an incomplete group row. */
+.ew-selection:has(> .ew-funding-tail) > aside::after {
+  content: "";
+  grid-column: 1/-1;
+}
+.ew-selection > .ew-funding-tail.ew-box {
+  margin-top: calc(-1 * var(--selection-gap));
+  padding-top: 0;
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  gap: 8px;
+}
+@media (min-width: 1024px) {
+  .ew-selection:has(> .ew-funding-tail) {
+    grid-template-rows: auto max-content 1fr auto;
+  }
+  .ew-selection:has(> .ew-funding-tail) > .ew-candidates {
+    grid-row: span 2;
+  }
+}
+.ew-save-check > .st-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ew-review-save .st-actions {
+  gap: 6px;
+}
+.ew-review-save .st-actions button {
+  flex: 1 0 auto;
+  padding-inline: 4px;
+}
+.ew-save-check [role="alert"] {
+  overflow-wrap: anywhere;
+}
+
+.ew-edit-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 13px;
+}
+/* When the actions wrap, keep the edit context directly above the picker. */
+@container (max-width: 520px) {
+  .ew-many .ew-costs {
+    flex-wrap: wrap-reverse;
+    reading-flow: flex-visual;
+  }
+  .ew-many .ew-edit-context:has(strong, .ew-current-field) {
+    flex-basis: 100%;
+    min-height: 44px;
+  }
+}
+.ew-edit-context strong {
+  color: var(--group-color, var(--text));
+  white-space: nowrap;
+}
+.ew-selection .ew-locator {
+  grid-template-columns: 4em minmax(0, 1fr) auto;
+  row-gap: 4px;
+  align-items: center;
+  font-size: 13px;
+}
+.ew .ew-edit-context .ew-current-field {
+  color: var(--group-color);
+  font-weight: 600;
+  padding-inline: 6px;
+  font-size: 13px;
+}
+.ew-entry-hint {
+  grid-column: 1/-1;
+  color: var(--muted);
+}
+.ew-locator-hint {
+  white-space: nowrap;
+}
+.ew-locator-name {
+  display: none;
+}
+/* Let the complete title wrap over the native picker without intercepting clicks. */
+@media (forced-colors: none) {
+  .ew-selection .ew-locator select:has(+ .ew-locator-name) {
+    grid-area: 1 / 2;
+    align-self: stretch;
+    height: auto;
+    text-indent: -999em;
+  }
+  .ew-selection .ew-locator option {
+    text-indent: 0;
+  }
+  .ew-locator-name {
+    display: block;
+    grid-area: 1 / 2;
+    position: relative;
+    align-self: center;
+    padding: 2px 24px 2px 12px;
+    word-break: break-all;
+    line-height: 16px;
+    pointer-events: none;
+  }
+}
+@media (max-width: 479px) {
+  .ew-selection .ew-locator {
+    column-gap: 4px;
+  }
+  .ew .ew-edit-context .ew-resume-field {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+}

@@ -480,7 +480,7 @@ export function ReplayChart({
   const validCandleData = observation.data();
   const movingAverageData = useMemo(() => showMA
     ? REPLAY_MOVING_AVERAGES.map(period => replayMovingAverageData(validChartCandles, period))
-    : [], [candleSignature, showMA, validChartCandles]);
+    : [], [showMA, validChartCandles]);
   // Replay advances in completed candles only. A fill in an unfinished or
   // missing session belongs in the facts strip, never in an invented time slot.
   const replayRoom = density !== undefined;

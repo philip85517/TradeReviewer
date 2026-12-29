@@ -1,6 +1,6 @@
 import { RefreshCw, Search, X } from 'lucide-react';
 import Decimal from 'decimal.js';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { LibraryOptions, PracticeKey, PracticePage, PracticeQuery } from '../../lib/simulation-library/contracts';
 import { formatMoney } from '../../lib/simulation-library/format';
 import { MetricValue } from './metric-value';
@@ -42,19 +42,16 @@ function scopeCurrency(page: PracticePage | null) {
 export function PracticeSearch({ query, onQueryChange, onRefresh, pending = false, error = '' }: Pick<Props, 'onQueryChange' | 'onRefresh' | 'pending' | 'error'> & {query: PracticeQuery}) {
   const [draft, setDraft] = useState({ applied: query.search, text: query.search, submitted: query.search as string | null });
   // A response can confirm an earlier Enter while the next word is being typed.
-  // Keep this reconciliation out of render so an async response cannot overwrite
-  // a newer draft (or make an in-flight request look like an unsubmitted edit).
-  useEffect(() => {
-    setDraft(current => {
-      if (current.applied === query.search) return current;
-      const confirmed = current.submitted === query.search;
-      return {
-        applied: query.search,
-        text: confirmed ? current.text : query.search,
-        submitted: confirmed ? current.submitted : null,
-      };
+  // Commit reconciliation only when the applied query actually changed, so an
+  // external A → B → A sequence cannot resurrect the stale B draft.
+  if (draft.applied !== query.search) {
+    const confirmed = draft.submitted === query.search;
+    setDraft({
+      applied: query.search,
+      text: confirmed ? draft.text : query.search,
+      submitted: confirmed ? draft.submitted : null,
     });
-  }, [query.search]);
+  }
   const composing = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const submit = (search: string) => {

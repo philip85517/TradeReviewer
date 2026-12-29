@@ -4,24 +4,48 @@ import {
   type LogicalRange, type Time,
 } from "lightweight-charts";
 import type { StrategyRun } from "../../lib/contracts/strategy";
+import { centerRunRange, revealRunIndex, type RunLogicalRange } from "./run-chart-viewport";
 
-export function RunChart({ run, symbol, pause }: {
-  run: StrategyRun; symbol: string; pause: () => void;
+// The demo spans one month. Keep every trading day legible on a narrow axis.
+function dateAxis(compact: boolean) {
+  return {
+    tickMarkMaxCharacterLength: compact ? 2 : 5,
+    tickMarkFormatter(time: Time) {
+      const monthDay = typeof time === "string" ? time.slice(5, 10)
+        : typeof time === "number" ? new Date(time * 1000).toISOString().slice(5, 10)
+        : String(time.month).padStart(2, "0") + "-" + String(time.day).padStart(2, "0");
+      return compact ? monthDay.slice(-2) : monthDay;
+    },
+  };
+}
+
+export function RunChart({ run, symbol, pause, locationRequest }: {
+  run: StrategyRun; symbol: string; pause: () => void; locationRequest: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const key = `strategy:viewport:${run.id}:${symbol}`;
-  const update = useRef<(data: StrategyRun) => void>(() => {});
+  const lastLocation = useRef(locationRequest);
+  const update = useRef<(data: StrategyRun, locate: boolean) => void>(() => {});
   useLayoutEffect(() => {
     const root = host.current!;
     const style = getComputedStyle(root);
-    const rise = style.getPropertyValue("--market-up").trim();
-    const fall = style.getPropertyValue("--market-down").trim();
+    const rise = style.getPropertyValue("--market-up").trim() || "#53d7a0";
+    const fall = style.getPropertyValue("--market-down").trim() || "#ff8592";
     const grid = { color: "#1e2c40" };
+    let compact = root.clientWidth < 480;
     const chart = createChart(root, {
       width: root.clientWidth, height: root.clientHeight,
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#adbbcf" },
       grid: { vertLines: grid, horzLines: grid },
-      timeScale: { borderVisible: false, barSpacing: 40, rightOffset: 1, shiftVisibleRangeOnNewBar: false, lockVisibleTimeRangeOnResize: true },
+      timeScale: {
+        borderVisible: false,
+        barSpacing: 56,
+        minBarSpacing: 24,
+        rightOffset: 0,
+        shiftVisibleRangeOnNewBar: false,
+        lockVisibleTimeRangeOnResize: true,
+        ...dateAxis(compact),
+      },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: .14, bottom: .16 } },
       localization: { locale: "zh-CN", dateFormat: "yyyy-MM-dd" },
     });
@@ -34,22 +58,28 @@ export function RunChart({ run, symbol, pause }: {
     });
     const markers = createSeriesMarkers<Time>(candle ?? line!, []);
     const scale = chart.timeScale();
+    let currentDate = "";
+    let remembered: RunLogicalRange | null = null;
     const remember = () => {
       const range = scale.getVisibleLogicalRange();
       if (!range) return;
-      try { sessionStorage.setItem(key, JSON.stringify({range, date})); } catch { /* private mode */ }
+      remembered = range;
+      try { sessionStorage.setItem(key, JSON.stringify({ range, date: currentDate })); } catch { /* private mode */ }
     };
-    let prior: LogicalRange | null = null;
-    let date = "";
     try {
       const saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
-      if (saved?.range && typeof saved.date === "string") {
-        prior = saved.range;
-        date = saved.date;
+      const savedRange = saved?.range;
+      if (savedRange && Number.isFinite(savedRange.from) && Number.isFinite(savedRange.to)
+        && savedRange.to > savedRange.from && typeof saved.date === "string") {
+        remembered = savedRange;
+        currentDate = saved.date;
       }
     } catch { /* damaged cache */ }
-    update.current = (data) => {
-      const range = scale.getVisibleLogicalRange() ?? prior;
+    update.current = (data, locate) => {
+      // setData can make lightweight-charts publish its own temporary range.
+      // Capture the last user/program range before that callback fires.
+      const previousRange = remembered;
+      const dateChanged = currentDate !== data.viewDate;
       const prices = data.bars.filter(b => b.instrumentId === symbol);
       candle?.setData(prices.map(b => ({
         time: b.date, open: +b.open, high: +b.high, low: +b.low, close: +b.close,
@@ -64,22 +94,25 @@ export function RunChart({ run, symbol, pause }: {
         return [{
           time: d.date, position: buy ? "belowBar" as const : "aboveBar" as const,
           color: buy ? rise : fall, shape: buy ? "arrowUp" as const : "arrowDown" as const,
-          text: orders.length > 1 ? "换仓" : buy ? "买" : "卖",
+          text: orders.length > 1 ? "换仓" : buy ? "买入" : "卖出",
         }];
       }));
-      if (range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.to > range.from) {
-        const last = (candle ? prices : data.checkpoints).length - 1;
-        const shift = date !== data.viewDate
-          ? last + .5 > range.to ? last + .5 - range.to : last - .5 < range.from ? last - .5 - range.from : 0
-          : 0;
-        scale.setVisibleLogicalRange({ from: range.from + shift, to: range.to + shift });
-      }
-      date = data.viewDate;
+      const count = candle ? prices.length : data.checkpoints.length;
+      const next = !previousRange ? centerRunRange(count)
+        : dateChanged || locate ? revealRunIndex(previousRange, count - 1) : previousRange;
+      currentDate = data.viewDate;
+      remembered = next;
+      scale.setVisibleLogicalRange(next as LogicalRange);
       remember();
     };
     scale.subscribeVisibleLogicalRangeChange(remember);
     const observer = new ResizeObserver(() => {
-      if (root.clientWidth && root.clientHeight) chart.resize(root.clientWidth, root.clientHeight);
+      if (!root.clientWidth || !root.clientHeight) return;
+      chart.resize(root.clientWidth, root.clientHeight);
+      if (compact !== (root.clientWidth < 480)) {
+        compact = !compact;
+        scale.applyOptions(dateAxis(compact));
+      }
     });
     observer.observe(root);
     return () => {
@@ -89,7 +122,11 @@ export function RunChart({ run, symbol, pause }: {
       chart.remove();
     };
   }, [key, symbol]);
-  useLayoutEffect(() => update.current(run), [run, symbol]);
+  useLayoutEffect(() => {
+    // A deliberate event jump can target the same day after the user pans away.
+    update.current(run, locationRequest !== lastLocation.current);
+    lastLocation.current = locationRequest;
+  }, [run, symbol, locationRequest]);
   return <div ref={host} className="st-plot" role="img"
     aria-label={`${symbol || "组合净值"} · 截至 ${run.viewDate}`}
     onPointerDown={pause} onWheel={pause} />;

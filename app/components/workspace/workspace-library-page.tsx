@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import {
   TradeLibrary,
   type TradeLibraryBrowseState,
@@ -187,16 +187,20 @@ export function WorkspaceLibraryPage(props: WorkspaceLibraryPageProps) {
   const [pendingRefreshReview, setPendingRefreshReview] = useState<PendingRefreshReview | null>(null);
   const continueRefreshReviewRef = useRef<HTMLButtonElement>(null);
   const pendingRefreshAttemptRef = useRef(0);
-  useEffect(() => {
-    if (pendingRefreshReview) continueRefreshReviewRef.current?.focus();
-  }, [pendingRefreshReview]);
-  useEffect(() => {
-    if (pendingRefreshReview && pendingRefreshReview.scopeIdentity !== JSON.stringify(libraryProps.sharedScope)) {
+  const sharedScopeIdentity = JSON.stringify(libraryProps.sharedScope);
+  // Drop an obsolete confirmation before paint, including changes via browser history.
+  if (pendingRefreshReview && pendingRefreshReview.scopeIdentity !== sharedScopeIdentity) {
+    setPendingRefreshReview(null);
+  }
+  const previousPendingScope = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (previousPendingScope.current && previousPendingScope.current !== sharedScopeIdentity) {
       clearLibraryHistoryTransient();
       pendingRefreshAttemptRef.current += 1;
-      setPendingRefreshReview(null);
     }
-  }, [libraryProps.sharedScope, pendingRefreshReview]);
+    previousPendingScope.current = pendingRefreshReview?.scopeIdentity;
+    if (pendingRefreshReview) continueRefreshReviewRef.current?.focus();
+  }, [pendingRefreshReview, sharedScopeIdentity]);
 
   const cancelRefreshedReview = () => {
     const returnFocus = pendingRefreshReview?.returnFocus;
@@ -358,7 +362,7 @@ export function WorkspaceLibraryPage(props: WorkspaceLibraryPageProps) {
               queueIds,
               candidateIds,
               returnFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-              scopeIdentity: JSON.stringify(libraryProps.sharedScope),
+              scopeIdentity: sharedScopeIdentity,
             });
             return;
           }

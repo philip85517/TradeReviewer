@@ -214,8 +214,11 @@ export function advanceRun(db: DatabaseSync, runId: string, input: StrategyAdvan
       )
       .get(id) as Row | undefined;
     if (!run) throw new ApiNotFoundError("Strategy run not found");
-    if (input.idempotencyKey && input.idempotencyKey === run.last_idempotency_key)
+    if (input.idempotencyKey && input.idempotencyKey === run.last_idempotency_key) {
+      if (input.expectedRevision !== undefined && input.expectedRevision !== Number(run.revision) - 1)
+        throw new ApiConflictError("Strategy run idempotency key was used with a different expected revision");
       return getRunProjection(db, id);
+    }
     if (input.expectedRevision !== undefined && input.expectedRevision !== Number(run.revision))
       throw new ApiConflictError("Strategy run is stale");
     if (text(run.view_date) !== text(run.last_complete_date))

@@ -56,3 +56,7 @@ next-env.d.ts
 
 # Runtime test-result reports are archived under the ignored worktree .data directory
 /.scratch/test-resource-results/
+
+# Local strategy workbench comparison, database fixtures and acceptance captures
+/.scratch/strategy-compare-20261226/
+/.scratch/strategy-workbench-20261226/

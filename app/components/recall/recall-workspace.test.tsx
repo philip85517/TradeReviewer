@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createRecallPlanRevision, freezeRecallPlanDraft, upsertRecallPlanDraft } from "../../lib/recall/plans";
@@ -30,6 +30,7 @@ import {
   reconcileRecallSaveResponse,
   type RecallRepository,
 } from "./recall-workspace";
+import type { RecallLeaveGuard } from "./recall-workspace-types";
 
 type ReplayViewProps = { executions?: TradeEpisode["executions"]; viewportKey?: string; timeframe?: string; revealRequest?: ReplayChartRevealRequest };
 
@@ -262,11 +263,12 @@ function renderRecall(
     save: vi.fn().mockResolvedValue({ ...initial, revision: initial.revision + 1 }),
     fetch: vi.fn(),
   },
-  onLeaveGuardChange?: (guard: (() => Promise<boolean>) | null) => void,
+  onLeaveGuardChange?: (guard: RecallLeaveGuard | null) => void,
   candlesByTimeframe = { "15m": replayCandles, "1D": replayCandles, "1W": replayCandles },
   initialDrawings: NormalizedDrawing[] = [],
   evidencePublication?: RecallEvidencePublication,
   evidenceClient?: Pick<import("../../lib/storage/sqlite-http-client").SqliteHttpClient, "getRecallEvidence" | "retryRecallEvidence">,
+  returnAction?: ReactNode,
 ) {
   const view = (currentEpisode: TradeEpisode, currentPublication?: RecallEvidencePublication, candles = candlesByTimeframe) => (
     <RecallWorkspace
@@ -286,6 +288,7 @@ function renderRecall(
       onInstrumentChange={vi.fn()}
       onSettingsChange={vi.fn()}
       onLeaveGuardChange={onLeaveGuardChange}
+      returnAction={returnAction}
     />
   );
   const rendered = render(view(nextEpisode, evidencePublication));
@@ -860,6 +863,34 @@ describe("RecallWorkspace autosave reconciliation", () => {
     await expect(guard!()).resolves.toBe(false);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("未收到服务端确认"));
     expect(repository.save).toHaveBeenCalled();
+  });
+
+  it("requires a second confirmation before discarding local edits and never saves them", async () => {
+    const initial = createRecallDocument(episode, "2025-01-02T10:00:00.000Z");
+    const repository: RecallRepository = {
+      load: vi.fn().mockResolvedValue(initial),
+      save: vi.fn().mockResolvedValue({ ...initial, revision: initial.revision + 1 }),
+      fetch: vi.fn(),
+    };
+    let guard: RecallLeaveGuard | null = null;
+    renderRecall(episode, initial, repository, next => { guard = next; });
+    await screen.findByTestId("mock-replay-chart");
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "add drawing" }));
+
+    let leave: Promise<boolean>;
+    await act(async () => {
+      leave = guard!("交易库");
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("dialog")).toHaveTextContent("保存成功后将前往交易库");
+    expect(screen.getByRole("button", { name: "继续编辑" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("已保存记录不会被删除或改写");
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+
+    await expect(leave!).resolves.toBe(true);
+    expect(repository.save).not.toHaveBeenCalled();
   });
 
   it("keeps the newer local draft when an older save response arrives", () => {
@@ -2932,13 +2963,16 @@ it("does not show the previous round chart or playback after a same-instrument r
     save: vi.fn(),
   };
 
-  const rendered = renderRecall(episode, initial, repository);
+  const rendered = renderRecall(episode, initial, repository, undefined, undefined, undefined, undefined, undefined, (
+    <button type="button" onClick={() => undefined}>返回交易库</button>
+  ));
   expect(await screen.findByTestId("mock-replay-chart")).toBeInTheDocument();
 
   rendered.rerenderEpisode(otherEpisode);
 
   await waitFor(() => expect(repository.load).toHaveBeenCalledWith(otherEpisode.id));
   expect(await screen.findByRole("alert")).toHaveTextContent("B 回合读取失败");
+  expect(screen.getByRole("button", { name: "返回交易库" })).toBeInTheDocument();
   expect(screen.queryByTestId("mock-replay-chart")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "下一根 K 线" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "add drawing" })).not.toBeInTheDocument();

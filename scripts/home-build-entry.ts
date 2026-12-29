@@ -31,10 +31,20 @@ export function buildOnce(path: string, asOf?: string, owner?:string) {
   const store = new HomeStore(db), expected=store.head();
   const objects={reused:0,built:0},builderTimings:Record<string,number>={};
   const result=buildRelease(source,randomUUID(),{cache:new ProjectionCache(db),reusePublished:false,stats:objects,timings:builderTimings});const computeMs=performance.now()-started-readMs;
+  const fullStart = performance.now();
   result.full=buildFullRelease(source,result,capture!);
+  const reuseStart = performance.now();
   const prepared=store.reuseUnchanged(result);
-  store.stage(prepared); store.publish(result.id,expected,{owner,now:Date.now()});
-  return { interleavedAccountingDiagnostics, pairingDiagnostics, crossZeroDiagnostics, crossZeroMoneyDiagnostics, crossZeroCostDiagnostics, objects, builderTimings, sourceTimings:source.timings, reusedScopes:prepared.reuse?.length??0, release:result.id, classification:source.classification, executions:source.executions.length, instruments:source.instruments.length, candles:source.candles.length, scopes:result.scopes.length+(result.reuse?.length??0),rebuiltScopes:result.scopes.length, dailyRows:result.scopes.reduce((n,s)=>n+s.days.length,0), holdings:result.scopes.find(s=>s.market==='all'&&s.accountId==='all')?.holdings.length, readMs,computeMs,persistMs:performance.now()-started-readMs-computeMs,totalMs:performance.now()-started };
+  const stageStart = performance.now();
+  const {dailyInserts} = store.stage(prepared);
+  const publishStart = performance.now();
+  store.publish(result.id,expected,{owner,now:Date.now()});
+  const end = performance.now();
+  return {
+    fullProjectionMs: reuseStart - fullStart, reuseMs: stageStart - reuseStart,
+    stageMs: publishStart - stageStart, publishMs: end - publishStart,
+    stagedScopes: prepared.scopes.length, dailyInserts,
+    interleavedAccountingDiagnostics, pairingDiagnostics, crossZeroDiagnostics, crossZeroMoneyDiagnostics, crossZeroCostDiagnostics, objects, builderTimings, sourceTimings:source.timings, reusedScopes:prepared.reuse?.length??0, release:result.id, classification:source.classification, executions:source.executions.length, instruments:source.instruments.length, candles:source.candles.length, scopes:result.scopes.length+(result.reuse?.length??0),rebuiltScopes:result.scopes.length, dailyRows:result.scopes.reduce((n,s)=>n+s.days.length,0), holdings:result.scopes.find(s=>s.market==='all'&&s.accountId==='all')?.holdings.length, readMs,computeMs,persistMs:end-stageStart,totalMs:end-started };
  } finally { try{if(standalone&&owner)standalone.finish(owner);}finally{db.close();} }
 }
 

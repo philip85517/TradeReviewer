@@ -8,6 +8,7 @@ import {
   buildReviewPhaseSummary,
   filterTradeLibraryEntriesByScope,
   reviewScopeOptions,
+  reviewAggregateId,
   trackedRuleCandidates,
   updateRuleCheck,
   type ReviewSummaryRange,
@@ -137,6 +138,32 @@ const ALL: ReviewSummaryRange = {
 };
 
 describe("review phase summary", () => {
+  it("keeps conflicting execution evidence out of live totals in both analysis tabs", () => {
+    const row = entry({ id: "conflict", endedAt: "2026-08-02T15:00:00Z" });
+    const conflict = {
+      id: "source-conflict", accountId: "account-a", instrument: row.instrument,
+      source: { tradeNature: "live", simulationRunId: "unexpected" },
+    } as TradeExecution;
+    row.executions = [conflict];
+    row.episodes[0].episode.executions = [conflict];
+    const live = reviewAggregateId("live", null, null);
+    const unknown = reviewAggregateId("unknown", null, null);
+    expect(buildReviewPhaseSummary([row], live, ALL)).toMatchObject({
+      episodeCount: 0,
+      trustedClosedCount: 0,
+      episodeIds: [],
+      excluded: [],
+    });
+    expect(filterTradeLibraryEntriesByScope([row], live, ALL)).toEqual([]);
+    expect(buildReviewPhaseSummary([row], unknown, ALL)).toMatchObject({
+      episodeIds: ["conflict"],
+      trustedClosedCount: 1,
+      netPnl: "10",
+      excluded: [],
+    });
+    expect(filterTradeLibraryEntriesByScope([row], unknown, ALL)).toHaveLength(1);
+  });
+
   it("totals trusted closed accounting without candles and isolates account, nature, run, market, and currency", () => {
     const desired = [
       entry({
@@ -161,7 +188,8 @@ describe("review phase summary", () => {
       entry({ id: "simulation-a", nature: "simulation", run: "run-a", endedAt: "2026-08-02T15:00:00.000Z", netPnl: "999" }),
       entry({ id: "simulation-b", nature: "simulation", run: "run-b", endedAt: "2026-08-02T15:00:00.000Z", netPnl: "999" }),
       entry({ id: "hk-usd", market: "HK", endedAt: "2026-08-02T15:00:00.000Z", netPnl: "999" }),
-      entry({ id: "untrusted", endedAt: "2026-08-06T15:00:00.000Z", netPnl: null, pnlAvailable: false }),
+      // A reported amount with an untrusted fee/cost basis must not enter either total.
+      entry({ id: "untrusted", endedAt: "2026-08-06T15:00:00.000Z", netPnl: "999", fees: "99", pnlAvailable: false }),
     ];
     const entries = [...desired, ...incompatible];
     const scope = reviewScopeOptions(entries).find(
@@ -183,6 +211,10 @@ describe("review phase summary", () => {
     expect(summary.trustedClosedCount).toBe(2);
     expect(summary.netPnl).toBe("15");
     expect(summary.fees).toBe("3");
+    expect(summary.excluded).toEqual(expect.arrayContaining([
+      expect.objectContaining({ episodeId: "open", reason: "未平仓" }),
+      expect.objectContaining({ episodeId: "untrusted", reason: "净盈亏不可核实" }),
+    ]));
     expect(summary.planAdherence).toEqual({
       followed: 1,
       deviated: 1,
@@ -276,8 +308,14 @@ describe("review scope and tracked rules", () => {
       simulationRunId: null,
     });
     expect(alternateLabelScope.id).toBe(scope.id);
-    expect(buildReviewPhaseSummary([migrated], scope.id, ALL, accountOptions).scopeLabel)
-      .toContain("TradingView账户（账户1）");
+    const summary = buildReviewPhaseSummary([migrated], scope.id, ALL, accountOptions);
+    expect(summary.scopeLabel).toContain("TradingView账户（账户1）");
+    expect(summary).toMatchObject({
+      episodeIds: ["migrated-tv"],
+      trustedClosedCount: 1,
+      netPnl: "10",
+      excluded: [],
+    });
   });
 
   it("filters entries before insight computation without retaining incompatible episodes", () => {
@@ -365,4 +403,54 @@ describe("review scope and tracked rules", () => {
     expect(result.trackedRules).toEqual([expect.objectContaining({ruleText:"原始规则",sourceEpisodeId:"source",checks:[{...check,episodeId:"later"}]})]);
   });
 
+});
+
+describe("analysis rollups", () => {
+  const endedAt = "2026-08-03T00:00:00Z";
+  const rows = [
+    entry({ id: "a", market: "SH", currency: "CNY", netPnl: "100", endedAt }),
+    entry({ id: "b", market: "HK", currency: "HKD", netPnl: "-50", endedAt }),
+    entry({ id: "c", accountId: "b", netPnl: "10", endedAt }),
+    entry({ id: "d", accountId: "b", market: "SZ", currency: "CNY", netPnl: "0", fees: "0", endedAt }),
+    entry({ id: "e", accountId: "b", market: "SZ", currency: "CNY" }),
+  ];
+  const fx = { id: "rates", baseCurrency: "CNY", source: "fixture", asOf: endedAt, status: "complete",
+    rates: { "HKD/CNY": "0.90", "USD/CNY": "7.20" } } as const;
+  const all = reviewAggregateId("live", null, null);
+  const a = reviewAggregateId("live", null, "account-a");
+  it("counts a round once across presentation paths and never combines runs or raw currencies", () => {
+    const entries = [...rows, rows[0], entry({ id: "sim", nature: "simulation", run: "r", endedAt })];
+    const result = buildReviewPhaseSummary(entries, all, ALL, [], "CNY", fx);
+    expect(result).toMatchObject({ episodeCount: 5, trustedClosedCount: 4, netPnl: "127", wins: 2, losses: 1,
+      originalNet: { CNY: "100", HKD: "-50", USD: "10" }, excluded: [{ episodeId: "e", reason: "未平仓" }] });
+    expect(result.episodeIds).toEqual(expect.arrayContaining(["a", "b", "c", "d", "e"]));
+    expect(result.episodeIds).toHaveLength(5);
+    // Stage-effective denominator is 4; the non-flat win-rate denominator is 3.
+    expect(result.wins + result.losses).toBe(3);
+    expect(result.trustedClosedCount - result.wins - result.losses).toBe(1);
+    expect(filterTradeLibraryEntriesByScope(entries, all, ALL).flatMap(e => e.episodes)).toHaveLength(5);
+    expect(buildReviewPhaseSummary(entries, all, ALL).netPnl).toBeNull();
+    expect(buildReviewPhaseSummary(entries, all, ALL, [], "HKD", fx).netPnl).toBe("141.11");
+    expect(buildReviewPhaseSummary(entries, a, ALL, [], "CNY", fx).netPnl).toBe("55");
+    const oldRun = buildReviewPhaseSummary(entries, reviewAggregateId("simulation", "r", null), ALL);
+    expect(oldRun).toMatchObject({ episodeIds: ["sim"], episodeCount: 1, trustedClosedCount: 1, netPnl: "10" });
+    expect(buildReviewPhaseSummary(entries, reviewAggregateId("simulation", "other", null), ALL).episodeIds).toEqual([]);
+  });
+  it("withholds incomplete totals and distinguishes zero from no eligible amounts", () => {
+    const missing = { ...fx, rates: { "HKD/CNY": "0.9" } };
+    expect(buildReviewPhaseSummary(rows, all, ALL, [], "CNY", missing)).toMatchObject({
+      netPnl: null, convertedCount: 3, missingCurrencies: ["USD"],
+    });
+    expect(buildReviewPhaseSummary([rows[3]], all, ALL, [], "CNY")).toMatchObject({
+      episodeIds: ["d"],
+      trustedClosedCount: 1,
+      netPnl: "0",
+      fees: "0",
+      wins: 0,
+      losses: 0,
+    });
+    expect(buildReviewPhaseSummary([rows[4]], all, ALL, [], "CNY").netPnl).toBeNull();
+    const small = ["x", "y"].map(id => entry({ id, netPnl: "0.01", endedAt }));
+    expect(buildReviewPhaseSummary(small, all, ALL, [], "CNY", { ...fx, rates: { "USD/CNY": "0.60" } }).netPnl).toBe("0.02");
+  });
 });

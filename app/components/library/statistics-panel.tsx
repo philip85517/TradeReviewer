@@ -117,7 +117,12 @@ function Trend({ report, searching }: Pick<StatisticsPanelProps, "report" | "sea
   const y = (v: number) => 100 * (max + pad - v) / (max - min + 2 * pad);
   const x = (i: number) => points.length === 1 ? 50 : 100 * i / (points.length - 1);
   const step = Math.max(1, Math.ceil((points.length - 1) / 7));
-  const labels = [min - pad, 0, max + pad].filter((v, index) => index === 1 || displayMoneyValue(v) !== 0);
+  const labels = [min - pad, 0, max + pad]
+    .filter((v, index) => index === 1 || displayMoneyValue(v) !== 0)
+    .filter((v, index, values) => values.findIndex(candidate => displayMoneyValue(candidate) === displayMoneyValue(v)) === index)
+    // Keep the zero baseline and avoid drawing two captions on top of one
+    // another when a very small range rounds to the same display value.
+    .filter((v, index, values) => index === 0 || y(v) - y(values[index - 1]) >= 12 || displayMoneyValue(v) === 0 || displayMoneyValue(values[index - 1]) === 0);
   const missing = report.trend.filter(p => p.unknown > 0).map(p => `${p.date}（${p.unknown}）`);
   return <section className={styles.trendCard} aria-label={title}>
     <header>
@@ -144,6 +149,10 @@ function Trend({ report, searching }: Pick<StatisticsPanelProps, "report" | "sea
           </span>;
         })}
       </div>}
+    {!!known.length && <div className={styles.chartLegend} aria-label="趋势图例">
+      <span><i className={styles.legendKnown} aria-hidden="true" />已知净额</span>
+      {!!missing.length && <span><i className={styles.legendPending} aria-hidden="true" />待确认数量（净额未知）</span>}
+    </div>}
     {!!missing.length && <p className={styles.chartNote}>
       {sim ? "净额未知" : "净额待确认"} · {missing.join("、")}。仅累计已知净额，整期未知时断线。
     </p>}

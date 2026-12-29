@@ -1,7 +1,7 @@
 import {verifiedSplitBoundaries} from './split-valuation-safety';
 import { replayPositionAtPrice, type NativePositionFacts } from '../replay/position-ledger';
 import { nativeExecutionAt } from '../replay/native-boundary';
-import { decimal, validDay } from './period';
+import { decimal, validDay } from './valuation-primitives';
 
 export const businessDay = (instant: string) => new Date(Date.parse(instant) + 8 * 3600000).toISOString().slice(0, 10);
 export function executionBusinessDay(execution: Parameters<typeof replayPositionAtPrice>[0]['executions'][number]) {

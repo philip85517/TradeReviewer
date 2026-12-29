@@ -24,7 +24,7 @@ const kindLabels: Record<PackageKind | "strategy", string> = {
 };
 const kindShort: Record<PackageKind, string> = { screen: "筛选", entry: "入场", exit: "退出" };
 type Detail = { type: "method"; item: Method; history: Method[] } | { type: "package"; item: ManagedPackage };
-type SortKey = "manual" | "recent" | "name" | "references";
+type SortKey = "manual" | "recent" | "oldest" | "name" | "nameDesc" | "references" | "referencesAsc";
 type ListContext = {
   query: string;
   tag: string;
@@ -43,15 +43,60 @@ export type CatalogPanelProps = {
   onOpenChange?: (open: boolean) => void;
 };
 
-function dateValue(value: string) {
+function dateValue(value: string): number | null {
   const n = Date.parse(value);
-  return Number.isFinite(n) ? n : 0;
+  return Number.isFinite(n) ? n : null;
 }
 function refs(item: ManagedPackage) {
-  return item.references.latest ?? 0;
+  return item.references.latest;
 }
 function formatRef(value: number | null) {
   return value === null ? "—" : `${value} 个`;
+}
+function compareNullableNumber(a: number | null, b: number | null, direction: 1 | -1) {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return (a - b) * direction;
+}
+function compareText(a: string, b: string, direction: 1 | -1) {
+  return a.localeCompare(b, "zh") * direction;
+}
+function compareMethod(a: Method, b: Method, sort: SortKey) {
+  switch (sort) {
+    case "oldest":
+      return compareNullableNumber(dateValue(a.publishedAt), dateValue(b.publishedAt), 1);
+    case "name":
+      return compareText(a.name, b.name, 1);
+    case "nameDesc":
+      return compareText(a.name, b.name, -1);
+    case "references":
+      return compareNullableNumber(a.experiments, b.experiments, -1);
+    case "referencesAsc":
+      return compareNullableNumber(a.experiments, b.experiments, 1);
+    case "recent":
+    default:
+      return compareNullableNumber(dateValue(a.publishedAt), dateValue(b.publishedAt), -1);
+  }
+}
+function comparePackage(a: ManagedPackage, b: ManagedPackage, sort: SortKey) {
+  switch (sort) {
+    case "oldest":
+      return compareNullableNumber(dateValue(a.publishedAt), dateValue(b.publishedAt), 1);
+    case "name":
+      return compareText(a.name, b.name, 1);
+    case "nameDesc":
+      return compareText(a.name, b.name, -1);
+    case "references":
+      return compareNullableNumber(refs(a), refs(b), -1);
+    case "referencesAsc":
+      return compareNullableNumber(refs(a), refs(b), 1);
+    case "manual":
+      return a.order - b.order;
+    case "recent":
+    default:
+      return compareNullableNumber(dateValue(a.publishedAt), dateValue(b.publishedAt), -1);
+  }
 }
 export function CatalogPanel({ catalog, manage, reload, edit, initialMethod, onOpenChange }: CatalogPanelProps) {
   const [tab, setTab] = useState<PackageKind | "strategy">("strategy");
@@ -195,13 +240,10 @@ export function CatalogPanel({ catalog, manage, reload, edit, initialMethod, onO
         const haystack = `${item.name} ${item.description} ${item.id} ${item.source}`.toLocaleLowerCase();
         return (source === "all" || item.source === source) && (!needle || haystack.includes(needle));
       });
-      return [...rows].sort((a, b) =>
-        sort === "name"
-          ? a.name.localeCompare(b.name, "zh")
-          : sort === "references"
-            ? (b.experiments ?? -1) - (a.experiments ?? -1)
-            : dateValue(b.publishedAt) - dateValue(a.publishedAt),
-      );
+      return rows
+        .map((item, index) => ({ item, index }))
+        .sort((a, b) => compareMethod(a.item, b.item, sort) || a.index - b.index)
+        .map(({ item }) => item);
     }
     const rows = catalog.packages.filter((item) => {
       const haystack =
@@ -215,13 +257,13 @@ export function CatalogPanel({ catalog, manage, reload, edit, initialMethod, onO
         (lifecycle === "all" || (lifecycle === "archived" ? item.archived : !item.archived))
       );
     });
-    return [...rows].sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (sort === "name") return a.name.localeCompare(b.name, "zh");
-      if (sort === "references") return refs(b) - refs(a);
-      if (sort === "manual") return a.order - b.order;
-      return dateValue(b.publishedAt) - dateValue(a.publishedAt) || a.order - b.order;
-    });
+    return rows
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => {
+        if (a.item.pinned !== b.item.pinned) return a.item.pinned ? -1 : 1;
+        return comparePackage(a.item, b.item, sort) || a.index - b.index;
+      })
+      .map(({ item }) => item);
   }, [catalog, lifecycle, query, sort, source, tab, tag]);
   const methodHistory = useMemo(() => {
     const grouped = new Map<string, Method[]>();
@@ -378,10 +420,13 @@ export function CatalogPanel({ catalog, manage, reload, edit, initialMethod, onO
                 setPage(1);
               }}
             >
-              <option value="recent">版本发布 ↓</option>
-              <option value="name">名称 ↑</option>
-              <option value="references">引用数 ↓</option>
-              {tab !== "strategy" && <option value="manual">手动顺序 ↑</option>}
+              <option value="recent">版本发布 · 最新优先</option>
+              <option value="oldest">版本发布 · 最早优先</option>
+              <option value="name">名称 · 升序</option>
+              <option value="nameDesc">名称 · 降序</option>
+              <option value="references">引用数 · 由多到少</option>
+              <option value="referencesAsc">引用数 · 由少到多</option>
+              {tab !== "strategy" && <option value="manual">置顶优先 · 手动顺序</option>}
             </select>
             <button onClick={reset}>重置</button>
           </div>
@@ -487,7 +532,7 @@ export function CatalogPanel({ catalog, manage, reload, edit, initialMethod, onO
                 const rows = catalog.packages.filter((p) => p.kind === k && !p.archived);
                 const count = rows.some((p) => p.references.latest === null)
                   ? "—"
-                  : rows.reduce((sum, p) => sum + refs(p), 0);
+                  : rows.reduce((sum, p) => sum + (refs(p) ?? 0), 0);
                 return (
                   <button key={k} className={"sc-summary-row sc-" + k} onClick={() => switchTab(k)}>
                     <strong>{kindLabels[k]}策略包</strong>

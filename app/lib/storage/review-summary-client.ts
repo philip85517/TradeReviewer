@@ -5,7 +5,7 @@ type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
 export type ReviewSummaryClient = {
   get(scopeId: string, rangeId: string): Promise<ReviewSummaryNote | undefined>;
-  put(note: ReviewSummaryNote): Promise<ReviewSummaryNote>;
+  put(note: ReviewSummaryNote, expectedBase?: string): Promise<ReviewSummaryNote>;
 };
 
 async function responseBody(response: Response) {
@@ -40,6 +40,15 @@ function responseError(response: Response, body: unknown) {
   return new StorageHttpError(response.status, code, message);
 }
 
+function matchesWrite(note: ReviewSummaryNote, saved: ReviewSummaryNote) {
+  const keys = new Set([...Object.keys(note), ...Object.keys(saved)] as (keyof ReviewSummaryNote)[]);
+  for (const key of keys) {
+    if (key === "updatedAt" || key === "revision") continue;
+    if (JSON.stringify(note[key]) !== JSON.stringify(saved[key])) return false;
+  }
+  return true;
+}
+
 export function createReviewSummaryClient(
   fetcher: Fetcher = fetch,
 ): ReviewSummaryClient {
@@ -51,21 +60,27 @@ export function createReviewSummaryClient(
         { cache: "no-store" },
       );
       const body = await responseBody(response);
-      if (response.status === 404) return undefined;
+      if (response.status === 404 && responseError(response, body).code === "not-found") return undefined;
       if (!response.ok) throw responseError(response, body);
       if (!isReviewSummaryNote(body) || body.scopeId !== scopeId || body.rangeId !== rangeId) throw new StorageHttpError(response.status, "invalid-response", "Invalid review summary response");
       return body;
     },
-    async put(note) {
+    async put(note, expectedBase) {
       const response = await fetcher("/api/storage/review-summaries", {
         method: "PUT",
         cache: "no-store",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(expectedBase !== undefined ? { "x-summary-base": expectedBase || "absent" } : {}),
+        },
         body: JSON.stringify(note),
       });
       const body = await responseBody(response);
       if (!response.ok) throw responseError(response, body);
-      if (!isReviewSummaryNote(body) || body.scopeId !== note.scopeId || body.rangeId !== note.rangeId) throw new StorageHttpError(response.status, "invalid-response", "Invalid review summary response");
+      if (!isReviewSummaryNote(body) || !matchesWrite(note, body) ||
+        (expectedBase !== undefined && (!body.revision || body.revision === expectedBase))) {
+        throw new StorageHttpError(response.status, "invalid-response", "Invalid review summary response");
+      }
       return body;
     },
   };

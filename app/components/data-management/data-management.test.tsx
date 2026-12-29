@@ -58,7 +58,7 @@ describe("DataManagement", () => {
     expect(screen.getByRole("heading", { name: "数据" })).toBeInTheDocument();
     expect(screen.getByText("行情、导入与数据健康")).toBeInTheDocument();
     expect(screen.getByText("全部已导入标的 · 不受账户筛选影响")).toBeInTheDocument();
-    expect(screen.getByTestId("shared-scope-controls")).toBeInTheDocument();
+    expect(screen.queryByTestId("shared-scope-controls")).not.toBeInTheDocument();
     expect(screen.getByTestId("shared-search")).toBeInTheDocument();
     expect(screen.getByTestId("shared-tools")).toBeInTheDocument();
     expect(screen.getByRole("tablist", { name: "数据管理分组" })).toBeInTheDocument();
@@ -66,7 +66,7 @@ describe("DataManagement", () => {
     expect(screen.queryByRole("tab", { name: "账户与计价" })).not.toBeInTheDocument();
   });
 
-  it("collapses shared scope into a market-only global filter and restores focus on Escape", async () => {
+  it("shows shared scope only on health, where it affects the result", async () => {
     const user = userEvent.setup();
     renderPage({
       unifiedHeader: true,
@@ -79,16 +79,15 @@ describe("DataManagement", () => {
       ),
     });
 
-    const toggle = screen.getByRole("button", { name: "全局筛选" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("combobox", { name: "共享账户" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "数据健康" }));
     expect(screen.getByRole("combobox", { name: "共享账户" })).toBeInTheDocument();
-
-    screen.getByRole("combobox", { name: "共享账户" }).focus();
-    await user.keyboard("{Escape}");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveFocus();
+    await user.click(screen.getByRole("tab", { name: "导入与记录" }));
+    expect(screen.queryByRole("combobox", { name: "共享账户" })).not.toBeInTheDocument();
+    expect(screen.getByText("全部导入批次 · 不受账户筛选影响")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "交易库索引" }));
+    expect(screen.queryByRole("combobox", { name: "共享账户" })).not.toBeInTheDocument();
+    expect(screen.getByText("实盘 · 全部账户 · 已导入交易")).toBeInTheDocument();
   });
 
   it("mounts only the active panel and switches without writing business data", async () => {

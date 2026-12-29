@@ -185,6 +185,7 @@ export class HomeStore {
   }
 
   stage(input: ReleaseInput) {
+    let dailyInserts = 0;
     if (!Number.isSafeInteger(input.sourceSequence) || input.sourceSequence < 0 || !input.id) throw new Error('invalid release');
     if(input.fx)validateDay({date:input.businessDate,buckets:{},fx:input.fx,reasons:[]});
     const required = input.accounts.flatMap(a => (['all', 'CN', 'HK', 'US'] as const).map(m => scopeId(m, a.id)));
@@ -244,7 +245,7 @@ export class HomeStore {
       });
       for (let offset = 0; offset < scope.days.length; offset += 256) this.transaction(() => {
         const insert = this.db.prepare('INSERT INTO home_daily VALUES(?,?,?,?)');
-        for (const day of scope.days.slice(offset, offset + 256)) insert.run(scope.version, day.date, encode(day.buckets), encode({ fx: day.fx, reasons: day.reasons, feeWindows: day.feeWindows }));
+        for (const day of scope.days.slice(offset, offset + 256)) dailyInserts += Number(insert.run(scope.version, day.date, encode(day.buckets), encode({ fx: day.fx, reasons: day.reasons, feeWindows: day.feeWindows })).changes);
       });
       for (let offset = 0; offset < scope.holdings.length; offset += 128) this.transaction(() => {
         const insert = this.db.prepare('INSERT INTO home_holding VALUES(?,?,?,?,?,?,?, ?,?)');
@@ -280,6 +281,7 @@ export class HomeStore {
       const financialVersion=input.full?{financialPartitionVersion:HOME_FINANCIAL_PARTITION_VERSION}:{};
       this.run("UPDATE home_release SET state='validated',manifest_json=? WHERE release_id=?",encode({...manifest,preparedSubtotals,preparedSubtotalVersion:HOME_PREPARED_SUBTOTAL_VERSION,...financialVersion}),input.id);
     });
+    return { dailyInserts };
   }
 
   publish(id: string, expected: string | null, fence?: {owner:string;now:number}, publishedAt=Date.now()) {

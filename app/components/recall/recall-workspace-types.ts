@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import type { NormalizedDrawing } from "../../lib/chart/drawings";
 import type { TimeframeAvailability } from "../../lib/market/availability";
-import type { Candle, Timeframe } from "../../lib/market/types";
+import type { Candle, MarketReadIssue, Timeframe } from "../../lib/market/types";
 import type { RecallEvidencePublication } from "../../lib/recall/evidence-publication";
 import type { createRecallRepository } from "../../lib/recall/repository";
 import type { RecallDocument } from "../../lib/recall/types";
@@ -45,7 +45,7 @@ export type RecallWorkspaceProps = {
   importedTimelineCandles: Candle[];
   /** Full per-timeframe candles keep Recall independent of the old review view. */
   candlesByTimeframe?: Partial<Record<Timeframe, Candle[]>>;
-  marketReadIssues?: Partial<Record<"daily" | "intraday", "denied" | "failed">>;
+  marketReadIssues?: Partial<Record<"daily" | "intraday", MarketReadIssue>>;
   onRetryMarketRead?: (timeframe: Timeframe) => Promise<void>;
   settings: ChartSettings;
   /** Parent-owned persistence failure for chart preferences. */
@@ -88,7 +88,10 @@ export type RecallWorkspaceProps = {
 export type RecallConfirmRequest = {
   title?: string;
   message: string;
+  cancelLabel?: string;
   confirmLabel?: string;
+  discardLabel?: string;
   onConfirm?: () => void | Promise<void>;
+  onDiscard?: () => void | Promise<void>;
   onCancel?: () => void;
 };

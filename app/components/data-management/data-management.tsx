@@ -131,12 +131,8 @@ export function DataManagement({
   const [selectedTab, setSelectedTab] = useState<WorkspaceDataTab>();
   const activeTab = controlledActiveTab ?? selectedTab ?? (marketRefresh.instrumentCount ? "market" : "import");
   const rootRef = useRef<HTMLElement>(null);
-  const marketScopeToggleRef = useRef<HTMLButtonElement>(null);
-  const [marketScopeExpanded, setMarketScopeExpanded] = useState(false);
   const [historyVisited, setHistoryVisited] = useState(false);
   if (activeTab === "import" && !historyVisited) setHistoryVisited(true);
-
-  if (activeTab !== "market" && marketScopeExpanded) setMarketScopeExpanded(false);
 
   const quality = useRef<QualityTransientState | undefined>(undefined);
   const lastQualityRow = useRef<HTMLElement | null>(null);
@@ -164,14 +160,6 @@ export function DataManagement({
     onTabChange?.(tab);
   }
 
-  function handleMarketScopeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "Escape" || !marketScopeExpanded) return;
-    event.preventDefault();
-    event.stopPropagation();
-    setMarketScopeExpanded(false);
-    marketScopeToggleRef.current?.focus();
-  }
-
   function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -193,7 +181,7 @@ export function DataManagement({
   );
 
   const tabs = (
-    <div className={styles.tabs} role="tablist" aria-label="数据管理分组" onKeyDown={handleTabKeyDown}>
+    <div className="module-tabs" role="tablist" aria-label="数据管理分组" onKeyDown={handleTabKeyDown}>
       {([
         ["market", "行情维护"],
         ["import", "导入与记录"],
@@ -205,32 +193,17 @@ export function DataManagement({
     </div>
   );
 
-  const headerScopeControls = activeTab === "market" && unifiedHeader && scopeControls ? (
-    <div
-      className={styles.marketScopeControls}
-      data-expanded={marketScopeExpanded}
-      onKeyDown={handleMarketScopeKeyDown}
-    >
-      <button
-        ref={marketScopeToggleRef}
-        type="button"
-        className={styles.marketScopeToggle}
-        aria-expanded={marketScopeExpanded}
-        aria-controls="data-market-global-filters"
-        onClick={() => setMarketScopeExpanded(value => !value)}
-      >
-        全局筛选
-      </button>
-      <div id="data-market-global-filters" className={styles.marketScopeFields}>
-        {scopeControls}
-      </div>
-    </div>
-  ) : scopeControls;
+  // Account and currency affect health results only. Market maintenance, import
+  // history, and index actions are deliberately global and must not look scoped.
+  const healthScopeControls = activeTab === "quality" && scopeControls
+    ? <div className={styles.healthScopeFilters}>{scopeControls}</div>
+    : null;
 
   return (
     <section ref={rootRef} className={`data-management${unifiedHeader ? " unified-data-management" : ""}`} aria-label="数据管理">
-      {unifiedHeader ? <UnifiedPageHeader layout="room" className={`data-management-unified-header ${activeTab === "market" ? styles.marketHeader : ""}`} title="数据" description="行情、导入与数据健康" status={activeTab === "market" ? null : <strong>{marketRefresh.instrumentCount} 个已导入标的</strong>} scopeControls={headerScopeControls ?? null} globalTools={globalTools} scopeTools={scopeTools} /> : <>
+      {unifiedHeader ? <UnifiedPageHeader layout="room" className="data-management-unified-header" title="数据" description="行情、导入与数据健康" status={<strong>{marketRefresh.instrumentCount} 个已导入标的</strong>} scopeControls={null} globalTools={globalTools} scopeTools={scopeTools} tabs={tabs} /> : <>
         <header className="data-management-header" aria-label="数据页面头部"><div><h1>数据</h1><p>行情、导入与数据健康</p></div><span className="data-management-scope">{marketRefresh.instrumentCount} 个已导入标的</span></header>
+        {tabs}
       </>}
 
       <div className="data-management-content">
@@ -247,13 +220,13 @@ export function DataManagement({
 
       <div className={styles.workspace}>
         <div className={styles.bar}>
-          {tabs}
           <span className={activeTab === "market" ? styles.marketScope : undefined}>{{
             market: "全部已导入标的 · 不受账户筛选影响",
             import: "全部导入批次 · 不受账户筛选影响",
             quality: "当前账本与账户范围",
             index: "实盘 · 全部账户 · 已导入交易",
           }[activeTab]}</span>
+          {healthScopeControls}
         </div>
         <div role="tabpanel" id={`data-management-panel-${activeTab}`}
           aria-labelledby={`data-management-tab-${activeTab}`}>

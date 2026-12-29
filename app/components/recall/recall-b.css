@@ -241,5 +241,17 @@
   padding: 16px;
   text-align: center;
   strong { max-width: 36em; line-height: 1.6; }
-  .recall-secondary-action { flex: none; width: auto; padding-inline: 16px; }
+  .recall-load-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .recall-secondary-action,
+  .recall-load-actions .recall-return {
+    flex: none;
+    width: auto;
+    min-height: 32px;
+    padding-inline: 16px;
+  }
 }

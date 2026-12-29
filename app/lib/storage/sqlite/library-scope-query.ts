@@ -22,7 +22,8 @@ import type { LibraryScope, LibraryScopeBootstrap, StorageBootstrap } from "../s
 import { RecallEvidenceIndex } from "../../recall/evidence-index";
 import { projectImportHistoryMonthly } from "./execution-evidence";
 import { mapExecutionRow, mapReviewStateRow } from "./row-mappers";
-import { marketCurrency, type InstrumentRepo } from "./instrument-repo";
+import { marketCurrency } from "../market-currency";
+import type { InstrumentRepo } from "./instrument-repo";
 import type { SettingsRepo } from "./settings-repo";
 import type { ReviewRecallRepo } from "./review-recall-repo";
 import type { BrowserMigrationService } from "./browser-migration-service";

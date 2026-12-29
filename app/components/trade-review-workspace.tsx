@@ -474,8 +474,7 @@ export function TradeReviewWorkspace({
       suggestionDecisions, setSuggestionDecisions, episodeReviews, setEpisodeReviews,
     });
   const insights = useWorkspaceInsights({
-    activeView, scopedTradeLibraryEntries,
-    sharedAccountOptions,
+    activeView, directory: libraryDataScope.directory,
     tradeLibraryEntries,
     needsInsightEpisodeContexts: needsTagSuggestions,
     marketDataCandles,
@@ -589,7 +588,7 @@ export function TradeReviewWorkspace({
   const localizeLibraryPage = useWorkspaceMetadata(storage, { localizeVisibleOnly, isScoped, hydrated });
 
   const { selectedMarketHydrated, retryMarketRead } = useWorkspaceMarketReads({
-    holdingResult, currentDisplay, rawImportedInstruments,
+    holdingResult, currentDisplay, rawImportedInstruments, analysisHistoryKey: insights.historyKey,
     selectedImportedInstrument, selectedRawImportedInstrument, selectedEpisode, selectedReplayIdentity,
     timeframe, setTimeframe, importedCursor, setImportedCursor, reviewStates,
     importedReplaySelectionGeneration, importedReplayInteractionGeneration, pendingImportedReplayRestore,
@@ -920,15 +919,22 @@ export function TradeReviewWorkspace({
             insightsPage={insightsPage}
             fallback={<WorkspaceLazyFallback />}
             summary={{
-              scopeControls: workspaceScopeControls,
+              fxSnapshot: fxSnapshot ?? undefined, fxLoading: fxRates.loading,
               globalTools: workspaceGlobalUtilities("insights"),
               scopeTools: workspaceGlobalSearch,
               onImport: () => setActiveView("data", "import"),
-              entries: scopedTradeLibraryEntries,
-              accountOptions: sharedAccountOptions,
+              entries: insights.patternInputs.scopedTradeLibraryEntries,
+              accountOptions: insights.analysis.accountOptions,
               onOpenEpisode: openInsightEpisode,
             }}
             pattern={{
+              historyReadIssue: id => marketStates[id]?.dailyReadIssue,
+              onRetryHistory: ids => {
+                const retry = new Set(ids);
+                for (const id of retry) marketHydrationKeys.current.delete(id);
+                setHydratedMarketIds(current => new Set([...current].filter(id => !retry.has(id))));
+                setMarketReadAttempt(attempt => attempt + 1);
+              },
               suggestions: tagSuggestions,
               suggestionsReady: suggestionsHydrated && reviewsHydrated,
               onConfirmSuggestion: confirmSuggestion,

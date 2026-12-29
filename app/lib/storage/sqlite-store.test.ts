@@ -16,6 +16,7 @@ import { openSqliteDatabase } from "../../../db/sqlite";
 import { SQLITE_MIGRATIONS } from "../../../db/sqlite-schema";
 import type { BrowserStatePayload } from "./sqlite-contracts";
 import { SqliteStore } from "./sqlite-store";
+import { FOUR_MARKET_METADATA, HK_EXPLICIT_METADATA } from "./__fixtures__/market-metadata";
 
 const directories: string[] = [];
 
@@ -165,6 +166,22 @@ describe("A股招商银行 import persistence",()=>{
 });
 
 describe("SqliteStore", () => {
+  it("persists four-market metadata currencies and rereads them without guessing unknown markets", () => {
+    const store = createStore();
+    for (const record of FOUR_MARKET_METADATA) store.putInstrumentMetadata(record);
+    store.mergeTradeData({ instruments: [{ id: "HK:701", symbol: "701", name: "历史原币", market: "HK", currency: "USD" }], executions: [] });
+    store.putInstrumentMetadata(HK_EXPLICIT_METADATA);
+
+    expect(Object.fromEntries(store.getInstruments().map((item) => [item.id, item.currency]))).toEqual({
+      "CN-SH:600000": "CNY", "CN-SZ:000001": "CNY", "HK:700": "HKD", "HK:701": "USD", "US:SPY": "USD",
+    });
+    expect(store.getInstrumentMetadata(FOUR_MARKET_METADATA.map((record) => `${record.market}:${record.symbol}`))).toEqual(
+      expect.arrayContaining(FOUR_MARKET_METADATA.map((record) => expect.objectContaining({ market: record.market, symbol: record.symbol, metadata: expect.objectContaining({ name: record.name }) }))),
+    );
+    expect(store.getInstrumentMetadata(["HK:701"])[0]).toMatchObject({ currency: "USD", metadata: HK_EXPLICIT_METADATA });
+    expect(() => store.putInstrumentMetadata({ ...FOUR_MARKET_METADATA[0], market: "JP" } as unknown as Parameters<SqliteStore["putInstrumentMetadata"]>[0])).toThrow("证券元数据结果无效");
+  });
+
   it("preserves a confirmed account correction when a richer duplicate reimport replaces the row", () => {
     const store = createStore();
     const correction = {

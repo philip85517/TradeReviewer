@@ -1,6 +1,6 @@
 import { executionBoundaryForCursor } from '../replay/recall-replay';
 import type { TradeEpisode } from '../trades/types';
-import { RecallValidationError } from './document';
+import { RecallValidationError } from './validation-primitives';
 import type { RecallDocument, RecallDrawing } from './types';
 
 export type RecallManualEvaluationTag = 'position' | 'entry' | 'analysis';

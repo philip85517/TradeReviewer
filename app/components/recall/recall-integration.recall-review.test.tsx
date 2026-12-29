@@ -8,7 +8,7 @@ import { RecallRepositoryError } from "../../lib/recall/repository";
 import { freezeRecallSnapshotBundle } from "../../lib/recall/retained-bundles";
 import type { RecallDocument, RecallSnapshot } from "../../lib/recall/types";
 import type { NormalizedDrawing } from "../../lib/chart/drawings";
-import type { Candle } from "../../lib/market/types";
+import type { Candle, MarketReadIssue } from "../../lib/market/types";
 import type { TradeEpisode } from "../../lib/trades/types";
 import { NO_REVEALED_EXECUTIONS } from "../../lib/replay/recall-replay";
 import {
@@ -1440,7 +1440,7 @@ it("marks a legacy holding cutoff at the first buy as future when returning to p
 it("distinguishes failed, denied and empty market reads from the end of replay", async () => {
   const repository = repositoryFor(createRecallDocument(episode));
   repository.load.mockResolvedValue(null);
-  const view = (candles: Candle[], daily?: "failed" | "denied") => (
+  const view = (candles: Candle[], daily?: MarketReadIssue) => (
     <RecallWorkspace
       episode={episode} episodes={[episode]} instrument={episode.instrument} instruments={[episode.instrument]}
       timeframeAvailability={{ ...availability, "15m": { enabled: false, reason: "daily only" } }}
@@ -1460,6 +1460,12 @@ it("distinguishes failed, denied and empty market reads from the end of replay",
   rendered.rerender(view([], "denied"));
   expect(screen.getByText("无权限")).toBeInTheDocument();
   expect(next).toHaveAttribute("title", expect.stringContaining("无权限读取行情"));
+  rendered.rerender(view([], "calendar"));
+  expect(screen.getByText("日历待核实")).toBeInTheDocument();
+  expect(document.querySelector(".recall-market-notice")).toHaveTextContent(/交易日历信息不足/);
+  expect(next).toHaveAttribute("title", expect.stringContaining("交易日历信息不足"));
+  expect(screen.queryByRole("button", { name: "重新读取行情" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/检查\/修复数据|请重新读取行情/)).not.toBeInTheDocument();
   rendered.rerender(view([]));
   expect(screen.getByText("暂无行情")).toBeInTheDocument();
   expect(next).toHaveAttribute("title", expect.stringContaining("本地暂无行情数据"));

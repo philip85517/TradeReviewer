@@ -668,6 +668,7 @@ describe("TradeReviewWorkspace", () => {
   beforeEach(async () => {
     chartProbe.enabled = false; chartProbe.candles = [];
     window.localStorage.clear();
+    window.sessionStorage.clear();
     mockRecallRepository.documents.clear();
     mockRecallRepository.saveError = undefined;
     mockRecallRepository.loadDelayMs = 0;
@@ -6383,7 +6384,7 @@ describe("TradeReviewWorkspace", () => {
     expect(options(account())).toEqual(["acct", "all"]);
   });
 
-  it("carries an analysis unknown-to-live scope change into data navigation", async () => {
+  it("retains the health scope after changing analysis filters and keeps global data views unfiltered", async () => {
     const user = userEvent.setup();
     const execution: TradeExecution = {
       ...availabilityExecution({
@@ -6422,6 +6423,8 @@ describe("TradeReviewWorkspace", () => {
 
     await user.click(screen.getByRole("button", { name: "数据" }));
     const management = await screen.findByRole("region", { name: "数据管理" });
+    expect(within(management).queryByRole("combobox", { name: "交易性质" })).toBeNull();
+    await user.click(within(management).getByRole("tab", { name: "数据健康" }));
     expect(within(management).getByRole("combobox", { name: "交易性质" })).toHaveValue("live");
     expect(within(management).getByRole("combobox", { name: "共享账户" })).toHaveValue("all");
   });

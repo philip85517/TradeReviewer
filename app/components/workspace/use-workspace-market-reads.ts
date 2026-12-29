@@ -87,6 +87,7 @@ type UseWorkspaceMarketReadsOptions = {
   acceptedInitial: RefObject<QuoteBatch | undefined>;
   dataTarget?: { instrument: Instrument };
   activeView: WorkspaceView;
+  analysisHistoryKey?: string;
   detailDailyId?: string;
   marketHydrationInFlight: RefObject<Map<string, MarketHydrationInFlight>>;
   marketHydrationKeys: RefObject<Map<string, string>>;
@@ -130,6 +131,7 @@ export function useWorkspaceMarketReads({
   acceptedInitial,
   dataTarget,
   activeView,
+  analysisHistoryKey,
   detailDailyId,
   marketHydrationInFlight,
   marketHydrationKeys,
@@ -337,13 +339,19 @@ export function useWorkspaceMarketReads({
   const historyPriorityId = limitDaily ? dialogDailyId ?? replayDailyId ?? detailDailyId : undefined;
   const retryKey = JSON.stringify(listBatch?.retryIds ?? []);
   const requestedHistory = useMemo(() => {
+    if (activeView === "insights" && analysisHistoryKey !== undefined) {
+      const ids = new Set<string>(JSON.parse(analysisHistoryKey));
+      if (dialogDailyId) ids.add(dialogDailyId);
+      if (detailDailyId) ids.add(detailDailyId);
+      return ids;
+    }
     if (!limitDaily) return undefined;
     const ids = new Set<string>(JSON.parse(retryKey));
     if (detailDailyId) ids.add(detailDailyId);
     if (dialogDailyId) ids.add(dialogDailyId);
     if (replayDailyId) ids.add(replayDailyId);
     return ids;
-  }, [limitDaily, detailDailyId, dialogDailyId, replayDailyId, retryKey]);
+  }, [activeView, analysisHistoryKey, limitDaily, detailDailyId, dialogDailyId, replayDailyId, retryKey]);
 
   const latestRawImportedInstruments = useEffectEvent(() => rawImportedInstruments);
 
@@ -383,7 +391,7 @@ export function useWorkspaceMarketReads({
     let publishedReads = 0;
     // Preserve the first progress update, then coalesce inventory updates so
     // derived workspace views need fewer renders. Always flush the final tail.
-    const batchInventory = activeView === "data" && !historyPriorityId;
+    const batchInventory = (activeView === "data" || activeView === "insights") && !historyPriorityId;
     const publishCompletedReads = (force = false) => {
       if (!active) return;
       const publishThreshold = batchInventory ? (publishedReads === 0 ? 32 : 64) : 1;
@@ -418,7 +426,7 @@ export function useWorkspaceMarketReads({
     );
     const priorityInstrumentId = historyPriorityId ?? selectedHydrationInstrument();
     const selectedSummary = summariesToHydrate.find(summary => summary.instrument.id === priorityInstrumentId);
-    const inventoryRead = activeView === "data" && !requestedHistory && summariesToHydrate.length >= 8 &&
+    const inventoryRead = (activeView === "insights" || (activeView === "data" && !requestedHistory)) && summariesToHydrate.length >= 8 &&
       repository.supportsDailyMarketBatch
       ? createDailyInventoryReader(repository, marketReadScheduler, controller.signal)
       : undefined;

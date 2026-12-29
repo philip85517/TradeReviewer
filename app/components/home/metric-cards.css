@@ -30,7 +30,7 @@
 }
 .hp-metric-cards .hp-metric-cards__trigger:focus-visible { outline: 2px solid #a9c8ff; outline-offset: 2px; }
 /* Header reservation leaves the full 28/34 value line available in every action state. */
-.hp-metric-cards__affordance { position: absolute; right: 8px; top: 10px; padding: 2px 4px; border-radius: 4px; background: #162233; font-size: 12px; line-height: 20px; opacity: 0; transition: opacity 120ms ease, color 120ms ease; }
+.hp-metric-cards__affordance { position: absolute; right: 8px; top: 10px; padding: 2px 4px; border-radius: 4px; background: #162233; font-size: 12px; line-height: 20px; opacity: 1; transition: opacity 120ms ease, color 120ms ease; }
 .hp-metric-cards__trigger:hover .hp-metric-cards__affordance,
 .hp-metric-cards__trigger:focus-visible .hp-metric-cards__affordance,
 .hp-metric-cards__affordance--error { opacity: 1; }

@@ -77,63 +77,14 @@
   justify-content: flex-end;
 }
 
-/* AppShell owns the desktop rail from 1040px. Keep the disclosure in normal flow. */
-.sc-compact-nav {
-  display: none;
-}
+/* AppShell owns the desktop rail from 1040px. Keep one disclosure in narrow flow. */
 @media (width < 1040px) {
-  .sc-compact-nav {
-    display: block;
-    padding-inline: 24px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--line);
-    color: var(--text);
-    font: 600 14px/20px var(--font-ui);
-  }
-  .sc-compact-nav summary,
-  .sc-compact-nav a {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  .sc-compact-nav summary {
-    min-height: 48px;
-    justify-content: space-between;
-    list-style: none;
-  }
-  .sc-compact-nav summary::-webkit-details-marker {
+  .app-shell:has(.room-mobile-nav) > .app-shell-rail {
     display: none;
   }
-  .sc-compact-nav nav {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 98px), 1fr));
-    gap: 4px;
-    padding-block: 4px 12px;
-  }
-  .sc-compact-nav a {
-    justify-content: center;
-    text-decoration: none;
-    color: var(--muted);
-  }
-  .sc-compact-nav a:hover,
-  .sc-compact-nav a[aria-current] {
-    color: var(--text);
-    background: var(--surface-elevated);
-  }
-  .sc-compact-nav a[aria-current] {
-    box-shadow: inset 0 0 0 1px #6ca8ff;
-  }
-  .sc-compact-nav :is(summary, a):focus-visible {
-    outline: 2px solid #9ec8ff;
-    outline-offset: -2px;
-  }
-}
-@media (max-width: 759px) {
-  .sc-compact-nav {
-    padding-inline: 12px;
+  .app-shell:has(.room-mobile-nav) > .app-shell-content {
+    width: auto;
+    margin-left: 0;
   }
 }
 

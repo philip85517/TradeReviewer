@@ -57,9 +57,13 @@ export async function fetchRecallDocument(
 ): Promise<RecallDocument | null> {
   const response = await fetcher(episodeUrl(episodeId), { cache: "no-store" });
   const body = await parseJson(response);
-  if (response.status === 404) return null;
+  // The API uses this explicit error envelope only when the requested round
+  // is known but has no saved recall document. A bare/non-canonical 404 must
+  // remain an error so an upstream failure can never overwrite local work
+  // with a new empty draft.
+  const error = errorBody(body);
+  if (response.status === 404 && error.code === "not-found") return null;
   if (!response.ok) {
-    const error = errorBody(body);
     throw new RecallRepositoryError(
       response.status,
       error.code ?? "storage-request-failed",

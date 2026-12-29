@@ -8,7 +8,7 @@ import {isExecutionBackedIpoAllocation} from '../import/statement-evidence';
 import type {StatementEvent} from '../import/monthly-statement';
 import type {SourceSnapshot} from './source';
 import type {FeeFact} from './contracts';
-import {decimal,validDay,nextDay} from './period';
+import {decimal,validDay,nextDay} from './valuation-primitives';
 import {executionBusinessDay} from './finance';
 
 function executionFee(execution:TradeExecution):string|null {

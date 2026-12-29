@@ -284,7 +284,7 @@ describe("PatternInsights", () => {
     expect(screen.getByRole("region", { name: "收益结构" })).toBeInTheDocument();
     expect(screen.getByText("主口径：已平仓且费用后收益率可用的回合；描述统计不代表因果或交易建议。")).toBeInTheDocument();
     expect(screen.getByText("盈利 / 亏损 / 持平")).toBeInTheDocument();
-    expect(screen.getByText("总胜率（含持平）")).toBeInTheDocument();
+    expect(screen.getByText("有效样本胜率（含持平）")).toBeInTheDocument();
     expect(screen.getByText("收益率分布的可读替代表格")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /收益率分布（零收益线：0%）/ })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "胜率—赔率散点图，含盈亏平衡线" })).toBeInTheDocument();

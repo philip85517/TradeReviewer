@@ -3,6 +3,7 @@
 import { memo, useMemo, type ComponentProps, type RefObject } from "react";
 
 import type { CoverageSegment, DailyCandleRecord } from "../../lib/market/contracts";
+import type { MarketReadIssue } from "../../lib/market/types";
 import type { MarketDataSyncStatus } from "../../lib/market/sync-status";
 import { buildInsightEpisodeFacts } from "../../lib/insights/episode-facts";
 import { buildPatternInsightReport } from "../../lib/insights/insight-engine";
@@ -10,6 +11,7 @@ import type { TagSuggestionRecord } from "../../lib/insights/types";
 import { filterTradeLibraryEntriesByScope, type ReviewSummaryRange } from "../../lib/reviews/review-summary";
 import type { TradeLibraryEntry } from "../../lib/trades/library";
 import { PatternInsights, type Category, type PathDataState } from "../insights/pattern-insights";
+import styles from "../insights/pattern-insights.module.css";
 import type { WorkspaceInsightStrategyReturn } from "./use-workspace-insights";
 
 type PatternInsightsProps = ComponentProps<typeof PatternInsights>;
@@ -39,6 +41,8 @@ export type WorkspaceInsightsPatternsProps = Pick<PatternInsightsProps,
   | "initialOutcomeView"
   | "initialEpisodeGroups"
 > & {
+  historyReadIssue?: (id: string) => MarketReadIssue | undefined;
+  onRetryHistory?: (ids: string[]) => void;
   range: ReviewSummaryRange;
   summaryScope: string;
   scopedTradeLibraryEntries: TradeLibraryEntry[];
@@ -65,6 +69,8 @@ export type WorkspaceInsightsPatternsProps = Pick<PatternInsightsProps,
 
 export const WorkspaceInsightsPatterns = memo(function WorkspaceInsightsPatterns({
   range,
+  historyReadIssue,
+  onRetryHistory,
   summaryScope,
   scopedTradeLibraryEntries,
   marketDataCandles,
@@ -132,20 +138,48 @@ export const WorkspaceInsightsPatterns = memo(function WorkspaceInsightsPatterns
     }));
   }, [analysis.facts, analysis.instrumentIds, analysis.report, hydratedMarketIds, marketDataDailyStatuses]);
 
+  const failed: string[] = [];
+  let denied = 0;
+  let calendar = 0;
+  for (const id of analysis.instrumentIds) {
+    switch (historyReadIssue?.(id)) {
+      case "failed": failed.push(id); break;
+      case "denied": denied++; break;
+      case "calendar": calendar++; break;
+    }
+  }
+  const retrying = failed.some(id => !hydratedMarketIds.has(id));
   return (
-    <PatternInsights
-      {...actions}
-      report={analysis.report}
-      facts={analysis.facts}
-      strategyReturn={strategyReturn}
-      scopedEpisodeIds={analysis.ids}
-      pathDataState={pathDataState}
-      pathDataStateByInsight={pathDataStateByInsight}
-      suggestions={suggestionsReady ? suggestions.filter(suggestion => analysis.ids.has(suggestion.episodeId)) : []}
-      episodeContexts={insightEpisodeContexts}
-      onOpenEpisode={onOpenEpisode}
-      category={category}
-      onCategoryChange={onCategoryChange}
-    />
+    <>
+      {(failed.length > 0 || denied > 0 || calendar > 0) && (
+        <div role="status" className={styles.readIssue}>
+          <span>
+            {failed.length > 0 && `本范围有 ${failed.length} 个标的日线读取失败。`}
+            {denied > 0 && `无权读取 ${denied} 个标的的日线。`}
+            {calendar > 0 && `交易日历信息不足，无法确认 ${calendar} 个标的的日线范围。`}
+            部分交易路径可能不完整。
+          </span>
+          {failed.length > 0 && onRetryHistory && (
+            <button type="button" className="secondary-action" disabled={retrying} onClick={() => onRetryHistory(failed)}>
+              {retrying ? "正在重试…" : "重试读取行情"}
+            </button>
+          )}
+        </div>
+      )}
+      <PatternInsights
+        {...actions}
+        report={analysis.report}
+        facts={analysis.facts}
+        strategyReturn={strategyReturn}
+        scopedEpisodeIds={analysis.ids}
+        pathDataState={pathDataState}
+        pathDataStateByInsight={pathDataStateByInsight}
+        suggestions={suggestionsReady ? suggestions.filter(suggestion => analysis.ids.has(suggestion.episodeId)) : []}
+        episodeContexts={insightEpisodeContexts}
+        onOpenEpisode={onOpenEpisode}
+        category={category}
+        onCategoryChange={onCategoryChange}
+      />
+    </>
   );
 });

@@ -76,6 +76,7 @@ export function LiveFillTable({
   status,
 }: LiveFillTableProps) {
   const priceDescriptionPrefix = useId();
+  const sortDescriptionId = useId();
   const railRef = useRef<HTMLElement>(null);
   const paginationRef = useRef<HTMLElement>(null);
   const paginationFocus = useRef<{ page: number; direction: "previous" | "next" } | undefined>(undefined);
@@ -152,9 +153,13 @@ export function LiveFillTable({
         </div>
         <p className={styles.currencyHint}>报告计价仅影响参考折算，成交价格和费用保留原币。</p>
         <div className={styles.head}>
-          <button type="button" disabled={busy} onClick={onSort}>
+          <button type="button" disabled={busy} onClick={onSort} aria-describedby={sortDescriptionId}
+            title={descending ? "当前按成交日期降序，点击切换为升序" : "当前按成交日期升序，点击切换为降序"}>
             成交日期 {descending ? "↓" : "↑"}
           </button>
+          <span id={sortDescriptionId} hidden>
+            当前按成交日期{descending ? "降序" : "升序"}，点击后切换为{descending ? "升序" : "降序"}
+          </span>
           <span>标的</span><span>代码</span><span>方向</span>
           <span>数量</span><span>价格</span><span>费用</span><span>状态</span>
         </div>

@@ -1,4 +1,4 @@
-import {decimal} from './period';
+import {decimal} from './valuation-primitives';
 
 /** Verified issuer action; projected inventory never rewrites source executions. */
 export const verifiedSplitBoundaries=[{

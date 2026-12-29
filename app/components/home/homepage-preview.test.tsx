@@ -86,7 +86,7 @@ describe('homepage mock journey', () => {
       return { ...view, holdings: { ...view.holdings, rows: [], total: 0, page: 1, pages: 1 } };
     } }} />);
     await screen.findByText('暂无持仓');
-    expect(screen.getAllByTestId('holding-slot')).toHaveLength(8);
+    expect(screen.queryAllByTestId('holding-slot')).toHaveLength(0);
     expect(screen.queryByText('1 / 1')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '上一页' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument();
@@ -121,6 +121,13 @@ describe('homepage mock journey', () => {
     await user.click(screen.getByRole('button', { name: '返回持仓详情' }));
     await user.keyboard('{Escape}');
     await waitFor(() => expect(document.activeElement).toBe(origin));
+  });
+  it('keeps the metric definition entry visible on every card', async () => {
+    render(<HomepagePreview />);
+    await ready();
+    const affordances = screen.getAllByText('口径详情');
+    expect(affordances).toHaveLength(4);
+    expect(affordances.every(node => getComputedStyle(node).opacity === '1')).toBe(true);
   });
   it('keeps committed market and amount on failed switch', async () => {
     const base = createMockSource({ scenario: 'normal' });
@@ -166,12 +173,12 @@ describe('homepage mock journey', () => {
     await screen.findByText('2 / 2');
     await userEvent.type(screen.getByRole('searchbox', { name: '搜索持仓' }), '腾讯');
     await screen.findByText('1 / 1');
-    expect(screen.getAllByTestId('holding-slot')).toHaveLength(8);
+    expect(screen.getAllByTestId('holding-slot')).toHaveLength(1);
   });
   it('keeps empty geometry and disables export', async () => {
     render(<HomepagePreview initialScenario="empty" />);
     expect(await screen.findByText('暂无持仓')).toBeTruthy();
-    expect(screen.getAllByTestId('holding-slot')).toHaveLength(8);
+    expect(screen.queryAllByTestId('holding-slot')).toHaveLength(0);
     expect(screen.getByRole('button', { name: '导出 CSV' })).toBeDisabled();
     expect(screen.queryByText('1 / 1')).toBeNull();
   });

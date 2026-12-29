@@ -132,8 +132,8 @@ describe("library filter option formatting", () => {
     const options = buildLibraryFilterOptions([first, second]);
 
     expect(options.accounts).toEqual([
-      { id: "account-a", label: "共享账户（账户1）" },
-      { id: "account-z", label: "共享账户（账户2）" },
+      { id: "account-a", label: "共享账户（账户L5BZSRN）" },
+      { id: "account-z", label: "共享账户（账户PXKA4V6）" },
     ]);
     expect(options.brokers).toEqual([{ id: "futu", label: "富途" }]);
     expect(options.years).toEqual([{ id: "2026", label: "2026 年" }]);

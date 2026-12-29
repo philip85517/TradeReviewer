@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { executionBoundaryForCursor } from '../replay/recall-replay';
-import { cloneRecallDocument } from './document';
+import { cloneRecallDocument } from './validation-primitives';
 import { planError, planRecord, planString, planTimestamp } from './plans';
 import type { RecallDocument, RecallPhase, RecallDrawing } from './types';
 import type { TradeEpisode } from '../trades/types';

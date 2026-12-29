@@ -31,6 +31,8 @@ export function useRecallPersistence({
   const [formalBaseline, setFormalBaseline] = useState<RecallDocument | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const pendingSaveCountRef = useRef(0);
   const [conflict, setConflict] = useState(false);
   const [draftFailure, setDraftFailure] = useState<string | null>(null);
 
@@ -49,6 +51,10 @@ export function useRecallPersistence({
   const saveBlockedRef = useRef(false);
   const latestSavedDocumentRef = useRef<RecallDocument | null>(null);
   const latestSavedGenerationRef = useRef(-1);
+  const setSavingState = useCallback((next: boolean) => {
+    savingRef.current = next;
+    setSaving(next);
+  }, []);
 
   const markDirty = useCallback(() => {
     draftGenerationRef.current += 1;
@@ -113,6 +119,7 @@ export function useRecallPersistence({
   ) => {
     const candidate = documentToSave ?? draftRef.current;
     if (!candidate || (!dirtyRef.current && !force)) return;
+    pendingSaveCountRef.current += 1;
     const requestGeneration = generation;
     const saveTask = saveQueueRef.current.then(async () => {
       // A debounce callback may outlive the render that scheduled it. If a
@@ -126,7 +133,7 @@ export function useRecallPersistence({
       const queuedCandidate = accepted && accepted.document.revision > candidate.revision
         ? reconcileRecallSaveResponse(candidate, accepted.document, 0, 1).document
         : candidate;
-      if (isCurrentEpisode()) setSaving(true);
+      if (isCurrentEpisode()) setSavingState(true);
       try {
         const saved = await repository.save(queuedCandidate, { expectedRevision: queuedCandidate.revision });
         acceptedQueuedSavesRef.current.set(saved.episodeId, { document: saved, generation: requestGeneration });
@@ -147,12 +154,16 @@ export function useRecallPersistence({
               ? saveError.message : "未收到服务端确认");
         }
       } finally {
-        if (isCurrentEpisode()) setSaving(false);
+        if (isCurrentEpisode()) setSavingState(false);
       }
     });
     saveQueueRef.current = saveTask.then(() => undefined, () => undefined);
-    await saveTask;
-  }, [acknowledgeSave, episodeRef, onSaved, repository, setError]);
+    try {
+      await saveTask;
+    } finally {
+      pendingSaveCountRef.current = Math.max(0, pendingSaveCountRef.current - 1);
+    }
+  }, [acknowledgeSave, episodeRef, onSaved, repository, setError, setSavingState]);
 
   /**
    * Save a snapshot candidate without installing it as the current draft.
@@ -167,11 +178,12 @@ export function useRecallPersistence({
     generation = draftGenerationRef.current,
   ): Promise<RecallDocument | null> => {
     const requestGeneration = generation;
+    pendingSaveCountRef.current += 1;
     const saveTask = saveQueueRef.current.then(async () => {
       const isCurrentEpisode = () => episodeRef.current.id === candidate.episodeId;
       if (!isCurrentEpisode() || requestGeneration !== draftGenerationRef.current) return null;
       if (saveBlockedRef.current) throw new Error("请先处理顶部的保存提示");
-      setSaving(true);
+      setSavingState(true);
       try {
         const saved = await repository.save(candidate, { expectedRevision: candidate.revision });
         acceptedQueuedSavesRef.current.set(saved.episodeId, { document: saved, generation: requestGeneration });
@@ -192,12 +204,32 @@ export function useRecallPersistence({
         }
         throw error;
       } finally {
-        if (isCurrentEpisode()) setSaving(false);
+        if (isCurrentEpisode()) setSavingState(false);
       }
     });
     saveQueueRef.current = saveTask.then(() => undefined, () => undefined);
-    return await saveTask;
-  }, [episodeRef, onSaved, repository]);
+    try {
+      return await saveTask;
+    } finally {
+      pendingSaveCountRef.current = Math.max(0, pendingSaveCountRef.current - 1);
+    }
+  }, [episodeRef, onSaved, repository, setSavingState]);
+
+  const discardLocalDraft = useCallback(() => {
+    if (savingRef.current || pendingSaveCountRef.current > 0) return false;
+    const baseline = latestSavedDocumentRef.current;
+    if (baseline && draftRef.current?.episodeId === baseline.episodeId) {
+      draftRef.current = baseline;
+      setDocument(baseline);
+    }
+    draftGenerationRef.current += 1;
+    dirtyRef.current = false;
+    setDirty(false);
+    setDraftFailure(null);
+    setConflict(false);
+    saveBlockedRef.current = false;
+    return true;
+  }, []);
 
   return {
     document,
@@ -214,7 +246,9 @@ export function useRecallPersistence({
     acceptedQueuedSavesRef,
     saveBlockedRef,
     saving,
-    setSaving,
+    setSaving: setSavingState,
+    savingRef,
+    pendingSaveCountRef,
     conflict,
     setConflict,
     draftFailure,
@@ -225,6 +259,7 @@ export function useRecallPersistence({
     acknowledgeSave,
     saveNow,
     saveTemporary,
+    discardLocalDraft,
   };
 }
 

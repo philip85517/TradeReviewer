@@ -206,7 +206,7 @@ export function createWorkspaceViewActions(options: WorkspaceViewActionsOptions)
       commitActiveView(next, nextDataTab);
       return;
     }
-    void options.recallLeaveGuardRef.current().then(allowed => {
+    void options.recallLeaveGuardRef.current(next === "dashboard" ? labels.home : labels[next]).then(allowed => {
       if (allowed && attempt === options.navigationAttemptRef.current) commitActiveView(next, nextDataTab);
     }).catch(() => options.setNavigationNotice("复盘尚未保存，请重试保存后再离开。"));
   }

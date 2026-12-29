@@ -369,6 +369,7 @@ describe("ReviewSummary", () => {
         next: "确认",
         evidenceEpisodeIds: ["episode-1"],
       }),
+      "",
     );
   });
 
@@ -646,4 +647,30 @@ describe("ReviewSummary", () => {
     expect(client.put).toHaveBeenCalledTimes(1);
   });
 
+});
+
+it("requires explicit comparison before rebasing a draft onto a same-time server revision", async () => {
+  const user = userEvent.setup();
+  const scopeId = "review-scope:v1:account-a:US:live::USD";
+  const old = { ...note(scopeId, "all", "original"), revision: "rev:78297f33-e8e0-4445-8622-3338ec206a6a" };
+  const newer = { ...old, keep: "other", revision: "rev:08c89b26-66fb-4020-aebb-ae4b91dbbca1" };
+  const client = {
+    get: vi.fn().mockResolvedValueOnce(old).mockResolvedValue(newer),
+    put: vi.fn().mockRejectedValueOnce(new StorageHttpError(409, "conflict", "stale")).mockResolvedValue(newer),
+  };
+  render(<ReviewSummary entries={[entry()]} scopeId={scopeId} onScopeChange={vi.fn()} client={client} onOpenEpisode={vi.fn()} />);
+  const field = screen.getByLabelText("保持");
+  await waitFor(() => expect(field).toHaveValue("original"));
+  await user.clear(field);
+  await user.type(field, "mine");
+  const save = screen.getByRole("button", {name:"保存阶段总结"});
+  await user.click(save);
+  expect(client.put).toHaveBeenCalledWith(expect.objectContaining({keep: "mine"}), old.revision);
+  await user.click(await screen.findByRole("button", {name:"核对已保存内容"}));
+  await user.click(await screen.findByText(/^核对已保存内容 ·/));
+  expect(field).toBeDisabled();
+  await user.click(screen.getByRole("button", {name:"已核对，继续编辑草稿"}));
+  expect(field).toHaveValue("mine");
+  await user.click(save);
+  expect(client.put).toHaveBeenLastCalledWith(expect.objectContaining({keep: "mine"}), newer.revision);
 });

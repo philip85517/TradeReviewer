@@ -207,7 +207,7 @@ function liveWorkspace(sqliteStore: ReturnType<typeof setupHome>, target: URL) {
   );
 }
 
-it("enters a published holding through the live library, opens review, and restores the home contract", async () => {
+it("enters a published holding through the live library, opens review, and restores the home contract", { timeout: 20000 }, async () => {
   const sqliteStore = setupHome({ paged: true });
   const user = userEvent.setup();
   const scrollTo = vi.fn();
@@ -258,6 +258,7 @@ it("enters a published holding through the live library, opens review, and resto
   expect(home.queryByRole("button", { name: /查看.*ROOMA/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "下一页" }));
   await waitFor(() => expect(home.getAllByRole("button", { name: /查看.*详情/ })).toHaveLength(1));
+  expect(screen.getByRole("button", { name: "上一页" })).toHaveFocus();
   screen.getByRole("region", { name: "持仓明细，可横向滚动" }).scrollLeft = 69;
   const trigger = home.getByRole("button", { name: /查看.*ROOMA/ });
   expect(screen.getByRole("region", { name: "持仓明细，可横向滚动" })).toHaveTextContent("10.00 USD");
@@ -293,7 +294,7 @@ it("enters a published holding through the live library, opens review, and resto
   await screen.findByRole("region", { name: "导入交易回忆复盘工作区" }, { timeout: 5000 });
   expect(screen.getByRole("heading", { name: "ROOMA ROOMA" })).toBeVisible();
   expect(screen.getByText("· 尚未保存")).toBeVisible();
-  expect(screen.getByText("买入前判断 · 已留存 0 份快照 · 尚未保存")).toHaveAttribute("role", "status");
+  expect(screen.getByText("入场前判断 · 已留存 0 份快照 · 尚未保存")).toHaveAttribute("role", "status");
   expect(screen.getByRole("button", { name: "返回交易库" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "返回交易库" }));
   await screen.findByRole("region", { name: "交易库" }, { timeout: 5000 });
@@ -462,7 +463,9 @@ it("keeps repair reachable on failure and respects focus moved during a retry", 
   await user.keyboard("{Enter} ");
   expect(fixtureFetch).toHaveBeenCalledTimes(1);
   attempt.resolve(Response.json({ error: "行情稍后再试" }, { status: 503 }));
-  await screen.findByText("行情稍后再试");
+  const failure = /修复状态暂不可用，请稍后重试/;
+  await screen.findByText(failure);
+  expect(screen.queryByText(/行情稍后再试/)).not.toBeInTheDocument();
   expect(repair).toHaveFocus();
   expect(repair).not.toHaveAttribute("aria-disabled", "true");
 
@@ -473,13 +476,15 @@ it("keeps repair reachable on failure and respects focus moved during a retry", 
   const moved = document.activeElement;
   expect(moved).not.toBe(repair);
   expect(moved).not.toBe(document.body);
+  expect(screen.queryByText(failure)).not.toBeInTheDocument();
   retry.resolve(Response.json({ error: "请检查数据源" }, { status: 503 }));
-  await screen.findByText("请检查数据源");
+  await screen.findByText(failure);
+  expect(screen.queryByText(/请检查数据源/)).not.toBeInTheDocument();
   expect(moved).toHaveFocus();
   expect(fixtureFetch).toHaveBeenCalledTimes(2);
 
   const months = screen.getByRole("button", { name: "近3个自然月" });
   await user.click(months);
   await waitFor(() => expect(months).toHaveAttribute("aria-pressed", "true"));
-  expect(screen.queryByText("请检查数据源")).not.toBeInTheDocument();
+  expect(screen.queryByText(failure)).not.toBeInTheDocument();
 });

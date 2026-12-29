@@ -187,7 +187,7 @@ describe("LibraryPerformanceSummaryView", () => {
     expect(screen.getByText("1 个标的 · 2 个回合 · 实盘 · 已复盘 1/2")).toBeInTheDocument();
     expect(within(screen.getByRole("article", { name: "已平仓净盈亏" })).getByText("+¥100.00")).toBeInTheDocument();
     expect(within(screen.getByRole("article", { name: "加权收益率（按开仓金额）" })).getByText("+0.10%")).toBeInTheDocument();
-    expect(within(screen.getByRole("article", { name: "胜率" })).getByText("+50.00%")).toBeInTheDocument();
+    expect(within(screen.getByRole("article", { name: "胜率" })).getByText("50.00%")).toBeInTheDocument();
     expect(within(screen.getByRole("article", { name: "复盘进度" })).getByText("1/2")).toBeInTheDocument();
     expect(screen.getByText("净盈亏样本").closest("details")).toHaveTextContent(/净盈亏样本\s*2 个回合/);
     expect(within(screen.getByRole("article", { name: "胜率" })).getByText(/保本/)).toHaveTextContent("保本 1 个回合");

@@ -443,7 +443,7 @@ export function LibraryHeader({ data, state, actions }: LibraryHeaderProps) {
       {!data.statistics && (
         <div className="library-start-review-preview" id={previewId} role="status">
           {data.firstPending
-            ? <>待复盘 {data.pendingCount} 个回合 · {order} · 从 {instrumentPresentation(data.firstPending).primaryName}（{data.firstPending.symbol}）开始</>
+            ? <>待复盘 {data.pendingCount} 个回合 · 复盘队列 · {order} · 从 {instrumentPresentation(data.firstPending).primaryName}（{data.firstPending.symbol}）开始</>
             : "当前筛选没有待复盘回合"}
           {browseState.mode === "queue" && !data.showingFills && " · 只复盘勾选项，请点「加入本次复盘队列」"}
         </div>

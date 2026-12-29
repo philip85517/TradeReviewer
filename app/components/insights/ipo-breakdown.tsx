@@ -86,7 +86,7 @@ function GroupCard({
       </header>
       <dl className={styles.metricGrid} aria-label={`${group.classificationLabel}收益指标`}>
         <Metric label="盈利 / 亏损 / 持平" value={`${outcome.distribution.profitCount} / ${outcome.distribution.lossCount} / ${outcome.distribution.flatCount}`} />
-        <Metric label="总胜率（含持平）" value={display(outcome.metrics.totalWinRate, "%")} />
+        <Metric label="有效样本胜率（含持平）" value={display(outcome.metrics.totalWinRate, "%")} />
         <Metric label="非持平胜率" value={display(outcome.metrics.nonFlatWinRate, "%")} />
         <Metric label="平均盈利" value={display(outcome.metrics.averageProfitPercent, "%")} />
         <Metric label="中位盈利" value={display(outcome.metrics.medianProfitPercent, "%")} />

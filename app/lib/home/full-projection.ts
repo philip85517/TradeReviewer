@@ -5,7 +5,8 @@ import {executionFeeCurrency} from '../trades/types';
 import {roundedOrdinaryRounds} from './full-money';
 import {ordinaryPairingCandidates} from './business-pairing-candidates';
 import {canonicalInstrumentId} from '../instruments/display-name';
-import {createHash} from 'node:crypto';
+import {fullHash} from './full-serialization';
+export {fullCanonical,fullHash} from './full-serialization';
 import type {SourceSnapshot} from './source';
 import type {ReleaseInput,SourceFifoProof} from './contracts';
 import type {BusinessPairingStore,PairingInspection} from './business-pairing-store';
@@ -13,22 +14,6 @@ import {executionBusinessDay} from './finance';
 import {nativePosition} from './finance';
 import {convertNative,decimal} from './period';
 import {FULL_SCHEMA,FULL_MODULES,type FullManifestV1,type FullRound,type FullCatalogItem,type FullSourceCoverage,type FullAllocation} from './full-contracts';
-// Module hashes retain the original localeCompare key order. Cache only the
-// repeated JSON key layout, never a value or a validation result.
-const canonicalKeyLayouts=new Map<string,string[]>();
-export function fullCanonical(v:unknown):string {
- if(Array.isArray(v))return '['+v.map(fullCanonical).join(',')+']';
- if(v&&typeof v==='object'){
-  const object=v as Record<string,unknown>,keys=Object.keys(object).filter(k=>object[k]!==undefined),layout=JSON.stringify(keys);
-  let ordered=canonicalKeyLayouts.get(layout);if(!ordered){ordered=keys.sort((a,b)=>a.localeCompare(b));if(canonicalKeyLayouts.size>=512)canonicalKeyLayouts.clear();canonicalKeyLayouts.set(layout,ordered);}
-  // The dominant flat leaf is an execution content reference. Native JSON
-  // emits these four nonnumeric keys in the same canonical order, byte for byte.
-  if(ordered.length===4&&ordered[0]==='effectiveVersion'&&ordered[1]==='executionId'&&ordered[2]==='rawVersion'&&ordered[3]==='schemaVersion'&&typeof object.effectiveVersion==='string'&&typeof object.executionId==='string'&&typeof object.rawVersion==='string'&&object.schemaVersion===1)return JSON.stringify({effectiveVersion:object.effectiveVersion,executionId:object.executionId,rawVersion:object.rawVersion,schemaVersion:1});
-  return '{'+ordered.map(k=>JSON.stringify(k)+':'+fullCanonical(object[k])).join(',')+'}';
- }
- return JSON.stringify(v);
-}
-export const fullHash=(v:unknown)=>createHash('sha256').update(fullCanonical(v)).digest('hex');
 export type FullCapture={inspections:PairingInspection[];financial:ReturnType<BusinessPairingStore['readAll']>};
 export type FullModules={closeRounds:FullRound[];catalog:FullCatalogItem[];coverage:FullSourceCoverage[];allocations:FullAllocation[];effectiveReview:{positionKey:string;state:'done'|'pending'|'unknown';reasons:string[]}[]};
 export type FullBuild={manifest:FullManifestV1;modules:FullModules};

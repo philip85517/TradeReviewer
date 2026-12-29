@@ -197,10 +197,17 @@
   background: #111f2e;
 }
 
-.oddsPlot svg {
+.oddsCanvas {
+  position: relative;
+  width: min(calc(100% - 48px), 380px, 50vh);
+  aspect-ratio: 1;
+  margin: 24px auto;
+}
+
+.oddsCanvas svg {
   display: block;
   width: 100%;
-  min-height: 170px;
+  height: 100%;
   overflow: visible;
 }
 
@@ -213,23 +220,20 @@
 }
 
 @media (min-width: 1160px) {
-  .marketGroup .oddsPlot {
+  .oddsPlot {
     display: grid;
-    grid-template-columns: 340px minmax(0, 1fr);
+    grid-template-columns: minmax(0, min(40%, 408px)) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
     column-gap: 20px;
+    row-gap: 8px;
     align-items: center;
     padding: 12px 16px;
   }
 
-  .marketGroup .oddsPlot svg {
+  .oddsCanvas {
     grid-area: 1 / 1 / 5 / 2;
-    width: 300px;
-    height: 300px;
-    margin: 20px;
+    margin: 24px auto;
   }
-
-  /* The 100 × 100 viewBox scales 3×. The 20px inset keeps edge points clickable. */
-  .marketGroup .oddsPoint { r: 6px; }
 }
 
 @media (min-width: 1060px) {
@@ -305,6 +309,7 @@
 .oddsPlotGrid {
   stroke: #29425a;
   stroke-width: 0.5;
+  vector-effect: non-scaling-stroke;
 }
 
 .breakEvenLine {
@@ -312,20 +317,34 @@
   stroke: #f0c674;
   stroke-dasharray: 2 2;
   stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
 }
 
-.oddsPoint {
-  fill: #7cd4c6;
-  stroke: #e0ebf7;
-  stroke-width: 1;
+.oddsCanvas .oddsPoint {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: 50%;
   cursor: pointer;
 }
 
-.oddsPoint:focus,
-.oddsPoint:hover {
-  fill: #fff;
-  outline: none;
+.oddsPoint::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 1px solid #e0ebf7;
+  border-radius: 50%;
+  background: #7cd4c6;
 }
+
+.oddsPoint:focus-visible { outline: 2px solid #8bd5ff; }
+.oddsPoint:hover::before { background: #fff; }
 
 .plotNote {
   margin: 6px 0 0;
@@ -609,6 +628,27 @@
   border: 2px solid #c2ddff !important;
   box-shadow: 0 0 0 1px #111a2b;
   cursor: pointer;
+}
+
+.stripViewport {
+  max-height: min(70vh, 720px);
+  margin: 16px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: 1px solid #29425a;
+  border-radius: 7px;
+  background: #0d1a28;
+}
+
+.stripViewport:focus-visible {
+  outline: 2px solid #8bd5ff;
+  outline-offset: 2px;
+}
+
+.stripViewport .stripPlot {
+  min-height: 100%;
+  margin: 0 8px;
 }
 
 .stripGuide {

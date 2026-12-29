@@ -1,3 +1,4 @@
+import { marketCurrency } from "./market-currency";
 /**
  * MIGRATION-ONLY: the sole production reader of the retired browser stores.
  * It serializes the rollback copy for the one-time SQLite migration; normal
@@ -112,11 +113,6 @@ function optionalStrings(value: Record<string, unknown>, fields: readonly string
   return fields.every((field) => value[field] === undefined || typeof value[field] === "string");
 }
 
-function currencyForMarket(market: string) {
-  if (market === "HK") return "HKD";
-  if (market === "US") return "USD";
-  return "CNY";
-}
 
 function instrumentsFrom(
   executions: readonly TradeExecution[],
@@ -146,7 +142,7 @@ function instrumentsFrom(
       symbol: resolved.symbol,
       name: resolved.name,
       market: resolved.market,
-      currency: existing?.currency ?? currencyForMarket(market),
+      currency: existing?.currency ?? marketCurrency(market),
       metadata: resolved,
     });
   }
@@ -161,7 +157,7 @@ function instrumentsFrom(
       symbol,
       name: "名称待行情源补充",
       market,
-      currency: currencyForMarket(market),
+      currency: marketCurrency(market),
     });
   }
   return [...result.values()];

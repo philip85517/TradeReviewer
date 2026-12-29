@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import type { HomeRequest, NativeCurrency, Scenario } from '../display-contract';
 import { EMPTY_FILTERS, type AdditionalFilters, type MockInstrument, type OpenInstrument } from './contracts';
+import { accountLabelParts } from '../../../lib/reviews/compact-account-label';
 
 function trap(event:React.KeyboardEvent<HTMLElement>) {
   if(event.key!=='Tab')return;
@@ -139,7 +140,14 @@ export function HeaderControls({showNativeCurrency=false,request,accounts,accoun
   },[remoteResults,initialSearch,query,searchOpen,composing]);
   const results=onSearch?remoteResults??[]:term?instruments.filter(row=>`${row.name} ${row.code} ${row.exchange}`.toLowerCase().includes(term.toLowerCase())):[];
   const account=accounts.find(a=>a.id===request.accountId)??accounts[0];
-  const compactAccountName=(label:string|undefined)=>label?.replace(/\s·\s尾号(?=\d)/,' · ')??'未知';
+  // Keep the identifying part of a duplicate account visible. The complete
+  // label is still exposed through the focus hint and aria-label; only the descriptive
+  // prefix is allowed to ellipsize in the compact control.
+  const accountLabel=(label:string|undefined)=>{
+    const parts=accountLabelParts(label??'未知');
+    const separator=parts.suffix&&/\s·\s尾号\d+$/u.test(label??'')?' · ':' ';
+    return <span className="hpm-account-label"><span className="hpm-account-prefix">{parts.prefix}</span>{parts.suffix&&<span className="hpm-account-suffix">{separator}{parts.suffix}</span>}</span>;
+  };
   return <>
     <div className="hpm-header-controls">
       <div className="hpm-account" ref={accountRef} onKeyDown={e=>{
@@ -153,8 +161,8 @@ export function HeaderControls({showNativeCurrency=false,request,accounts,accoun
           });
         }
       }}>
-        <button ref={accountButton} type="button" className="hpm-account-trigger" aria-label={`实盘账户 · ${account?.fullLabel??account?.name??'未知'}`} aria-haspopup="listbox" aria-expanded={accountOpen} data-account-full-label={account?.fullLabel??account?.name} onClick={()=>{setAccountOpen(v=>!v);setFiltersOpen(false);}}><span>{compactAccountName(account?.name)}</span><ChevronDown size={16}/></button>
-        {accountOpen&&<div className="hpm-account-options" role="listbox" aria-label="选择实盘账户">{accountOptions.map(a=><button type="button" role="option" aria-selected={request.accountId===a.id} key={a.id} aria-label={a.fullLabel??a.name} data-account-full-label={a.fullLabel??a.name} onClick={()=>{setAccountOpen(false);setFiltersOpen(false);if(pending||request.accountId!==a.id)onChange({accountId:a.id});accountButton.current?.focus();}}><span>{compactAccountName(a.name)}</span>{request.accountId===a.id?<Check size={14}/>:<i/>}</button>)}</div>}
+        <button ref={accountButton} type="button" className="hpm-account-trigger" aria-label={`实盘账户 · ${account?.fullLabel??account?.name??'未知'}`} aria-haspopup="listbox" aria-expanded={accountOpen} data-account-full-label={account?.fullLabel??account?.name} onClick={()=>{setAccountOpen(v=>!v);setFiltersOpen(false);}}>{accountLabel(account?.name)}<ChevronDown size={16}/></button>
+        {accountOpen&&<div className="hpm-account-options" role="listbox" aria-label="选择实盘账户">{accountOptions.map(a=><button type="button" role="option" aria-selected={request.accountId===a.id} key={a.id} aria-label={a.fullLabel??a.name} data-account-full-label={a.fullLabel??a.name} onClick={()=>{setAccountOpen(false);setFiltersOpen(false);if(pending||request.accountId!==a.id)onChange({accountId:a.id});accountButton.current?.focus();}}>{accountLabel(a.name)}{request.accountId===a.id?<Check size={14}/>:<i/>}</button>)}</div>}
       </div>
       <button type="button" className="hpm-icon" ref={searchButton} aria-label="全局标的搜索" onClick={()=>{setSearchOpen(true);onSearchOpenChange?.(true);setFiltersOpen(false);setAccountOpen(false);}}><Search size={18}/></button>
       <div className="hpm-filter-anchor" ref={filterRef} onBlur={e=>{

@@ -1,4 +1,4 @@
-import { cloneRecallDocument, RecallValidationError } from "./document";
+import { cloneRecallDocument, RecallValidationError } from "./validation-primitives";
 import type { RecallDocument, RecallPhase, RecallSnapshot } from "./types";
 
 export const STORYBOARD_PHASES: readonly RecallPhase[] = ["pre-entry", "holding", "post-review"];

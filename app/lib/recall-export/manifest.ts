@@ -15,6 +15,7 @@ import type {
   RecallExportTextEntry,
   RecallExportWarning,
 } from "./types";
+import { formatLastVisibleCandle, formatReplayCursor } from "../recall/replay-clock";
 
 const PNG_SIGNATURE = [
   0x89, 0x50, 0x4e, 0x47,
@@ -453,7 +454,15 @@ function buildMarkdownDocument(
       continue;
     }
     snapshots.forEach((snapshot, index) => {
-      lines.push("", `### 快照 ${pad(index + 1)} · ${snapshot.timeframe}`, "", `![${snapshot.timeframe}](${snapshot.imagePath})`);
+      const sourceSnapshot = document.snapshots.find(candidate => candidate.id === snapshot.id);
+      lines.push(
+        "",
+        `### 快照 ${pad(index + 1)} · ${snapshot.timeframe}`,
+        "",
+        `![${snapshot.timeframe}](${snapshot.imagePath})`,
+        `- 最后可见 K 线：${sourceSnapshot ? markdownText(formatLastVisibleCandle(sourceSnapshot, episode.instrument.market)) : "未知"}`,
+        `- 回放游标（客户端时区）：${sourceSnapshot ? markdownText(formatReplayCursor(sourceSnapshot.cursor)) : "未知"}`,
+      );
       const entries = snapshot.textIds
         .map((key) => textByKey.get(key))
         .filter((entry): entry is RecallExportTextEntry => Boolean(entry && entry.sourceSnapshotId === snapshot.id));
@@ -475,7 +484,13 @@ function buildMarkdownDocument(
   if (globalSnapshots.length > 0) {
     lines.push("", "## 全局总结");
     for (const snapshot of globalSnapshots) {
-      lines.push("", `![全局总结](${snapshot.imagePath})`);
+      const sourceSnapshot = document.snapshots.find(candidate => candidate.id === snapshot.id);
+      lines.push(
+        "",
+        `![全局总结](${snapshot.imagePath})`,
+        `- 最后可见 K 线：${sourceSnapshot ? markdownText(formatLastVisibleCandle(sourceSnapshot, episode.instrument.market)) : "未知"}`,
+        `- 回放游标（客户端时区）：${sourceSnapshot ? markdownText(formatReplayCursor(sourceSnapshot.cursor)) : "未知"}`,
+      );
       const entries = snapshot.textIds
         .map((key) => textByKey.get(key))
         .filter((entry): entry is RecallExportTextEntry => Boolean(entry && entry.sourceSnapshotId === snapshot.id));
@@ -485,7 +500,15 @@ function buildMarkdownDocument(
   const unassigned = grouped.get("unassigned") ?? [];
   if (unassigned.length > 0) {
     lines.push("", "## 待分配快照");
-    for (const snapshot of unassigned) lines.push("", `![${snapshot.timeframe}](${snapshot.imagePath})`);
+    for (const snapshot of unassigned) {
+      const sourceSnapshot = document.snapshots.find(candidate => candidate.id === snapshot.id);
+      lines.push(
+        "",
+        `![${snapshot.timeframe}](${snapshot.imagePath})`,
+        `- 最后可见 K 线：${sourceSnapshot ? markdownText(formatLastVisibleCandle(sourceSnapshot, episode.instrument.market)) : "未知"}`,
+        `- 回放游标（客户端时区）：${sourceSnapshot ? markdownText(formatReplayCursor(sourceSnapshot.cursor)) : "未知"}`,
+      );
+    }
   }
 
   return `${lines.join("\n")}\n`;

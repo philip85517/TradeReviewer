@@ -1,4 +1,5 @@
 import { render, waitFor, cleanup, fireEvent, act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { type ChartHandle, buildReplayChartMarkers, createChartObservationSlot, chartTickLabel, createExecutionMarkerPrimitive, ReplayChart } from "./replay-chart";
 import { createRef, startTransition, Suspense, type ComponentProps } from "react";
@@ -968,11 +969,12 @@ it('fits plan prices explicitly without changing time window or reading future c
  rerender(<ReplayChart {...props} planPriceLines={[]}/>);
  expect(queryByRole('button',{name:'显示计划价格'})).toBeNull();
 });
-it('drag shares plan callback, pauses interaction and cancellation restores original price', async()=>{
+it('drag shares plan callback, Escape cancels before release, and click/Enter remain editable', async()=>{
  vi.stubGlobal('ResizeObserver',class{constructor(private callback:()=>void){}observe(){this.callback();}disconnect(){}});
  vi.spyOn(HTMLElement.prototype,'clientHeight','get').mockReturnValue(400);
  vi.spyOn(HTMLElement.prototype,'clientWidth','get').mockReturnValue(800);
  vi.stubGlobal('PointerEvent',MouseEvent);
+ const user = userEvent.setup();
  const change=vi.fn(),pause=vi.fn(),select=vi.fn();
  const props:ComponentProps<typeof ReplayChart>={candles:[{time:'2026-01-01T00:00:00Z',open:56,high:57,low:55,close:56,volume:1}],executions:[],cursor:'2026-01-01T00:00:00Z',averageCost:0,drawings:[],activeTool:'cursor',episodeId:'drag-plan',plannedRiskAmount:undefined,selectedDrawingId:null,currency:'USD',onSelectDrawing:()=>{},onCommand:()=>{},settings:{version:1,showGrid:true,showVolume:true,showExecutions:true,showAverageCost:true,colorScheme:'blue-orange'},planPriceLines:[{id:'entry',price:68,title:'计划入场'}],planLinesEditable:true,onPlanPriceChange:change,onPlanInteractionStart:pause,onPlanPriceSelect:select};
  const {getByRole}=render(<ReplayChart {...props}/>);
@@ -980,11 +982,17 @@ it('drag shares plan callback, pauses interaction and cancellation restores orig
  fireEvent.pointerDown(button,{clientY:68});fireEvent.pointerMove(button,{clientY:72});
  expect(pause).toHaveBeenCalledOnce();expect(change).not.toHaveBeenCalled();
  expect(button).toHaveTextContent("72");
- fireEvent.pointerCancel(button);expect(change).not.toHaveBeenCalled();
+ fireEvent.keyDown(button,{key:'Escape'});fireEvent.pointerUp(button);
+ expect(change).not.toHaveBeenCalled();
+ expect(select).not.toHaveBeenCalled();
  expect(button).toHaveTextContent("68");
+ fireEvent.click(button,{detail:1});expect(select).not.toHaveBeenCalled();
+ button.focus(); await user.keyboard('{Enter}');expect(select).toHaveBeenCalledExactlyOnceWith('entry');
+ await user.keyboard(' ');expect(select).toHaveBeenCalledTimes(2);
+ fireEvent.pointerDown(button,{clientY:68});fireEvent.pointerUp(button);fireEvent.click(button,{detail:1});
+ expect(select).toHaveBeenCalledTimes(3);
  fireEvent.pointerDown(button,{clientY:68});fireEvent.pointerMove(button,{clientY:72});
  fireEvent.pointerUp(button);expect(change).toHaveBeenCalledExactlyOnceWith('entry','72');
- fireEvent.click(button);expect(select).toHaveBeenCalledWith('entry');
  vi.restoreAllMocks();
 });
 

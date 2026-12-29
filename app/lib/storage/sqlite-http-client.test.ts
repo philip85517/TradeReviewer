@@ -248,3 +248,29 @@ it('reads an explicit library scope, forwards abort and rejects mismatched respo
  fetcher.mockResolvedValue(json({scope:{...scope,accountId:'different'}}));
  await expect(createSqliteHttpClient(fetcher).getLibraryScope(scope)).rejects.toThrow();
 });
+
+it("reads a daily market batch and omits missing response items", async () => {
+  const controller = new AbortController();
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ items: [
+    { id: "HK:700", startDate: "2025-01-01", endDate: "2025-01-31", candles: [{ tradingDate: "2025-01-02" }], coverage: [] },
+  ] }));
+  const items = [
+    { id: "US:AAPL", startDate: "2025-01-01", endDate: "2025-01-31" },
+    { id: "HK:700", startDate: "2025-01-01", endDate: "2025-01-31" },
+  ];
+  const result = await createSqliteHttpClient(fetcher).getDailyMarketBatch!(items, controller.signal);
+  expect(result).toEqual(new Map([["HK:700", { candles: [{ tradingDate: "2025-01-02" }], coverage: [] }]]));
+  expect(fetcher).toHaveBeenCalledWith("/api/storage/market-data", {
+    method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ items: [items[1], items[0]] }), signal: controller.signal,
+  });
+});
+
+it("rejects a daily batch item whose id or range does not match the request", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ items: [
+    { id: "HK:700", startDate: "2025-02-01", endDate: "2025-02-28", candles: [], coverage: [] },
+  ] }));
+  await expect(createSqliteHttpClient(fetcher).getDailyMarketBatch!([
+    { id: "HK:700", startDate: "2025-01-01", endDate: "2025-01-31" },
+  ])).rejects.toEqual(new StorageHttpError(200, "invalid-response", "Mismatched daily market batch item"));
+});

@@ -146,6 +146,8 @@ type Props = {
   timeframe: Timeframe;
   onTimeframeChange: (timeframe: Timeframe) => void;
   onOpenInReview: (instrumentId: string, episodeId: string, queueIds: string[], candidateIds: string[]) => void;
+  /** Workspace navigation performs revision checks before selecting a detail. */
+  deferReviewSelection?: boolean;
   onImport?: () => void;
   onInspectData?: (instrumentId: string, accountId: string) => void;
   onRefreshMarketData?: (instrumentId: string) => void;
@@ -225,6 +227,7 @@ export function TradeLibrary({
   timeframe,
   onTimeframeChange,
   onOpenInReview,
+  deferReviewSelection = false,
   onImport,
   onSaveReview,
   onInspectData,
@@ -561,12 +564,11 @@ export function TradeLibrary({
     () => browseRows.filter(row => reviewState(row.item) === "pending"),
     [browseRows],
   );
-  const filteredPending = directory?.pending.filter(row => !fillRange
-    ? true
-    : filteredFillEpisodeIds?.includes(row.episodeId) ?? false);
-  const pendingCount = directory
-    ? (showingFills && fillRange ? filteredPending?.length ?? 0 : directory.pending.length)
-    : pendingBrowseRows.length;
+  const filteredPending = fillRange
+    ? directory?.pending.filter(row => directoryFillCandidateIds?.has(row.episodeId))
+    : directory?.pending;
+  const pendingCount = (filteredPending ?? pendingBrowseRows).length;
+  const firstPending = directory ? filteredPending?.[0]?.instrument : pendingBrowseRows[0]?.entry.instrument;
   const stockCount = directory?.stocks.length ?? filteredEntries.length;
   const roundCount = directory?.ordered.length ?? browseRows.length;
   const effectiveSort = isLibraryPerformanceSort(sort) && !performanceSortAvailability.allowed
@@ -709,8 +711,7 @@ export function TradeLibrary({
       browseState,
       directoryFillCandidateIds,
       showingFills,
-      fillRange,
-      filteredFillEpisodeIds,
+      firstDirectoryPending: filteredPending?.[0],
       browseRows,
       pendingBrowseRows,
       queueRows,
@@ -726,6 +727,7 @@ export function TradeLibrary({
       updateBrowseState,
       setQueueNotice,
       runAfterDirectory,
+      deferSelection: deferReviewSelection,
     },
   });
 
@@ -862,6 +864,7 @@ export function TradeLibrary({
     showingFills,
     statistics: Boolean(statistics),
     pendingCount,
+    firstPending,
     hasImportedEntries,
     directoryMounted: Boolean(directory),
     sharedScope,

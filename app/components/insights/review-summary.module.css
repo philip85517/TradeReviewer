@@ -2,6 +2,19 @@
 .metrics strong[data-tone="negative"] { color: var(--market-down, #ef5350); }
 .metrics strong[data-tone="unknown"] { color: var(--muted); }
 
+.metricContext {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.sampleExplanation {
+  margin: 6px 0 14px;
+  max-width: 860px;
+  line-height: 1.55;
+}
+
 @media (min-width: 1160px) {
   [role="tabpanel"] .metrics > article {
     min-width: 0;
@@ -70,6 +83,63 @@
 .feedback[data-feedback="success"] { color: #65d9bb; }
 .feedback[data-feedback="error"] { color: #ff8592; }
 
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 16px;
+  font-size: 12px;
+}
+
+.feedback {
+  min-width: 0;
+  min-height: 40px;
+  flex: 1 1 220px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.saveButton {
+  min-width: 134px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.evidenceRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px 20px;
+  max-width: 660px;
+  min-width: 0;
+  margin: 12px 0;
+}
+
+.evidenceRow > .evidenceLabel {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.evidenceLabel > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 20px;
+}
+
+.evidenceButton {
+  flex: 0 0 auto;
+  min-width: 96px;
+  white-space: nowrap;
+}
+
 @media (max-width: 620px) {
   .notes input { min-height: 44px; }
 }
@@ -89,6 +159,7 @@
   }
 
   .feedback {
+    flex: initial;
     min-width: 0;
     color: var(--muted);
     line-height: 20px;
@@ -100,4 +171,14 @@
     justify-content: center;
     white-space: nowrap;
   }
+}
+
+@media (max-width: 620px) {
+  .evidenceRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: flex-start;
+    gap: 10px 12px;
+  }
+  .evidenceRow > .evidenceLabel { align-items: flex-start; }
+  .evidenceButton { min-width: 92px; }
 }

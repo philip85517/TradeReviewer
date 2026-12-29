@@ -101,7 +101,6 @@ import {
 import {
   REPLAY_MOVING_AVERAGES,
   replayMovingAverageData,
-  replayMovingAverageLatest,
 } from "./replay-chart-indicators";
 
 export { buildReplayChartMarkers, createChartObservationSlot } from "./replay-chart-observation";
@@ -236,13 +235,20 @@ export function ReplayChart({
 }: Props) {
   const planHitControls = useRef(new Map<string, HTMLButtonElement>());
   const planDrag = useRef<{ id: string; pointerId: number; price?: string } | null>(null);
+  const suppressPlanClick = useRef(false);
   const [planPreview, setPlanPreview] = useState<{ id: string; price: number } | null>(null);
   // Drag previews are visual only. The draft and snapshots must never receive
   // a transient price, even when the pointer rests longer than autosave.
   const plottedPlanLines = useMemo(() => planPreview
     ? planPriceLines?.map(line => line.id === planPreview.id ? { ...line, price: planPreview.price } : line)
     : planPriceLines, [planPreview, planPriceLines]);
-  const cancelPlanDrag = useCallback(() => {
+  const cancelPlanDrag = useCallback((suppressClick = false) => {
+    if (suppressClick) suppressPlanClick.current = true;
+    const drag = planDrag.current;
+    if (drag) {
+      const control = planHitControls.current.get(drag.id);
+      if (control?.hasPointerCapture?.(drag.pointerId)) control.releasePointerCapture(drag.pointerId);
+    }
     planDrag.current = null;
     setPlanPreview(null);
   }, []);
@@ -335,7 +341,6 @@ export function ReplayChart({
   }, [chartReady]);
   const [coordinateVersion, setCoordinateVersion] = useState(0);
   const [geometry, setGeometry] = useState<ReplayChartGeometry | undefined>();
-  const maLatest = useMemo(() => showMA ? replayMovingAverageLatest(validCandles(candles)) : null, [candles, showMA]);
   const scheduleCoordinateProbe = useReplayChartCoordinateProbe(
     { chart: chartRef, series: seriesRef, appliedValidCandles: appliedValidCandlesRef, chartSize: chartSizeRef },
     planPriceLines,
@@ -473,6 +478,9 @@ export function ReplayChart({
   const { observation, candleSignature, mappingSignature } = prepared;
   const validChartCandles = observation.valid();
   const validCandleData = observation.data();
+  const movingAverageData = useMemo(() => showMA
+    ? REPLAY_MOVING_AVERAGES.map(period => replayMovingAverageData(validChartCandles, period))
+    : [], [showMA, validChartCandles]);
   // Replay advances in completed candles only. A fill in an unfinished or
   // missing session belongs in the facts strip, never in an invented time slot.
   const replayRoom = density !== undefined;
@@ -483,11 +491,11 @@ export function ReplayChart({
     const periods = REPLAY_MOVING_AVERAGES;
     for (let index = 0; index < periods.length; index += 1) {
       movingAverageSeriesRef.current[index]?.setData(
-        showMA ? replayMovingAverageData(validChartCandles, periods[index]) : [],
+        showMA ? movingAverageData[index] : [],
       );
     }
     setCoordinateVersion(version => version + 1);
-  }, [chartReady, candleSignature, showMA, validChartCandles]);
+  }, [chartReady, candleSignature, movingAverageData, showMA]);
   // Location can still be requested while execution markers are hidden.
   // Observe the selected row separately from the visible-marker generation.
   const locateExecution = locateRequest ? executions.find(item => item.id === locateRequest.executionId) : undefined;
@@ -510,6 +518,7 @@ export function ReplayChart({
     const mapped = new Set(observation.mapped().map(row => row.executionId));
     return markers.filter(marker => !marker.executionIds || marker.executionIds.every(id => mapped.has(id)));
   }, [observation, executions, highlightedExecutionId, positionToken, settings.showExecutions, replayRoom]);
+  const hasVisiblePlanPriceLines = validPlanPriceLines(plottedPlanLines).length > 0;
   const focusRangeSignature = focusRange
     ? `${focusRange.start}\u0001${focusRange.end}`
     : "";
@@ -684,11 +693,11 @@ export function ReplayChart({
     const display = replayRoom ? markerData.map(marker =>
       (fullHistory && marker.executionIds) || labels.some(item => item.marker === marker) ? { ...marker, text: "" } : marker
     ) : markerData;
-    markerPrimitive.setOwnedMarkers(display, avoidMarkerCandleOverlap, labels);
+    markerPrimitive.setOwnedMarkers(display, avoidMarkerCandleOverlap, labels, hasVisiblePlanPriceLines);
     setExecutionCandidates([]);
   // Keep every data-effect dependency so markers are reinstalled after setData.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chartReady, requestLogicalRange, prepared.valueToken, positionToken, settings.showExecutions, highlightedExecutionId, viewportKey, avoidMarkerCandleOverlap, fullHistory, replayRoom]);
+  }, [chartReady, requestLogicalRange, prepared.valueToken, positionToken, settings.showExecutions, highlightedExecutionId, viewportKey, avoidMarkerCandleOverlap, fullHistory, replayRoom, hasVisiblePlanPriceLines]);
 
   useEffect(() => {
     const scale = chartRef.current?.timeScale();
@@ -1133,30 +1142,10 @@ export function ReplayChart({
           <ChevronsUpDown size={14} aria-hidden="true" />适应全部
         </button>
       )}
-      <CrosshairHud ref={crosshairHudRef} currentCandle={candles.at(-1)}
-        market={quoteMarket} series={quoteMarket ? candles : undefined} timeframe={timeframe}
-        colors={quoteMarket ? replayChartColors(settings.colorScheme) : undefined} />
-      {showMA && maLatest && (
-        <div
-          className="chart-ma-legend"
-          aria-label="移动平均线"
-          style={{
-            position: "absolute", left: 16, top: 34, zIndex: 5, display: "flex",
-            gap: 10, fontSize: 11, lineHeight: "18px", pointerEvents: "none",
-            color: "#C9D5E6", fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {REPLAY_MOVING_AVERAGES.map((period, index) => {
-            const colors = ["#e4ac55", "#5899ef", "#a47bd5"] as const;
-            const value = maLatest[period];
-            return (
-              <span key={period} style={{ color: colors[index] }}>
-                MA{period} {value === undefined ? "—" : formatPrice(value)}
-              </span>
-            );
-          })}
-        </div>
-      )}
+      <CrosshairHud ref={crosshairHudRef} currentCandle={validChartCandles.at(-1)}
+        market={quoteMarket} series={validChartCandles} timeframe={timeframe}
+        colors={quoteMarket ? replayChartColors(settings.colorScheme) : undefined} showMA={showMA}
+        movingAverageData={movingAverageData} />
       <div ref={containerRef} className="lightweight-chart" />
       {candidateRows.length > 0 && (
         <div role="dialog" aria-label={candidateRows.length === 1 ? "成交明细" : "选择成交"} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeDetails(); } }} style={{ position: "absolute", left: 56, top: 40, zIndex: 12, padding: 12, background: "#162233", border: "1px solid #40566D", borderRadius: 6, maxWidth: "calc(100% - 120px)", maxHeight: "65%", overflowY: "auto" }}>
@@ -1199,9 +1188,25 @@ export function ReplayChart({
               minHeight: 36, touchAction: "none", whiteSpace: "nowrap",
               cursor: planLinesEditable ? "ns-resize" : "pointer",
             }}
-            onClick={() => onPlanPriceSelect?.(line.id)}
+            onClick={event => {
+              // Escape cancels the drag, but the browser may still dispatch a
+              // click for the pointer release. Consume only that pending click;
+              // a later mouse/keyboard activation remains a normal edit.
+              if (suppressPlanClick.current) {
+                suppressPlanClick.current = false;
+                if (event.detail === 0) {
+                  onPlanPriceSelect?.(line.id);
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
+              onPlanPriceSelect?.(line.id);
+            }}
             onPointerDown={event => {
               event.stopPropagation();
+              suppressPlanClick.current = false;
               if (!planLinesEditable || !onPlanPriceChange) return;
               onPlanInteractionStart?.();
               planDrag.current = { id: line.id, pointerId: event.pointerId };
@@ -1233,11 +1238,12 @@ export function ReplayChart({
               event.stopPropagation();
               cancelPlanDrag();
             }}
-            onLostPointerCapture={cancelPlanDrag}
+            onLostPointerCapture={() => cancelPlanDrag()}
             onKeyDown={event => {
               if (event.key === "Escape" && planDrag.current) {
+                event.preventDefault();
                 event.stopPropagation();
-                cancelPlanDrag();
+                cancelPlanDrag(true);
               }
             }}>
             <span>{line.title} {line.price}</span>

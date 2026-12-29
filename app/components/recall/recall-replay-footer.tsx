@@ -13,6 +13,8 @@ import type { PositionLedgerSnapshot } from "../../lib/replay/position-ledger";
 import { executionFeeCurrency, type Instrument, type TradeEpisode, type TradeExecution } from "../../lib/trades/types";
 import { executionLabel, fee, formatMarketCursor, money, snapshotMarketTime, snapshotOwnerLabel } from "./recall-format";
 import { RecallStoryboard } from "./recall-storyboard";
+import { marketZoneLabel } from "../../lib/market/format-market-time";
+import { formatReplayCursor, replayClientZoneLabel } from "../../lib/recall/replay-clock";
 import { currentDecisionExecution } from "./recall-working-graph";
 import type { CompletionAction, RecallCompletionStatus } from "./use-recall-completion";
 import "./recall-b-footer.css";
@@ -387,12 +389,20 @@ export function RecallReplayFooter({ playback, panels, observation, records }: R
                   const index = visibleSnapshots.indexOf(snapshot);
                   const owner = snapshotOwnerLabel(document.decisions, snapshot.decisionId);
                   const time = snapshotMarketTime(snapshot, instrument.market);
-                  const cutoff = snapshot.candles.length ? `行情至 ${time.split(" · ")[0]}` : time;
+                  const cutoff = snapshot.candles.length
+                    ? `最后可见 K 线 ${marketZoneLabel(instrument.market)} ${time.split(" · ")[0]}`
+                    : time;
+                  const replayClock = `回放游标 ${replayClientZoneLabel()} ${formatReplayCursor(snapshot.cursor).split(" (")[0]}`;
                   const cutoffId = `recall-snapshot-time-${index}`;
                   return <li key={snapshot.id}>
-                    <button type="button" aria-label={`查看第 ${index + 1} 张快照并编辑，${owner}`} aria-describedby={cutoffId} onClick={() => { setSavedOpen(false); editSnapshot(snapshot); }} title={`编辑${owner}快照`}>
+                    <button type="button" aria-label={`查看第 ${index + 1} 张快照并编辑，${owner}`} aria-describedby={`${cutoffId} ${cutoffId}-cursor`} onClick={() => { setSavedOpen(false); editSnapshot(snapshot); }} title={`编辑${owner}快照`}>
                       <picture><img src={snapshot.imageDataUrl} alt="" loading="lazy" width={48} height={42} /></picture>
-                      <span><strong>{owner}</strong><small>{snapshotTitle(snapshot, index, preEntryLabel)}</small><small id={cutoffId} title={time}>{cutoff}</small></span>
+                      <span>
+                        <strong>{owner}</strong>
+                        <small>{snapshotTitle(snapshot, index, preEntryLabel)}</small>
+                        <small className="saved-clock" id={cutoffId} title={time}>{cutoff}</small>
+                        <small className="saved-clock" id={`${cutoffId}-cursor`}>{replayClock}</small>
+                      </span>
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
                     <button className="saved-delete" type="button" disabled={historyMode} aria-label={`删除第 ${index + 1} 张快照`}

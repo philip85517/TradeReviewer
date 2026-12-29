@@ -27,6 +27,7 @@ import type { TradeEpisode } from "../../lib/trades/types";
 import { formalContentKey } from "../recall/recall-draft";
 import { createRecallPptxManifest, recallPptxGlobalChoices } from "../../lib/recall-export/pptx-manifest";
 import { createRecallPptxBlob } from "../../lib/recall-export/pptx";
+import { formatLastVisibleCandle, formatReplayCursor } from "../../lib/recall/replay-clock";
 
 export type RecallExportDialogProps = {
   document: RecallDocument;
@@ -388,7 +389,7 @@ export function RecallExportDialog({
                     /> : <p role="alert">找不到对应的留存原图，已停止把文件名当作图源依据。</p>}
                     <div>
                         <p className="recall-export-snapshot-summary">
-                          <strong>{label}</strong> · {retained?.phase ? phaseLabels[retained.phase] : "未记录阶段"} · 行情截止 {retained ? formatSourceDate(retained.cursor) : "未知"}
+                          <strong>{label}</strong> · {retained?.phase ? phaseLabels[retained.phase] : "未记录阶段"} · 最后可见 K 线 {retained ? formatLastVisibleCandle(retained, episode.instrument.market) : "未知"} · 回放游标 {retained ? formatReplayCursor(retained.cursor) : "未知"}
                           {retained ? ` · 该原图留存 ${retained.drawings.length} 条画线` : ""}
                         </p>
                       <details className="recall-export-snapshot-details">
@@ -396,7 +397,8 @@ export function RecallExportDialog({
                         <dl>
                           <div><dt>快照 ID</dt><dd>{retained?.id ?? snapshot.id}</dd></div>
                           <div><dt>留存时间</dt><dd>{retained ? formatSourceDate(retained.createdAt) : "未知"}</dd></div>
-                          <div><dt>行情截止</dt><dd>{retained ? formatSourceDate(retained.cursor) : "未知"}</dd></div>
+                          <div><dt>最后可见 K 线</dt><dd>{retained ? formatLastVisibleCandle(retained, episode.instrument.market) : "未知"}</dd></div>
+                          <div><dt>回放游标（客户端时区）</dt><dd>{retained ? formatReplayCursor(retained.cursor) : "未知"}</dd></div>
                           <div><dt>成交截止</dt><dd>{retained ? formatExecutionCutoff(retained.executionCursor, episode) : "未知"}</dd></div>
                           <div><dt>阶段</dt><dd>{retained?.phase ? phaseLabels[retained.phase] : "未记录阶段"}</dd></div>
                           <div><dt>留存画线</dt><dd>{retained?.drawings.length ?? "未知"} 条（仅统计该原图）</dd></div>

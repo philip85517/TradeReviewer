@@ -62,6 +62,7 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
   const requestId = useRef(0);
   const failedPair = useRef<number | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const skipPop = useRef(false);
   const update = useCallback((next: State) => {
     if (!next.pending && next.returningIdentity) next = { ...next, returningIdentity: undefined };
     stateRef.current = next;
@@ -110,30 +111,73 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
       && (target.query.market === 'all' || target.query.market === practice.instrument.market)
       ? { market: practice.instrument.market, account: practice.account } : undefined;
     update({ ...stateRef.current, returningIdentity, desiredLocation: target, detail: null, pairs: null, detailStatus: 'idle', detailError: null, pairPending: false, pairError: null, pending: true, error: '', listReadError: null, confirmedImportReadFailure: false });
+    // Keep the address bar aligned with the user's pending mode/filter. A
+    // pushed entry is removed again on failure so a failed transition does
+    // not leave a duplicate applied entry in the back stack.
+    let pushedHistory = false;
+    // Only the list/statistics mode transition gets optimistic URL history.
+    // Query/search/pagination changes retain their existing commit-on-success
+    // behavior and therefore stay outside this fix's scope.
+    const modeTransition = intent !== 'initial' && intent !== 'pop' &&
+      (typeof window !== 'undefined'
+        ? Boolean(target.statistics) !== Boolean(decodePreviewLocation(window.location.search).statistics)
+        : Boolean(target.statistics) !== Boolean(stateRef.current.appliedLocation.statistics));
+    if (typeof window !== 'undefined' && modeTransition) {
+      const targetSearch = new URL(locationUrl(target), window.location.origin).search;
+      if (intent === 'push' && window.location.search !== targetSearch) {
+        write(target, 'push');
+        pushedHistory = true;
+      } else {
+        write(target, 'replace');
+      }
+    }
     try {
       const { from, to } = target.query;
       const previous = stateRef.current;
       // Metric and member-page changes stay on the snapshot already displayed.
-      const reuse = target.statistics && target.query === previous.appliedLocation.query &&
-        previous.options && target.statistics !== previous.appliedLocation.statistics && !failedTarget.current && intent !== 'initial';
-      const options = reuse && previous.options ? previous.options : await port.readOptions({ mode: 'simulation', from, to }, { signal: abort.signal });
+      // A list return from statistics can use the same options only when the
+      // statistics report confirms that it was built from that snapshot.
+      const selectionTransition = target.statistics !== previous.appliedLocation.statistics;
+      const reuse = target.query === previous.appliedLocation.query &&
+        previous.options && selectionTransition && !failedTarget.current &&
+        ((Boolean(target.statistics) && intent !== 'initial') ||
+          (!target.statistics && Boolean(previous.appliedLocation.statistics) && intent === 'push' &&
+            previous.statistics?.snapshotVersion === previous.options.snapshotVersion));
+      let options = reuse && previous.options ? previous.options : await port.readOptions({ mode: 'simulation', from, to }, { signal: abort.signal });
       if (!active()) return;
-      const market = target.query.market === 'all' || options.markets.some(item => item.id === target.query.market) ? target.query.market : 'all';
-      const accountId = target.query.accountId === 'all' || options.accounts.some(item => item.id === target.query.accountId) ? target.query.accountId : 'all';
-      const notice = market !== target.query.market || accountId !== target.query.accountId ? '未知市场或账户已重置为全部' : '';
-      const useDefaults = intent === 'initial' && window.location.pathname === '/trades' && !new URLSearchParams(window.location.search).has('from') && !new URLSearchParams(window.location.search).has('to');
-      const query = { ...target.query, ...(useDefaults ? { from: options.defaultScope.from, to: options.defaultScope.to } : {}), market, accountId };
-      const context = { signal: abort.signal, snapshotVersion: options.snapshotVersion };
-      const statistics = target.statistics && port.readStatistics
-        ? await port.readStatistics(query, target.statistics, context) : undefined;
-      const page = statistics ? null : await port.readPracticePage(query, context);
-      if (!active()) return;
-      if ((statistics ?? page)?.snapshotVersion !== options.snapshotVersion) throw new LibraryReadError('contract', '列表快照不匹配', false);
+      const loadResult = async (currentOptions: LibraryOptions) => {
+        const market = target.query.market === 'all' || currentOptions.markets.some(item => item.id === target.query.market) ? target.query.market : 'all';
+        const accountId = target.query.accountId === 'all' || currentOptions.accounts.some(item => item.id === target.query.accountId) ? target.query.accountId : 'all';
+        const notice = market !== target.query.market || accountId !== target.query.accountId ? '未知市场或账户已重置为全部' : '';
+        const useDefaults = intent === 'initial' && window.location.pathname === '/trades' && !new URLSearchParams(window.location.search).has('from') && !new URLSearchParams(window.location.search).has('to');
+        const query = { ...target.query, ...(useDefaults ? { from: currentOptions.defaultScope.from, to: currentOptions.defaultScope.to } : {}), market, accountId };
+        const context = { signal: abort.signal, snapshotVersion: currentOptions.snapshotVersion };
+        const statistics = target.statistics && port.readStatistics
+          ? await port.readStatistics(query, target.statistics, context) : undefined;
+        const page = statistics ? null : await port.readPracticePage(query, context);
+        if (!active()) return null;
+        if ((statistics ?? page)?.snapshotVersion !== currentOptions.snapshotVersion) throw new LibraryReadError('contract', '列表快照不匹配', false);
+        return { query, statistics, page, notice };
+      };
+      let loaded;
+      try {
+        loaded = await loadResult(options);
+      } catch (error) {
+        if (!reuse || !(error instanceof LibraryReadError) || error.code !== 'version-expired') throw error;
+        if (!active()) return;
+        options = await port.readOptions({ mode: 'simulation', from, to }, { signal: abort.signal });
+        if (!active()) return;
+        loaded = await loadResult(options);
+      }
+      if (!loaded) return;
+      const { query, statistics, page, notice } = loaded;
       failedTarget.current = null;
       const applied = { ...target, query: page?.query ?? query, statistics: statistics?.selection };
       if (typeof window !== 'undefined') {
         const targetSearch = new URL(locationUrl(applied), window.location.origin).search;
-        if (intent === 'push') write(applied, window.location.search === targetSearch ? 'replace' : 'push');
+        // The pending push already owns the current history entry. Replace it
+        // after options/page normalization instead of pushing a second entry.
+        if (intent === 'push') write(applied, pushedHistory || window.location.search === targetSearch ? 'replace' : 'push');
         else if (intent !== 'pop' || window.location.search !== targetSearch) write(applied, 'replace');
         rememberAppliedMode();
       }
@@ -141,7 +185,17 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
     } catch (error) {
       if (!active()) return;
       failedTarget.current = { target, intent, afterImport };
-      if (intent === 'pop' && (stateRef.current.page || stateRef.current.statistics)) write(stateRef.current.appliedLocation, 'replace');
+      if (stateRef.current.page || stateRef.current.statistics) {
+        if (pushedHistory) {
+          // Restore the visible URL immediately, then remove the failed
+          // pushed entry. The pop is consumed without starting another read.
+          write(stateRef.current.appliedLocation, 'replace');
+          skipPop.current = true;
+          window.history.back();
+        } else if (intent === 'pop' || intent === 'replace') {
+          write(stateRef.current.appliedLocation, 'replace');
+        }
+      }
       const reason = error instanceof Error ? error.message : String(error);
       update({ ...stateRef.current, pending: false, listReadError: asError(error), confirmedImportReadFailure: afterImport, error: `${(stateRef.current.page || stateRef.current.statistics) ? '新范围未应用：' : ''}${reason}` });
     }
@@ -154,6 +208,7 @@ export function useSimulationLibrary(port: LibraryReadPort, initialLocation?: Pr
     let restoreTimer: ReturnType<typeof setTimeout> | undefined;
     let popDuringRestore = false;
     const onPop = () => {
+      if (skipPop.current) { skipPop.current = false; return; }
       if (hidden || restoreTimer !== undefined) { popDuringRestore = true; return; }
       const next = decodePreviewLocation(window.location.search);
       if (next.scenario === initial.scenario) { if (!beforePopRef.current?.()) void run(next, 'pop'); }

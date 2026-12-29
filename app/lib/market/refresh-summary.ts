@@ -26,6 +26,7 @@ export type GlobalMarketRefreshSummary = {
   unfinishedDetails: GlobalMarketRefreshUnfinishedDetail[];
   /** Instruments classified as partially usable by the durable job snapshot. */
   partialInstrumentIds: string[];
+  partialDetails: GlobalMarketRefreshPartialDetail[];
   retryableInstrumentIds: string[];
   failureDetails: GlobalMarketRefreshFailureDetail[];
   /** True when the numbers came from saved per-instrument jobs. */
@@ -46,6 +47,14 @@ export type GlobalMarketRefreshFailureDetail = {
   symbol: string;
   market: string;
   /** Last attempt recorded by the durable per-instrument job. */
+  requestedAt: string;
+  intervals: GlobalMarketRefreshFailureInterval[];
+};
+
+export type GlobalMarketRefreshPartialDetail = {
+  instrumentId: string;
+  symbol: string;
+  market: string;
   requestedAt: string;
   intervals: GlobalMarketRefreshFailureInterval[];
 };
@@ -146,6 +155,7 @@ export function summarizeGlobalMarketRefresh(
     unfinishedInstrumentIds: [],
     unfinishedDetails: [],
     partialInstrumentIds: [],
+    partialDetails: [],
     retryableInstrumentIds: [],
     failureDetails: [],
     restored: false,
@@ -304,6 +314,26 @@ function failureDetail(job: MarketDataJob): GlobalMarketRefreshFailureDetail {
   };
 }
 
+function partialDetail(job: MarketDataJob): GlobalMarketRefreshPartialDetail {
+  return {
+    instrumentId: job.instrumentId,
+    symbol: job.symbol,
+    market: job.market,
+    requestedAt: job.requestedAt,
+    intervals: job.intervals
+      .filter((interval) => PARTIAL_STATUSES.has(interval.status))
+      .map((interval) => ({
+        interval: interval.interval,
+        status: interval.status,
+        reason: intervalReason(job, interval),
+        ...(interval.coverageStart
+          ? { coverageStart: interval.coverageStart }
+          : {}),
+        ...(interval.coverageEnd ? { coverageEnd: interval.coverageEnd } : {}),
+      })),
+  };
+}
+
 /** Builds a visible detail row when a worker failed before it could persist a terminal job. */
 export function failureDetailForReason(input: {
   instrumentId: string;
@@ -370,6 +400,7 @@ export function summarizePersistedMarketDataJobs(
   let failed = 0;
   const retryableJobs: MarketDataJob[] = [];
   const partialInstrumentIds: string[] = [];
+  const partialDetails: GlobalMarketRefreshPartialDetail[] = [];
   const unfinishedItems: Array<{
     item: GlobalMarketRefreshInventoryItem;
     job?: MarketDataJob;
@@ -385,6 +416,7 @@ export function summarizePersistedMarketDataJobs(
     else if (category === "partial") {
       partial += 1;
       partialInstrumentIds.push(item.instrumentId);
+      partialDetails.push(partialDetail(job));
     }
     else if (category === "failed") failed += 1;
     if (isRetryableJob(job)) retryableJobs.push(job);
@@ -410,6 +442,7 @@ export function summarizePersistedMarketDataJobs(
     unfinishedInstrumentIds,
     unfinishedDetails,
     partialInstrumentIds,
+    partialDetails,
     retryableInstrumentIds,
     failureDetails: retryableJobs.map(failureDetail),
     restored: true,

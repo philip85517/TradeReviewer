@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ReviewSummaryNote } from "../../lib/reviews/review-summary";
 import type { ReviewSummaryClient } from "../../lib/storage/review-summary-client";
+import { StorageHttpError } from "../../lib/storage/sqlite-http-client";
 import type { TradeLibraryEntry } from "../../lib/trades/library";
-import { ReviewSummary, initialReviewSummaryFilters, type ReviewSummaryDrafts } from "./review-summary";
+import { ReviewSummary, initialReviewSummaryFilters, type ReviewSummaryDrafts, type ReviewSummaryReturnState } from "./review-summary";
 
 afterEach(cleanup);
 
@@ -30,6 +31,8 @@ it("keeps net P&L signs and tones in sync with displayed cents and distinguishes
   const view = render(summary("1234567890123456.78"));
   expect(view.getByText("净盈亏（原币）")).toBeInTheDocument();
   expect(view.getByText("费用（原币）")).toBeInTheDocument();
+  expect(view.getByText("有效收益样本 1/1")).toBeInTheDocument();
+  expect(view.getByText("USD 原币 · 有效收益样本 1/1")).toBeInTheDocument();
   expect(await view.findByText("+US$1,234,567,890,123,456.78")).toHaveAttribute("data-tone", "positive");
   view.rerender(summary("-1.23"));
   expect(view.getByText("-US$1.23")).toHaveAttribute("data-tone", "negative");
@@ -185,7 +188,7 @@ describe("ReviewSummary", () => {
       screen.getByRole("tab", { name: "阶段总结" }).id,
     );
     expect(screen.getByText("复盘覆盖")).toBeInTheDocument();
-    expect(screen.getByTestId("pattern-child")).not.toBeVisible();
+    expect(screen.queryByTestId("pattern-child")).not.toBeInTheDocument();
 
     await user.selectOptions(
       screen.getByRole("combobox", { name: "总结日期范围" }),
@@ -348,7 +351,10 @@ describe("ReviewSummary", () => {
     await user.type(screen.getByRole("textbox", { name: "修正" }), "追价");
     await user.type(screen.getByRole("textbox", { name: "下期重点" }), "确认");
     await user.click(
-      screen.getByRole("checkbox", { name: "作为总结证据 1：Alpha · 2026-09-01" }),
+      screen.getByText("总结证据（0）"),
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: "作为总结证据 1：Alpha（AAA） · 2026/9/1" }),
     );
     await user.click(screen.getByRole("button", { name: "保存阶段总结" }));
 
@@ -365,6 +371,89 @@ describe("ReviewSummary", () => {
       }),
     );
   });
+
+  it("keeps same-name evidence rows distinct by symbol, date, and screen-reader name", async () => {
+    const user = userEvent.setup();
+    const second = entry();
+    second.groupId = "US:BBB|live";
+    second.instrument = { ...second.instrument, id: "US:BBB", symbol: "BBB", name: "Alpha" };
+    second.episodes = second.episodes.map((item) => ({
+      ...item,
+      episode: { ...item.episode, id: "episode-2", instrument: second.instrument },
+    }));
+
+    render(
+      <ReviewSummary
+        entries={[entry(), second]}
+        scopeId="review-scope:v1:account-a:US:live::USD"
+        onScopeChange={vi.fn()}
+        client={{ get: vi.fn().mockResolvedValue(undefined), put: vi.fn() }}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByText("总结证据（0）"));
+    const checkboxes = screen.getAllByRole("checkbox", { name: /作为总结证据/ });
+    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "作为总结证据 1：Alpha（BBB） · 2026/9/1",
+      "作为总结证据 2：Alpha（AAA） · 2026/9/1",
+    ]);
+    const actions = screen.getAllByRole("button", { name: /查看回合 Alpha/ });
+    expect(actions).toHaveLength(2);
+    expect(actions.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "查看回合 Alpha（BBB） · 2026/9/1",
+      "查看回合 Alpha（AAA） · 2026/9/1",
+    ]);
+  });
+
+  it("defers collapsed evidence rows and hidden pattern recalculation without losing selection", async () => {
+    const user = userEvent.setup();
+    const renderPatterns = vi.fn((range: { id: string }) => <div data-testid="pattern-child">模式范围：{range.id}</div>);
+    const client: ReviewSummaryClient = {
+      get: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn(async (value) => value),
+    };
+    const onOpenEpisode = vi.fn();
+    render(
+      <ReviewSummary
+        entries={[entry()]}
+        scopeId="review-scope:v1:account-a:US:live::USD"
+        onScopeChange={vi.fn()}
+        client={client}
+        onOpenEpisode={onOpenEpisode}
+        today="2026-09-10"
+      >
+        {renderPatterns}
+      </ReviewSummary>,
+    );
+
+    await waitFor(() => expect(screen.getByLabelText("保持")).toBeEnabled());
+    expect(renderPatterns).not.toHaveBeenCalled();
+    expect(screen.queryByRole("checkbox", { name: /作为总结证据/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByText("总结证据（0）"));
+    const evidence = screen.getByRole("checkbox", { name: "作为总结证据 1：Alpha（AAA） · 2026/9/1" });
+    expect(screen.getByRole("button", { name: "查看回合 Alpha（AAA） · 2026/9/1" })).toBeInTheDocument();
+    await user.click(evidence);
+    await user.click(screen.getByText("总结证据（1）"));
+    expect(screen.queryByRole("checkbox", { name: /作为总结证据/ })).not.toBeInTheDocument();
+    await user.click(screen.getByText("总结证据（1）"));
+    expect(screen.getByRole("checkbox", { name: "作为总结证据 1：Alpha（AAA） · 2026/9/1" })).toBeChecked();
+
+    await user.click(screen.getByRole("tab", { name: "模式分析" }));
+    expect(renderPatterns).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("tab", { name: "阶段总结" }));
+    await user.selectOptions(screen.getByLabelText("总结日期范围"), "last-30");
+    expect(renderPatterns).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("tab", { name: "模式分析" }));
+    expect(renderPatterns).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("pattern-child")).toHaveTextContent("custom:2026-08-12:2026-09-10");
+    await user.click(screen.getByRole("tab", { name: "阶段总结" }));
+    await user.click(screen.getByRole("button", { name: "查看回合 Alpha（AAA） · 2026/9/1" }));
+    expect(onOpenEpisode).toHaveBeenCalledWith("US:AAA", "episode-1");
+  });
+
   it("requires a successful read before editing or saving, and supports retry", async () => {
     const user = userEvent.setup();
     const client = { get: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined), put: vi.fn(async (value: ReviewSummaryNote) => value) };
@@ -424,7 +513,7 @@ describe("ReviewSummary", () => {
     await user.click(saveButton);
 
     const failure = await screen.findByRole("alert");
-    expect(failure).toHaveTextContent("保存失败：记录已更新或本机存储不可用");
+    expect(failure).toHaveTextContent("保存失败：结果未确认，草稿暂留本页");
     expect(saveButton).toHaveFocus();
     expect(saveButton).toHaveAttribute("aria-disabled", "false");
 
@@ -432,6 +521,35 @@ describe("ReviewSummary", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("阶段总结已保存"));
     expect(saveButton).toHaveFocus();
     expect(client.put).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [new StorageHttpError(409, "conflict", "newer record exists"), "已有新版，草稿暂留本页"],
+    [new StorageHttpError(503, "storage-unavailable", "service unavailable"), "服务暂不可用，草稿暂留本页"],
+    [new TypeError("Failed to fetch"), "无法连接服务，草稿暂留本页"],
+    [new StorageHttpError(200, "invalid-response", "invalid"), "结果未确认，草稿暂留本页"],
+  ])("explains save failure %s without discarding the draft", async (error, expected) => {
+    const user = userEvent.setup();
+    const client: ReviewSummaryClient = {
+      get: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn().mockRejectedValue(error),
+    };
+    render(
+      <ReviewSummary
+        entries={[entry()]}
+        scopeId="review-scope:v1:account-a:US:live::USD"
+        onScopeChange={vi.fn()}
+        client={client}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+
+    const opinion = await screen.findByRole("textbox", { name: "一句话判断（可选）" });
+    await user.type(opinion, "未提交判断");
+    await user.click(screen.getByRole("button", { name: "保存阶段总结" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+    expect(opinion).toHaveValue("未提交判断");
   });
 
   it("keeps unsaved observations across evidence navigation and summary remount", async () => {
@@ -451,13 +569,53 @@ describe("ReviewSummary", () => {
     await waitFor(()=>expect(screen.getByLabelText("保持")).toBeEnabled());
     await user.type(screen.getByLabelText("保持"),"离开后保留草稿");
     await user.click(screen.getByText("总结证据（0）"));
-    await user.click(screen.getByRole("button",{name:"查看回合"}));
+    await user.click(screen.getByRole("button",{name:"查看回合 Alpha（AAA） · 2026/9/1"}));
     expect(screen.queryByLabelText("保持")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button",{name:"返回总结"}));
     expect(screen.getByLabelText("保持")).toHaveValue("离开后保留草稿");
     expect(screen.getByLabelText("总结日期范围")).toHaveValue("custom");
     expect(screen.getByLabelText("开始日期")).toHaveValue("2026-09-01");
     expect(screen.getByLabelText("结束日期")).toHaveValue("2026-09-10");
+  });
+
+  it("restores the exact evidence row, open disclosure, and focus after returning", async () => {
+    const user = userEvent.setup();
+    const scopeId = "review-scope:v1:account-a:US:live::USD";
+    const client = { get: vi.fn().mockResolvedValue(undefined), put: vi.fn(async (value: ReviewSummaryNote) => value) };
+    function Host() {
+      const [show, setShow] = useState(true);
+      const [summaryReturn, setSummaryReturn] = useState<ReviewSummaryReturnState | null>(null);
+      return (
+        <>
+          <button type="button" onClick={() => setShow(true)}>返回分析</button>
+          {show && (
+            <ReviewSummary
+              today="2026-09-10"
+              entries={[entry()]}
+              scopeId={scopeId}
+              onScopeChange={vi.fn()}
+              client={client}
+              onOpenEpisode={() => setShow(false)}
+              onBeforeOpenEpisode={setSummaryReturn}
+              summaryReturn={summaryReturn}
+              onSummaryReturnConsumed={() => setSummaryReturn(null)}
+            />
+          )}
+        </>
+      );
+    }
+
+    render(<Host />);
+    await waitFor(() => expect(screen.getByLabelText("保持")).toBeEnabled());
+    await user.click(screen.getByText("总结证据（0）"));
+    const target = screen.getByRole("button", { name: "查看回合 Alpha（AAA） · 2026/9/1" });
+    await user.click(target);
+    expect(screen.queryByRole("button", { name: "查看回合 Alpha（AAA） · 2026/9/1" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "返回分析" }));
+    const restored = await screen.findByRole("button", { name: "查看回合 Alpha（AAA） · 2026/9/1" });
+    expect(restored).toHaveFocus();
+    expect(screen.getByText("总结证据（0）").closest("details")).toHaveAttribute("open");
   });
 
   it("does not overwrite a remounted draft when an earlier save resolves", async () => {

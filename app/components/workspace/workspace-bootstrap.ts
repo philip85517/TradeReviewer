@@ -590,6 +590,7 @@ export function runWorkspaceBootstrapEffect(input: WorkspaceBootstrapInput): () 
                 failed: savedRefreshSummary.failed,
                 retryable: savedRefreshSummary.retryable,
                 partialInstrumentIds: savedRefreshSummary.partialInstrumentIds,
+                partialDetails: savedRefreshSummary.partialDetails,
                 retryableInstrumentIds: savedRefreshSummary.retryableInstrumentIds,
                 failureDetails: savedRefreshSummary.failureDetails,
                 unfinishedInstrumentIds: savedRefreshSummary.unfinishedInstrumentIds,

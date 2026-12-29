@@ -29,6 +29,7 @@ type PatternProps = Pick<PatternInsightsProps,
   | "onRejectSuggestion"
   | "onRevokeSuggestion"
   | "initialOutcomeView"
+  | "initialEpisodeGroups"
 > & {
   suggestions: ReturnType<typeof useWorkspaceInsights>["patternInputs"]["suggestionDecisions"];
   suggestionsReady: boolean;
@@ -62,13 +63,13 @@ export function WorkspaceInsightsPage({
           insightEpisodeContexts={insights.insightEpisodeContexts}
           onOpenEpisode={summary.onOpenEpisode}
           initialOutcomeView={pattern.initialOutcomeView ?? "overall"}
+          initialEpisodeGroups={pattern.initialEpisodeGroups}
           category={insights.patternCategory}
           onCategoryChange={insights.setPatternCategory}
           onConfirmSuggestion={pattern.onConfirmSuggestion}
           onEditSuggestion={pattern.onEditSuggestion}
           onRejectSuggestion={pattern.onRejectSuggestion}
           onRevokeSuggestion={pattern.onRevokeSuggestion}
-          fallback={fallback}
         />
       </Suspense>
     );
@@ -87,6 +88,9 @@ export function WorkspaceInsightsPage({
           scopeId={insights.summaryScope}
           onScopeChange={insights.setRequestedSummaryScope}
           client={insights.summaryClient}
+          onBeforeOpenEpisode={insights.captureSummaryReturn}
+          summaryReturn={insights.summaryReturn}
+          onSummaryReturnConsumed={insights.consumeSummaryReturn}
         >
           {renderScopedInsights}
         </LazyReviewSummary>

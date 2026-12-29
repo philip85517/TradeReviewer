@@ -24,6 +24,7 @@ export type MarketDataDetails = {
 type Props = {
   open: boolean;
   cutoffLabel?: string;
+  replayCursorLabel?: string;
   details: MarketDataDetails[];
   onClose: () => void;
   onRefresh?: () => void;
@@ -53,6 +54,7 @@ function coverageLabel(detail: MarketDataDetails) {
 export function MarketDataPopover({
   open,
   cutoffLabel,
+  replayCursorLabel,
   details,
   onClose,
   onRefresh,
@@ -122,7 +124,8 @@ export function MarketDataPopover({
           </span>
         ) : null}
       </div>
-      {cutoffLabel && <p>行情截止 {cutoffLabel}</p>}
+      {cutoffLabel && <p>最后可见 K 线 {cutoffLabel}</p>}
+      {replayCursorLabel && <p>回放游标（客户端时区） {replayCursorLabel}</p>}
       {visibleDetails.map((detail) => {
         const coverage = coverageLabel(detail);
         return (

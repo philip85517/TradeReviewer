@@ -1,0 +1,145 @@
+.marketBreakdown {
+  display: grid;
+  gap: 14px;
+}
+
+.marketHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid #2f4d65;
+  border-radius: 12px;
+  background: rgba(14, 28, 42, 0.96);
+}
+
+.marketHeader h2,
+.groupHeader h3 {
+  margin: 3px 0 4px;
+}
+
+.marketHeader h2 {
+  font-size: 16px;
+}
+
+.marketHeader p,
+.groupDescription,
+.groupBasis,
+.groupStatus {
+  margin: 0;
+  color: #aebed1;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.scopeSummary {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 3px;
+  min-width: 150px;
+  padding: 9px 11px;
+  border: 1px solid #29425a;
+  border-radius: 8px;
+  background: #111f2e;
+  color: #c1d4e9;
+  font-size: 12px;
+  text-align: right;
+}
+
+.scopeSummary strong {
+  color: #7cd4c6;
+  font-size: 13px;
+}
+
+.scopeSummary span {
+  color: #8fa5bd;
+}
+
+.marketGroups {
+  display: grid;
+  gap: 14px;
+}
+
+.marketGroup {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid #29425a;
+  border-radius: 11px;
+  background: rgba(17, 31, 46, 0.92);
+}
+
+.marketGroup[data-market-priority="true"] {
+  border-color: #4c9f9a;
+  box-shadow: inset 3px 0 0 #61c7b6;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 6px;
+}
+
+.groupHeader h3 {
+  color: #e0ebf7;
+  font-size: 15px;
+}
+
+.groupHeader > div:first-child {
+  min-width: 0;
+}
+
+.groupMarker {
+  display: inline-block;
+  color: #7cd4c6;
+  font-size: 11px;
+  letter-spacing: .02em;
+}
+
+.groupMeta {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  flex: 0 0 auto;
+  color: #c1d4e9;
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.groupMeta small {
+  color: #8fa5bd;
+  font-size: 11px;
+}
+
+.groupDescription {
+  margin-top: 2px;
+}
+
+.groupBasis,
+.groupStatus {
+  margin-top: 5px;
+}
+
+.groupStatus {
+  color: #d8b76b;
+}
+
+@media (max-width: 640px) {
+  .marketHeader,
+  .groupHeader {
+    display: grid;
+  }
+
+  .scopeSummary,
+  .groupMeta {
+    justify-items: start;
+    text-align: left;
+  }
+
+  .marketGroup {
+    padding: 12px;
+  }
+}

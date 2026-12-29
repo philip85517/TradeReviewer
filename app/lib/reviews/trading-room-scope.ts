@@ -618,13 +618,14 @@ export type BuildTradingRoomModelOptions = {
   targetCurrency?: RoomTargetCurrency;
 };
 
-export function buildTradingRoomModel(
+/** Project the scoped rows without computing category and portfolio totals. */
+export function buildTradingRoomRows(
   input: readonly DashboardRow[] | readonly TradeLibraryEntry[],
-  options: BuildTradingRoomModelOptions,
-): TradingRoomModel {
+  options: Pick<BuildTradingRoomModelOptions, "scope" | "instrumentMetadata">,
+): TradingRoomRow[] {
   const metadata = normalizeRoomMetadata(options.instrumentMetadata);
   const selectedRows = filterRoomRows(input, options.scope, { instrumentMetadata: metadata });
-  const roomRows: TradingRoomRow[] = selectedRows.map(row => {
+  return selectedRows.map(row => {
     const projection = classifyTradingRoomAsset(row.item.episode.instrument, metadata.get(rowInstrumentId(row)));
     const trusted = dashboardRowIsTrustedClosed(row) ? row.item.metrics.netPnl : null;
     return {
@@ -638,6 +639,13 @@ export function buildTradingRoomModel(
       assetReason: projection.reason,
     };
   });
+}
+
+export function buildTradingRoomModel(
+  input: readonly DashboardRow[] | readonly TradeLibraryEntry[],
+  options: BuildTradingRoomModelOptions,
+): TradingRoomModel {
+  const roomRows = buildTradingRoomRows(input, options);
   const order: Array<Exclude<RoomAssetCategory, "all">> = ["a-share-stock", "us-stock", "hk-stock", "unknown"];
   const categories = order
     .map(id => roomRows.filter(row => row.assetCategory === id))

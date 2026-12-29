@@ -239,6 +239,53 @@ function buildStrip(facts: InsightEpisodeFact[]) {
   };
 }
 
+function buildNetPnlContribution(facts: InsightEpisodeFact[]) {
+  const currencies = new Set(facts.map((fact) => fact.currency).filter(Boolean));
+  const singleCurrency = currencies.size === 1 ? [...currencies][0] ?? null : null;
+  const total = singleCurrency === null
+    ? null
+    : facts.reduce((sum, fact) => sum.plus(fact.netPnl), new Decimal(0));
+  const totalsByCurrency = new Map<string, Decimal>();
+  const factsByCurrency = new Map<string, InsightEpisodeFact[]>();
+  for (const fact of facts) {
+    if (!fact.currency) continue;
+    totalsByCurrency.set(
+      fact.currency,
+      (totalsByCurrency.get(fact.currency) ?? new Decimal(0)).plus(fact.netPnl),
+    );
+    const group = factsByCurrency.get(fact.currency) ?? [];
+    group.push(fact);
+    factsByCurrency.set(fact.currency, group);
+  }
+  return {
+    numeratorLabel: "回合净盈亏",
+    denominatorLabel: "当前范围全部可用净盈亏合计",
+    currency: singleCurrency,
+    totalNetPnl: total?.toString() ?? "",
+    points: facts.map((fact) => ({
+      episodeId: fact.episodeId,
+      netPnl: fact.netPnl,
+      sharePercent: total && !total.isZero()
+        ? new Decimal(fact.netPnl).div(total).times(100).toString()
+        : null,
+    })),
+    groups: [...factsByCurrency].map(([currency, groupFacts]) => {
+      const groupTotal = totalsByCurrency.get(currency)!;
+      return {
+        currency,
+        totalNetPnl: groupTotal.toString(),
+        points: groupFacts.map((fact) => ({
+          episodeId: fact.episodeId,
+          netPnl: fact.netPnl,
+          sharePercent: groupTotal.isZero()
+            ? null
+            : new Decimal(fact.netPnl).div(groupTotal).times(100).toString(),
+        })),
+      };
+    }),
+  };
+}
+
 export function buildOutcomeStructureReport(
   inputFacts: InsightEpisodeFact[],
   upstreamExclusions: InsightEpisodeExclusion[],
@@ -309,6 +356,7 @@ export function buildOutcomeStructureReport(
           ? "100"
           : new Decimal(0).minus(minimum).div(maximum.minus(minimum)).times(100).toString()
     : null;
+  const netPnlContribution = buildNetPnlContribution(facts);
   return {
     metricBasis: "return-percent",
     sampleCount: facts.length,
@@ -350,27 +398,7 @@ export function buildOutcomeStructureReport(
       bins: buildHistogram(facts, histogramDomain),
     },
     strip: buildStrip(facts),
-    netPnlContribution: {
-      numeratorLabel: "回合净盈亏",
-      denominatorLabel: "当前范围全部可用净盈亏合计",
-      currency: (() => { const currencies = new Set(facts.map(fact => fact.currency).filter(Boolean)); return currencies.size === 1 ? [...currencies][0] ?? null : null; })(),
-      totalNetPnl: (() => { const currencies = new Set(facts.map(fact => fact.currency).filter(Boolean)); return currencies.size === 1 ? facts.reduce((sum, fact) => sum.plus(fact.netPnl), new Decimal(0)).toString() : ""; })(),
-      points: facts.map((fact) => ({
-        episodeId: fact.episodeId,
-        netPnl: fact.netPnl,
-        sharePercent: (() => {
-          const currencies = new Set(facts.map(item => item.currency).filter(Boolean));
-          if (currencies.size !== 1) return null;
-          const total = facts.reduce((sum, item) => sum.plus(item.netPnl), new Decimal(0));
-          return total.isZero() ? null : new Decimal(fact.netPnl).div(total).times(100).toString();
-        })(),
-      })),
-      groups: [...new Set(facts.map(fact => fact.currency).filter((currency): currency is string => Boolean(currency)))].map(currency => {
-        const groupFacts = facts.filter(fact => fact.currency === currency);
-        const total = groupFacts.reduce((sum, fact) => sum.plus(fact.netPnl), new Decimal(0));
-        return { currency, totalNetPnl: total.toString(), points: groupFacts.map(fact => ({ episodeId: fact.episodeId, netPnl: fact.netPnl, sharePercent: total.isZero() ? null : new Decimal(fact.netPnl).div(total).times(100).toString() })) };
-      }),
-    },
+    netPnlContribution,
     oddsWinRate: {
       point: {
         id: label,

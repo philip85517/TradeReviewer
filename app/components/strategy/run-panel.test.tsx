@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { StrategyDefinition, StrategyRun } from "../../lib/contracts/strategy";
@@ -78,5 +79,37 @@ describe("RunPanel T0 and read-only controls", () => {
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(6);
     expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
     expect(screen.queryByText("¥—")).not.toBeInTheDocument();
+  });
+});
+
+function panel(activeRun: StrategyRun) {
+  return <RunPanel definition={definition} run={activeRun} preview={preview} busy={false} suspended={false}
+    advance={vi.fn(async () => true)} view={vi.fn(async () => true)} />;
+}
+
+describe("strategy inspector tab session state", () => {
+  it("keeps the selected tab across a run update and remount", async () => {
+    const user = userEvent.setup();
+    const view = render(panel({ ...run, id: "run-1" }));
+    await user.click(screen.getByRole("button", { name: "调仓记录" }));
+    expect(screen.getByRole("heading", { name: "调仓记录" })).toBeInTheDocument();
+    expect(screen.getByText("截至 2024-06-14，尚无调仓记录。")).toBeInTheDocument();
+    view.rerender(panel({ ...run, id: "run-1", viewDate: "2024-06-15" }));
+    expect(screen.getByRole("heading", { name: "调仓记录" })).toBeInTheDocument();
+    view.unmount();
+    render(panel({ ...run, id: "run-1" }));
+    expect(screen.getByRole("heading", { name: "调仓记录" })).toBeInTheDocument();
+  });
+
+  it("does not carry a tab selection into another run", async () => {
+    const user = userEvent.setup();
+    const view = render(panel({ ...run, id: "run-1" }));
+    await user.click(screen.getByRole("button", { name: "统计指标" }));
+    expect(screen.getByRole("heading", { name: "统计指标" })).toBeInTheDocument();
+    view.unmount();
+    render(panel({ ...run, id: "run-2" }));
+    expect(screen.getByRole("heading", { name: "持仓概览" })).toBeInTheDocument();
+    expect(sessionStorage.getItem("strategy:run:run-1:inspector-tab")).toBe("统计指标");
+    expect(sessionStorage.getItem("strategy:run:run-2:inspector-tab")).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useMemo, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { memo, useMemo, type ComponentProps, type RefObject } from "react";
 
 import type { CoverageSegment, DailyCandleRecord } from "../../lib/market/contracts";
 import type { MarketDataSyncStatus } from "../../lib/market/sync-status";
@@ -9,11 +9,27 @@ import { buildPatternInsightReport } from "../../lib/insights/insight-engine";
 import type { TagSuggestionRecord } from "../../lib/insights/types";
 import { filterTradeLibraryEntriesByScope, type ReviewSummaryRange } from "../../lib/reviews/review-summary";
 import type { TradeLibraryEntry } from "../../lib/trades/library";
-import type { PatternInsights, Category } from "../insights/pattern-insights";
+import { PatternInsights, type Category, type PathDataState } from "../insights/pattern-insights";
 import type { WorkspaceInsightStrategyReturn } from "./use-workspace-insights";
 
-const LazyPatternInsights = lazy(() => import("../insights/pattern-insights").then(module => ({ default: module.PatternInsights })));
 type PatternInsightsProps = ComponentProps<typeof PatternInsights>;
+
+const DAILY_READ_FAILURES = new Set<MarketDataSyncStatus>([
+  "storage-error", "source-unavailable", "source-forbidden", "source-rate-limited",
+  "invalid-response", "error",
+]);
+
+function pathDataStateForInstrumentIds(
+  instrumentIds: ReadonlySet<string>,
+  dailyStatuses: Record<string, MarketDataSyncStatus>,
+  hydratedMarketIds: ReadonlySet<string>,
+): PathDataState {
+  const ids = [...instrumentIds];
+  const statuses = ids.map(id => dailyStatuses[id]);
+  if (statuses.some(status => status !== undefined && DAILY_READ_FAILURES.has(status))) return "failed";
+  if (ids.some(id => !hydratedMarketIds.has(id)) || statuses.some(status => status === "syncing")) return "loading";
+  return "ready";
+}
 
 export type WorkspaceInsightsPatternsProps = Pick<PatternInsightsProps,
   | "onConfirmSuggestion"
@@ -21,12 +37,15 @@ export type WorkspaceInsightsPatternsProps = Pick<PatternInsightsProps,
   | "onRejectSuggestion"
   | "onRevokeSuggestion"
   | "initialOutcomeView"
+  | "initialEpisodeGroups"
 > & {
   range: ReviewSummaryRange;
   summaryScope: string;
   scopedTradeLibraryEntries: TradeLibraryEntry[];
   marketDataCandles: Record<string, DailyCandleRecord[]>;
   marketDataStatuses: Record<string, MarketDataSyncStatus>;
+  marketDataDailyStatuses: Record<string, MarketDataSyncStatus>;
+  hydratedMarketIds: ReadonlySet<string>;
   suggestionDecisions: TagSuggestionRecord[];
   dailyCoverageByInstrument: Record<string, CoverageSegment[]>;
   strategyReturn: RefObject<WorkspaceInsightStrategyReturn | null>;
@@ -42,15 +61,16 @@ export type WorkspaceInsightsPatternsProps = Pick<PatternInsightsProps,
   onOpenEpisode: (instrumentId: string, episodeId: string) => void;
   category: Category;
   onCategoryChange: (category: Category) => void;
-  fallback: ReactNode;
 };
 
-export function WorkspaceInsightsPatterns({
+export const WorkspaceInsightsPatterns = memo(function WorkspaceInsightsPatterns({
   range,
   summaryScope,
   scopedTradeLibraryEntries,
   marketDataCandles,
   marketDataStatuses,
+  marketDataDailyStatuses,
+  hydratedMarketIds,
   suggestionDecisions,
   dailyCoverageByInstrument,
   strategyReturn,
@@ -60,18 +80,17 @@ export function WorkspaceInsightsPatterns({
   onOpenEpisode,
   category,
   onCategoryChange,
-  fallback,
   ...actions
 }: WorkspaceInsightsPatternsProps) {
   // The cache intentionally belongs to this mounted, lazy analysis boundary.
   // It is discarded whenever a source changes, matching the former hook cache.
-  // eslint-disable-next-line react-hooks/immutability
   const resolveAnalysis = useMemo(() => {
     const cache = new Map<string, {
       facts: ReturnType<typeof buildInsightEpisodeFacts>["facts"];
       excluded: ReturnType<typeof buildInsightEpisodeFacts>["excluded"];
       report: ReturnType<typeof buildPatternInsightReport>;
       ids: Set<string>;
+      instrumentIds: Set<string>;
     }>();
     return (selectedRange: ReviewSummaryRange) => {
       const key = JSON.stringify([summaryScope, selectedRange.id, selectedRange.startDate, selectedRange.endDate]);
@@ -79,33 +98,54 @@ export function WorkspaceInsightsPatterns({
       if (cached) return cached;
       const entries = filterTradeLibraryEntriesByScope(scopedTradeLibraryEntries, summaryScope, selectedRange);
       const ids = new Set(entries.flatMap(entry => entry.episodes.map(item => item.episode.id)));
+      const instrumentIds = new Set(entries.map(entry => entry.instrument.id));
       const result = buildInsightEpisodeFacts(entries, marketDataCandles, marketDataStatuses, suggestionDecisions, dailyCoverageByInstrument);
       const value = {
         facts: result.facts,
         excluded: result.excluded,
         report: buildPatternInsightReport(result.facts, result.excluded),
         ids,
+        instrumentIds,
       };
       cache.set(key, value);
       return value;
     };
   }, [dailyCoverageByInstrument, marketDataCandles, marketDataStatuses, scopedTradeLibraryEntries, suggestionDecisions, summaryScope]);
   const analysis = resolveAnalysis(range);
+  const pathDataState: PathDataState = useMemo(() => {
+    const state = pathDataStateForInstrumentIds(analysis.instrumentIds, marketDataDailyStatuses, hydratedMarketIds);
+    if (state !== "ready") return state;
+    return analysis.report.formalInsights.concat(analysis.report.earlySignals, analysis.report.descriptiveStatistics)
+      .some(item => item.pathSampleCount < item.sampleCount) ? "incomplete" : "ready";
+  }, [analysis.instrumentIds, analysis.report, hydratedMarketIds, marketDataDailyStatuses]);
+  const pathDataStateByInsight = useMemo(() => {
+    const factsByEpisode = new Map(analysis.facts.map(fact => [fact.episodeId, fact]));
+    const insights = analysis.report.formalInsights.concat(analysis.report.earlySignals, analysis.report.descriptiveStatistics);
+    return Object.fromEntries(insights.map(insight => {
+      const instrumentIds = new Set(
+        [...insight.evidenceEpisodeIds, ...insight.counterexampleEpisodeIds]
+          .map(id => factsByEpisode.get(id)?.instrumentId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      const state = pathDataStateForInstrumentIds(instrumentIds.size > 0 ? instrumentIds : analysis.instrumentIds, marketDataDailyStatuses, hydratedMarketIds);
+      return [insight.id, state === "ready" && insight.pathSampleCount < insight.sampleCount ? "incomplete" : state];
+    }));
+  }, [analysis.facts, analysis.instrumentIds, analysis.report, hydratedMarketIds, marketDataDailyStatuses]);
 
   return (
-    <Suspense fallback={fallback}>
-      <LazyPatternInsights
-        {...actions}
-        report={analysis.report}
-        facts={analysis.facts}
-        strategyReturn={strategyReturn}
-        scopedEpisodeIds={analysis.ids}
-        suggestions={suggestionsReady ? suggestions.filter(suggestion => analysis.ids.has(suggestion.episodeId)) : []}
-        episodeContexts={insightEpisodeContexts}
-        onOpenEpisode={onOpenEpisode}
-        category={category}
-        onCategoryChange={onCategoryChange}
-      />
-    </Suspense>
+    <PatternInsights
+      {...actions}
+      report={analysis.report}
+      facts={analysis.facts}
+      strategyReturn={strategyReturn}
+      scopedEpisodeIds={analysis.ids}
+      pathDataState={pathDataState}
+      pathDataStateByInsight={pathDataStateByInsight}
+      suggestions={suggestionsReady ? suggestions.filter(suggestion => analysis.ids.has(suggestion.episodeId)) : []}
+      episodeContexts={insightEpisodeContexts}
+      onOpenEpisode={onOpenEpisode}
+      category={category}
+      onCategoryChange={onCategoryChange}
+    />
   );
-}
+});

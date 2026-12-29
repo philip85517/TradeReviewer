@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useFullValueReadout } from './full-value';
+import { numericReadout, useFullValueReadout } from './full-value';
 
 function Readout({ value = '123456789012.3456789', context = 'first' }) {
   const { bind, tooltip } = useFullValueReadout(context);
@@ -10,6 +10,44 @@ const rect = (x: number, y: number, width: number, height: number) => new DOMRec
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('full decimal readout', () => {
+  it('shortens typed price and amount readouts while preserving notes', () => {
+    expect(numericReadout('9.340871944667950812', 'price', '成本价：', ' CNY').display).toBe('成本价：9.3409 CNY');
+    expect(numericReadout('1234567.89123', 'amount', '持仓市值：', '；拆股按 1 拆 8').display).toBe('持仓市值：1,234,567.89；拆股按 1 拆 8');
+    expect(numericReadout('0.000000123', 'quantity').display).toBe('<0.000001');
+    expect(numericReadout('-0.000000123', 'amount').display).toBe('>−0.01');
+    expect(numericReadout('12345', 'amount').exact).toBeUndefined();
+  });
+
+  it('reveals the original value only after explicit Enter', () => {
+    function Typed() {
+      const { bind, tooltip } = useFullValueReadout('typed');
+      return <><button {...bind(numericReadout('9.340871944667950812', 'price', '成本价：', ' CNY'), 'typed-cost')}>成本价</button>{tooltip}</>;
+    }
+    render(<Typed />);
+    const trigger = screen.getByRole('button');
+    fireEvent.focus(trigger);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('成本价：9.3409 CNY');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('点击或按 Enter 查看原值');
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('成本价：9.340871944667950812 CNY');
+  });
+
+  it('keeps an explicitly opened narrow detail value in card flow', () => {
+    vi.stubGlobal('innerWidth', 390); vi.stubGlobal('innerHeight', 844);
+    function Detail() {
+      const { bind, tooltip } = useFullValueReadout('narrow-detail');
+      return <section className="hp-holding-detail"><div className="hp-detail-cards">
+        <article><button {...bind(numericReadout('9.340871944667950812', 'price'), 'cost')}>9.34</button>{tooltip}</article>
+        <article>持仓市值(CNY)</article>
+      </div></section>;
+    }
+    render(<Detail />);
+    const trigger = screen.getByRole('button');
+    fireEvent.focus(trigger); fireEvent.click(trigger);
+    expect(screen.getByRole('tooltip')).toHaveClass('hp-full-readout--inline');
+    expect(screen.getByRole('tooltip').parentElement).toBe(trigger.closest('article'));
+  });
+
   it('follows its source cell on document and nested horizontal scroll', () => {
     let source = rect(220, 120, 80, 40);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {

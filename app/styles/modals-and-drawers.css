@@ -46,8 +46,6 @@
 .review-summary-notes textarea { min-height: 128px; resize: vertical; }
 .review-summary-content > details { margin: 18px 0; border-top: 1px solid var(--line); padding-top: 16px; }
 .review-summary-content summary, .rule-checks summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-.review-summary-evidence > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; }
-.review-summary-evidence label { display: flex; align-items: center; }
 .review-summary-content button, .rule-checks button { border: 1px solid var(--line); background: var(--surface-elevated); color: var(--text); border-radius: 7px; padding: 8px 12px; display: inline-flex; align-items: center; gap: 7px; }
 .review-summary-content button:disabled, .review-summary-content fieldset:disabled { opacity: .55; }
 .review-summary-content > footer { display: flex; justify-content: flex-end; gap: 16px; align-items: center; margin-top: 16px; font-size: 12px; }
@@ -662,8 +660,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
   .trade-review-app.is-review .app-sidebar { width: 80px; min-width: 80px; flex-basis: 80px; padding: 16px 8px; }
   .trade-review-app.is-review .app-nav { align-self: stretch; }
   .trade-review-app.is-review .brand > div:last-child { display: none; }
-  .trade-review-app.is-review .app-nav button,
-  .trade-review-app.is-review .app-nav-secondary button {
+  .trade-review-app.is-review .app-nav :is(button, a),
+  .trade-review-app.is-review .app-nav-secondary :is(button, a) {
     justify-content: center;
     gap: 0;
     padding: 0 6px;
@@ -671,10 +669,10 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     font-size: 13px;
     white-space: nowrap;
   }
-  .trade-review-app.is-review .app-nav button > .app-nav-label,
-  .trade-review-app.is-review .app-nav button > small,
-  .trade-review-app.is-review .app-nav-secondary button > .app-nav-label,
-  .trade-review-app.is-review .app-nav-secondary button > small {
+  .trade-review-app.is-review .app-nav :is(button, a) > .app-nav-label,
+  .trade-review-app.is-review .app-nav :is(button, a) > small,
+  .trade-review-app.is-review .app-nav-secondary :is(button, a) > .app-nav-label,
+  .trade-review-app.is-review .app-nav-secondary :is(button, a) > small {
     display: none;
   }
 }
@@ -685,7 +683,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
   .stock-picker-shell .stock-drawer-heading button { min-width: 44px; min-height: 44px; }
   .app-sidebar .mobile-nav-trigger { min-height: 44px; }
   .app-sidebar.mobile-nav-open .app-nav { position: absolute; z-index: var(--z-navigation-menu); top: 100%; right: 0; width: min(300px, 90vw); padding: 12px; border: 1px solid var(--border-subtle); background: var(--surface-elevated); box-shadow: 0 12px 32px #0008; }
-  .app-sidebar .app-nav button { min-height: 44px; }
+  .app-sidebar .app-nav :is(button, a) { min-height: 44px; }
   .mobile-navigation-backdrop { display: block; position: fixed; inset: 56px 0 0; z-index: var(--z-navigation-backdrop); border: 0; background: #0008; }
 }
 
@@ -711,7 +709,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     margin: 0;
   }
 
-  .app-sidebar .app-nav-secondary button {
+  .app-sidebar .app-nav-secondary :is(button, a) {
     width: 44px;
     min-width: 44px;
     min-height: 44px;
@@ -730,7 +728,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
 }
 
 @media (pointer: coarse) {
-  .app-sidebar .app-nav-secondary button {
+  .app-sidebar .app-nav-secondary :is(button, a) {
     min-height: 44px;
   }
 }
@@ -870,8 +868,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     margin: 0;
   }
 
-  .app-sidebar .app-nav button,
-  .app-nav-secondary button {
+  .app-sidebar .app-nav :is(button, a),
+  .app-nav-secondary :is(button, a) {
     min-height: 38px;
     display: flex;
     align-items: center;
@@ -882,13 +880,13 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     font-size: 12px;
   }
 
-  .app-sidebar .app-nav button svg,
-  .app-nav-secondary button svg { flex: 0 0 auto; color: #91a9c9; }
-  .app-sidebar .app-nav button.active svg,
-  .app-nav-secondary button.active svg { color: #8ec4ff; }
+  .app-sidebar .app-nav :is(button, a) svg,
+  .app-nav-secondary :is(button, a) svg { flex: 0 0 auto; color: #91a9c9; }
+  .app-sidebar .app-nav :is(button, a).active svg,
+  .app-nav-secondary :is(button, a).active svg { color: #8ec4ff; }
 
-  .app-sidebar .app-nav button.active::after,
-  .app-nav-secondary button.active::after {
+  .app-sidebar .app-nav :is(button, a).active::after,
+  .app-nav-secondary :is(button, a).active::after {
     top: 8px;
     right: auto;
     bottom: 8px;
@@ -905,7 +903,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     margin-top: auto;
   }
 
-  .app-nav-secondary button {
+  .app-nav-secondary :is(button, a) {
     position: relative;
     border: 0;
     color: var(--muted);
@@ -913,8 +911,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     cursor: pointer;
   }
 
-  .app-nav-secondary button:hover,
-  .app-nav-secondary button.active {
+  .app-nav-secondary :is(button, a):hover,
+  .app-nav-secondary :is(button, a).active {
     color: var(--text);
     background: var(--blue-soft);
   }
@@ -979,8 +977,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
   .is-library .app-sidebar .brand-mark { background: transparent; border: 0; font-size: 20px; color: #84adf3; }
   .is-library .app-sidebar .brand-mark svg { display: none; }
   .is-library .app-sidebar .brand-mark::after { content: 'TR'; font-weight: 700; }
-  .is-library .app-sidebar .app-nav button,
-  .is-library .app-nav-secondary button { flex-direction: column; justify-content: center; gap: 5px; min-height: 56px; padding: 6px 2px; font-size: 12px; }
+  .is-library .app-sidebar .app-nav :is(button, a),
+  .is-library .app-nav-secondary :is(button, a) { flex-direction: column; justify-content: center; gap: 5px; min-height: 56px; padding: 6px 2px; font-size: 12px; }
 }
 .is-library .library-route-header > .library-source-bar { position: static; padding: 12px 24px 0; }
 
@@ -1081,7 +1079,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     text-align: center;
     color: #6ca8ff;
   }
-  .room-rail :is(.room-item, .app-nav button, .app-nav-secondary button) {
+  .room-rail :is(.room-item, .app-nav button, .app-nav a, .app-nav-secondary button, .app-nav-secondary a) {
     display: flex;
     flex: 0 0 56px;
     flex-direction: column;
@@ -1099,19 +1097,19 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
     background: transparent;
     text-decoration: none;
   }
-  .room-rail :is(.room-item, .app-nav button, .app-nav-secondary button) svg,
-  .app-sidebar.room-rail button.active svg {
+  .room-rail :is(.room-item, .app-nav button, .app-nav a, .app-nav-secondary button, .app-nav-secondary a) svg,
+  .app-sidebar.room-rail :is(button, a).active svg {
     width: 24px;
     height: 24px;
     flex-shrink: 0;
     color: inherit;
   }
-  .room-rail :is(.room-item, .app-nav button, .app-nav-secondary button):enabled:hover:not([aria-current]),
+  .room-rail :is(.room-item, .app-nav button, .app-nav a, .app-nav-secondary button, .app-nav-secondary a):enabled:hover:not([aria-current]),
   .room-rail a.room-item:hover:not([aria-current]) { background: #1c2b42; color: #b7d0ff; }
-  .room-rail :is(.room-item, .app-nav button, .app-nav-secondary button):is(a, button):not([aria-current]):not(:disabled):active {
+  .room-rail :is(.room-item, .app-nav button, .app-nav a, .app-nav-secondary button, .app-nav-secondary a):is(a, button):not([aria-current]):not(:disabled):active {
     background: #243b5c;
   }
-  .room-rail :is(.room-item, .app-nav button, .app-nav-secondary button)[aria-current="page"] {
+  .room-rail :is(.room-item, .app-nav button, .app-nav a, .app-nav-secondary button, .app-nav-secondary a)[aria-current="page"] {
     color: #6ca8ff;
     background: #162233;
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import {
   TradeLibrary,
   type TradeLibraryBrowseState,
@@ -29,6 +29,42 @@ type TradeLibraryPassthroughProps = Omit<TradeLibraryProps,
 >;
 
 type StartMarketDataUpdate = ReturnType<typeof useMarketRefreshController>["startMarketDataUpdate"];
+
+type PendingRefreshReview = {
+  instrumentId: string;
+  episodeId: string;
+  instrumentName: string;
+  instrumentSymbol: string;
+  accountId: string;
+  startedAt: string;
+  executionIds: readonly string[];
+  queueIds: string[];
+  candidateIds: string[];
+  returnFocus: HTMLElement | null;
+  scopeIdentity: string;
+};
+
+function episodeIdentity(entry: TradeLibraryProps["entries"][number], episodeId: string) {
+  const episode = entry.episodes.find(item => item.episode.id === episodeId)?.episode;
+  if (!episode) return undefined;
+  return {
+    accountId: episode.accountId,
+    startedAt: episode.startedAt,
+    executionIds: episode.executions.map(execution => execution.id),
+  };
+}
+
+export function sameRefreshReviewIdentity(
+  pending: Pick<PendingRefreshReview, "instrumentId" | "episodeId" | "accountId" | "startedAt" | "executionIds">,
+  entry: TradeLibraryProps["entries"][number] | undefined,
+) {
+  if (!entry || entry.instrument.id !== pending.instrumentId) return false;
+  const current = episodeIdentity(entry, pending.episodeId);
+  return Boolean(current && current.accountId === pending.accountId &&
+    current.startedAt === pending.startedAt &&
+    current.executionIds.length === pending.executionIds.length &&
+    current.executionIds.every((id, index) => id === pending.executionIds[index]));
+}
 
 export type WorkspaceLibraryPageProps = TradeLibraryPassthroughProps & {
   homeLibraryEntry?: {
@@ -76,7 +112,6 @@ export type WorkspaceLibraryPageProps = TradeLibraryPassthroughProps & {
     accountId?: string,
   ) => void;
   withCurrentTrades: (callback: (refreshed: boolean) => void) => void;
-  showSearchResult: (target: { instrumentId: string; episodeId: string }) => void;
   importedInstruments: readonly InstrumentTradeSummary[];
   selectImportedSummary: (summary: InstrumentTradeSummary, episodeId: string) => boolean;
   setNavigationNotice: (notice: string | null) => void;
@@ -131,7 +166,6 @@ export function WorkspaceLibraryPage(props: WorkspaceLibraryPageProps) {
     setDetailDailyId,
     deferNavigation,
     withCurrentTrades,
-    showSearchResult,
     importedInstruments,
     selectImportedSummary,
     setNavigationNotice,
@@ -149,6 +183,76 @@ export function WorkspaceLibraryPage(props: WorkspaceLibraryPageProps) {
     setLibraryFocusReturnTrigger,
     ...libraryProps
   } = props;
+
+  const [pendingRefreshReview, setPendingRefreshReview] = useState<PendingRefreshReview | null>(null);
+  const continueRefreshReviewRef = useRef<HTMLButtonElement>(null);
+  const pendingRefreshAttemptRef = useRef(0);
+  const sharedScopeIdentity = JSON.stringify(libraryProps.sharedScope);
+  // Drop an obsolete confirmation before paint, including changes via browser history.
+  if (pendingRefreshReview && pendingRefreshReview.scopeIdentity !== sharedScopeIdentity) {
+    setPendingRefreshReview(null);
+  }
+  const previousPendingScope = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (previousPendingScope.current && previousPendingScope.current !== sharedScopeIdentity) {
+      clearLibraryHistoryTransient();
+      pendingRefreshAttemptRef.current += 1;
+    }
+    previousPendingScope.current = pendingRefreshReview?.scopeIdentity;
+    if (pendingRefreshReview) continueRefreshReviewRef.current?.focus();
+  }, [pendingRefreshReview, sharedScopeIdentity]);
+
+  const cancelRefreshedReview = () => {
+    const returnFocus = pendingRefreshReview?.returnFocus;
+    clearLibraryHistoryTransient();
+    pendingRefreshAttemptRef.current += 1;
+    setPendingRefreshReview(null);
+    returnFocus?.focus();
+  };
+
+  const continueRefreshedReview = () => {
+    const pending = pendingRefreshReview;
+    if (!pending) return;
+    const attempt = pendingRefreshAttemptRef.current;
+    withCurrentTrades(refreshed => {
+      if (attempt !== pendingRefreshAttemptRef.current) return;
+      if (refreshed) {
+        clearLibraryHistoryTransient();
+        pendingRefreshAttemptRef.current += 1;
+        setPendingRefreshReview(null);
+        setNavigationNotice("交易库再次变化，请返回列表重新选择。");
+        pending.returnFocus?.focus();
+        return;
+      }
+      const entry = tradeLibraryEntries.find(item => item.instrument.id === pending.instrumentId);
+      if (!sameRefreshReviewIdentity(pending, entry)) {
+        clearLibraryHistoryTransient();
+        pendingRefreshAttemptRef.current += 1;
+        setPendingRefreshReview(null);
+        setNavigationNotice("交易回合或所属账户已变化，请留在交易库重新选择。");
+        pending.returnFocus?.focus();
+        return;
+      }
+      const summary = importedInstruments.find(item => item.instrument.id === pending.instrumentId);
+      if (!summary || !selectImportedSummary(summary, pending.episodeId)) {
+        clearLibraryHistoryTransient();
+        pendingRefreshAttemptRef.current += 1;
+        setPendingRefreshReview(null);
+        setNavigationNotice("该交易回合已合并或消失，请留在交易库重新选择。");
+        pending.returnFocus?.focus();
+        return;
+      }
+      setPendingRefreshReview(null);
+      setNavigationNotice(null);
+      setReviewQueueIds(pending.queueIds);
+      setLibraryCandidateIds(new Set(pending.candidateIds));
+      setHistoryMode("history");
+      setActivePanelTab("notes");
+      setReviewReturnView("library");
+      setLibraryTarget(undefined);
+      setActiveView("review");
+    });
+  };
 
   const restoredLibraryTransient = restoreLibraryHistoryTransient(libraryBrowseState, tradeLibraryEntries, formalSimulationEntry && !showDemo);
   const effectiveLibraryBrowseState = restoredLibraryTransient?.browseState ?? libraryBrowseState;
@@ -177,7 +281,13 @@ export function WorkspaceLibraryPage(props: WorkspaceLibraryPageProps) {
         onRequireDaily={quotedEntry ? setDetailDailyId : undefined}
         onVisibleInstruments={localizeVisibleOnly && hydrated && !directoryPage && !libraryDataScope.isScoped && libraryProps.sharedScope.nature === "live" ? localizeLibraryPage : undefined}
         onOpenSimulation={formalSimulationEntry ? onOpenSimulation : undefined}
-        sourceBar={(homeLibraryEntry?.returnTo || librarySourceSnapshot || (libraryProps.sharedScope.nature === "live" && homeActivityRange && (homeActivityRange.from || homeActivityRange.to))) && <div className="library-source-bar">
+        deferReviewSelection
+        sourceBar={(pendingRefreshReview || homeLibraryEntry?.returnTo || librarySourceSnapshot || (libraryProps.sharedScope.nature === "live" && homeActivityRange && (homeActivityRange.from || homeActivityRange.to))) && <div className="library-source-bar">
+          {pendingRefreshReview && <div role="status" aria-live="polite">
+            {pendingRefreshReview.instrumentName}（{pendingRefreshReview.instrumentSymbol}）· 入场 {pendingRefreshReview.startedAt.slice(0, 10)} 已刷新，仍在当前列表。
+            <button type="button" className="library-source-return" ref={continueRefreshReviewRef} onClick={continueRefreshedReview}>继续同一回合</button>
+            <button type="button" className="library-source-return" onClick={cancelRefreshedReview}>取消</button>
+          </div>}
           {libraryProps.sharedScope.nature === "live" && homeActivityRange && (homeActivityRange.from || homeActivityRange.to) && <span role="status">首页成交期间：{homeActivityRange.from ?? "最早"} 至 {homeActivityRange.to ?? "最新"}</span>}
           {homeLibraryEntry?.returnTo && <a className="library-source-return" href={homeLibraryEntry.returnTo} onClick={event => {
             if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -231,8 +341,29 @@ export function WorkspaceLibraryPage(props: WorkspaceLibraryPageProps) {
           setReviewQueueIds(queueIds);
           setLibraryCandidateIds(new Set(candidateIds));
         }, instrumentId, episodeId) : withCurrentTrades(refreshed => {
+          if (pendingRefreshReview) {
+            pendingRefreshAttemptRef.current += 1;
+            setPendingRefreshReview(null);
+          }
           if (refreshed) {
-            showSearchResult({ instrumentId, episodeId });
+            const entry = tradeLibraryEntries.find(item => item.instrument.id === instrumentId);
+            const identity = entry && episodeIdentity(entry, episodeId);
+            if (!identity) {
+              setNavigationNotice("该交易回合已变化，请留在交易库重新选择。");
+              return;
+            }
+            pendingRefreshAttemptRef.current += 1;
+            setPendingRefreshReview({
+              instrumentId,
+              episodeId,
+              instrumentName: entry.instrument.name,
+              instrumentSymbol: entry.instrument.symbol,
+              ...identity,
+              queueIds,
+              candidateIds,
+              returnFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+              scopeIdentity: sharedScopeIdentity,
+            });
             return;
           }
           const summary = importedInstruments.find(item => item.instrument.id === instrumentId);

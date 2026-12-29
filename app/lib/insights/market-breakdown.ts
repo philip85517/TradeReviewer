@@ -66,8 +66,10 @@ function exclusionMarket(exclusion: InsightEpisodeExclusion): MarketBreakdownMar
 export function buildMarketBreakdownReport(
   inputFacts: InsightEpisodeFact[],
   upstreamExclusions: InsightEpisodeExclusion[],
+  overallReport?: OutcomeStructureReport,
+  overallDiagnostics?: OutcomeDiagnosticsReport,
 ): MarketBreakdownReport {
-  const overall = buildOutcomeStructureReport(inputFacts, upstreamExclusions);
+  const overall = overallReport ?? buildOutcomeStructureReport(inputFacts, upstreamExclusions);
   const values = inputFacts
     .map(({ returnPercent }) => returnPercent === null ? null : new Decimal(returnPercent))
     .filter((value): value is Decimal => value !== null);
@@ -85,12 +87,23 @@ export function buildMarketBreakdownReport(
         (exclusion) => exclusionMarket(exclusion) === definition.market,
       ),
     ];
-    const report = buildOutcomeStructureReport(facts, excluded, definition.label, histogramDomain);
+    const canReuseOverall = Boolean(
+      overallReport &&
+      overallDiagnostics &&
+      inputFacts.length > 0 &&
+      facts.length === inputFacts.length &&
+      facts.every((fact, index) => fact === inputFacts[index]) &&
+      overallReport.excluded.every((item) => exclusionMarket(item) === definition.market) &&
+      upstreamExclusions.every((item) => exclusionMarket(item) === definition.market),
+    );
+    const report = canReuseOverall
+      ? relabelOutcomeReport(overallReport!, definition.label)
+      : buildOutcomeStructureReport(facts, excluded, definition.label, histogramDomain);
     return {
       ...definition,
       facts,
       report,
-      diagnostics: buildOutcomeDiagnosticsReport(report, facts),
+      diagnostics: canReuseOverall ? overallDiagnostics! : buildOutcomeDiagnosticsReport(report, facts),
       excluded: report.excluded,
       sampleCount: report.sampleCount,
       descriptiveOnly: report.sampleCount < 3,
@@ -99,4 +112,19 @@ export function buildMarketBreakdownReport(
   });
 
   return { overall, groups, calculationVersion: 1 };
+}
+
+function relabelOutcomeReport(report: OutcomeStructureReport, label: string): OutcomeStructureReport {
+  if (report.oddsWinRate.point.label === label) return report;
+  return {
+    ...report,
+    oddsWinRate: {
+      ...report.oddsWinRate,
+      point: {
+        ...report.oddsWinRate.point,
+        id: label,
+        label,
+      },
+    },
+  };
 }

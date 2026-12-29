@@ -89,8 +89,21 @@ export function useReplayChartPlanLineLayout(options: {
     // Keep each hit target centered on its price. Only overlapping rows need
     // horizontal space, so ordinary lines retain the original left offset.
     const placed: { y: number; left: number; button: HTMLButtonElement }[] = [];
+    const stage = visible[0]?.button.closest<HTMLElement>(".chart-stage");
+    const legend = stage?.querySelector<HTMLElement>(".chart-ma-legend");
+    const stageRect = stage?.getBoundingClientRect();
+    const legendRect = legend?.getBoundingClientRect();
+    const legendBounds = stageRect && legendRect ? {
+      left: legendRect.left - stageRect.left,
+      right: legendRect.right - stageRect.left,
+      top: legendRect.top - stageRect.top,
+      bottom: legendRect.bottom - stageRect.top,
+    } : null;
     for (const { button, y } of visible) {
       let left = 8;
+      if (legendBounds && y + 18 > legendBounds.top && y - 18 < legendBounds.bottom && left < legendBounds.right) {
+        left = Math.max(left, Math.ceil(legendBounds.right + 8));
+      }
       for (const other of placed) {
         if (Math.abs(y - other.y) >= 36) continue;
         const width = Math.ceil(other.button.getBoundingClientRect().width || other.button.offsetWidth);

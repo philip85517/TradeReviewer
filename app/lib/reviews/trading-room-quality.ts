@@ -133,8 +133,15 @@ function validDate(value: string | null | undefined): value is string {
   return Boolean(value && /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value));
 }
 
+function maxValidDate(current: string | null, candidate: string | null | undefined): string | null {
+  if (!validDate(candidate)) return current;
+  return current === null || candidate > current ? candidate : current;
+}
+
 function latestDate(values: readonly (string | null | undefined)[]): string | null {
-  return values.filter(validDate).sort().at(-1) ?? null;
+  let latest: string | null = null;
+  for (const value of values) latest = maxValidDate(latest, value);
+  return latest;
 }
 
 function parseNumber(value: string | number | null | undefined): number | null {
@@ -461,7 +468,7 @@ function buildHistoricalDimension(
   const availableRows: TradingRoomRow[] = [];
   const retryable = new Set<string>();
   const unsupported = new Set<string>();
-  const asOfValues: (string | null | undefined)[] = [];
+  let asOf: string | null = null;
   for (const row of instruments) {
     const instrumentId = rowInstrumentId(row);
     const status = statuses?.[instrumentId];
@@ -474,7 +481,10 @@ function buildHistoricalDimension(
     // dimension can be marked available.
     if (usableComplete) {
       availableRows.push(row);
-      for (const candle of candles) asOfValues.push(candle.fetchedAt, candle.tradingDate);
+      for (const candle of candles) {
+        asOf = maxValidDate(asOf, candle.fetchedAt);
+        asOf = maxValidDate(asOf, candle.tradingDate);
+      }
       continue;
     }
     const action = historyAction(instrumentId, status, label, job, candles);
@@ -489,7 +499,8 @@ function buildHistoricalDimension(
     issues.push(issue);
     if (action === "source-unsupported") unsupported.add(instrumentId);
     else retryable.add(instrumentId);
-    asOfValues.push(job?.requestedAt, candles.at(-1)?.fetchedAt);
+    asOf = maxValidDate(asOf, job?.requestedAt);
+    asOf = maxValidDate(asOf, candles.at(-1)?.fetchedAt);
   }
   const affectedInstrumentIds = issues.map(issue => issue.instrumentId).filter((id): id is string => Boolean(id));
   const action: TradingRoomQualityAction = unsupported.size > 0
@@ -511,7 +522,7 @@ function buildHistoricalDimension(
       ? "历史复盘 K 线可用（按标的计数）。"
       : "只影响历史复盘 K 线（按标的计数）；可信已平仓盈亏仍按交易证据单独统计。",
     reason,
-    asOf: latestDate(asOfValues),
+    asOf,
     action,
     affectedInstrumentIds: [...new Set(affectedInstrumentIds)],
     affectedEpisodeIds: issues.map(issue => issue.episodeId).filter((id): id is string => Boolean(id)),

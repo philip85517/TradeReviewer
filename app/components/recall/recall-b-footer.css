@@ -291,6 +291,13 @@
   white-space: nowrap;
 }
 
+#recall-room .recall-b-footer .recall-saved-list small.saved-clock {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
 #recall-room .recall-b-footer .recall-saved-list strong { font-size: 12px; font-weight: 600; }
 #recall-room .recall-b-footer .recall-saved-list small { color: #99abc3; font-size: 11px; }
 
@@ -433,8 +440,8 @@
   .recall-saved-filters button { flex: 1; min-width: 0; font-size: 12px; padding: 0 4px; border-radius: 4px; }
   .recall-saved-filters button[aria-pressed=true] { background: #233b5c; color: #93c6ff; }
   .recall-saved-list li { display: flex; align-items: center; min-width: 0; }
-  .recall-saved-list li > button:first-child { flex: 1; min-width: 0; }
-  .recall-saved-list button.saved-delete { width: 32px; display: grid; place-content: center; padding: 0; color: #a3b5cf; }
+  .recall-saved-list li > button:first-child { height: auto; flex: 1; min-width: 0; }
+  .recall-saved-list button.saved-delete { grid-template-columns: 1fr; justify-items: center; width: 32px; display: grid; place-content: center; padding: 0; color: #a3b5cf; }
   .recall-saved-list button.saved-delete:hover { color: #ff8686; }
   .recall-more-label { display: block; width: 100%; font-size: 11px; color: #94a8c5; padding: 6px 8px 0; }
   .recall-inline-help { justify-content: flex-start; }

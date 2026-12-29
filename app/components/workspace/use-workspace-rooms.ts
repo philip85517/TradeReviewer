@@ -319,8 +319,10 @@ export function useWorkspaceRooms(options: UseWorkspaceRoomsOptions) {
           break;
       }
     };
-    // The embedded menu already flushes the review for local switches.
-    if (!shell.shared && room !== "home" && room !== "insights") navigate();
+    // The embedded menu already flushes the review for local switches. Strategy
+    // leaves the workspace, so it must retain the review's unsaved-change guard
+    // even when the narrow-screen fallback owns the navigation.
+    if (!shell.shared && room !== "home" && room !== "insights" && room !== "strategy") navigate();
     else options.requestRoomNavigation(labels[room], navigate);
   }
   return { shell, workspaceHistory, selectRoom, leaveWorkspace };

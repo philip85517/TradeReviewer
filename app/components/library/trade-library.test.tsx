@@ -1480,6 +1480,27 @@ describe("TradeLibrary", () => {
     expect(onOpenInReview).toHaveBeenCalledWith("US:XPEV", olderXpevEpisodeId, expect.any(Array), expect.any(Array));
   });
 
+  it("starts the first filtered pending episode even when another row is selected", async () => {
+    const user = userEvent.setup();
+    const { onOpenInReview, xpevEpisodeId } = setup();
+    await user.click(screen.getByRole("tab", { name: "按回合浏览" }));
+
+    const rowCheckboxes = screen.getAllByRole("checkbox", { name: /选择复盘回合/ });
+    await user.click(rowCheckboxes[rowCheckboxes.length - 1]!);
+
+    expect(screen.getByRole("button", { name: "加入本次复盘队列" })).toBeEnabled();
+    const startReview = screen.getByRole("button", { name: "开始复盘（3）" });
+    expect(startReview).toHaveAccessibleDescription(/待复盘 3 个回合.*最近成交在前.*XPEV.*加入本次复盘队列/);
+    await user.click(startReview);
+
+    expect(onOpenInReview).toHaveBeenCalledWith(
+      "US:XPEV",
+      xpevEpisodeId,
+      expect.any(Array),
+      expect.any(Array),
+    );
+  });
+
   it("keeps open and untrusted results neutral instead of presenting them as profit", async () => {
     const user = userEvent.setup();
     const unknownBuy = fill(xiaomi, "buy", "2025-01-02T02:00:00Z", "unknown-buy");

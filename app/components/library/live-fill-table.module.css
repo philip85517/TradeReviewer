@@ -35,6 +35,14 @@
   white-space: nowrap;
 }
 
+.currencyHint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
 .pagination { margin-left: auto; gap: 12px; }
 .error { color: #efc37a; }
 

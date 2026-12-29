@@ -536,7 +536,7 @@
   .review-workspace-empty h1 { font-size: 24px; }
   .review-workspace-empty .shared-import-actions { flex-direction: column; width: 100%; max-width: 340px; }
   .app-nav { gap: 0; }
-  .app-nav button { padding: 0 9px; }
+  .app-nav :is(button, a) { padding: 0 9px; }
 }
 .stock-list-filters { display: grid; grid-template-columns: 1fr auto; gap: 12px 4px; margin: 18px 0 12px; }
 .stock-list-filters > label:first-child { grid-column: 1 / -1; }
@@ -577,7 +577,7 @@
 .library-market-actions > span { font-size: 12px; color: #b9c7da; }
 /* Readable working surfaces at desktop and handheld widths. */
 body { font-size: 14px; }
-.app-nav button, .sidebar-heading h2, .review-side-panel-tabs button { font-size: 14px; }
+.app-nav :is(button, a), .sidebar-heading h2, .review-side-panel-tabs button { font-size: 14px; }
 .brand { width: 244px; }
 .header-actions .demo-chip, .header-actions .user-avatar { display: none; }
 .workspace { grid-template-columns: 260px minmax(0, 1fr) 320px; }
@@ -831,18 +831,18 @@ body { font-size: 14px; }
   margin: 0;
 }
 
-.app-sidebar .app-nav button {
+.app-sidebar .app-nav :is(button, a) {
   min-height: 42px;
   padding: 0 12px;
   border-radius: 7px;
   text-align: left;
 }
 
-.app-sidebar .app-nav button.active {
+.app-sidebar .app-nav :is(button, a).active {
   background: var(--blue-soft);
 }
 
-.app-sidebar .app-nav button.active::after {
+.app-sidebar .app-nav :is(button, a).active::after {
   top: 8px;
   right: auto;
   bottom: 8px;
@@ -1109,11 +1109,11 @@ body { font-size: 14px; }
     display: grid;
   }
 
-  .app-sidebar .app-nav button {
+  .app-sidebar .app-nav :is(button, a) {
     min-height: 40px;
   }
 
-  .app-sidebar .app-nav button.active::after {
+  .app-sidebar .app-nav :is(button, a).active::after {
     top: 8px;
     bottom: 8px;
   }

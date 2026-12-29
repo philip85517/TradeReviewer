@@ -169,11 +169,11 @@ export function MetricCards(props: MetricCardsProps) {
             : <p key={`${reportCurrency}:${amount.raw ?? "unavailable"}`} className={`hp-metric-cards__value hp-metric-cards__value--${formatted.tone}`} data-testid="hp-metric-value" data-tone={formatted.tone}>
               <span className="hp-metric-cards__number">{formatted.number}</span>{formatted.unit && <span className="hp-metric-cards__unit"> {formatted.unit}</span>}
               {amount.raw !== null && !!amount.metric?.valuationNotes?.length && <span className="hp-estimate-label">含拆股推算</span>}
-              {partial&&<span className="hp-metric-cards__partial"><span>{partialText}</span><span>{splitHint ? `已导入 ${partial.coverage.available}/${partial.coverage.total} 项 · ${splitHint}` : `已导入范围 ${coverageText}`}</span></span>}
+              {partial&&<span className="hp-metric-cards__partial"><span>{partialText}</span><span>{splitHint ? `已导入 ${partial.coverage.available}/${partial.coverage.total} 项 · ${splitHint}` : `账户×证券 ${coverageText}`}</span></span>}
             </p>}
           {status.kind === "pending" && view && <span className="hp-metric-cards__loading" aria-hidden="true">更新中</span>}
           <button className="hp-metric-cards__trigger" type="button" ref={node => { triggers.current[card.key] = node; }}
-            aria-label={`${card.label}，${status.kind === "error" ? "查看原因" : "口径详情"}，${amount.raw === null ? "金额未知" : `完整金额 ${formatEvidenceAmount(amount.raw)} ${reportCurrency}`}${amount.metric?.valuationNotes?.length ? `；估值依据：${amount.metric.valuationNotes.join("；")}` : ""}${partial?`；${partialText} ${reportCurrency}，已导入范围 ${coverageText}`:""}${splitHint ? `，${splitHint}` : ""}`} aria-haspopup="dialog"
+            aria-label={`${card.label}，${status.kind === "error" ? "查看原因" : "口径详情"}，${amount.raw === null ? "金额未知" : `完整金额 ${formatEvidenceAmount(amount.raw)} ${reportCurrency}`}${amount.metric?.valuationNotes?.length ? `；估值依据：${amount.metric.valuationNotes.join("；")}` : ""}${partial?`；${partialText} ${reportCurrency}，已导入范围 ${coverageText}（同一证券在不同账户分别计数）`:""}${splitHint ? `，${splitHint}` : ""}`} aria-haspopup="dialog"
             aria-expanded={active === card.key} aria-controls={active === card.key ? `${id}-detail` : undefined}
             onClick={() => active === card.key ? closeDetail() : setSelection({ key: card.key, context })}>
             <span className={`hp-metric-cards__affordance${status.kind === "error" ? " hp-metric-cards__affordance--error" : ""}`}>

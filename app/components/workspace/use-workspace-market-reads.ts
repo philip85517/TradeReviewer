@@ -1,3 +1,4 @@
+import { createDailyInventoryReader } from "./daily-inventory-reader";
 import {
   useEffect,
   useEffectEvent,
@@ -378,6 +379,35 @@ export function useWorkspaceMarketReads({
     });
     if (summariesToHydrate.length === 0) return;
     const runId = ++marketHydrationRunSequence.current;
+    const completedReads: Array<{ instrumentId: string; state: InstrumentMarketState; key: string }> = [];
+    let publishedReads = 0;
+    // Preserve the first progress update, then coalesce inventory updates so
+    // derived workspace views need fewer renders. Always flush the final tail.
+    const batchInventory = activeView === "data" && !historyPriorityId;
+    const publishCompletedReads = (force = false) => {
+      if (!active) return;
+      const publishThreshold = batchInventory ? (publishedReads === 0 ? 32 : 64) : 1;
+      if (!force && completedReads.length - publishedReads < publishThreshold) return;
+      const pending = completedReads.slice(publishedReads);
+      if (pending.length === 0) return;
+      publishedReads = completedReads.length;
+      for (const { instrumentId, state, key } of pending) {
+        if (!quotedEntry || state.dailyStatus !== "storage-error") marketHydrationKeys.current.set(instrumentId, key);
+        const current = hydrationInFlight.get(instrumentId);
+        if (current?.runId === runId && current.key === key) hydrationInFlight.delete(instrumentId);
+      }
+      setMarketStates(current => {
+        const next = { ...current };
+        for (const { instrumentId, state } of pending) next[instrumentId] = state;
+        return next;
+      });
+      restoreHydratedEpisode(pending);
+      setHydratedMarketIds(current => {
+        const next = new Set(current);
+        for (const { instrumentId } of pending) next.add(instrumentId);
+        return next;
+      });
+    };
     const ownedKeys = new Map(
       summariesToHydrate.map((summary) => {
         const id = summary.instrument.id;
@@ -388,6 +418,10 @@ export function useWorkspaceMarketReads({
     );
     const priorityInstrumentId = historyPriorityId ?? selectedHydrationInstrument();
     const selectedSummary = summariesToHydrate.find(summary => summary.instrument.id === priorityInstrumentId);
+    const inventoryRead = activeView === "data" && !requestedHistory && summariesToHydrate.length >= 8 &&
+      repository.supportsDailyMarketBatch
+      ? createDailyInventoryReader(repository, marketReadScheduler, controller.signal)
+      : undefined;
     const hydrateMarketState = async (summary: MarketHistorySource) => {
       const id = summary.instrument.id;
       const key = ownedKeys.get(id);
@@ -395,6 +429,7 @@ export function useWorkspaceMarketReads({
       try {
         state = applyPersistedMarketDataJob(
           await readInstrumentMarketState(summary, repository, {
+            inventoryRead,
             ...("executions" in summary ? trustedMarketEpisodes(summary) : {}),
             priority: requestedHistory && id === priorityInstrumentId ? "interactive" : undefined,
             signal: controller.signal,
@@ -415,17 +450,10 @@ export function useWorkspaceMarketReads({
       ) {
         return;
       }
-      // Only a successfully owned read may advance the durable hydration key.
-      // Cleanup removes this ownership, so an interrupted read is retried by
-      // the next inventory effect.
-      if (!quotedEntry || state.dailyStatus !== "storage-error") marketHydrationKeys.current.set(id, key);
-      hydrationInFlight.delete(id);
-      setMarketStates((current) => ({
-        ...current,
-        [id]: state,
-      }));
-      restoreHydratedEpisode([{ instrumentId: id, state }]);
-      setHydratedMarketIds(current => new Set([...current, id]));
+      // The read is not committed until its state is published. Cleanup can
+      // therefore safely retry a completed-but-unpublished result.
+      completedReads.push({ instrumentId: id, state, key });
+      publishCompletedReads();
     };
     const currentHoldingSummaries = summariesToHydrate.filter(summary =>
       currentHoldingInstrumentIds.has(summary.instrument.id),
@@ -441,7 +469,13 @@ export function useWorkspaceMarketReads({
       ...(selectedHistorical ? [selectedHistorical] : []),
       ...historicalSummaries.filter(summary => summary !== selectedHistorical),
     ];
-    void Promise.all(orderedSummaries.map(hydrateMarketState));
+    void Promise.all(orderedSummaries.map(hydrateMarketState)).then(() => {
+      if (!active || completedReads.length === 0) return;
+      // Publish the final inventory snapshot after the complete read wave.
+      // Intermediate batches keep progress truthful without one render per
+      // instrument, while the final batch preserves every result.
+      publishCompletedReads(true);
+    });
     return () => {
       active = false;
       controller.abort();
@@ -455,6 +489,7 @@ export function useWorkspaceMarketReads({
   }, [
     hydrated, directoryPage,
     currentHoldingInstrumentIds,
+    activeView,
     rawImportedInstrumentHydrationKey,
     requestedHistory,
     quotedEntry, historyPriorityId,

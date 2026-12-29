@@ -1,5 +1,6 @@
 "use client";
 
+import { formatInsightNumber } from "./insight-number";
 import {
   AlertTriangle,
   BarChart3,
@@ -7,7 +8,7 @@ import {
   ChevronRight,
   Database,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import type {
   InsightEpisodeExclusion,
@@ -34,6 +35,7 @@ import styles from "./pattern-insights.module.css";
 import { SegmentedTabs } from "./segmented-tabs";
 
 export type Category = "all" | InsightCategory;
+export type PathDataState = "ready" | "loading" | "failed" | "incomplete";
 type OutcomeView = "overall" | "ipo" | "market";
 export type PatternInsightsStrategyReturn = {
   current: {
@@ -64,10 +66,14 @@ type Props = {
   ) => void | Promise<void>;
   onOpenEpisode: (instrumentId: string, episodeId: string) => void;
   initialOutcomeView?: OutcomeView;
+  initialEpisodeGroups?: string[];
   category?: Category;
   onCategoryChange?: (category: Category) => void;
   scopedEpisodeIds?: ReadonlySet<string>;
   strategyReturn?: PatternInsightsStrategyReturn;
+  /** State of the daily candles used for path metrics in this scope. */
+  pathDataState?: PathDataState;
+  pathDataStateByInsight?: Readonly<Record<string, PathDataState>>;
 };
 
 const CATEGORY_OPTIONS: Array<{
@@ -98,10 +104,7 @@ const OUTCOME_VIEW_OPTIONS: Array<{ id: OutcomeView; label: string }> = [
 function displayNumber(value: string) {
   const number = Number(value);
   if (!Number.isFinite(number)) return value;
-  return new Intl.NumberFormat("zh-CN", {
-    maximumFractionDigits: 2,
-    useGrouping: false,
-  }).format(number);
+  return formatInsightNumber(number);
 }
 
 function currencyLabel(currencies: (string | null | undefined)[]) {
@@ -163,18 +166,27 @@ function EpisodeLink({
   kind,
   metricBasis,
   onOpenEpisode,
+  disambiguator = "",
+  displayDates,
 }: {
   fact: InsightEpisodeFact;
   kind: "证据" | "反例" | "基准";
   metricBasis: PatternInsight["metricBasis"];
   onOpenEpisode: Props["onOpenEpisode"];
+  disambiguator?: string;
+  displayDates?: readonly [string, string];
 }) {
+  const [startDate, endDate] = displayDates ?? [
+    formatMarketTradingDate(fact.startedAt, fact.market),
+    formatMarketTradingDate(fact.endedAt, fact.market),
+  ];
   return (
     <button
       type="button"
       className={`insight-episode-row ${styles.episodeRow}`}
       data-insight-target={fact.episodeId}
-      aria-label={`查看${kind} ${fact.instrumentName} ${fact.instrumentSymbol}，${formatMarketTradingDate(fact.startedAt, fact.market)} 至 ${formatMarketTradingDate(fact.endedAt, fact.market)}`}
+      data-insight-group={kind}
+      aria-label={`查看${kind} ${fact.instrumentName} ${fact.instrumentSymbol}，${startDate} 至 ${endDate}${disambiguator}`}
       onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
     >
       <span>
@@ -182,8 +194,8 @@ function EpisodeLink({
           {fact.instrumentName}（{fact.instrumentSymbol}）
         </strong>
         <small>
-          {formatMarketTradingDate(fact.startedAt, fact.market)}—
-          {formatMarketTradingDate(fact.endedAt, fact.market)}
+          {startDate}—
+          {endDate}{disambiguator}
         </small>
       </span>
       <b>
@@ -204,12 +216,14 @@ function InsightCard({
   insight,
   factsByEpisode,
   onOpenEpisode,
+  pathDataState = "ready",
   early = false,
   descriptive = false,
 }: {
   insight: PatternInsight;
   factsByEpisode: Map<string, InsightEpisodeFact>;
   onOpenEpisode: Props["onOpenEpisode"];
+  pathDataState?: PathDataState;
   early?: boolean;
   descriptive?: boolean;
 }) {
@@ -223,6 +237,31 @@ function InsightCard({
   const baseline = insight.baselineEpisodeIds
     .map((id) => factsByEpisode.get(id))
     .filter((item): item is InsightEpisodeFact => Boolean(item));
+  const withDisambiguators = (items: InsightEpisodeFact[]) => {
+    const dated = items.map((item) => ({
+      fact: item,
+      displayDates: [
+        formatMarketTradingDate(item.startedAt, item.market),
+        formatMarketTradingDate(item.endedAt, item.market),
+      ] as const,
+    }));
+    const totals = new Map<string, number>();
+    for (const { fact: item, displayDates } of dated) {
+      const key = `${item.instrumentName}|${item.instrumentSymbol}|${displayDates[0]}|${displayDates[1]}`;
+      totals.set(key, (totals.get(key) ?? 0) + 1);
+    }
+    const seen = new Map<string, number>();
+    return dated.map(({ fact: item, displayDates }) => {
+      const key = `${item.instrumentName}|${item.instrumentSymbol}|${displayDates[0]}|${displayDates[1]}`;
+      if ((totals.get(key) ?? 0) < 2) return { fact: item, displayDates, disambiguator: "" };
+      const ordinal = (seen.get(key) ?? 0) + 1;
+      seen.set(key, ordinal);
+      return { fact: item, displayDates, disambiguator: ` · 第${ordinal}个回合` };
+    });
+  };
+  const evidenceRows = withDisambiguators(evidence);
+  const counterexampleRows = withDisambiguators(counterexamples);
+  const baselineRows = withDisambiguators(baseline);
   // Net PnL is calculated for the tagged sample, represented by evidence and
   // counterexamples. Baseline and unrelated report facts must never label it.
   const insightCurrencies = currencyLabel(
@@ -231,6 +270,10 @@ function InsightCard({
     ),
   );
   const netPnl = insightCurrencies === "多币种" ? "多币种（不可合计）" : amount(insight.netPnl, insightCurrencies);
+  const sampleChain = insight.sampleChain;
+  const sampleRange = sampleChain?.rangeCount ?? insight.sampleCount;
+  const sampleEligible = sampleChain?.eligibleCount ?? insight.sampleCount;
+  const sampleExcluded = sampleChain?.excludedCount ?? 0;
   return (
     <article
       className={`${styles.observationCard} insight-card ${early ? "early" : ""}`}
@@ -246,7 +289,7 @@ function InsightCard({
         </div>
         <span>
           <span>{insight.sampleCount} 个标签样本 · {insight.baselineCount} 个基准样本</span>
-          <small> · 范围 {insight.sampleChain?.rangeCount ?? insight.sampleCount} → 有效 {insight.sampleChain?.eligibleCount ?? insight.sampleCount} → 排除 {insight.sampleChain?.excludedCount ?? 0}</small>
+          <small> · 范围 {sampleRange} · 有效 {sampleEligible} · 排除 {sampleExcluded}</small>
         </span>
       </header>
       <p>{insight.conclusion}</p>
@@ -267,10 +310,21 @@ function InsightCard({
             : `${displayNumber(insight.medianBaseline)}${suffix}`}
         </span>
         <span>胜率 {percent(insight.winRate)}</span>
-        <span>净盈亏 {netPnl}</span>
         <span>
-          路径样本 {insight.pathSampleCount} / {insight.sampleCount}
-          {insight.pathSampleCount < insight.sampleCount ? " · 日线不完整" : ""}
+          <span>净盈亏 {netPnl}</span>
+          <small className={styles.metricContext}>
+            金额覆盖：标签样本 {insight.sampleCount} · {insightCurrencies === "多币种" ? "多币种不可合计" : `${insightCurrencies} 原币`}
+          </small>
+        </span>
+        <span>
+          {`路径样本 ${insight.pathSampleCount} / ${insight.sampleCount} 个标签样本`}
+          {insight.pathSampleCount < insight.sampleCount
+            ? pathDataState === "loading"
+              ? " · 正在核对日线"
+              : pathDataState === "failed"
+                ? " · 日线读取失败"
+                : " · 日线不完整"
+            : ""}
         </span>
         <span>MFE {percent(insight.medianMfePercent)}</span>
         <span>MFE 路径有效 {insight.pathSampleCount}/{insight.sampleCount}</span>
@@ -288,41 +342,47 @@ function InsightCard({
         </div>
       </details>
       <div className="insight-evidence-grid">
-        <details data-insight-section={JSON.stringify([insight.id, "evidence"])}>
+        <details data-insight-group="evidence" data-insight-section={JSON.stringify([insight.id, "evidence"])}>
           <summary>证据交易（{evidence.length}）</summary>
-          {evidence.map((fact) => (
+          {evidenceRows.map(({ fact, displayDates, disambiguator }) => (
             <EpisodeLink
               key={fact.episodeId}
               fact={fact}
               kind="证据"
               metricBasis={insight.metricBasis}
               onOpenEpisode={onOpenEpisode}
+              disambiguator={disambiguator}
+              displayDates={displayDates}
             />
           ))}
           {evidence.length === 0 && <p>当前样本没有正结果证据。</p>}
         </details>
-        <details data-insight-section={JSON.stringify([insight.id, "counterexamples"])}>
+        <details data-insight-group="counterexamples" data-insight-section={JSON.stringify([insight.id, "counterexamples"])}>
           <summary>反例（{counterexamples.length}）</summary>
-          {counterexamples.map((fact) => (
+          {counterexampleRows.map(({ fact, displayDates, disambiguator }) => (
             <EpisodeLink
               key={fact.episodeId}
               fact={fact}
               kind="反例"
               metricBasis={insight.metricBasis}
               onOpenEpisode={onOpenEpisode}
+              disambiguator={disambiguator}
+              displayDates={displayDates}
             />
           ))}
           {counterexamples.length === 0 && <p>当前样本没有负结果反例。</p>}
         </details>
-        <details data-insight-section={JSON.stringify([insight.id, "baseline"])}>
+        <details data-insight-group="baseline" data-insight-section={JSON.stringify([insight.id, "baseline"])}>
           <summary>基准组（{baseline.length}）</summary>
-          {baseline.map((fact) => (
+          {baselineRows.map(({ fact, displayDates, disambiguator }) => (
             <EpisodeLink
               key={fact.episodeId}
               fact={fact}
               kind="基准"
               metricBasis={insight.metricBasis}
               onOpenEpisode={onOpenEpisode}
+              disambiguator={disambiguator}
+              displayDates={displayDates}
             />
           ))}
           {insight.baselineCount === 0 && <p>当前有效样本没有基准回合。</p>}
@@ -331,7 +391,7 @@ function InsightCard({
       {(insight.sampleChain?.excluded.length ?? 0) > 0 && <details className={styles.metricExclusions} data-insight-section={JSON.stringify([insight.id, "exclusions"])}>
         <summary>此指标未纳入样本（{insight.sampleChain?.excluded.length}）</summary>
         {insight.sampleChain?.excluded.map(item => {
-          return <div key={`${item.episodeId}:${item.reason}`}><span>{item.instrumentName} · {item.reasonLabel}</span><button type="button" data-insight-target={item.episodeId} aria-label={`查看回合 ${item.instrumentName}，原因：${item.reasonLabel}`} onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button></div>;
+          return <div key={`${item.episodeId}:${item.reason}`}><span>{item.instrumentName} · {item.reasonLabel}</span><button className={styles.exclusionAction} type="button" data-insight-target={item.episodeId} aria-label={`查看回合 ${item.instrumentName}，原因：${item.reasonLabel}`} onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button></div>;
         })}
       </details>}
     </article>
@@ -341,21 +401,26 @@ function InsightCard({
 function ExclusionList({
   exclusions,
   onOpenEpisode,
+  onReturnFocus,
 }: {
   exclusions: InsightEpisodeExclusion[];
   onOpenEpisode: Props["onOpenEpisode"];
+  onReturnFocus: () => void;
 }) {
   if (exclusions.length === 0) return null;
   return (
-    <section className={`insight-exclusions ${styles.exclusions}`} aria-label="未进入统计的回合">
+    <section id="insight-exclusions" className={`insight-exclusions ${styles.exclusions}`} aria-label="未进入统计的回合">
       <header>
         <AlertTriangle size={15} />
         <h2>未进入统计的回合</h2>
         <span>{exclusions.length}</span>
+        <button type="button" className={styles.returnToSample} onClick={onReturnFocus}>
+          返回样本说明
+        </button>
       </header>
       <div>
         {exclusions.map((item) => (
-          <article key={`${item.episodeId}:${item.reason}`} data-insight-card="exclusions" data-insight-section={JSON.stringify(["exclusions", item.episodeId, item.reason])}>
+          <article key={`${item.episodeId}:${item.reason}`} data-insight-card="exclusions" data-insight-exclusion="" tabIndex={-1} data-insight-section={JSON.stringify(["exclusions", item.episodeId, item.reason])}>
             <span>
               <strong>{item.instrumentName}</strong>
               <small>
@@ -364,7 +429,7 @@ function ExclusionList({
             </span>
             <span>
               <b>{item.reasonLabel}</b>
-              <button type="button" data-insight-target={item.episodeId} aria-label={`查看回合 ${item.instrumentName} ${formatBeijingDate(item.startedAt)}，原因：${item.reasonLabel}`} onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button>
+              <button className={styles.exclusionAction} type="button" data-insight-target={item.episodeId} aria-label={`查看回合 ${item.instrumentName} ${formatBeijingDate(item.startedAt)}，原因：${item.reasonLabel}`} onClick={() => onOpenEpisode(item.instrumentId, item.episodeId)}>查看回合</button>
             </span>
           </article>
         ))}
@@ -384,7 +449,10 @@ export function PatternInsights({
   onRevokeSuggestion,
   onOpenEpisode,
   scopedEpisodeIds, strategyReturn,
+  pathDataState = "ready",
+  pathDataStateByInsight,
   initialOutcomeView = "overall",
+  initialEpisodeGroups,
   category: controlledCategory,
   onCategoryChange,
 }: Props) {
@@ -433,7 +501,30 @@ export function PatternInsights({
       ]),
     ).values(),
   );
-
+  const sampleExplanationRef = useRef<HTMLButtonElement>(null);
+  const exclusionListRef = useRef<HTMLDivElement>(null);
+  const exclusionReasonSummary = useMemo(() => {
+    const counts = new Map<string, Set<string>>();
+    for (const item of report.sampleChain?.excluded ?? []) {
+      const episodes = counts.get(item.reasonLabel) ?? new Set<string>();
+      episodes.add(item.episodeId);
+      counts.set(item.reasonLabel, episodes);
+    }
+    return [...counts.entries()]
+      .map(([label, episodes]) => `${label} ${episodes.size} 个回合`)
+      .join(" · ");
+  }, [report.sampleChain?.excluded]);
+  const excludedEpisodeCount = useMemo(
+    () => new Set((report.sampleChain?.excluded ?? []).map(item => item.episodeId)).size,
+    [report.sampleChain?.excluded],
+  );
+  const focusExclusionList = () => {
+    if (typeof exclusionListRef.current?.scrollIntoView === "function") {
+      exclusionListRef.current.scrollIntoView({ block: "start", behavior: "auto" });
+    }
+    const first = exclusionListRef.current?.querySelector<HTMLElement>("[data-insight-exclusion]");
+    first?.focus({ preventScroll: true });
+  };
   return (
     <section className="pattern-insights" aria-label="模式洞察页面">
       <header className="insights-header">
@@ -447,11 +538,32 @@ export function PatternInsights({
         <div className="insights-summary">
           <Database size={15} />
           <span>{facts.length} 个合格回合</span>
+          {report.sampleChain && (
+            <small className={styles.summaryCoverage}>
+              范围 {report.sampleChain.rangeCount} · 有效 {report.sampleChain.eligibleCount} · 排除 {report.sampleChain.excludedCount}
+            </small>
+          )}
           <b>
             {report.metricBasis === "r-multiple" ? "R 口径" : "收益率口径"}
           </b>
         </div>
       </header>
+      {report.sampleChain && (
+        <p className={styles.sampleExplanation} aria-label="模式分析样本口径">
+          另需成本基础和持有时长。未纳入 {excludedEpisodeCount} 个回合
+          {exclusionReasonSummary ? `（${exclusionReasonSummary}）` : ""}。
+          {exclusions.length > 0 && (
+            <button
+              ref={sampleExplanationRef}
+              type="button"
+              className={styles.exclusionLink}
+              onClick={focusExclusionList}
+            >
+              查看排除明细
+            </button>
+          )}
+        </p>
+      )}
 
       {scopedEpisodeIds && strategyReturn && <StrategyAttributionPanel ids={scopedEpisodeIds}
         position={strategyReturn} open={onOpenEpisode} outcome={outcomeView} restore={setOutcomeView} />}
@@ -467,7 +579,6 @@ export function PatternInsights({
           {missing.length > 0 && (
             <p>{missing.map((option) => option.label).join("、")}暂无分析数据，暂不可选。</p>
           )}
-
           {activeOutcomeView === "overall" && report.outcomeStructure && (
             <div
               role="tabpanel"
@@ -476,6 +587,7 @@ export function PatternInsights({
             >
               <OutcomeStructure
                 report={report.outcomeStructure}
+                initialEpisodeGroups={initialEpisodeGroups}
                 facts={facts}
                 onOpenEpisode={onOpenEpisode}
               />
@@ -569,6 +681,7 @@ export function PatternInsights({
                 insight={item}
                 factsByEpisode={factsByEpisode}
                 onOpenEpisode={onOpenEpisode}
+                pathDataState={pathDataStateByInsight?.[item.id] ?? pathDataState}
               />
             ))}
           </div>
@@ -589,6 +702,7 @@ export function PatternInsights({
                 insight={item}
                 factsByEpisode={factsByEpisode}
                 onOpenEpisode={onOpenEpisode}
+                pathDataState={pathDataStateByInsight?.[item.id] ?? pathDataState}
                 early
               />
             ))}
@@ -610,6 +724,7 @@ export function PatternInsights({
                 insight={item}
                 factsByEpisode={factsByEpisode}
                 onOpenEpisode={onOpenEpisode}
+                pathDataState={pathDataStateByInsight?.[item.id] ?? pathDataState}
                 descriptive
               />
             ))}
@@ -617,7 +732,18 @@ export function PatternInsights({
         </section>
       )}
 
-      <ExclusionList exclusions={exclusions} onOpenEpisode={onOpenEpisode} />
+      <div ref={exclusionListRef}>
+        <ExclusionList
+          exclusions={exclusions}
+          onOpenEpisode={onOpenEpisode}
+          onReturnFocus={() => {
+            sampleExplanationRef.current?.focus();
+            if (typeof sampleExplanationRef.current?.scrollIntoView === "function") {
+              sampleExplanationRef.current.scrollIntoView({ block: "center", behavior: "auto" });
+            }
+          }}
+        />
+      </div>
     </section>
   );
 }

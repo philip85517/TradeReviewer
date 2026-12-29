@@ -36,7 +36,12 @@ type BadgeBounds = ExecutionBadgeBounds & { ids: string[] };
 
 export type ReplayExecutionMarkerPrimitive = ISeriesPrimitive<Time> & {
   setMarkers: (markers: readonly ReplayChartMarker[]) => void;
-  setOwnedMarkers: (markers: readonly ReplayChartMarker[], avoidCandles?: boolean, badges?: readonly FillBadge[]) => void;
+  setOwnedMarkers: (
+    markers: readonly ReplayChartMarker[],
+    avoidCandles?: boolean,
+    badges?: readonly FillBadge[],
+    avoidRightAxisLabels?: boolean,
+  ) => void;
   setExecutionBadgeBoundsListener: (listener: ((bounds: readonly ExecutionBadgeBounds[]) => void) | null) => void;
   executionIdsAt: (x: number, y: number) => string[];
 };
@@ -55,6 +60,7 @@ export function createExecutionMarkerPrimitive(
   let requestUpdate: (() => void) | null = null;
   let markers: readonly ReplayChartMarker[] = [];
   let fillLabels: readonly FillBadge[] = [];
+  let avoidRightAxisLabels = false;
   const badgeBounds: BadgeBounds[] = [];
   let publishedBadgeBounds: readonly ExecutionBadgeBounds[] = [];
   let executionBadgeBoundsListener: ((bounds: readonly ExecutionBadgeBounds[]) => void) | null = null;
@@ -182,6 +188,13 @@ export function createExecutionMarkerPrimitive(
           badgeBounds.push({ x: x - 6, y: y - 6, w: 12, h: 12, ids: marker.executionIds ?? [] });
         });
         const legendBottom = narrowLegend(mediaSize)[0]?.h ?? 0;
+        // Replay badges are painted in the plot pane, but plan price-line
+        // labels are painted from the right axis back into that pane. Reserve
+        // the measured axis width only for rounds that actually have a plan;
+        // ordinary/no-plan marker geometry remains unchanged.
+        const badgeRightBoundary = avoidRightAxisLabels
+          ? markerRightLabelBoundary(plotWidth ?? mediaSize.width, priceScaleWidth) ?? mediaSize.width
+          : mediaSize.width;
         // Prioritize the latest label. Keep marker coordinates and exact
         // same-bar candidates for clicks on each label.
         for (let i = fillLabels.length - 1; i >= 0; i--) {
@@ -200,7 +213,7 @@ export function createExecutionMarkerPrimitive(
           context.save();
           context.font = '500 13px system-ui, sans-serif';
           const width = Math.ceil(context.measureText(label).width) + 16;
-          const left = Math.max(4, Math.min(x - width / 2, mediaSize.width - width - 6));
+          const left = Math.max(4, Math.min(x - width / 2, badgeRightBoundary - width - 6));
           let below = sell ? y + 118 : y + 62;
           let above = sell ? y - 108 : y - 138;
           // The painter separates same-candle fills vertically. Clear the
@@ -253,6 +266,7 @@ export function createExecutionMarkerPrimitive(
   return {
     setMarkers(nextMarkers: readonly ReplayChartMarker[]) {
       fillLabels = [];
+      avoidRightAxisLabels = false;
       badgeBounds.length = 0;
       publishBadgeBounds([]);
       painted = undefined;
@@ -262,8 +276,14 @@ export function createExecutionMarkerPrimitive(
       if (!markers.length) markerPainter.clear();
       requestUpdate?.();
     },
-    setOwnedMarkers(nextMarkers: readonly ReplayChartMarker[], avoidCandles = false, badges?: readonly FillBadge[]) {
+    setOwnedMarkers(
+      nextMarkers: readonly ReplayChartMarker[],
+      avoidCandles = false,
+      badges?: readonly FillBadge[],
+      nextAvoidRightAxisLabels = false,
+    ) {
       fillLabels = badges ?? [];
+      avoidRightAxisLabels = nextAvoidRightAxisLabels;
       badgeBounds.length = 0;
       if (!nextMarkers.length) publishBadgeBounds([]);
       painted = avoidCandles ? new Map() : undefined;

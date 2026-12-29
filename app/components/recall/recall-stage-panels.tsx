@@ -25,7 +25,7 @@ type RecallKnowledgeCutoff = {
 export type RecallStagePanelsProps = {
   onInspectFill?: (id: string) => void;
   plan: Pick<ComponentProps<typeof RecallPlanSidebar>,
-    "entryVerb" | "input" | "missingReason" | "readOnly" | "retained" | "onChange" | "onClose" | "error" | "knownQuantity">;
+    "entryVerb" | "input" | "missingReason" | "readOnly" | "retained" | "onChange" | "onClose" | "error" | "knownQuantity" | "failedPlanField" | "onRetryPlanSave">;
   phase: RecallPhase;
   historyMode?: boolean;
   exitAtCursor?: TradeExecution;

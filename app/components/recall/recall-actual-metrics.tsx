@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import { useState } from "react";
 import { formatEvidenceAmount } from "../home/evidence-amount";
 import type { RecallActualMetricKey, RecallActualMetrics } from "../../lib/recall/actual-metrics";
 import type { RecallPhase } from "../../lib/recall/types";
@@ -35,7 +36,7 @@ const pnlKeys = new Set<RecallActualMetricKey>(["realizedGross", "realizedNet", 
 function MetricItem({ label, metric, pnl = false }: { label: string; metric: Metric; pnl?: boolean }) {
   const currency = metric.currency ? ` ${metric.currency}` : "";
   const missing = metric.value === null;
-  const title = missing ? metric.reason ?? undefined : metric.value + currency;
+  const title = missing ? metric.reason ?? undefined : undefined;
   let text: string;
   let tone: "positive" | "negative" | "zero" | undefined;
   if (pnl && metric.value !== null) {
@@ -47,10 +48,46 @@ function MetricItem({ label, metric, pnl = false }: { label: string; metric: Met
     text = formatRecallActualMetricValue(metric);
   }
   // The smaller desktop sidebar column fits 14 monospace characters at 14px.
+  const needsPrecision = metric.value !== null && (metric.unit === "money"
+    ? new Decimal(metric.value).decimalPlaces() > 2
+    : text.startsWith("≈"));
+  const exact = metric.value === null ? "" : metric.unit === "ratio"
+    ? new Decimal(metric.value).mul(100).toFixed() + "%"
+    : metric.value + (metric.unit === "R" ? "R" : currency);
   return <div className={tone && text.length > 14 ? "recall-actual-wide" : undefined}>
     <dt>{label}</dt>
-    <dd><span className={missing ? "recall-actual-missing" : undefined} data-pnl={tone} title={title}>{text}</span></dd>
+    <dd><span className={missing ? "recall-actual-missing" : undefined} data-pnl={tone} title={title}>
+      {exact && needsPrecision
+        ? <ExactMetricValue key={exact} display={text} exact={exact} />
+        : text}
+    </span></dd>
   </div>;
+}
+
+function Denominator({ amount, currency }: { amount: string; currency: string }) {
+  const display = `${formatEvidenceAmount(amount)} ${currency}`;
+  return new Decimal(amount).decimalPlaces() > 2
+    ? <ExactMetricValue key={amount} display={display} exact={`${amount} ${currency}`} />
+    : display;
+}
+
+function ExactMetricValue({ display, exact }: { display: string; exact: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return <button
+    type="button"
+    className="recall-actual-precision-toggle"
+    title={expanded ? "点击收起" : "点击查看完整精度"}
+    aria-label={`${expanded ? "收起完整精度" : "查看完整精度"}：${expanded ? exact : display}`}
+    aria-expanded={expanded}
+    onClick={() => setExpanded(value => !value)}
+    onKeyDown={event => {
+      if (event.key === "Escape" && expanded) {
+        event.preventDefault();
+        event.stopPropagation();
+        setExpanded(false);
+      }
+    }}
+  >{expanded ? exact : display}</button>;
 }
 
 export type RecallActualMetricsPanelProps = {
@@ -93,7 +130,7 @@ export function RecallActualMetricsPanel({ metrics, phase, retained = false, com
     <h3>{phase === "holding" ? "当前执行" : "实际结果"}</h3>
     <p>{showMark ? `已知成交 · 原币 · 浮盈亏估值 ${markTime}` : retained ? "留存版本 · 原币口径" : "按当前已知成交计算 · 原币口径"}</p>
     <dl>{keys.map(item)}</dl>
-    {metrics.denominator && <p className="recall-actual-risk">{metrics.denominator.method === "fixed-budget" ? "预算 R" : "价格风险 R"} · 冻结分母 <span title={`${metrics.denominator.amount} ${metrics.denominator.currency}`}>{formatEvidenceAmount(metrics.denominator.amount)} {metrics.denominator.currency}</span></p>}
+    {metrics.denominator && <p className="recall-actual-risk">{metrics.denominator.method === "fixed-budget" ? "预算 R" : "价格风险 R"} · 冻结分母 <Denominator amount={metrics.denominator.amount} currency={metrics.denominator.currency} /></p>}
     <details><summary>费用、计划偏差与退出明细</summary>
       <dl>{(["realizedGross", "totalFees", "remainingEntryFee", "entryPriceDeviation", "quantityDeviation", "targetRealization"] as const).map(item)}</dl>
       {metrics.exitAllocations.map((exit, index) => <div className="recall-actual-exit" key={exit.executionId}>

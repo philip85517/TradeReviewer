@@ -14,3 +14,33 @@ export function missingReasonLabels(reasons:readonly string[]):string[]{
  return [...labels];
 }
 export function missingReasonText(reasons:readonly string[]):string{return missingReasonLabels(reasons).join('、');}
+
+type MissingEntry = { reasons?: readonly string[] };
+
+/** The server caps missing examples. Only count holdings with an explicit quote gap. */
+export function missingDetailText(
+ entries: readonly MissingEntry[],
+ coverageGap: number,
+ additionalReasons: readonly string[] = [],
+): string {
+ const reasons = [...entries.flatMap(entry => entry.reasons ?? []), ...additionalReasons];
+ const labels = missingReasonLabels(reasons);
+ const quoteCount = entries.filter(entry => missingReasonLabels(entry.reasons ?? []).includes('收盘报价')).length;
+ const parts: string[] = [];
+ if (coverageGap > entries.length) {
+  parts.push(`${coverageGap} 项待核${quoteCount ? `，已知 ${quoteCount} 项缺收盘报价` : ''}`);
+ } else if (quoteCount) {
+  parts.push(`仍缺收盘报价 ${quoteCount} 项`);
+ }
+ const checks: string[] = [];
+ if (reasons.some(value => /历史|起点|history|完整性证明/i.test(value))) checks.push('历史');
+ if (reasons.some(value => /成交(?:回合|记录|依据)|开仓|平仓|execution|fill|pairing/i.test(value))) checks.push('成交');
+ if (checks.length) parts.push(checks.join('、') + '依据需核对');
+ const other = labels.filter(label => {
+  if (label === '收盘报价') return !quoteCount;
+  if (label === '持仓或成交依据') return !checks.includes('成交');
+  return label !== '数据依据';
+ });
+ if (other.length) parts.push(other.join('、') + '待核对');
+ return parts.join('。');
+}

@@ -14,9 +14,10 @@ import {
 } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { RoomNavIcon } from '../room-navigation';
+import { PRIMARY_NAV_LABELS, PRIMARY_NAV_ROOMS, type PrimaryNavRoom } from '../navigation-contract';
 import './app-shell.css';
 
-export type Room = 'home' | 'library' | 'insights' | 'strategy' | 'data' | 'settings';
+export type Room = PrimaryNavRoom | 'settings';
 
 export type RoomShellConfig = {
   current: Room;
@@ -29,6 +30,7 @@ export type RoomShellConfig = {
 type Registration = { id: symbol; config: RoomShellConfig };
 
 type RoomShellContextValue = {
+  strategyLinkRef?: (link: HTMLAnchorElement | null) => void;
   shared: boolean;
   push: (href: string) => void;
   register: (id: symbol, config: RoomShellConfig) => () => void;
@@ -43,6 +45,10 @@ const emptyContext: RoomShellContextValue = {
 };
 
 const RoomShellContext = createContext<RoomShellContextValue>(emptyContext);
+
+export function useStrategyLinkRef() {
+  return useContext(RoomShellContext).strategyLinkRef;
+}
 
 const desktopQuery = '(min-width: 1040px)';
 const subscribeDesktop = (onChange: () => void) => {
@@ -84,15 +90,11 @@ function roomHref(room: Room, pathname: string, search: string) {
 }
 
 const roomLabels = {
-  home: '首页',
-  library: '交易库',
-  insights: '分析',
-  strategy: '策略',
-  data: '数据',
+  ...PRIMARY_NAV_LABELS,
   settings: '设置',
 } as const;
 
-const enabledRooms: Room[] = ['home', 'library', 'insights', 'strategy', 'data'];
+const enabledRooms: PrimaryNavRoom[] = [...PRIMARY_NAV_ROOMS];
 
 // The server-rendered rail is visible before React can handle a click.
 const subscribeHydration = () => () => {};
@@ -213,7 +215,39 @@ export function AppShell({ children }: { children: ReactNode }) {
   const current = currentRoom(pathname, search);
   const [registration, setRegistration] = useState<Registration | null>(null);
 
-  const push = useCallback((href: string) => router.push(href), [router]);
+  // Strategy has no embedded navigation. Other narrow workspaces own theirs.
+  const showRail = desktop || pathname === '/strategy';
+  const strategyOrigin = useRef<string | null>(null);
+  const restoreStrategy = useRef(false);
+  const push = useCallback((href: string) => {
+    restoreStrategy.current = false;
+    strategyOrigin.current = href === '/strategy' && window.location.pathname === '/trades'
+      && document.activeElement?.matches('.app-nav a[href="/strategy"]')
+      ? window.location.href : null;
+    router.push(href);
+  }, [router]);
+
+  // The embedded navigation remounts after the workspace data arrives. Only
+  // restore a real history return to its source, never a reload or direct visit.
+  useLayoutEffect(() => {
+    if (pathname !== '/strategy') return;
+    const onPop = () => {
+      restoreStrategy.current = strategyOrigin.current === window.location.href;
+      strategyOrigin.current = null;
+    };
+    window.addEventListener('popstate', onPop, true);
+    return () => window.removeEventListener('popstate', onPop, true);
+  }, [pathname]);
+
+  const strategyLinkRef = useCallback((link: HTMLAnchorElement | null) => {
+    if (!link || !restoreStrategy.current) return;
+    restoreStrategy.current = false;
+    if (document.activeElement !== document.body) return;
+    const target = link.getClientRects().length
+      ? link : link.closest('aside')?.querySelector<HTMLButtonElement>('.mobile-nav-trigger');
+    target?.focus({ preventScroll: true });
+  }, []);
+
   const register = useCallback((id: symbol, config: RoomShellConfig) => {
     setRegistration((previous) => previous?.id === id && previous.config === config ? previous : { id, config });
     return () => setRegistration((previous) => (previous?.id === id ? null : previous));
@@ -227,18 +261,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   }), [current, pathname, push, search]);
 
   const contextValue = useMemo<RoomShellContextValue>(() => ({
-    shared: shellRoute && desktop,
+    shared: shellRoute && showRail,
+    strategyLinkRef,
     push,
     register,
-  }), [desktop, push, register, shellRoute]);
+  }), [showRail, push, register, shellRoute, strategyLinkRef]);
 
   const config = registration?.config ?? defaultConfig;
 
   return (
     <RoomShellContext.Provider value={contextValue}>
       {shellRoute ? (
-        <div className={`app-shell${shellRoute && desktop ? ' app-shell-desktop' : ''}`}>
-          {desktop && <RoomRail config={config} pathname={pathname} search={search} />}
+        <div className={`app-shell${showRail ? ' app-shell-desktop' : ''}`}>
+          {showRail && <RoomRail config={config} pathname={pathname} search={search} />}
           <div className="app-shell-content">{children}</div>
         </div>
       ) : children}

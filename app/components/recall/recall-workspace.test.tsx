@@ -710,8 +710,8 @@ describe("RecallWorkspace autosave reconciliation", () => {
     await screen.findByTestId("mock-replay-chart");
     fireEvent.click(screen.getByRole("button", { name: "已存 1 张快照" }));
     const open = screen.getByRole("button", { name: /查看第 1 张快照并编辑/ });
-    expect(open).toHaveTextContent("行情至 2024-12-31 16:00:00");
-    expect(open).toHaveAccessibleDescription("行情至 2024-12-31 16:00:00");
+    expect(open).toHaveTextContent("最后可见 K 线 美东 2024-12-31 16:00:00");
+    expect(open).toHaveAccessibleDescription(/最后可见 K 线 美东 2024-12-31 16:00:00 回放游标 .+/);
   });
 
   it("shows retained and record totals in the collapsed footer without renaming actions", async () => {
@@ -3008,6 +3008,7 @@ it("keeps focus on reconciliation retry after the confirmed save fails", async (
     fetch: vi.fn(),
     save: vi.fn()
       .mockRejectedValueOnce(new RecallRepositoryError(503, "unavailable", "Unavailable"))
+      .mockRejectedValueOnce(new RecallRepositoryError(503, "unavailable", "Unavailable"))
       .mockImplementation(async (draft: RecallDocument) => ({ ...draft, revision: draft.revision + 1 })),
   };
   renderRecall(replayEpisode, initial, repository);
@@ -3685,7 +3686,7 @@ it("holds a failed autosave for explicit retry and preserves the latest edit", a
   fireEvent.click(add);
   expect(container.querySelector(".recall-status")).toHaveTextContent("保存中");
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-  expect(screen.getByRole("alert")).toHaveTextContent("服务暂不可用（503）");
+  expect(screen.getAllByRole("alert").some(node => node.textContent?.includes("服务暂不可用（503）"))).toBe(true);
   fireEvent.click(add);
   await act(async () => { await vi.advanceTimersByTimeAsync(500); expect(await guard!()).toBe(false); });
   expect(repository.save).toHaveBeenCalledTimes(1);
@@ -3694,4 +3695,112 @@ it("holds a failed autosave for explicit retry and preserves the latest edit", a
   expect(await guard!()).toBe(true);
   expect(repository.save).toHaveBeenCalledTimes(2);
   expect(vi.mocked(repository.save).mock.calls[1][0].working.drawings).toHaveLength(2);
+});
+
+it("returns to the initial stop field after repeated 503 retries", async () => {
+  const initial = createRecallDocument(episode, "2025-01-02T10:00:00.000Z");
+  const repository: RecallRepository = {
+    load: vi.fn().mockResolvedValue(initial),
+    fetch: vi.fn(),
+    save: vi.fn()
+      .mockRejectedValueOnce(new RecallRepositoryError(503, "unavailable", "Unavailable"))
+      .mockRejectedValueOnce(new RecallRepositoryError(503, "unavailable", "Unavailable"))
+      .mockImplementation(async (draft: RecallDocument) => ({ ...draft, revision: draft.revision + 1 })),
+  };
+  renderRecall(episode, initial, repository);
+  fireEvent.change(await screen.findByRole("combobox", { name: "复盘阶段" }), { target: { value: "pre-entry" } });
+  await openPlanRecords();
+  const entry = await screen.findByLabelText("计划入场");
+  const stop = screen.getByLabelText("初始止损");
+  vi.useFakeTimers();
+  entry.focus();
+  fireEvent.change(entry, { target: { value: "87.16" } });
+  fireEvent.keyDown(entry, { key: "Tab" });
+  stop.focus();
+  fireEvent.change(stop, { target: { value: "85" } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(screen.getAllByRole("alert").some(node => node.textContent?.includes("服务暂不可用（503）"))).toBe(true);
+
+  const retry = screen.getByRole("button", { name: "重试保存复盘草稿" });
+  entry.focus(); // Shift+Tab passes the entry field on the way to Retry.
+  retry.focus();
+  fireEvent.click(retry);
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(screen.getAllByRole("alert").some(node => node.textContent?.includes("服务暂不可用（503）"))).toBe(true);
+
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "重试保存复盘草稿" }));
+  fireEvent.click(screen.getByRole("button", { name: "重试保存复盘草稿" }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(repository.save).toHaveBeenCalledTimes(3);
+  expect(document.activeElement).toBe(stop);
+  expect(stop).toHaveValue("85");
+});
+
+it("offers the failed plan field an inline keyboard retry without removing the header retry", async () => {
+  const initial = createRecallDocument(episode, "2025-01-02T10:00:00.000Z");
+  const repository: RecallRepository = {
+    load: vi.fn().mockResolvedValue(initial),
+    fetch: vi.fn(),
+    save: vi.fn()
+      .mockRejectedValueOnce(new RecallRepositoryError(503, "unavailable", "Unavailable"))
+      .mockRejectedValueOnce(new RecallRepositoryError(503, "unavailable", "Unavailable"))
+      .mockImplementation(async (draft: RecallDocument) => ({ ...draft, revision: draft.revision + 1 })),
+  };
+  renderRecall(episode, initial, repository);
+  fireEvent.change(await screen.findByRole("combobox", { name: "复盘阶段" }), { target: { value: "pre-entry" } });
+  await openPlanRecords();
+  const stop = await screen.findByLabelText("初始止损");
+  vi.useFakeTimers();
+  stop.focus();
+  fireEvent.change(stop, { target: { value: "85" } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+
+  const inlineRetry = screen.getByRole("button", { name: "重试保存整份复盘草稿" });
+  expect(inlineRetry.closest(".recall-plan-field-with-retry")).toContainElement(stop);
+  expect(screen.getByRole("button", { name: "重试保存复盘草稿" })).toBeInTheDocument();
+  fireEvent.click(inlineRetry);
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(repository.save).toHaveBeenCalledTimes(2);
+  expect(screen.getAllByRole("alert").some(node => node.textContent?.includes("服务暂不可用（503）"))).toBe(true);
+  const repeatedInlineRetry = screen.getByRole("button", { name: "重试保存整份复盘草稿" });
+  expect(document.activeElement).toBe(repeatedInlineRetry);
+  fireEvent.click(repeatedInlineRetry);
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(repository.save).toHaveBeenCalledTimes(3);
+  expect(stop).toHaveValue("85");
+  expect(document.activeElement).toBe(stop);
+});
+
+it("does not steal focus when the user moves to the target while retry is pending", async () => {
+  const initial = createRecallDocument(episode, "2025-01-02T10:00:00.000Z");
+  let resolveSave!: (document: RecallDocument) => void;
+  const repository: RecallRepository = {
+    load: vi.fn().mockResolvedValue(initial),
+    fetch: vi.fn(),
+    save: vi.fn()
+      .mockRejectedValueOnce(new RecallRepositoryError(503, "unavailable", "Unavailable"))
+      .mockImplementation(() => new Promise<RecallDocument>(resolve => { resolveSave = resolve; })),
+  };
+  renderRecall(episode, initial, repository);
+  fireEvent.change(await screen.findByRole("combobox", { name: "复盘阶段" }), { target: { value: "pre-entry" } });
+  await openPlanRecords();
+  const entry = await screen.findByLabelText("计划入场");
+  const stop = screen.getByLabelText("初始止损");
+  const target = screen.getByLabelText("止盈目标");
+  vi.useFakeTimers();
+  entry.focus();
+  fireEvent.change(entry, { target: { value: "87.16" } });
+  stop.focus();
+  fireEvent.change(stop, { target: { value: "85" } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const retry = screen.getByRole("button", { name: "重试保存整份复盘草稿" });
+  retry.focus();
+  fireEvent.click(retry);
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(repository.save).toHaveBeenCalledTimes(2);
+  target.focus();
+  fireEvent.change(target, { target: { value: "90" } });
+  vi.useRealTimers();
+  await act(async () => { resolveSave({ ...initial, revision: 1 }); });
+  await waitFor(() => expect(document.activeElement).toBe(target));
 });

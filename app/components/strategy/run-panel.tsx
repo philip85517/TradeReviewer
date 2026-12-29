@@ -30,6 +30,23 @@ const percent = (value: Numeric) => {
   return parsed === undefined ? "—" : `${fmt.format(Math.abs(parsed) < .00005 ? 0 : parsed * 100)}%`;
 };
 
+const inspectorTabs = ["概览", "调仓记录", "统计指标"] as const;
+type InspectorTab = typeof inspectorTabs[number];
+const inspectorTabStorageKey = (runId: string) => `strategy:run:${runId}:inspector-tab`;
+
+function readInspectorTab(runId: string): InspectorTab {
+  try {
+    const value = sessionStorage.getItem(inspectorTabStorageKey(runId));
+    return inspectorTabs.includes(value as InspectorTab) ? value as InspectorTab : "概览";
+  } catch {
+    return "概览";
+  }
+}
+
+function rememberInspectorTab(runId: string, tab: InspectorTab) {
+  try { sessionStorage.setItem(inspectorTabStorageKey(runId), tab); } catch { /* safe fallback: keep in-memory state */ }
+}
+
 type Props = {
   definition: StrategyDefinition; run: StrategyRun;
   preview: StrategyDemoPreview;
@@ -40,7 +57,7 @@ type Props = {
 function Inspector({ definition, run, preview, locate }: Pick<Props, "definition" | "run" | "preview"> & {
   locate: (date: string, instrumentId?: string) => void;
 }) {
-  const [tab, setTab] = useState("概览");
+  const [tab, setTab] = useState<InspectorTab>(() => readInspectorTab(run.id));
   const point = run.checkpoint!;
   const net = finite(point.netAsset);
   const initial = finite(run.execution.initialCapital);
@@ -48,12 +65,16 @@ function Inspector({ definition, run, preview, locate }: Pick<Props, "definition
   const profit = net === undefined || initial === undefined ? undefined : net - initial;
   const decision = run.decisions.at(-1);
   const orders = run.decisions.flatMap(d => d.orders);
+  const selectTab = (next: InspectorTab) => {
+    setTab(next);
+    rememberInspectorTab(run.id, next);
+  };
   return <aside className="st-card st-inspector">
     <small>当前组合 · {definition.name} v{definition.version}</small>
     <h2>{tab === "概览" ? "持仓概览" : tab}</h2>
     <div className="st-tabs" onKeyDown={moveSegmentFocus} role="group" aria-label="检查栏">
-      {["概览", "调仓记录", "统计指标"].map(t =>
-        <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>{t}</button>)}
+      {inspectorTabs.map(t =>
+        <button key={t} aria-pressed={t === tab} onClick={() => selectTab(t)}>{t}</button>)}
     </div>
     <div className="st-details">
       {tab === "概览" && <>
@@ -90,7 +111,7 @@ function Inspector({ definition, run, preview, locate }: Pick<Props, "definition
             <dd>{amount(finite(o.quantity) === undefined || finite(o.price) === undefined ? undefined : +o.quantity * +o.price)}</dd>
           </div>) : <div><dt>无交易</dt><dd>{d.selectedInstrumentId ? "保持持仓" : "保持空仓"}</dd></div>}</dl>
           <p>{d.reason}</p>
-        </section>) : <p>尚无调仓记录。</p>)}
+        </section>) : <p className="st-empty-state" role="status">截至 {run.viewDate}，尚无调仓记录。</p>)}
       {tab === "统计指标" && <dl>
         <div><dt>初始资金</dt><dd>{amount(run.execution.initialCapital)}</dd></div>
         <div><dt>累计盈亏</dt><dd>{amount(profit)}</dd></div>

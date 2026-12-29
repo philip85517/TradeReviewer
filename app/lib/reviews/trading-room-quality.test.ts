@@ -449,6 +449,26 @@ describe("buildTradingRoomQuality", () => {
     });
   });
 
+  it("keeps the latest valid history timestamp with the same lexical ordering", () => {
+    const model = buildTradingRoomQuality({
+      scope,
+      rows: [roomRow("US:AAPL")],
+      marketDataStatuses: { "US:AAPL": "complete" },
+      marketDataCandles: {
+        "US:AAPL": [
+          { tradingDate: "2026-09-09", fetchedAt: "2026-09-12T08:00:00.000Z" } as never,
+          { tradingDate: "not-a-date", fetchedAt: null } as never,
+          { tradingDate: "2026-09-11", fetchedAt: "2026-09-10T08:00:00.000Z" } as never,
+        ],
+      },
+    });
+
+    expect(model.dimensions.find(item => item.id === "historical")).toMatchObject({
+      status: "available",
+      asOf: "2026-09-12T08:00:00.000Z",
+    });
+  });
+
   it("does not infer complete history from one candle when coverage status is missing", () => {
     const model = buildTradingRoomQuality({
       scope,

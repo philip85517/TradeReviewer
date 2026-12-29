@@ -1,5 +1,7 @@
+import { formatInsightNumber } from "./insight-number";
 import type { InsightEpisodeFact } from "../../lib/insights/episode-facts";
-import { useLayoutEffect, useRef, useState } from "react";
+import { formatBeijingDateTime } from "../../lib/replay/format-time";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { OutcomeBucket, OutcomeStructureReport } from "../../lib/insights/outcome-structure";
 import styles from "./outcome-structure.module.css";
 import { SegmentedTabs } from "./segmented-tabs";
@@ -16,9 +18,102 @@ function displayNumber(value: string | null, suffix = "") {
   if (value === null) return "—";
   const number = Number(value);
   const displayed = Number.isFinite(number)
-    ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2, useGrouping: false }).format(number)
+    ? formatInsightNumber(number)
     : value;
   return displayed + suffix;
+}
+
+const BEIJING_DATE_TIME = /^(\d{4})年(\d{2})月(\d{2})日 (\d{2}:\d{2})/;
+
+function episodeDateTime(timestamp: string) {
+  const match = BEIJING_DATE_TIME.exec(formatBeijingDateTime(timestamp));
+  return match ? `${match[1]}-${match[2]}-${match[3]} ${match[4]}` : "日期未知";
+}
+
+export function episodeDateLabels(
+  episodeIds: readonly string[],
+  factsByEpisode: Map<string, InsightEpisodeFact>,
+) {
+  const labels = new Map<string, string>();
+  const duplicateTimes = new Map<string, number>();
+  for (const episodeId of episodeIds) {
+    const fact = factsByEpisode.get(episodeId);
+    if (!fact) continue;
+    const label = episodeDateTime(fact.startedAt);
+    duplicateTimes.set(label, (duplicateTimes.get(label) ?? 0) + 1);
+  }
+  const ordinalByDate = new Map<string, number>();
+  for (const episodeId of episodeIds) {
+    const fact = factsByEpisode.get(episodeId);
+    if (!fact) continue;
+    const label = episodeDateTime(fact.startedAt);
+    const date = label.slice(0, 10);
+    const ordinal = (ordinalByDate.get(date) ?? 0) + 1;
+    ordinalByDate.set(date, ordinal);
+    // Keep the time when it distinguishes same-day rows. If timestamps have
+    // the same minute (or only a date), add a stable ordinal instead.
+    labels.set(
+      episodeId,
+      duplicateTimes.get(label)! > 1
+        ? `${label} · 第${ordinal}笔`
+        : label,
+    );
+  }
+  return labels;
+}
+
+function EpisodeRow({
+  fact,
+  dateLabel,
+  ariaLabel,
+  onOpenEpisode,
+}: {
+  fact: InsightEpisodeFact;
+  dateLabel: string;
+  ariaLabel: string;
+  onOpenEpisode: Props["onOpenEpisode"];
+}) {
+  const returnLabel = displayNumber(fact.returnPercent, "%");
+  return (
+    <button
+      className={`${styles.episode} ${styles.distributionEpisode}`}
+      data-insight-target={fact.episodeId}
+      type="button"
+      aria-label={`${ariaLabel}，${dateLabel}，收益 ${returnLabel}`}
+      title={`${fact.instrumentName}（${fact.instrumentSymbol}） · ${dateLabel} · ${returnLabel}`}
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        onOpenEpisode(fact.instrumentId, fact.episodeId);
+      }}
+    >
+      <span className={styles.episodeIdentity}>
+        <span className={styles.episodeNameLine}>
+          <span className={styles.episodeName} title={fact.instrumentName}>{fact.instrumentName}</span>
+          <span className={styles.episodeSymbol}>{fact.instrumentSymbol}</span>
+        </span>
+        <time className={styles.episodeDate}>{dateLabel}</time>
+      </span>
+      <b>{returnLabel}</b>
+    </button>
+  );
+}
+
+// Keep counts and native disclosure controls in the document. Only build
+// the potentially long list of episode links when its group is expanded.
+function EpisodeGroup({ section, initialEpisodeGroups, className, summary, children }: {
+  section: string;
+  initialEpisodeGroups?: string[];
+  className?: string;
+  summary: ReactNode;
+  children: () => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(() => initialEpisodeGroups?.includes(section) ?? false);
+  return (
+    <details className={className} data-insight-section={section} data-episode-group="" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>{summary}</summary>
+      {expanded && children()}
+    </details>
+  );
 }
 
 function EpisodeLinks({
@@ -30,25 +125,23 @@ function EpisodeLinks({
   factsByEpisode: Map<string, InsightEpisodeFact>;
   onOpenEpisode: Props["onOpenEpisode"];
 }) {
+  const facts = bucket.episodeIds
+    .map(episodeId => factsByEpisode.get(episodeId))
+    .filter((fact): fact is InsightEpisodeFact => Boolean(fact));
+  const dateLabels = episodeDateLabels(bucket.episodeIds, factsByEpisode);
   return (
-    <div className={styles.bucketBody}>
-      {bucket.episodeIds.map((episodeId) => {
-        const fact = factsByEpisode.get(episodeId);
-        if (!fact) return null;
-        return (
-          <button
-            className={styles.episode}
-            key={episodeId}
-            type="button"
-            aria-label={"查看" + bucket.label + " " + fact.instrumentName + " " + fact.instrumentSymbol}
-            onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}
-          >
-            <span>{fact.instrumentName}（{fact.instrumentSymbol}）</span>
-            <b>{displayNumber(fact.returnPercent, "%")}</b>
-          </button>
-        );
-      })}
-      {bucket.episodeIds.length === 0 && <p className={styles.note}>暂无可打开的回合。</p>}
+    <div className={`${styles.bucketBody} ${styles.episodeList}`} data-insight-scroll={`bucket:${bucket.id}`}>
+      <strong className={styles.bucketHeading}>{bucket.label}</strong>
+      {facts.map((fact) => (
+        <EpisodeRow
+          key={fact.episodeId}
+          fact={fact}
+          dateLabel={dateLabels.get(fact.episodeId) ?? "日期未知"}
+          ariaLabel={`查看${bucket.label} ${fact.instrumentName} ${fact.instrumentSymbol}`}
+          onOpenEpisode={onOpenEpisode}
+        />
+      ))}
+      {facts.length === 0 && <p className={styles.note}>暂无可打开的回合。</p>}
     </div>
   );
 }
@@ -160,33 +253,121 @@ export function OddsWinRatePlot({
   );
 }
 
-export function OutcomeStructure({ report, facts, onOpenEpisode }: Props) {
+function OutcomeReturnStrip({
+  report,
+  factsByEpisode,
+  onOpenEpisode,
+}: {
+  report: OutcomeStructureReport;
+  factsByEpisode: Map<string, InsightEpisodeFact>;
+  onOpenEpisode: Props["onOpenEpisode"];
+}) {
   const stripRef = useRef<HTMLDivElement>(null);
   const [stripWidth, setStripWidth] = useState(0);
   const [targetSize, setTargetSize] = useState({width:44,height:44});
   useLayoutEffect(() => {
     const node = stripRef.current;
     if (!node) return;
+    const touchSizeQuery = typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 640px), (pointer: coarse)")
+      : null;
+    const syncTargetSize = () => {
+      const size = touchSizeQuery?.matches ? 44 : 36;
+      setTargetSize(previous => previous.width === size && previous.height === size ? previous : {width: size, height: size});
+    };
     const measure = () => {
-      setStripWidth(node.getBoundingClientRect().width);
-      const targets = Array.from(node.querySelectorAll<HTMLButtonElement>("button"));
-      const width = Math.max(36, ...targets.map(target => target.getBoundingClientRect().width));
-      const height = Math.max(36, ...targets.map(target => target.getBoundingClientRect().height));
-      setTargetSize(previous => previous.width === width && previous.height === height ? previous : {width,height});
+      const stripWidth = node.getBoundingClientRect().width;
+      if (!stripWidth) return;
+      setStripWidth(previous => previous === stripWidth ? previous : stripWidth);
+      syncTargetSize();
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    node.querySelectorAll("button").forEach(target => observer.observe(target));
-    return () => observer.disconnect();
-  });
+    touchSizeQuery?.addEventListener?.("change", syncTargetSize);
+    return () => {
+      observer.disconnect();
+      touchSizeQuery?.removeEventListener?.("change", syncTargetSize);
+    };
+  }, [report.strip.points]);
   const lanes = stripLanes(report.strip.points.map(point => Number(point.positionPercent)), stripWidth, targetSize.width + 6);
   const medianPosition = Number(report.strip.medianPositionPercent ?? 50);
   const laneHeight = Math.max(1, ...lanes.map(lane => lane + 1)) * (targetSize.height + 6);
-  const [view, setView] = useState<"return" | "pnl">("return");
+  const pointRows = useMemo(() => report.strip.points.map((point, index) => ({
+    point,
+    index,
+    fact: factsByEpisode.get(point.episodeId),
+    returnLabel: displayNumber(point.returnPercent, "%"),
+  })), [factsByEpisode, report.strip.points]);
+  const medianLabel = useMemo(
+    () => report.strip.medianPercent === null ? null : displayNumber(report.strip.medianPercent, "%"),
+    [report.strip.medianPercent],
+  );
+  const zeroPosition = Number(report.histogram.zeroPositionPercent ?? 50);
+  const { minimumLabel, maximumLabel, ticks } = useMemo(() => {
+    let low = Infinity;
+    let high = -Infinity;
+    for (const point of report.strip.points) {
+      const value = Number(point.returnPercent);
+      if (!Number.isFinite(value)) continue;
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+    // The strip scale includes zero even when all returns have the same sign.
+    const start = Math.min(0, low);
+    const span = Math.max(0, high) - start;
+    return {
+      minimumLabel: low > high ? "—" : displayNumber(String(low), "%"),
+      maximumLabel: low > high ? "—" : displayNumber(String(high), "%"),
+      ticks: span > 0 && Number.isFinite(span) ? [25, 50, 75].map(position => ({
+        position,
+        label: displayNumber(String(start + span * (position / 100)), "%"),
+      })) : [],
+    };
+  }, [report.strip.points]);
+
+  if (!pointRows.length) return <p className={styles.note}>当前范围没有可绘制的费用后收益率。</p>;
+  return (
+    <div ref={stripRef} className={styles.stripPlot} role="group" aria-label="逐回合费用后收益率点图，含零收益线和中位数刻度" style={{ position: "relative", height: laneHeight + 80, margin: "16px 8px" }}>
+      <div className={styles.stripGuide} aria-label="点图坐标说明">
+        <div className={styles.stripGuideHeader}>
+          <strong>费用后收益率</strong>
+          <span>左低 · 右高</span>
+          <span>{pointRows.length} 个回合</span>
+        </div>
+        <div className={styles.stripGuideScale} aria-label={`收益率范围 ${minimumLabel} 至 ${maximumLabel}，零收益 0%${medianLabel === null ? "" : `，中位 ${medianLabel}`}`}>
+          <span>最小 {minimumLabel}</span>
+          <span className={styles.stripGuideZero}>黄线 0%</span>
+          {medianLabel !== null && <span>中位 {medianLabel}</span>}
+          <span>最大 {maximumLabel}</span>
+        </div>
+        <div className={styles.stripRuler} aria-hidden="true">
+          {ticks.map(({ position, label }) => <span className={styles.stripTick} key={position} style={{ left: `${position}%` }}>{label}</span>)}
+          {medianLabel !== null && <i style={{ left: `${medianPosition}%` }} />}
+          <i className={styles.zeroTick} style={{ left: `${zeroPosition}%` }} />
+        </div>
+      </div>
+      <div aria-hidden="true" style={{ position: "absolute", left: "0%", right: 0, top: 70, borderTop: "1px solid var(--border, #455)" }} />
+      {ticks.map(({ position }) => <div aria-hidden="true" className={styles.stripGridLine} key={position} style={{ left: `${position}%` }} />)}
+      <div aria-label="点图零收益参考线 0%" style={{ position: "absolute", left: `${zeroPosition}%`, top: 52, height: laneHeight + 2, borderLeft: "2px solid #d4a72c" }} />
+      {pointRows.map(({ point, index, fact, returnLabel }) => {
+        if (!fact) return null;
+        return <button className={styles.stripPoint} key={point.episodeId} data-insight-strip="" data-insight-target={fact.episodeId} data-strip-label={`${fact.instrumentSymbol} · ${returnLabel}`} data-strip-label-side={Number(point.positionPercent) >= 50 ? "left" : "right"} type="button" aria-label={`查看收益率 ${returnLabel} ${fact.instrumentName}`} onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)} onFocus={() => stripRef.current?.style.setProperty("--strip-keyboard", JSON.stringify(`${fact.instrumentSymbol} · ${returnLabel}`))} onBlur={() => stripRef.current?.style.removeProperty("--strip-keyboard")} style={{ position: "absolute", left: `${point.positionPercent}%`, top: 55 + lanes[index] * (targetSize.height + 6), borderRadius: "50%", padding: 0, transform: "translateX(-50%)" }} />;
+      })}
+      {medianLabel !== null && <span style={{ position: "absolute", left: `${medianPosition}%`, top: laneHeight + 58, fontSize: 12, whiteSpace: "nowrap", transform: medianPosition > 90 ? "translateX(-100%)" : undefined }}>中位 {medianLabel}</span>}
+    </div>
+  );
+}
+
+export function OutcomeStructure({ report, facts, onOpenEpisode, initialEpisodeGroups }: Props & {
+  initialEpisodeGroups?: string[];
+}) {
+  const [view, setView] = useState<"return" | "pnl">(
+    () => initialEpisodeGroups?.includes("outcome:pnl") ? "pnl" : "return",
+  );
   const smallSample = report.sampleCount < 8;
-  const factsByEpisode = new Map(facts.map((fact) => [fact.episodeId, fact]));
+  const factsByEpisode = useMemo(() => new Map(facts.map((fact) => [fact.episodeId, fact])), [facts]);
   const maxBinCount = Math.max(1, ...report.histogram.bins.map((bin) => bin.count));
   const sizeLabel = (classification: "reliable" | "unreliable") =>
     classification === "reliable" ? "可可靠分类" : "不可可靠分类";
@@ -237,23 +418,48 @@ export function OutcomeStructure({ report, facts, onOpenEpisode }: Props) {
           />
         </div>
         {view === "return" ? (
-          <div ref={stripRef} role="img" aria-label="逐回合费用后收益率点图，含零收益线和中位数线" style={{ position: "relative", height: laneHeight + 34, margin: "16px 8px" }}>
-            <div aria-hidden="true" style={{ position: "absolute", left: "0%", right: 0, top: 24, borderTop: "1px solid var(--border, #455)" }} />
-            <div aria-label="点图零收益参考线 0%" style={{ position: "absolute", left: `${report.histogram.zeroPositionPercent ?? 50}%`, top: 4, height: laneHeight - 4, borderLeft: "2px solid #d4a72c" }} />
-            {report.strip.points.map((point, index) => {
-              const fact = factsByEpisode.get(point.episodeId);
-              if (!fact) return null;
-              return <button className={styles.stripPoint} key={point.episodeId} data-insight-strip="" data-insight-target={fact.episodeId} type="button" title={`${displayNumber(point.returnPercent, "%")} · 查看回合`} aria-label={`查看收益率 ${displayNumber(point.returnPercent, "%")} ${fact.instrumentName}`} onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)} style={{ position: "absolute", left: `${point.positionPercent}%`, top: 7 + lanes[index] * (targetSize.height + 6), borderRadius: "50%", padding: 0, transform: "translateX(-50%)" }} />;
-            })}
-            {report.strip.medianPercent !== null && <span style={{ position: "absolute", left: `${medianPosition}%`, top: laneHeight + 12, fontSize: 12, whiteSpace: "nowrap", transform: medianPosition > 90 ? "translateX(-100%)" : undefined }}>中位 {displayNumber(report.strip.medianPercent, "%")}</span>}
-          </div>
+          <OutcomeReturnStrip report={report} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
         ) : (
           <p className={styles.note}>{report.netPnlContribution.currency === null ? "当前范围含多个币种，净盈亏贡献按原币分组；未合并不同币种。" : `分子：当前回合净盈亏；分母：${report.netPnlContribution.currency} 范围全部可用净盈亏合计（${displayNumber(report.netPnlContribution.totalNetPnl)}）。负分母时占比方向会随总额保留，不能当作账户收益率。`}</p>
         )}
-        {view === "pnl" && <div className={styles.bucketBody}>{report.netPnlContribution.groups.map(group => <section key={group.currency} aria-label={`${group.currency} 净盈亏贡献`}><h4>{group.currency} 分组 · 合计 {displayNumber(group.totalNetPnl)}</h4>{group.points.map(point => { const fact = factsByEpisode.get(point.episodeId); return fact ? <button className={styles.episode} key={point.episodeId} type="button" aria-label={`查看净盈亏贡献 ${fact.instrumentName}`} onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}><span>{fact.instrumentName}（{fact.instrumentSymbol}）</span><b>{displayNumber(point.netPnl)} · {displayNumber(point.sharePercent, "%")}</b></button> : null; })}</section>)}</div>}
+        {view === "pnl" && <div className={`${styles.bucketBody} ${styles.contributionList}`} data-insight-section="outcome-pnl">
+          {report.netPnlContribution.groups.map(group => {
+            const dateLabels = episodeDateLabels(group.points.map(point => point.episodeId), factsByEpisode);
+            return <section key={group.currency} className={styles.contributionGroup} aria-label={`${group.currency} 净盈亏贡献`}>
+              <h4>{group.currency} 分组 · 合计 {displayNumber(group.totalNetPnl)}</h4>
+              {group.points.map(point => {
+                const fact = factsByEpisode.get(point.episodeId);
+                if (!fact) return null;
+                const dateLabel = dateLabels.get(fact.episodeId) ?? "日期未知";
+                const netPnlLabel = displayNumber(point.netPnl);
+                return <button
+                  className={`${styles.episode} ${styles.contributionEpisode}`}
+                  data-insight-target={fact.episodeId}
+                  key={point.episodeId}
+                  type="button"
+                  aria-label={`查看净盈亏贡献 ${fact.instrumentName} ${fact.instrumentSymbol}，${dateLabel}，${netPnlLabel}`}
+                  title={`${fact.instrumentName}（${fact.instrumentSymbol}） · ${dateLabel} · 净盈亏 ${netPnlLabel}`}
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    onOpenEpisode(fact.instrumentId, fact.episodeId);
+                  }}
+                >
+                  <span className={styles.episodeIdentity}>
+                    <span className={styles.episodeNameLine}>
+                      <span className={styles.episodeName} title={fact.instrumentName}>{fact.instrumentName}</span>
+                      <span className={styles.episodeSymbol}>{fact.instrumentSymbol}</span>
+                    </span>
+                    <time className={styles.episodeDate}>{dateLabel}</time>
+                  </span>
+                  <b>{netPnlLabel} · {displayNumber(point.sharePercent, "%")}</b>
+                </button>;
+              })}
+            </section>;
+          })}
+        </div>}
       </div>
 
-      <details className={styles.subsection} open={!smallSample}>
+      <details className={styles.subsection} data-insight-section="distribution" open={!smallSample}>
         <summary><h3 style={{ display: "inline" }}>收益率分布（零收益线：0%）</h3>{smallSample && <span className={styles.note}> · 小样本默认收起直方图区间</span>}</summary>
         <div className={styles.histogramFrame}>
           {report.histogram.zeroPositionPercent !== null && (
@@ -268,23 +474,25 @@ export function OutcomeStructure({ report, facts, onOpenEpisode }: Props) {
                 mixed: styles.barMixed,
               }[bin.tone];
               return (
-                <details key={bin.id}>
-                  <summary>{bin.label} · {bin.count} 笔</summary>
-                  <div className={styles.barArea}>
-                    <div className={`${styles.bar} ${barClass}`} style={{ height: Math.max(5, (bin.count / maxBinCount) * 100) + "%" }} aria-hidden="true" />
-                  </div>
-                  <span className={styles.barLabel}>点击展开回合</span>
-                  {bin.episodeIds.map((episodeId) => {
-                    const fact = factsByEpisode.get(episodeId);
-                    if (!fact) return null;
-                    return (
-                      <button className={styles.episode} key={episodeId} type="button" aria-label={"查看分布区间 " + fact.instrumentName + " " + fact.instrumentSymbol} onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}>
-                        <span>{fact.instrumentName}（{fact.instrumentSymbol}）</span>
-                        <b>{displayNumber(fact.returnPercent, "%")}</b>
-                      </button>
-                    );
-                  })}
-                </details>
+                <EpisodeGroup key={bin.id} section={`bin:${bin.id}`} initialEpisodeGroups={initialEpisodeGroups}
+                  summary={bin.label + " · " + bin.count + " 笔"}>
+                  {() => {
+                    const dateLabels = episodeDateLabels(bin.episodeIds, factsByEpisode);
+                    return <div className={styles.histogramDetailsBody}>
+                    <div className={styles.barArea}>
+                      <div className={`${styles.bar} ${barClass}`} style={{ height: Math.max(5, (bin.count / maxBinCount) * 100) + "%" }} aria-hidden="true" />
+                    </div>
+                    <span className={styles.barLabel}>{bin.label} · {bin.count} 笔</span>
+                    <div className={styles.episodeList} data-insight-scroll={`bin:${bin.id}`}>
+                    {bin.episodeIds.map((episodeId) => {
+                      const fact = factsByEpisode.get(episodeId);
+                      if (!fact) return null;
+                      return <EpisodeRow key={episodeId} fact={fact} dateLabel={dateLabels.get(episodeId) ?? "日期未知"} ariaLabel={`查看分布区间 ${fact.instrumentName} ${fact.instrumentSymbol}`} onOpenEpisode={onOpenEpisode} />;
+                    })}
+                    </div>
+                  </div>;
+                  }}
+                </EpisodeGroup>
               );
             })}
           </div>
@@ -308,10 +516,15 @@ export function OutcomeStructure({ report, facts, onOpenEpisode }: Props) {
         {report.distribution.unreliableReason && <p className={styles.note}>{report.distribution.unreliableReason}</p>}
         <div className={styles.bucketGrid} aria-label="小亏大亏小赚大赚持平结果桶">
           {report.buckets.map((bucket) => (
-            <details className={styles.bucket} key={bucket.id}>
-              <summary>{bucket.label} · {bucket.count} 笔 · {displayNumber(bucket.sharePercent, "%")}</summary>
-              <EpisodeLinks bucket={bucket} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />
-            </details>
+            <EpisodeGroup
+              className={styles.bucket}
+              key={bucket.id}
+              section={`bucket:${bucket.id}`}
+              initialEpisodeGroups={initialEpisodeGroups}
+              summary={bucket.label + " · " + bucket.count + " 笔 · " + displayNumber(bucket.sharePercent, "%")}
+            >
+              {() => <EpisodeLinks bucket={bucket} factsByEpisode={factsByEpisode} onOpenEpisode={onOpenEpisode} />}
+            </EpisodeGroup>
           ))}
         </div>
       </div>
@@ -325,7 +538,13 @@ export function OutcomeStructure({ report, facts, onOpenEpisode }: Props) {
               return (
                 <div key={`${item.episodeId}:${item.reason}`} className={styles.episode}>
                   <span>{item.instrumentName} · {item.reasonLabel}</span>
-                  {fact && <button type="button" onClick={() => onOpenEpisode(fact.instrumentId, fact.episodeId)}>查看回合</button>}
+                  <button
+                    className={styles.exclusionAction}
+                    type="button"
+                    data-insight-target={item.episodeId}
+                    aria-label={`查看回合 ${item.instrumentName}，原因：${item.reasonLabel}`}
+                    onClick={() => onOpenEpisode(fact?.instrumentId ?? item.instrumentId, item.episodeId)}
+                  >查看回合</button>
                 </div>
               );
             })}

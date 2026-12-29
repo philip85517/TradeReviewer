@@ -18,6 +18,8 @@ export type PerformanceChartProps = {
   reportCurrency: string;
   pointStatus?: Readonly<Record<string, Readonly<{ state: "loading" | "error"; reason: string }> | undefined>>;
   unavailableReason?: string;
+  /** The period summary can be incomplete while daily observations remain usable. */
+  summaryIncomplete?: boolean;
 };
 
 const FIELDS = [
@@ -133,8 +135,15 @@ function gapLabel(gap: Gap) {
   return { label, range };
 }
 
-function evidenceFor(_point: HomepageBoundaryPointDisplay, metric: HomepageV25Metric) {
-  return `原币：${Object.entries(metric.originals).map(([code, value]) => `${value} ${code}`).join("；") || "未知"}；汇率来源：${metric.fxSource}；覆盖 ${metric.coverage.available}/${metric.coverage.total}`;
+function evidenceOriginal(value: string) {
+  const amount = decimal(value);
+  if (!amount) return value;
+  if (!amount.isZero() && amount.toDecimalPlaces(2).isZero()) return amount.isNegative() ? ">−0.01" : "<0.01";
+  return formatAmount(value);
+}
+
+function evidenceFor(metric: HomepageV25Metric, full = false) {
+  return `原币：${Object.entries(metric.originals).map(([code, value]) => `${full ? value : evidenceOriginal(value)} ${code}`).join("；") || "未知"}；汇率来源：${metric.fxSource}；覆盖 ${metric.coverage.available}/${metric.coverage.total}`;
 }
 
 function DateDetail({ selection, reportCurrency, pinned, id, detailRef, onMouseEnter, onMouseLeave, onOpenDateTrades }: {
@@ -146,6 +155,7 @@ function DateDetail({ selection, reportCurrency, pinned, id, detailRef, onMouseE
   const { entry, gap } = selection;
   const [reasonOpen, setReasonOpen] = useState(false);
   const [evidenceField, setEvidenceField] = useState<FieldKey | null>(null);
+  const [precisionExpanded, setPrecisionExpanded] = useState<FieldKey | null>(null);
   const blank = entry.state === "future" || entry.state === "loading" || entry.state === "error";
   const amounts = FIELDS.map(field => ({ ...field, read: readAmount(entry.point[field.key], reportCurrency) }));
   const reasons = unique([
@@ -155,7 +165,8 @@ function DateDetail({ selection, reportCurrency, pinned, id, detailRef, onMouseE
   const explanation = reasons.join("；");
   const gapDescription = gap ? gapLabel(gap) : null;
   return <div ref={detailRef} className="hp-performance-chart__detail" id={id} role="tooltip"
-    data-pinned={pinned} data-state={entry.state} aria-live="polite" onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+    data-pinned={pinned} data-state={entry.state} data-precision-expanded={precisionExpanded ? "true" : undefined}
+    aria-live="polite" onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
     <header className="hp-performance-chart__detail-heading">
       <span>{entry.point.businessDate} {reportCurrency || "币种未知"}</span>
       {pinned && <span className="hp-performance-chart__pin">已固定</span>}
@@ -170,10 +181,22 @@ function DateDetail({ selection, reportCurrency, pinned, id, detailRef, onMouseE
     <dl className="hp-performance-chart__fields">
       {amounts.map(field => {
         const raw = blank ? null : field.read.raw;
-        const amount = decimal(raw);
+        const amount = blank ? null : field.read.decimal;
+        const metric = entry.point[field.key];
+        const hasExtraPrecision = !blank && ((amount?.decimalPlaces() ?? 0) > 2 ||
+          Object.values(metric.originals).some(value => (decimal(value)?.decimalPlaces() ?? 0) > 2));
         const sign = !field.signed || !amount || amount.toDecimalPlaces(2).isZero() ? "neutral" : amount.isPositive() ? "positive" : "negative";
-        const notes = entry.point[field.key].valuationNotes ?? [];
-        const evidence = blank ? explanation : `${notes.join("；")}${notes.length ? "；" : ""}${raw === null ? "" : `原始金额：${raw} ${reportCurrency}；`}${evidenceFor(entry.point, entry.point[field.key])}`;
+        const showRaw = hasExtraPrecision && precisionExpanded === field.key;
+        const evidence = blank ? explanation : [
+          ...(metric.valuationNotes ?? []),
+          ...(showRaw && raw !== null ? [`原始金额：${raw} ${reportCurrency}`] : []),
+          evidenceFor(metric, showRaw),
+        ].join("；");
+        const togglePrecision = () => {
+          // Reflow can send hover to another field while keyboard focus stays here.
+          setEvidenceField(field.key);
+          setPrecisionExpanded(current => current === field.key ? null : field.key);
+        };
         const reason = blank ? explanation : field.read.reasons.join("；");
         const value = raw === null ? "—" : formatAmount(raw, field.signed);
         return <div key={field.key} className="hp-performance-chart__field" data-field={field.key} data-testid="hp-chart-field">
@@ -183,11 +206,20 @@ function DateDetail({ selection, reportCurrency, pinned, id, detailRef, onMouseE
             aria-label={`${field.label} ${reportCurrency} ${value}${reason ? `；${reason}` : ""}`}
             aria-describedby={evidenceField === field.key ? `${id}-${field.key}-evidence` : undefined}
             title={`${value}${reason ? `；${reason}` : ""}`}
-            onFocus={() => setEvidenceField(field.key)} onBlur={() => setEvidenceField(null)}
-            onMouseEnter={() => setEvidenceField(field.key)} onMouseLeave={event => { if (document.activeElement !== event.currentTarget) setEvidenceField(null); }}
-          >{value}{raw !== null && notes.length > 0 && <span className="hp-estimate-label"> 含拆股推算</span>}</dd>
+            onFocus={() => { setEvidenceField(field.key); setPrecisionExpanded(null); }}
+            onBlur={() => { setEvidenceField(null); setPrecisionExpanded(null); }}
+            onClick={hasExtraPrecision ? togglePrecision : undefined}
+            onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+              if (event.key === "Enter" && hasExtraPrecision) { event.preventDefault(); event.stopPropagation(); togglePrecision(); }
+              else if (event.key === "Escape" && showRaw) { event.preventDefault(); event.stopPropagation(); setPrecisionExpanded(null); }
+            }}
+            onMouseEnter={() => { if (!precisionExpanded) setEvidenceField(field.key); }}
+            onMouseLeave={event => { if (!precisionExpanded && document.activeElement !== event.currentTarget) setEvidenceField(null); }}
+          >{value}{raw !== null && !!metric.valuationNotes?.length && <span className="hp-estimate-label"> 含拆股推算</span>}</dd>
           {evidenceField === field.key && <div id={`${id}-${field.key}-evidence`} className="hp-performance-chart__evidence">
-            {reason && <p>{reason}</p>}<p>{evidence}</p>
+            {reason && <p>{reason}</p>}
+            {hasExtraPrecision && !showRaw && <p>点击或按 Enter 查看原始精度</p>}
+            <p>{evidence}</p>
           </div>}
         </div>;
       })}
@@ -211,7 +243,7 @@ function crossesRect(a: { x: number; y: number }, b: { x: number; y: number }, r
   return true;
 }
 
-function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailableReason, onOpenDateTrades }: PerformanceChartProps) {
+function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailableReason, onOpenDateTrades, summaryIncomplete }: PerformanceChartProps) {
   const rootRef = useRef<HTMLElement>(null);
   const graphRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
@@ -296,6 +328,11 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
         return;
       }
       detail.style.removeProperty("visibility");
+      // Opening the evidence grows the card. Moving its anchor away from the
+      // pointer would immediately fire mouseleave and close the evidence again.
+      if (detail.dataset.placement && detail.dataset.precisionExpanded !== "true" && detail.matches(":hover") &&
+          detailBounds.left >= 0 && detailBounds.right <= viewportWidth &&
+          detailBounds.top >= 0 && detailBounds.bottom <= window.innerHeight) return;
       const minTop = fitsChart ? chartTop : 12 - rootBounds.top;
       const bottom = fitsAboveDates ? plotBottom : fitsChart ? chartBottom : window.innerHeight - rootBounds.top - 12;
       const maxTop = Math.max(minTop, bottom - detailBounds.height);
@@ -498,6 +535,10 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
     };
   });
   const future = gaps.find(gap => gap.first.state === "future");
+  const incompleteTrend = summaryIncomplete && valid.length > 0 && !unavailable
+    ? <small className="hp-performance-chart__coverage">按 {valid.length} 个可计算日期绘制 · 从期初累计 · 期末总额待补</small>
+    : null;
+  const compact = size.width < 800;
   return <section className="hp-performance-chart" ref={rootRef} aria-label="当前表现日曲线" onKeyDown={keyboard} onFocusCapture={clearHideTimer}
     onBlur={event => {
       if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
@@ -505,7 +546,10 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
       if (!pinned) { clearTimers(); setDetailState(false); setSelection(null); }
     }}>
     <div className="hp-performance-chart__stage" data-testid="hp-chart-stage" style={{ height: size.height }}>
-    <header className="hp-performance-chart__heading"><h3>期间净盈亏</h3><span>{reportCurrency || "币种未知"}</span></header>
+    <header className="hp-performance-chart__heading">
+      <h3>期间净盈亏</h3>
+      <span>{reportCurrency || "币种未知"}{!compact && incompleteTrend}</span>
+    </header>
     <p id={`${detailId}-help`} className="hp-performance-chart__sr-only">{CHART_NAME}。Tab 聚焦后立即显示日期详情，左右键选择相邻有效点，Home 或 End 选择首尾，Enter 固定，Esc 关闭。缺失和未来日期不参与有效点导航。</p>
     <div className="hp-performance-chart__graph" ref={graphRef} role="group" aria-label={CHART_NAME}
       tabIndex={!unavailable && valid.length ? 0 : -1} aria-disabled={unavailable || !valid.length}
@@ -593,6 +637,7 @@ function ChartContent({ chartRef, series, reportCurrency, pointStatus, unavailab
     {unavailable && <p className="hp-performance-chart__empty" role="status">{unavailableReason || "图表数据暂不可用"}</p>}
     {!unavailable && entries.length === 0 && <p className="hp-performance-chart__empty" role="status">期间内没有可用日期，金额 —</p>}
     </div>
+    {compact && incompleteTrend}
     {visible && selection && !unavailable && <DateDetail key={`${selection.entry.point.key}:${selection.entry.state}`} selection={selection}
       reportCurrency={reportCurrency} pinned={pinned} id={detailId} onOpenDateTrades={onOpenDateTrades} detailRef={detailRef}
       onMouseEnter={clearHideTimer} onMouseLeave={() => leave(selection.entry)} />}

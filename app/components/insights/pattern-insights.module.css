@@ -7,8 +7,78 @@
   padding: 12px 14px;
 }
 
+.observationCard > :global(header) {
+  flex-wrap: wrap;
+}
+
+.observationCard > :global(header) > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .observationCard :global(.insight-metrics) {
   gap: 5px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+}
+
+.observationCard :global(.insight-metrics) > span {
+  line-height: 1.45;
+}
+
+.metricContext,
+.summaryCoverage {
+  color: var(--muted, #8fa5bd);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.metricContext {
+  display: block;
+  margin-top: 2px;
+}
+
+.summaryCoverage {
+  overflow-wrap: anywhere;
+}
+
+.sampleExplanation {
+  display: block;
+  margin: 8px 0 12px;
+  max-width: 900px;
+  line-height: 1.5;
+}
+
+.sampleExplanation button,
+.exclusionLink,
+.returnToSample {
+  margin-left: 6px;
+  border: 1px solid #385372;
+  border-radius: 6px;
+  background: #172436;
+  color: #a7ccff;
+  cursor: pointer;
+  font: inherit;
+  min-height: 30px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.sampleExplanation button:hover,
+.exclusionLink:hover,
+.returnToSample:hover {
+  background: #243d5a;
+}
+
+.sampleExplanation button:focus-visible,
+.exclusionLink:focus-visible,
+.returnToSample:focus-visible {
+  outline: 2px solid var(--focus, #8bd5ff);
+  outline-offset: 2px;
+}
+
+.returnToSample {
+  margin-left: auto;
 }
 
 .metricExclusions {
@@ -32,17 +102,30 @@
   min-width: 0;
 }
 
-.metricExclusions button {
-  border: 0;
-  background: transparent;
-  color: var(--blue, #32758b);
+.metricExclusions button,
+.exclusions button,
+.exclusionAction {
+  border: 1px solid #385372;
+  border-radius: 6px;
+  background: #172436;
+  color: #a7ccff;
   cursor: pointer;
   font: inherit;
+  min-height: 32px;
+  padding: 4px 10px;
   white-space: nowrap;
   flex: 0 0 auto;
 }
 
+.metricExclusions button:hover,
+.exclusions button:hover,
+.exclusionAction:hover {
+  background: #243d5a;
+}
+
 .metricExclusions button:focus-visible,
+.exclusions button:focus-visible,
+.exclusionAction:focus-visible,
 .attribution button:focus-visible,
 .attribution select:focus-visible {
   outline: 2px solid var(--focus, #8bd5ff);
@@ -100,7 +183,32 @@
 .versionDetails p { margin: 0; }
 
 @media (min-width: 1024px) {
-  .observationCard :global(.insight-evidence-grid) { align-items: start; }
+  .observationCard :global(.insight-evidence-grid) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .observationCard :global(.insight-evidence-grid) > details {
+    min-width: 0;
+    border-top-width: 3px;
+  }
+
+  .observationCard :global(.insight-evidence-grid) > details[data-insight-group="evidence"] {
+    border-top-color: #74a9d8;
+    background: rgba(116, 169, 216, 0.06);
+  }
+
+  .observationCard :global(.insight-evidence-grid) > details[data-insight-group="counterexamples"] {
+    border-top-color: #c69cde;
+    background: rgba(198, 156, 222, 0.06);
+  }
+
+  .observationCard :global(.insight-evidence-grid) > details[data-insight-group="baseline"] {
+    border-top-color: #9aa9bd;
+    background: rgba(154, 169, 189, 0.06);
+  }
+
+  .observationCard :global(.insight-evidence-grid) summary { font-weight: 700; }
   .exclusions article > span {
     display: flex;
     align-items: center;
@@ -116,5 +224,62 @@
   .attribution:focus-visible {
     outline: 2px solid var(--focus, #8bd5ff);
     outline-offset: 2px;
+  }
+}
+
+.episodeRow > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.episodeRow strong,
+.episodeRow small {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1023px) {
+  .observationCard :global(.insight-evidence-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Only the outer workspace scrolls on the analysis tab. An intermediate
+   overflow:auto box would capture the return plot's sticky guide. */
+:global(.insights-mode) :global(.scoped-insights-page):has(.sampleExplanation),
+:global(.insights-mode) :global(.pattern-insights):has(.sampleExplanation) {
+  overflow: clip visible;
+}
+
+@media (max-width: 600px) {
+  :global(.pattern-insights):has(.sampleExplanation) {
+    padding: 12px 4px 28px;
+  }
+  :global(.insights-header):has(.summaryCoverage) {
+    gap: 6px;
+  }
+  :global(.insights-header):has(.summaryCoverage) > div:first-child {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 12px;
+  }
+  :global(.insights-header):has(.summaryCoverage) h1 {
+    grid-area: 1 / 1;
+    font-size: 19px;
+  }
+  :global(.insights-header):has(.summaryCoverage) p {
+    grid-column: 1 / -1;
+  }
+  .sampleExplanation {
+    margin-block: 4px 8px;
+    font-size: 12px;
+  }
+}
+
+/* Compact shell scrolls the document, including the workspace. */
+@media (max-width: 1059px) {
+  :global(.trade-review-app):has(:global(.insights-mode) .sampleExplanation),
+  :global(.insights-mode):has(.sampleExplanation) {
+    overflow: clip visible;
   }
 }

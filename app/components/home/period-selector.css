@@ -227,6 +227,19 @@
 }
 
 @media (max-width: 509px) {
+  .hp-section-toolbar .hp-period-selector { min-width: 0; }
+  .hp-section-toolbar .hp-period-selector__shortcuts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .hp-section-toolbar .hp-period-selector__shortcut {
+    width: auto;
+    padding-inline: 4px;
+    white-space: normal;
+  }
+  .hp-section-toolbar .hp-period-selector__trigger { max-width: 100%; }
+
   .hp-period-selector__fields {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;

@@ -1,5 +1,6 @@
 import { Settings2 } from "lucide-react";
 import type { MouseEventHandler } from "react";
+import { PRIMARY_NAV_HREFS } from "./navigation-contract";
 
 // The same glyphs and visible names on the homepage and both library routes.
 const paths = {
@@ -40,10 +41,8 @@ export function LinkedRoomRail(props: LinkedRailProps) {
       {home ? <button type="button" className="room-item" onClick={props.onLibrary}>{libraryLabel}</button>
         : <span className="room-item" aria-current="page">{libraryLabel}</span>}
       <a className="room-item" href="/trades?view=insights"><RoomNavIcon name="分析" /><span>分析</span></a>
+      <a className="room-item" href={PRIMARY_NAV_HREFS.strategy}><RoomNavIcon name="策略" /><span>策略</span></a>
       <a className="room-item" href="/trades?view=data"><RoomNavIcon name="数据" /><span>数据</span></a>
-      <button type="button" className="room-item" disabled aria-label="策略，未开放" title="策略功能尚未开放">
-        <RoomNavIcon name="策略" /><span>策略</span><small>未开放</small>
-      </button>
       <a className="room-item room-settings" href="/trades?view=settings"><RoomNavIcon name="设置" /><span>设置</span></a>
     </Tag>
   );

@@ -180,6 +180,32 @@
   font-size: 12px;
 }
 
+.data-management-fx-details {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.data-management-fx-details summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: #c7d5e7;
+  cursor: pointer;
+}
+
+.data-management-fx-details-content {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.data-management-fx-details-content p {
+  margin: 0;
+  line-height: 1.5;
+}
+
 .data-management-fx-feedback {
   display: contents;
 }
@@ -563,7 +589,9 @@
   gap: 7px;
 }
 
-.insight-metrics span {
+.insight-metrics > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 8px;
   border-radius: 6px;
   color: #adc2dd;

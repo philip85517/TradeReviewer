@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { InsightEpisodeFact } from "./episode-facts";
 import { buildMarketBreakdownReport } from "./market-breakdown";
+import { buildOutcomeDiagnosticsReport } from "./outcome-diagnostics";
+import { buildOutcomeStructureReport } from "./outcome-structure";
 
 function fact(
   episodeId: string,
@@ -115,5 +117,24 @@ describe("buildMarketBreakdownReport", () => {
     expect(report.overall.excluded).toContainEqual(upstreamExclusion);
     expect(report.groups.find(({ market }) => market === "US")?.excluded).toContainEqual(upstreamExclusion);
     expect(report.groups.find(({ market }) => market === "HK")?.facts).toEqual([]);
+  });
+
+  it("reuses exact single-market outcome inputs without changing group semantics", () => {
+    const facts = [
+      fact("us-win", "US", "10"),
+      fact("us-loss", "US", "-5"),
+      fact("us-flat", "US", "0"),
+    ];
+    const overall = buildOutcomeStructureReport(facts, []);
+    const diagnostics = buildOutcomeDiagnosticsReport(overall, facts);
+    const optimized = buildMarketBreakdownReport(facts, [], overall, diagnostics);
+    const baseline = buildMarketBreakdownReport(facts, []);
+    const group = optimized.groups.find(({ market }) => market === "US");
+    const baselineGroup = baseline.groups.find(({ market }) => market === "US");
+
+    expect(group?.report).toEqual(baselineGroup?.report);
+    expect(group?.diagnostics).toEqual(baselineGroup?.diagnostics);
+    expect(group?.diagnostics).toBe(diagnostics);
+    expect(group?.report.oddsWinRate.point.label).toBe("美股");
   });
 });

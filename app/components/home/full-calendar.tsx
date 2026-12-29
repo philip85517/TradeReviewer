@@ -58,6 +58,10 @@ function yearEnd(value: string): string {
   return `${value.slice(0, 4)}-12-31`;
 }
 
+function periodKey(period: Period): string {
+  return `${period.preset}:${period.from}:${period.to}`;
+}
+
 function periodForKey(key: string, level: CalendarLevel, today: string, allRange: { from: string; to: string } | null): Period {
   if (level === 'year') {
     return { preset: 'all', from: allRange?.from ?? `${key}-01-01`, to: allRange?.to ?? today };
@@ -187,6 +191,8 @@ function preventRepeat(event: React.KeyboardEvent<HTMLButtonElement>) {
 
 export function FullCalendarPanel(props: FullCalendarPanelProps) {
   const {children, active, onActive, period, today, allRange, level, data, pending, error, onRetry, onPeriod} = props;
+  const [restore, setRestore] = useState<{original: Period; target: Period} | null>(null);
+  const periodKeyValue = periodKey(period);
   const previousRef = useRef<HTMLButtonElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
   const navigationTitleRef = useRef<HTMLElement>(null);
@@ -199,6 +205,11 @@ export function FullCalendarPanel(props: FullCalendarPanelProps) {
   const natural = level === 'year' || (level === 'day' ? fullMonth : fullYear);
   const title = !natural ? period.from + ' 至 ' + period.to : level === 'year' ? '全部年份' :
     level === 'month' ? anchor + ' 年' : anchor.slice(0,4) + ' 年 ' + Number(anchor.slice(5)) + ' 月';
+  const yearKey = period.to.slice(0, 4);
+  const yearTarget = periodForKey(yearKey, 'month', today, allRange);
+  const yearWillChange = !(level === 'month' && natural) && periodKey(yearTarget) !== periodKeyValue;
+  // Discard undo on a failed year change or when a different period is applied.
+  if (restore && !pending && periodKeyValue !== periodKey(restore.target)) setRestore(null);
   const requestPeriod = (next: Period) => {
     const focused = document.activeElement;
     periodTriggerRef.current = focused instanceof HTMLElement && focused !== document.body ? focused : null;
@@ -243,12 +254,30 @@ export function FullCalendarPanel(props: FullCalendarPanelProps) {
           {LEVELS.map(({value, label}) => {
             const pressed = level === value && natural;
             const key = period.to.slice(0, value === 'day' ? 7 : 4);
+            const next = periodForKey(key, value, today, allRange);
             return <button key={value} type="button" aria-pressed={pressed}
+              aria-describedby={value === 'month' && yearWillChange ? 'hp-full-calendar-scope-hint' : undefined}
               aria-disabled={pending || undefined} disabled={value === 'year' && !allRange}
-              onClick={() => { if (pending || pressed) return; requestPeriod(periodForKey(key, value, today, allRange)); }}>{label}</button>;
+              onClick={() => {
+                if (pending || pressed) return;
+                if (value === 'month' && yearWillChange) setRestore({original: period, target: next});
+                requestPeriod(next);
+              }}>{label}</button>;
           })}
         </div>
       </header>
+      {yearWillChange && <p id="hp-full-calendar-scope-hint" className="hp-full-calendar__scope-hint">
+        选择“年”会将首页期间切换至 {yearKey} 年。
+      </p>}
+      {restore && <div className="hp-full-calendar__restore" role="status" aria-live="polite">
+        <span>{pending
+          ? '正在更新首页期间…'
+          : `日历已切换至 ${restore.target.from.slice(0, 4)} 年，首页期间已更新。`}</span>
+        <button type="button" disabled={pending} onClick={() => {
+          navigationTitleRef.current?.focus({preventScroll: true});
+          requestPeriod(restore.original);
+        }}>恢复原期间</button>
+      </div>}
       <div className="hp-full-calendar__navigation">
         {level !== 'year' && natural && <button ref={previousRef} type="button" aria-label={level === 'day' ? '上一个月' : '上一年'}
           disabled={!allRange} aria-disabled={!canPrevious || pending || undefined} tabIndex={canPrevious ? undefined : -1}

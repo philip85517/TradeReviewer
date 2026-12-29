@@ -127,11 +127,14 @@ export function useFullHome(){
     const status=await fullRead<FullRefreshStatus>('status',{},control.signal);setRefresh(status);
     if(status.fullReady&&status.fullReleaseId&&status.fullReleaseId!==lastRelease&&!inFlight.current){const loaded=await load(desired.current,true);if(loaded)lastRelease=loaded;}
     const caughtUp=(status.pendingSequence??0)<=(status.publishedSequence??0);
-    if(caughtUp&&!status.sourcePending&&status.fullReleaseId===lastRelease&&!inFlight.current&&(status.state==='ready'||status.state==='failed')){setRepairMessage(rangeNote+(status.state==='failed'?`部分数据仍未补齐：${status.error??'来源暂不可用'}`:'已读取最新结果；仍缺的依据见各区说明'));return;}
+    if(caughtUp&&!status.sourcePending&&status.fullReleaseId===lastRelease&&!inFlight.current&&(status.state==='ready'||status.state==='failed')){
+     setRepairMessage(rangeNote+(status.state==='failed'?'部分未补齐，请核对后重试':'已读取最新结果'));
+     return;
+    }
     await new Promise<void>(resolve=>{const timer=setTimeout(done,1500);function done(){clearTimeout(timer);control.signal.removeEventListener('abort',done);resolve();}control.signal.addEventListener('abort',done,{once:true});});
    }
    if(!control.signal.aborted)setRepairMessage(rangeNote+'后台仍在处理，可稍后重新读取');
-  }catch(e){if(!control.signal.aborted)setRepairMessage(e instanceof Error?e.message:'后台状态暂不可用');}
+  }catch{if(!control.signal.aborted)setRepairMessage(rangeNote+'修复状态暂不可用，请稍后重试');}
   finally{
    if(repairControl.current===control){
     repairControl.current=null;

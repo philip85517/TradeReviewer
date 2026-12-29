@@ -24,7 +24,8 @@ import { formatSimulationRunLabel } from "../library/library-filter-options";
 import {
   buildWorkspaceAccountOptions,
   buildWorkspaceEpisodeNumbers,
-  buildWorkspaceScopedEntries,
+  buildWorkspaceScopedEntriesCached,
+  type WorkspaceScopedEntriesCache,
 } from "./review-selection-model";
 
 type WorkspaceActivityRange = { from: string | null; to: string | null } | null;
@@ -72,6 +73,9 @@ export function useWorkspaceLibraryModel({
   directory,
 }: WorkspaceLibraryModelInput) {
   const tradeLibraryEntryCacheRef = useRef<TradeLibraryEntryCache | undefined>(undefined);
+  const workspaceScopedEntriesCacheRef = useRef<WorkspaceScopedEntriesCache>({
+    byEntry: new Map(),
+  });
   // The cache is intentionally caller-owned across renders; the memo is the
   // same render-time boundary used by the legacy host derivation.
   const tradeLibraryEntriesResult = useMemo(() => buildCachedTradeLibraryEntries(
@@ -89,10 +93,22 @@ export function useWorkspaceLibraryModel({
     tradeLibraryEntryCacheRef.current = tradeLibraryEntriesResult.cache;
   }, [tradeLibraryEntriesResult.cache]);
   const tradeLibraryEntries = tradeLibraryEntriesResult.entries;
-  const scopedTradeLibraryEntries = useMemo(
-    () => buildWorkspaceScopedEntries(tradeLibraryEntries, homeActivityRange, sharedScope),
+  const scopedTradeLibraryEntriesResult = useMemo(
+    () => buildWorkspaceScopedEntriesCached(
+      tradeLibraryEntries,
+      homeActivityRange,
+      sharedScope,
+      // Like the library cache above, this only reads a committed snapshot.
+      // A miss uses the same pure projection, and publication happens in the effect.
+      // eslint-disable-next-line react-hooks/refs
+      workspaceScopedEntriesCacheRef.current,
+    ),
     [tradeLibraryEntries, sharedScope, homeActivityRange],
   );
+  useEffect(() => {
+    workspaceScopedEntriesCacheRef.current = scopedTradeLibraryEntriesResult.cache;
+  }, [scopedTradeLibraryEntriesResult.cache]);
+  const scopedTradeLibraryEntries = scopedTradeLibraryEntriesResult.entries;
   const reviewEntries = useMemo(
     () => activeView === "review" && sharedScope.nature === "live" && selectedImportedInstrumentId
       ? tradeLibraryEntriesResult.cache.byInstrument.get(selectedImportedInstrumentId)?.entries

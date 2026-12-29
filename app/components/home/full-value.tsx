@@ -1,9 +1,26 @@
 'use client';
+import Decimal from 'decimal.js';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 
-type Readout = { value: string; source: string; anchor: HTMLElement; context: unknown };
-/** Formatting never discards the source decimal; mouse and keyboard share one readout. */
+type NumericReadout = { display: string; exact?: string };
+type Readout = NumericReadout & { source: string; anchor: HTMLElement; context: unknown; expanded: boolean };
+
+/** Only the numeric field is formatted. Never parse labels, account names or valuation notes. */
+export function numericReadout(value: string, kind: 'price' | 'quantity' | 'amount', prefix = '', suffix = ''): NumericReadout {
+  const places = kind === 'price' ? 4 : kind === 'quantity' ? 6 : 2;
+  const amount = new Decimal(value);
+  const rounded = amount.toDecimalPlaces(places);
+  const exact = amount.eq(rounded) ? undefined : prefix + value + suffix;
+  if (!amount.isZero() && rounded.isZero()) {
+    const limit = new Decimal(1).div(10 ** places).toFixed(places);
+    return { display: prefix + (amount.isNegative() ? '>−' : '<') + limit + suffix, exact };
+  }
+  const [integer, fraction] = (kind === 'amount' ? rounded.toFixed(2) : rounded.toFixed()).split('.');
+  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return { display: prefix + grouped + (fraction ? '.' + fraction : '') + suffix, exact };
+}
+
 export function useFullValueReadout(context: unknown) {
   const [readout, setReadout] = useState<Readout | null>(null);
   const [position, setPosition] = useState({ left: 12, top: 12 });
@@ -18,8 +35,8 @@ export function useFullValueReadout(context: unknown) {
       if (!current!.anchor.isConnected || !panel.current) { setReadout(null); return; }
       // Measure without the width constraint used at the top of the holdings table.
       panel.current.style.removeProperty('max-width');
-      const anchor = current!.anchor.getBoundingClientRect(), bounds = panel.current.getBoundingClientRect();
       const width = window.innerWidth, height = window.innerHeight;
+      const anchor = current!.anchor.getBoundingClientRect(), bounds = panel.current.getBoundingClientRect();
       if (anchor.bottom < 0 || anchor.top > height || anchor.right < 0 || anchor.left > width) { setReadout(null); return; }
       let leftEdge = 0, rightEdge = width, topEdge = 0, bottomEdge = height;
       for (let parent = current!.anchor.parentElement; parent; parent = parent.parentElement) {
@@ -70,23 +87,44 @@ export function useFullValueReadout(context: unknown) {
     observer?.observe(current.anchor);
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
-    return () => { observer?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+    return () => {
+      observer?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true);
+    };
   }, [current]);
 
-  const bind = (value: string, sourceKey?: string) => {
-    const source = `${id}-${sourceKey ?? value}`;
-    const show = (event: SyntheticEvent<HTMLElement>, target: typeof focused) => {
-      target.current = { value, source, anchor: event.currentTarget, context };
-      if (document.activeElement === event.currentTarget) focused.current = target.current;
-      setReadout(target.current);
+  const bind = (value: string | NumericReadout, sourceKey?: string) => {
+    const content = typeof value === 'string' ? { display: value } : value;
+    const source = `${id}-${sourceKey ?? content.display}`;
+    const show = (event: SyntheticEvent<HTMLElement>, target: typeof focused, expanded = false) => {
+      const next = { ...content, source, anchor: event.currentTarget, context, expanded };
+      target.current = next;
+      if (document.activeElement === next.anchor) focused.current = next;
+      if (hovered.current?.anchor === next.anchor) hovered.current = next;
+      setReadout(next);
     };
     const restore = (source: Readout | null) => setReadout(source && source.context === context && source.anchor.isConnected ? source : null);
+    const toggle = (event: SyntheticEvent<HTMLElement>) => {
+      if (content.exact) show(event, focused, current?.source !== source || !current.expanded);
+    };
     return { tabIndex: 0, 'aria-describedby': current?.source === source ? id : undefined,
       onFocus: (event: SyntheticEvent<HTMLElement>) => show(event, focused), onMouseEnter: (event: SyntheticEvent<HTMLElement>) => show(event, hovered),
       onBlur: () => { focused.current = null; restore(hovered.current); },
       onMouseLeave: () => { hovered.current = null; restore(focused.current); },
-      onKeyDown: (event: KeyboardEvent) => { if (event.key === 'Escape' && current) { event.stopPropagation(); focused.current = null; hovered.current = null; setReadout(null); } } };
+      onClick: content.exact ? toggle : undefined,
+      onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+        if (event.key === 'Enter' && content.exact) { event.preventDefault(); toggle(event); }
+        if (event.key === 'Escape' && current) { event.stopPropagation(); focused.current = null; hovered.current = null; setReadout(null); }
+      } };
   };
   // A portal keeps viewport coordinates independent of modal transforms and table clipping.
-  return { bind, tooltip: current && createPortal(<div ref={panel} id={id} role="tooltip" className="hp-full-readout" style={position}>{current.value}</div>, document.body) };
+  // The one exception is an explicitly opened value in a narrow holding
+  // detail: keeping that readout in its card lets normal flow push the next
+  // valuation card down instead of covering it with a viewport overlay.
+  const inlineTarget = current?.expanded && typeof window !== 'undefined' && window.innerWidth <= 900
+    ? current.anchor.closest<HTMLElement>('.hp-detail-cards article') : null;
+  return { bind, tooltip: current && createPortal(<div ref={panel} id={id} role="tooltip"
+    className={`hp-full-readout${inlineTarget ? ' hp-full-readout--inline' : ''}`} style={position}>
+    {current.expanded ? current.exact : current.display}
+    {current.exact && !current.expanded && <small> · 点击或按 Enter 查看原值</small>}
+  </div>, inlineTarget ?? document.body) };
 }

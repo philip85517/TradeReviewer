@@ -10,12 +10,31 @@ const coverageStatuses = new Set(["not-requested", "syncing", "complete", "lates
 function response(body: unknown, status = 200) { return Response.json(body, { status, headers: { "Cache-Control": "no-store" } }); }
 function invalid() { return response({ error: { code: "invalid-request", message: "invalid request" } }, 400); }
 function validId(value: string | null) { return Boolean(value?.trim()); }
+function validDay(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
 function record(value: unknown): Record<string, unknown> | undefined { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined; }
 function providerSymbol(value: unknown): { provider: string; symbol: string } | undefined { const item = record(value); return item && typeof item.provider === "string" && typeof item.symbol === "string" ? { provider: item.provider, symbol: item.symbol } : undefined; }
 function validCoverage(value: unknown): value is CoverageSegment { const item = record(value); return Boolean(item && typeof item.startDate === "string" && typeof item.endDate === "string" && typeof item.status === "string" && coverageStatuses.has(item.status) && Array.isArray(item.missingTradingDates) && item.missingTradingDates.every((date) => typeof date === "string")); }
 function parseDailyCommit(value: unknown) { const item = record(value); if (!item || typeof item.instrumentId !== "string" || !Array.isArray(item.candles) || !Array.isArray(item.coverage)) return undefined; const symbol = item.providerSymbol === undefined ? undefined : providerSymbol(item.providerSymbol); if ((item.providerSymbol !== undefined && !symbol) || !item.coverage.every(validCoverage) || !item.candles.every((candle) => { const c = record(candle); return c && c.instrumentId === item.instrumentId && typeof c.tradingDate === "string" && typeof c.open === "string" && typeof c.high === "string" && typeof c.low === "string" && typeof c.close === "string" && typeof c.volume === "string" && typeof c.currency === "string" && typeof c.provider === "string" && typeof c.providerSymbol === "string" && c.adjustmentMode === "raw" && typeof c.fetchedAt === "string"; })) return undefined; return { instrumentId: item.instrumentId, candles: item.candles as DailyCandleRecord[], coverage: item.coverage as CoverageSegment[], ...(symbol ? { providerSymbol: symbol } : {}) }; }
 function parseIntervalCommit(value: unknown) { const item = record(value); if (!item || typeof item.instrumentId !== "string" || (item.interval !== "15m" && item.interval !== "1h" && item.interval !== "1D") || !Array.isArray(item.candles) || !Array.isArray(item.coverage)) return undefined; const interval = item.interval as "15m" | "1h" | "1D"; const symbol = item.providerSymbol === undefined ? undefined : providerSymbol(item.providerSymbol); if (item.providerSymbol !== undefined && !symbol) return undefined; if (!item.coverage.every((coverage) => { const c = record(coverage); return c && c.interval === interval && typeof c.requestedStart === "string" && typeof c.requestedEnd === "string" && typeof c.status === "string" && coverageStatuses.has(c.status); }) || !item.candles.every((candle) => { const c = record(candle); return c && c.instrumentId === item.instrumentId && c.interval === interval && typeof c.timestamp === "string" && typeof c.open === "string" && typeof c.high === "string" && typeof c.low === "string" && typeof c.close === "string" && typeof c.volume === "string" && typeof c.currency === "string" && typeof c.provider === "string" && typeof c.providerSymbol === "string" && c.adjustmentMode === "raw" && typeof c.fetchedAt === "string"; })) return undefined; return { instrumentId: item.instrumentId, interval, candles: item.candles as MarketCandleRecord[], coverage: item.coverage as IntervalCoverageSegment[], ...(symbol ? { providerSymbol: symbol } : {}) }; }
 function parseJob(value: unknown): MarketDataJob | undefined { const item = record(value); return item && typeof item.instrumentId === "string" && typeof item.symbol === "string" && typeof item.market === "string" && typeof item.requestedAt === "string" && typeof item.status === "string" && Array.isArray(item.intervals) ? item as MarketDataJob : undefined; }
+type DailyBatchItem = { id: string; startDate: string; endDate: string };
+function parseDailyBatch(value: unknown): DailyBatchItem[] | undefined {
+  const body = record(value);
+  if (!body || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 8) return;
+  const seen = new Set<string>();
+  const items: DailyBatchItem[] = [];
+  for (const candidate of body.items) {
+    const item = record(candidate);
+    if (!item || typeof item.id !== "string" || !item.id.trim() || seen.has(item.id) ||
+        !validDay(item.startDate) || !validDay(item.endDate) || item.startDate > item.endDate) return;
+    seen.add(item.id);
+    items.push({ id: item.id, startDate: item.startDate, endDate: item.endDate });
+  }
+  return items;
+}
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const instrumentId = url.searchParams.get("instrumentId");
@@ -55,6 +74,30 @@ export async function GET(request: Request) {
     if (caught instanceof Error && caught.message.startsWith("Unknown instrument:")) {
       return response({ error: { code: "not-found", message: "not found" } }, 404);
     }
+    return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503);
+  }
+}
+export async function POST(request: Request) {
+  let value: unknown;
+  try { value = await readSameOriginJson(request); } catch (error) { return apiErrorResponse(error); }
+  const items = parseDailyBatch(value);
+  if (!items) return invalid();
+  try {
+    const store = getSqliteStore(openSqliteDatabase());
+    const results = items.flatMap(item => {
+      try {
+        if (!store.getInstrumentMetadata([item.id]).some(instrument => instrument.id === item.id)) return [];
+        store.getIntervalCoverage(item.id, "1D");
+        return [{
+          ...item,
+          candles: store.getDailyCandles(item.id, item.startDate, item.endDate),
+          coverage: store.getCoverageSegments(item.id),
+        }];
+      } catch { return []; }
+    });
+    return response({ items: results });
+  } catch (caught) {
+    if (caught instanceof Error && caught.message.startsWith("Unknown instrument:")) return response({ items: [] });
     return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503);
   }
 }

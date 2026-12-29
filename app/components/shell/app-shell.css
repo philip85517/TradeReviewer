@@ -110,7 +110,27 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 1039px) {
+@media (max-width: 720px) {
+  .app-shell-rail {
+    position: static;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    padding: 4px;
+    overflow-x: auto;
+  }
+
+  .app-shell-rail .room-logo {
+    display: none;
+  }
+
+  .app-shell-rail .room-rail-items {
+    width: 100%;
+    flex-direction: row;
+    justify-content: space-evenly;
+    gap: 0;
+  }
+
   .app-shell-desktop {
     display: block;
   }

@@ -29,7 +29,7 @@ it('keeps the full amount unknown and opens exact subtotal, object coverage and 
  const card=screen.getByRole('article',{name:'当前持仓市值'});
  expect(within(card).getByTestId('hp-metric-value')).toHaveTextContent('—');
  expect(within(card).getByText('已确认小计 176.00')).toBeInTheDocument();
- expect(within(card).getByText('已导入范围 2 / 3 项')).toBeInTheDocument();
+ expect(within(card).getByText('账户×证券 2 / 3 项')).toBeInTheDocument();
  fireEvent.click(within(card).getByRole('button'));
  const detail=screen.getByRole('dialog');
  const precision=within(detail).getByText('176.00 CNY').closest('summary')!;

@@ -6,7 +6,7 @@ import type { InsightEpisodeFact } from "../../lib/insights/episode-facts";
 import { buildMarketBreakdownReport } from "../../lib/insights/market-breakdown";
 import { MarketBreakdown } from "./market-breakdown";
 
-function fact(episodeId: string, market: string, returnPercent: string): InsightEpisodeFact {
+function fact(episodeId: string, market: string, returnPercent: string | null, currency?: string): InsightEpisodeFact {
   return {
     episodeId,
     instrumentId: `${market}:${episodeId}`,
@@ -16,8 +16,9 @@ function fact(episodeId: string, market: string, returnPercent: string): Insight
     direction: "long",
     startedAt: "2025-01-01T15:00:00Z",
     endedAt: "2025-01-02T15:00:00Z",
-    netPnl: returnPercent,
+    netPnl: returnPercent ?? "0",
     returnPercent,
+    currency,
     rMultiple: null,
     holdingMilliseconds: 86_400_000,
     holdingDays: "1",
@@ -99,7 +100,9 @@ describe("MarketBreakdown", () => {
     expect(onOpenEpisode).toHaveBeenCalledTimes(3);
     expect(onOpenEpisode).toHaveBeenLastCalledWith("US:us-a", "us-a");
     onOpenEpisode.mockClear();
-    await user.click(screen.getByRole("button", { name: "查看美股 us-a" }));
+    await user.click(screen.getByRole("button", {
+      name: "查看美股 us-a us-a，2025-01-01 23:00 · 第1笔，收益 3%",
+    }));
     expect(onOpenEpisode).toHaveBeenCalledWith("US:us-a", "us-a");
   });
 
@@ -119,5 +122,59 @@ describe("MarketBreakdown", () => {
     expect(odds).toBeInTheDocument();
     expect(odds.nextElementSibling?.tagName).toBe("DD");
     expect(odds.nextElementSibling).toHaveTextContent(/^—$/);
+  });
+
+  it("puts the only active market first, including a zero-qualified market, without hiding empty groups", () => {
+    const facts = [fact("hk-excluded", "HK", null)];
+    render(
+      <MarketBreakdown
+        report={buildMarketBreakdownReport(facts, [])}
+        facts={facts}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+
+    const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-insight-market]"));
+    expect(cards).toHaveLength(5);
+    expect(cards[0]).toHaveAttribute("data-insight-market", "HK");
+    expect(cards[0]).toHaveAttribute("data-market-priority", "true");
+    expect(cards[0]).toHaveTextContent("当前市场");
+    expect(cards[0]).toHaveTextContent("0 个合格回合");
+    expect(screen.getByRole("article", { name: "美股收益结构" })).toHaveTextContent("0 个合格回合");
+  });
+
+  it("labels a fully empty range separately and keeps mixed markets in stable order", () => {
+    const view = render(
+      <MarketBreakdown report={buildMarketBreakdownReport([], [])} facts={[]} onOpenEpisode={vi.fn()} />,
+    );
+    expect(screen.getByLabelText("当前市场范围")).toHaveTextContent("当前范围无数据");
+
+    const mixedFacts = [fact("us-a", "US", "1"), fact("hk-a", "HK", "2")];
+    view.rerender(
+      <MarketBreakdown report={buildMarketBreakdownReport(mixedFacts, [])} facts={mixedFacts} onOpenEpisode={vi.fn()} />,
+    );
+    expect(screen.getByLabelText("当前市场范围")).toHaveTextContent("混合市场范围");
+    expect(Array.from(document.querySelectorAll<HTMLElement>("[data-insight-market]"))
+      .slice(0, 2).map((card) => card.dataset.insightMarket)).toEqual(["US", "HK"]);
+  });
+
+  it("keeps original-currency amount and return state in a market card", async () => {
+    const facts = [
+      fact("hk-win", "HK", "3", "HKD"),
+      fact("hk-loss", "HK", "-1", "HKD"),
+    ];
+    render(
+      <MarketBreakdown
+        report={buildMarketBreakdownReport(facts, [])}
+        facts={facts}
+        onOpenEpisode={vi.fn()}
+      />,
+    );
+
+    const hk = screen.getByRole("article", { name: "港股收益结构" });
+    expect(hk).toHaveTextContent("金额口径：跨币种不合并金额");
+    await within(hk).findByText("查看港股交易回合（2）");
+    expect(hk).toHaveTextContent("hk-win · 3%");
+    expect(hk).toHaveTextContent("hk-loss · -1%");
   });
 });

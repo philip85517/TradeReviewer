@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { PracticeImport } from './practice-import';
@@ -48,6 +49,31 @@ describe('PracticeImport', () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     expect(onImported).toHaveBeenCalledWith('600330');
     expect(document.activeElement).toBe(document.getElementById('simulation-import-button'));
+  });
+
+  it('starts on a safe preview action and keeps keyboard focus within the preview', async () => {
+    const user = userEvent.setup();
+    render(<PracticeImport />);
+    selectFile();
+    await screen.findByRole('dialog', { name: '确认导入模拟盘 CSV' });
+
+    const dialog = screen.getByRole('dialog', { name: '确认导入模拟盘 CSV' });
+    const cancel = within(dialog).getByRole('button', { name: '取消' });
+    const confirm = within(dialog).getByRole('button', { name: '确认并导入' });
+    const close = within(dialog).getByRole('button', { name: '取消导入核对' });
+    expect(cancel).toHaveFocus();
+
+    await user.tab();
+    expect(confirm).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(confirm).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: '导入模拟 CSV' })).toHaveFocus();
   });
 
   it('keeps the confirmation panel in place and blocks a second confirm while writing', async () => {

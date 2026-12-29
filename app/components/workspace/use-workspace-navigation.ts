@@ -66,7 +66,7 @@ export function useWorkspaceNavigation({
   const { rawGenerationRef, bootstrapGeneration, reloadOwnerMounted, pendingMigrationReloads } = reload;
   const insightsPage = useRef<HTMLDivElement>(null);
   const marketReturn = useRef<ReturnType<typeof captureMarketReturn>>(null);
-  const [resumeMarket, setResumeMarket] = useState<"market" | "overall" | "ipo" | null>(null);
+  const [resumeMarket, setResumeMarket] = useState<ReturnType<typeof captureMarketReturn>>(null);
   // Only consume the return position after leaving review, never on a rejected save.
   useLayoutEffect(() => {
     if (activeView === "review" && reviewReturnView === "insights") return;
@@ -79,7 +79,7 @@ export function useWorkspaceNavigation({
 
   function prepareInsightReturn() {
     const position = marketReturn.current;
-    setResumeMarket(activeView === "review" && reviewReturnView === "insights" && position?.scope === insightScope ? position.view : null);
+    setResumeMarket(activeView === "review" && reviewReturnView === "insights" && position?.scope === insightScope ? position : null);
   }
 
   function withCurrentTrades(open: (reloaded: boolean) => void, targetNature = sharedScope.nature) {

@@ -181,8 +181,7 @@ type ReviewQueueSourceOptions = {
 
 type ReviewQueueBrowseOptions = Omit<ReviewQueueCandidateInput, "directoryActive"> & {
   browseState: TradeLibraryBrowseState;
-  fillRange: TradeLibraryBrowseState["fillRange"];
-  filteredFillEpisodeIds?: readonly string[];
+  firstDirectoryPending?: LiveDirectoryModel["pending"][number];
   pendingBrowseRows: readonly ReviewQueueItem[];
   queueRows: readonly ReviewQueueItem[];
 };
@@ -194,6 +193,7 @@ type ReviewQueueStateOptions = {
   updateBrowseState: (patch: Partial<TradeLibraryBrowseState>) => void;
   setQueueNotice: (notice: string) => void;
   runAfterDirectory: (action: () => void) => void;
+  deferSelection?: boolean;
 };
 
 export type ReviewQueueOrchestrationOptions = {
@@ -247,11 +247,13 @@ export function useReviewQueueActions({ source, browse, state }: ReviewQueueOrch
     }
     if (processedIds.current.has(item.episode.id)) reopenedIds.current.add(item.episode.id);
     processedIds.current.delete(item.episode.id);
-    state.updateBrowseState({
-      selectedInstrumentId: entryKey(entry),
-      selectedEpisodeId: item.episode.id,
-    });
     state.setQueueNotice("");
+    if (!state.deferSelection) {
+      state.updateBrowseState({
+        selectedInstrumentId: entryKey(entry),
+        selectedEpisodeId: item.episode.id,
+      });
+    }
     openFilteredReview(
       entry.instrument.id,
       item.episode.id,
@@ -276,10 +278,7 @@ export function useReviewQueueActions({ source, browse, state }: ReviewQueueOrch
 
   const startReview = () => {
     if (source.directory) {
-      const pending = browse.showingFills && browse.fillRange
-        ? source.directory.pending.filter(row => browse.filteredFillEpisodeIds?.includes(row.episodeId) ?? false)
-        : source.directory.pending;
-      const first = pending[0];
+      const first = browse.firstDirectoryPending;
       if (!first) return;
       state.runAfterDirectory(() => {
         const entry = source.committed.current.entries.find(candidate => candidate.instrument.id === first.instrument.id &&

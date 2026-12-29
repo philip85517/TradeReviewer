@@ -153,6 +153,31 @@ describe("trading-room-global-entries", () => {
     expect(result[0]).toEqual(expect.objectContaining({ instrumentId: "HK:0005", symbol: "0005", episodeId: "HK:0005:episode" }));
   });
 
+  it("prioritizes an exact normalized symbol over substring matches in both search paths", () => {
+    const ifbh: Instrument = {
+      id: "HK:IFBH", symbol: "IFBH", market: "HK", currency: "HKD", name: "IFBH",
+    };
+    const fb: Instrument = {
+      id: "US:FB", symbol: "FB", market: "US", currency: "USD", name: "Meta Platforms, Inc. (historical FB)",
+    };
+    const facts: GlobalEpisodeFact[] = [
+      { instrument: ifbh, episodeId: "ifbh:episode", status: "closed", startedAt: "2026-01-04T00:00:00.000Z", endedAt: "2026-01-05T00:00:00.000Z", dataIssue: null, pending: false },
+      { instrument: fb, episodeId: "fb:episode", status: "closed", startedAt: "2026-01-04T00:00:00.000Z", endedAt: "2026-01-05T00:00:00.000Z", dataIssue: null, pending: false },
+    ];
+    const query = "  fB ";
+
+    expect(searchGlobalFacts(facts, query).map(result => result.instrumentId)).toEqual(["US:FB", "HK:IFBH"]);
+
+    const entries = facts.map((fact, index) => {
+      const row = entry({ id: `search-${index}` });
+      row.instrument = fact.instrument;
+      row.episodes[0].episode.instrument = fact.instrument;
+      return row;
+    });
+    expect(searchGlobalInstruments(entries, { nature: "live", accountIds: [], simulationRunId: null }, query)
+      .map(result => result.instrumentId)).toEqual(["US:FB", "HK:IFBH"]);
+  });
+
   it("requires one simulation run instead of merging runs", () => {
     const rows = [entry({ nature: "simulation", runId: "run-a" }), entry({ nature: "simulation", runId: "run-b", market: "SIM:0005" })];
     expect(searchGlobalInstruments(rows, { nature: "simulation", accountIds: [], simulationRunId: null }, "0005")).toEqual([]);

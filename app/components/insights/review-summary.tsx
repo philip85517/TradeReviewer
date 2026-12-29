@@ -1,7 +1,7 @@
 "use client";
 
 import { BookOpenCheck, ExternalLink, Save } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
 
 import {
   buildReviewPhaseSummary,
@@ -11,8 +11,11 @@ import {
   type ReviewSummaryRange,
 } from "../../lib/reviews/review-summary";
 import type { ReviewSummaryClient } from "../../lib/storage/review-summary-client";
+import { StorageHttpError } from "../../lib/storage/sqlite-http-client";
 import type { TradeLibraryEntry } from "../../lib/trades/library";
+import { formatMarketTradingDate } from "../../lib/market/trading-date";
 import { UnifiedPageHeader } from "../workspace/unified-page-header";
+import { alignScrollReturn } from "./scroll-return";
 import styles from "./review-summary.module.css";
 import {
   initialReviewSummaryFilters,
@@ -41,12 +44,64 @@ type Props = {
   scopeControls?: ReactNode;
   globalTools?: ReactNode;
   scopeTools?: ReactNode;
+  onBeforeOpenEpisode?: (state: ReviewSummaryReturnState) => void;
+  summaryReturn?: ReviewSummaryReturnState | null;
+  onSummaryReturnConsumed?: () => void;
 };
 
 export type ReviewSummaryTab = "summary" | "patterns";
 
+export type ReviewSummaryReturnState = {
+  scopeId: string;
+  rangeId: string;
+  instrumentId: string;
+  episodeId: string;
+  evidenceOpen: boolean;
+  top: number;
+};
+
 type Preset = ReviewSummaryFilters["preset"];
 type FeedbackTone = "idle" | "success" | "error";
+
+function saveErrorMessage(error: unknown): string {
+  if (error instanceof StorageHttpError) {
+    if (error.status === 409 || error.code === "conflict") {
+      return "保存失败：已有新版，草稿暂留本页。请在新标签页核对同一范围。";
+    }
+    if (error.status >= 500 || error.code === "storage-unavailable") {
+      return "保存失败：服务暂不可用，草稿暂留本页。请稍后重试。";
+    }
+    if (error.code === "invalid-response") {
+      return "保存失败：结果未确认，草稿暂留本页。请在新标签页核对同一范围。";
+    }
+  }
+  if (error instanceof TypeError || (error instanceof Error && /network|offline|fetch/i.test(error.message))) {
+    return "保存失败：无法连接服务，草稿暂留本页。请检查网络后重试。";
+  }
+  return "保存失败：结果未确认，草稿暂留本页。请在新标签页核对同一范围。";
+}
+
+type DeferredPatternContentProps = {
+  active: boolean;
+  validRange: boolean;
+  rangeId: string;
+  content: ReactNode;
+};
+
+const DeferredPatternContent = memo(function DeferredPatternContent({
+  validRange,
+  content,
+}: DeferredPatternContentProps) {
+  return validRange ? content : null;
+}, (previous, next) => {
+  // While hidden, keep the prior tree mounted so opened disclosures and focus
+  // remain intact; the parent only supplies fresh content when it is visible.
+  if (!next.active) return true;
+  return previous.active === next.active
+    && previous.validRange === next.validRange
+    && previous.rangeId === next.rangeId
+    && previous.content === next.content;
+});
 
 function subtractDays(date: string, days: number) {
   const value = new Date(`${date}T00:00:00.000Z`);
@@ -133,6 +188,9 @@ export function ReviewSummary({
   scopeControls,
   globalTools,
   scopeTools,
+  onBeforeOpenEpisode,
+  summaryReturn,
+  onSummaryReturnConsumed,
 }: Props) {
   const scopes = useMemo(() => reviewScopeOptions(entries, accountOptions), [accountOptions, entries]);
   const [localActiveTab, setLocalActiveTab] = useState<ReviewSummaryTab>("summary");
@@ -171,6 +229,13 @@ export function ReviewSummary({
     () => rangeFor(preset, today, customStart, customEnd),
     [customEnd, customStart, preset, today],
   );
+  const [evidenceOpen, setEvidenceOpen] = useState(() => (
+    summaryReturn?.scopeId === scopeId
+      && summaryReturn.rangeId === range.id
+      && summaryReturn.evidenceOpen
+  ));
+  const summaryRoot = useRef<HTMLElement>(null);
+  const restoredSummaryReturn = useRef(false);
   const key = `${scopeId}|${range.id}`;
   const current = drafts[key] ?? {
     note: emptyNote(scopeId, range.id),
@@ -183,6 +248,65 @@ export function ReviewSummary({
   );
   const scope = scopes.find(({ id }) => id === scopeId);
   const currency = scope?.scope.currency ?? "USD";
+  const evidenceRows = useMemo(() => {
+    if (!evidenceOpen) return [];
+    const episodeIds = new Set(summary.episodeIds);
+    const rows = new Map<string, { instrumentId: string; label: string }>();
+    for (const entry of entries) {
+      for (const item of entry.episodes) {
+        if (!episodeIds.has(item.episode.id)) continue;
+        rows.set(item.episode.id, {
+          instrumentId: entry.instrument.id,
+          label: `${entry.instrument.name}（${entry.instrument.symbol}） · ${formatMarketTradingDate(item.episode.startedAt, item.episode.instrument.market)}`,
+        });
+      }
+    }
+    const candidates = summary.episodeIds.map((episodeId) => ({
+      episodeId,
+      instrumentId: rows.get(episodeId)?.instrumentId ?? "",
+      label: rows.get(episodeId)?.label ?? "回合",
+    }));
+    const totals = new Map<string, number>();
+    for (const row of candidates) {
+      if (!row.instrumentId) continue;
+      totals.set(row.label, (totals.get(row.label) ?? 0) + 1);
+    }
+    const seen = new Map<string, number>();
+    return candidates.map((row) => {
+      if (!row.instrumentId || (totals.get(row.label) ?? 0) < 2) return row;
+      const ordinal = (seen.get(row.label) ?? 0) + 1;
+      seen.set(row.label, ordinal);
+      return { ...row, label: `${row.label} · 第${ordinal}个回合` };
+    });
+  }, [entries, evidenceOpen, summary.episodeIds]);
+
+  useLayoutEffect(() => {
+    if (!summaryReturn || restoredSummaryReturn.current) return;
+    const matchesCurrentRange = summaryReturn.scopeId === scopeId && summaryReturn.rangeId === range.id;
+    if (!matchesCurrentRange || !summaryReturn.evidenceOpen) {
+      onSummaryReturnConsumed?.();
+      return;
+    }
+    const row = evidenceRows.find(item => item.episodeId === summaryReturn.episodeId && item.instrumentId === summaryReturn.instrumentId);
+    if (!row) {
+      onSummaryReturnConsumed?.();
+      return;
+    }
+    const target = Array.from(
+      summaryRoot.current?.querySelectorAll<HTMLButtonElement>("[data-review-summary-target]") ?? [],
+    ).find(button => button.dataset.reviewSummaryEpisode === summaryReturn.episodeId
+      && button.dataset.reviewSummaryInstrument === summaryReturn.instrumentId);
+    if (!target) return;
+    target.closest<HTMLDetailsElement>("details.review-summary-evidence")?.setAttribute("open", "");
+    target.focus({ preventScroll: true });
+    const restore = () => {
+      if (target.isConnected) alignScrollReturn(target, summaryReturn.top, summaryRoot.current ?? target);
+    };
+    restore();
+    requestAnimationFrame(restore);
+    restoredSummaryReturn.current = true;
+    onSummaryReturnConsumed?.();
+  }, [evidenceOpen, evidenceRows, onSummaryReturnConsumed, range.id, scopeId, summaryReturn]);
 
   useEffect(() => {
     if (!scopeId) return;
@@ -234,6 +358,9 @@ export function ReviewSummary({
   };
 
   const validRange = !range.startDate || !range.endDate || range.startDate <= range.endDate;
+  const patternContent = selectedTab === "patterns" && validRange
+    ? children?.(range) ?? null
+    : null;
   const save = async () => {
     if (!current.loaded || saving || !validRange) return;
     setSaving(true);
@@ -256,8 +383,8 @@ export function ReviewSummary({
         };
       });
       setFeedback({ tone: "success", text: "阶段总结已保存" });
-    } catch {
-      setFeedback({ tone: "error", text: "保存失败：记录已更新或本机存储不可用" });
+    } catch (error: unknown) {
+      setFeedback({ tone: "error", text: saveErrorMessage(error) });
     } finally {
       setSaving(false);
     }
@@ -276,9 +403,10 @@ export function ReviewSummary({
       {preset === "custom" && <div className="review-summary-custom-range"><label><span>开始日期</span><input type="date" value={customStart} onChange={(event) => setFilters(current => ({...current, customStart: event.target.value}))} /></label><label><span>结束日期</span><input type="date" value={customEnd} onChange={(event) => setFilters(current => ({...current, customEnd: event.target.value}))} /></label></div>}
     </fieldset>
   ) : undefined;
+  const effectiveSampleLabel = `有效收益样本 ${summary.trustedClosedCount}/${summary.episodeCount}`;
 
   return (
-    <section className={`review-summary${unifiedHeader ? " unified-review-summary" : ""}`} aria-label="模式洞察">
+    <section ref={summaryRoot} className={`review-summary${unifiedHeader ? " unified-review-summary" : ""}`} aria-label="模式洞察">
       {unifiedHeader ? <UnifiedPageHeader layout="room" title="分析" description="阶段总结与模式分析" scopeControls={scopeControls ?? null} globalTools={globalTools} scopeTools={scopeTools} tabs={tabs} filters={filterControls} /> : <>
         <header><div><span className="eyebrow">Trading Insights</span><h1>模式洞察</h1></div><BookOpenCheck size={20} /></header>
         {tabs}
@@ -310,6 +438,9 @@ export function ReviewSummary({
       <p className="review-summary-basis">
         日期按已平仓回合结束日；未平仓回合按开始日。
       </p>
+      <p className={`${styles.metricContext} ${styles.sampleExplanation}`}>
+        有效收益样本统计已平仓且能计算费用后净盈亏的回合。模式分析另需成本基础和持有时长，可在该页查看排除明细。
+      </p>
 
       <div className={`review-summary-metrics ${styles.metrics}`}>
         <article>
@@ -319,10 +450,12 @@ export function ReviewSummary({
         <article>
           <span>可信已平仓</span>
           <strong>{summary.trustedClosedCount}</strong>
+          <small className={styles.metricContext}>{effectiveSampleLabel}</small>
         </article>
         <article>
           <span>净盈亏（原币）</span>
           <SummaryAmount value={summary.trustedClosedCount ? summary.netPnl : null} currency={currency} pnl />
+          <small className={styles.metricContext}>{currency} 原币 · {effectiveSampleLabel}</small>
         </article>
         <article>
           <span>费用（原币）</span>
@@ -401,33 +534,6 @@ export function ReviewSummary({
         </details>
       </fieldset>
 
-      <details className="review-summary-evidence">
-        <summary>总结证据（{current.note.evidenceEpisodeIds.length}）</summary>
-        {summary.episodeIds.map((episodeId, evidenceIndex) => {
-          const entry = entries.find(entry => entry.episodes.some(item => item.episode.id === episodeId));
-          const item = entry?.episodes.find(item => item.episode.id === episodeId);
-          const label = `${entry?.instrument.name ?? "回合"} · ${item?.episode.startedAt.slice(0, 10) ?? ""}`;
-          return <div key={episodeId}><label>
-            <input
-              type="checkbox"
-              disabled={!current.loaded || saving || !validRange}
-              aria-label={`作为总结证据 ${evidenceIndex + 1}：${label}`}
-              checked={current.note.evidenceEpisodeIds.includes(episodeId)}
-              onChange={(event) =>
-                update({
-                  evidenceEpisodeIds: event.target.checked
-                    ? [...current.note.evidenceEpisodeIds, episodeId]
-                    : current.note.evidenceEpisodeIds.filter(
-                        (id) => id !== episodeId,
-                      ),
-                })
-              }
-            />
-            <span>{label}</span>
-          </label>{entry && <button type="button" disabled={saving} onClick={() => onOpenEpisode(entry.instrument.id, episodeId)}>查看回合</button>}</div>;
-        })}
-      </details>
-
       <footer className={styles.footer}>
         <span
           className={styles.feedback}
@@ -450,13 +556,69 @@ export function ReviewSummary({
           {saving ? "保存中…" : "保存阶段总结"}
         </button>
       </footer>
+
+      <details className="review-summary-evidence" onToggle={(event) => setEvidenceOpen(event.currentTarget.open)}>
+        <summary>总结证据（{current.note.evidenceEpisodeIds.length}）</summary>
+        {evidenceRows.map(({ episodeId, instrumentId, label }, evidenceIndex) => (
+          <div className={styles.evidenceRow} key={episodeId}>
+            <label className={styles.evidenceLabel}>
+              <input
+                type="checkbox"
+                disabled={!current.loaded || saving || !validRange}
+                aria-label={`作为总结证据 ${evidenceIndex + 1}：${label}`}
+                checked={current.note.evidenceEpisodeIds.includes(episodeId)}
+                onChange={(event) =>
+                  update({
+                    evidenceEpisodeIds: event.target.checked
+                      ? [...current.note.evidenceEpisodeIds, episodeId]
+                      : current.note.evidenceEpisodeIds.filter(
+                          (id) => id !== episodeId,
+                        ),
+                  })
+                }
+              />
+              <span>{label}</span>
+            </label>
+            <button
+              className={styles.evidenceButton}
+              type="button"
+              disabled={saving || !instrumentId}
+              aria-label={`查看回合 ${label}`}
+              data-review-summary-target
+              data-review-summary-instrument={instrumentId}
+              data-review-summary-episode={episodeId}
+              onClick={(event) => {
+                if (!instrumentId) return;
+                onBeforeOpenEpisode?.({
+                  scopeId,
+                  rangeId: range.id,
+                  instrumentId,
+                  episodeId,
+                  evidenceOpen: true,
+                  top: event.currentTarget.getBoundingClientRect().top,
+                });
+                onOpenEpisode(instrumentId, episodeId);
+              }}
+            >
+              查看回合
+            </button>
+          </div>
+        ))}
+      </details>
       </div>
       <div
         role="tabpanel"
         id="review-summary-panel-patterns"
         aria-labelledby="review-summary-tab-patterns"
         hidden={selectedTab !== "patterns" || !validRange}
-      >{validRange ? children?.(range) : null}</div>
+      >
+        <DeferredPatternContent
+          active={selectedTab === "patterns" && validRange}
+          validRange={validRange}
+          rangeId={range.id}
+          content={patternContent}
+        />
+      </div>
       </>}
       </div>
     </section>

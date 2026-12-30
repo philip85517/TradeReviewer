@@ -1,0 +1,297 @@
+/*
+ * V2 compact detail pass
+ *
+ * Load after browse.css and review.css.  This file is deliberately scoped to
+ * the library list and the read-only review detail so the V1 shell, controls,
+ * theme variables and interaction states remain the source of truth.
+ */
+
+/* Library: keep the title-to-filter path direct and make the table denser. */
+.browse-page.browse-library {
+  gap: 12px;
+  padding-bottom: 16px;
+}
+
+.browse-library-card {
+  border-radius: 12px;
+}
+
+.browse-library-toolbar {
+  gap: 12px;
+  padding: 11px 16px;
+}
+
+.browse-scope-tabs {
+  gap: 2px;
+}
+
+.browse-scope-tab {
+  min-height: 30px;
+  padding-inline: 10px;
+  border-radius: 7px;
+}
+
+.browse-library-tools {
+  gap: 7px;
+}
+
+.browse-search {
+  width: 218px;
+  min-height: 32px;
+}
+
+.browse-filter {
+  min-height: 32px;
+}
+
+.browse-library-summary {
+  min-height: 34px;
+  padding: 8px 16px;
+}
+
+.browse-table th,
+.browse-table td {
+  padding-block: 9px;
+  padding-inline: 12px;
+}
+
+.browse-table th:first-child,
+.browse-table td:first-child {
+  padding-left: 16px;
+}
+
+.browse-table th:last-child,
+.browse-table td:last-child {
+  padding-right: 16px;
+}
+
+.browse-row-action {
+  min-height: 28px;
+  padding-inline: 8px;
+  border-radius: 7px;
+}
+
+/* Review: reserve more of the first viewport for the real chart while keeping
+ * the right-hand plan, notes and execution cards visible as a compact stack. */
+.review-summary {
+  min-height: 88px;
+  padding: 16px 18px;
+  gap: 20px;
+  border-radius: 12px;
+}
+
+.review-summary-main {
+  gap: 12px;
+}
+
+.review-symbol-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.review-eyebrow {
+  margin-bottom: 5px;
+}
+
+.review-title-line h2 {
+  font-size: 19px;
+}
+
+.review-symbol-copy p {
+  margin-top: 3px;
+}
+
+.review-summary-kpi {
+  min-width: 162px;
+  padding-left: 20px;
+}
+
+.review-summary-kpi strong {
+  font-size: 22px;
+}
+
+.review-back {
+  height: 34px;
+}
+
+.review-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 34%);
+  gap: 16px;
+}
+
+.review-chart {
+  padding: 16px 16px 12px;
+  border-radius: 12px;
+}
+
+.review-legend {
+  gap: 13px;
+  padding: 12px 0 8px;
+}
+
+.review-chart-host {
+  height: clamp(420px, calc(100vh - 300px), 670px);
+  min-height: 360px;
+  border-radius: 9px;
+}
+
+.review-chart-foot {
+  padding-top: 8px;
+}
+
+.review-side {
+  gap: 16px;
+}
+
+.review-detail {
+  padding: 15px 16px 14px;
+  border-radius: 12px;
+}
+
+.review-plan-grid {
+  gap: 10px 16px;
+  padding: 14px 0 12px;
+}
+
+.review-plan-note {
+  gap: 7px;
+  margin-top: 10px;
+  line-height: 1.48;
+}
+
+.review-journal {
+  margin-top: 12px;
+  line-height: 1.58;
+}
+
+.review-tags {
+  gap: 5px;
+  margin-top: 11px;
+}
+
+.review-execution-row {
+  min-height: 28px;
+}
+
+.review-execution-total {
+  padding-top: 10px;
+}
+
+.review-capital-hint {
+  margin-top: 8px;
+  padding: 8px 9px;
+}
+
+@media (max-width: 1120px) {
+  .review-summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .review-back {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .review-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 33%);
+  }
+
+  .review-chart-host {
+    height: clamp(390px, calc(100vh - 300px), 600px);
+  }
+}
+
+@media (max-width: 900px) {
+  .browse-library-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .browse-library-tools {
+    width: 100%;
+  }
+
+  .browse-search {
+    flex: 1;
+    width: auto;
+  }
+
+  .review-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .review-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .review-execution {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 620px) {
+  .browse-library-toolbar {
+    padding: 10px 12px;
+  }
+
+  .browse-library-summary {
+    padding-inline: 12px;
+  }
+
+  .browse-table th,
+  .browse-table td {
+    padding-inline: 10px;
+  }
+
+  .browse-table th:first-child,
+  .browse-table td:first-child {
+    padding-left: 12px;
+  }
+
+  .browse-table th:last-child,
+  .browse-table td:last-child {
+    padding-right: 12px;
+  }
+
+  .review-summary {
+    padding: 15px;
+  }
+
+  .review-chart {
+    padding-inline: 12px;
+  }
+
+  .review-chart-host {
+    height: 300px;
+    min-height: 300px;
+  }
+
+  .review-side {
+    grid-template-columns: 1fr;
+  }
+
+  .review-execution {
+    grid-column: auto;
+  }
+}
+
+/* Align the chart footer with the last execution row's card. */
+@media (min-width: 901px) {
+  .review-layout { align-items: stretch; }
+  .review-chart { display: flex; flex-direction: column; }
+  .review-chart-host { flex: 1 0 auto; height: 0; min-height: clamp(430px, 100vh - 346px, 660px); }
+  .review-side { grid-template-rows: auto auto auto; }
+  .review-detail { display: flex; flex-direction: column; justify-content: space-between; }
+  .review-summary { grid-template-columns: minmax(0,1fr) auto auto; }
+  .review-back { grid-column: auto; grid-row: auto; }
+}
+@media (min-width: 901px) and (max-height: 880px) {
+  .review-summary { padding-block: 10px; }
+  .review-section-kicker { display: none; }
+  .review-side { gap: 12px; }
+  .review-detail { padding-block: 12px; }
+  .review-plan-grid { padding-block: 9px; gap: 7px 12px; }
+  .review-journal { margin-top: 8px; }
+  .review-chart-host { min-height: clamp(395px, 100vh - 312px, 570px); }
+}

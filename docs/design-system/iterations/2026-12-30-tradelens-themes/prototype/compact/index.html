@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TradeReview · 交易分析</title>
+  <link rel="stylesheet" href="./base.css">
+  <link rel="stylesheet" href="./analysis.css">
+  <link rel="stylesheet" href="./browse.css">
+  <link rel="stylesheet" href="./review.css">
+  <link rel="stylesheet" href="/fonts.css">
+  <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/home.css">
+  <link rel="stylesheet" href="/detail.css">
+  <script src="/lw.js" defer></script>
+</head>
+<body>
+  <aside id="side" aria-label="主导航">
+    <a class="brand" href="?page=home" aria-label="TradeReview 首页">TR</a>
+    <button class="menu" aria-expanded="false" aria-controls="rooms"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor"><path d="M1 3h14M1 8h14M1 13h14"/></svg>导航</button>
+    <nav id="rooms" class="nav-list" aria-label="页面"></nav>
+  </aside>
+  <main id="app-main">
+    <header id="top">
+      <div class="heading"><h1 id="page-title">统计分析</h1><span class="heading-chip">A 股</span><span class="context">人民币 · 只读样本</span></div>
+      <div class="top-actions">
+        <div class="seg theme-switch" role="group" aria-label="主题">
+          <button type="button" data-theme="light" class="active">浅色</button>
+          <button type="button" data-theme="dark">深色</button>
+        </div>
+        <div class="scheme-picker" role="group" aria-label="涨跌配色方案">
+          <button type="button" data-scheme="teal-red" title="青涨红跌" class="active"><i class="swatch swatch-up"></i><i class="swatch swatch-down"></i></button>
+          <button type="button" data-scheme="red-green" title="红涨绿跌"><i class="swatch red"></i><i class="swatch green"></i></button>
+          <button type="button" data-scheme="green-red" title="绿涨红跌"><i class="swatch green"></i><i class="swatch red"></i></button>
+          <button type="button" data-scheme="blue-orange" title="蓝涨橙跌"><i class="swatch blue"></i><i class="swatch orange"></i></button>
+        </div>
+        <div class="date-pill"><span data-icon="calendar-days"></span><span>截至 2026.12.29</span></div>
+      </div>
+    </header>
+    <section id="content" aria-live="polite"></section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

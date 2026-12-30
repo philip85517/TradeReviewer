@@ -1,0 +1,248 @@
+.compact-home { gap: var(--gap); padding-bottom: 0; }
+.compact-home .outcome-heading { min-height: 36px; }
+.compact-home .browse-kpis { gap: 12px; }
+.compact-home .browse-kpi { min-height: 112px; padding: 13px 16px; }
+.compact-home .browse-kpi-label { font-size: 13px; font-weight: 540; }
+.compact-home .browse-kpi-label svg { color: var(--purple); }
+.compact-home .browse-kpi-value { margin-top: 7px; font-size: 28px; line-height: 1.2; }
+.compact-home .browse-kpi-hint { margin-top: 5px; }
+.compact-home :is(.browse-value-mix,.browse-net-mix) { width: 26%; bottom: 20px; }
+.compact-home .browse-bars { gap: 3px; bottom: 15px; }
+.compact-home .browse-bars i { width: 4px; }
+.compact-home-performance { padding: 14px 18px 12px; }
+.compact-home-performance > .browse-card-head { position:relative; align-items:center; margin-bottom:10px; }
+.compact-home-performance > .browse-card-head > div:first-child { display:flex; gap:14px; align-items:center; }
+.compact-home-performance > .browse-card-head p { margin:0; }
+.compact-home-performance .browse-card-note { font-size:17px; }
+.compact-view-switch {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--track);
+}
+
+.compact-view-switch button {
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 6px;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.compact-view-switch button.is-active {
+  color: var(--purple);
+  background: var(--surface);
+  box-shadow: 0 1px 4px #23305e16;
+}
+
+.compact-home-performance[data-view="trend"] .compact-home-calendar,
+.compact-home-performance[data-view="calendar"] > .compact-trend-figure {
+  height: 260px;
+  display: none;
+}
+
+.compact-home-calendar {
+  min-height: 0;
+  padding: 6px 0 0;
+  border: 0;
+
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.compact-home-calendar .browse-card-head {
+  margin-bottom: 12px;
+}
+
+.compact-home-calendar .browse-calendar-cell {
+  min-height: 54px;
+}
+
+.compact-trend-figure {
+  height: 260px;
+  min-width: 0;
+  padding: 0;
+}
+
+.compact-trend-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.compact-grid-line {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+}
+
+.compact-zero-line {
+  stroke: color-mix(in srgb, var(--sub) 38%, transparent);
+  stroke-width: 1;
+}
+
+.compact-axis-label,
+.compact-date-label {
+  fill: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-date-label {
+  fill: var(--sub);
+}
+
+.compact-trend-line {
+  fill: none;
+  stroke: var(--purple);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.compact-trend-dot {
+  fill: var(--surface);
+  stroke: var(--purple);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.compact-home-holdings,
+.compact-home-recent {
+  padding: 18px 20px 12px;
+}
+
+.compact-home-holdings .browse-card-head,
+.compact-home-recent .browse-card-head {
+  margin-bottom: 10px;
+}
+
+.compact-holdings-labels,
+.compact-home-holdings .browse-holding-row {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 110px 150px 138px 98px;
+  align-items: center;
+  column-gap: 16px;
+}
+
+.compact-holdings-labels {
+  min-height: 30px;
+  padding: 0 10px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 650;
+  text-align: right;
+  background: var(--soft);
+  border-radius: 7px;
+}
+
+.compact-holdings-labels span:first-child {
+  text-align: left;
+}
+
+.compact-home-holdings .browse-holdings {
+  display: block;
+}
+
+.compact-home-holdings .browse-holding-row {
+  min-height: 56px;
+  padding: 0 10px;
+}
+
+.compact-home-holdings .browse-holding-meta {
+  display: contents;
+}
+
+.compact-home-holdings .browse-holding-meta > span:first-child,
+.compact-home-holdings .browse-holding-meta > strong,
+.compact-home-holdings .browse-holding-meta > b {
+  justify-self: end;
+}
+
+.compact-home-holdings .browse-holding-share {
+  width: 100%;
+  justify-self: end;
+}
+
+.compact-home-holdings .browse-holdings-foot {
+  justify-content: flex-end;
+  gap: 18px;
+  padding: 12px 10px 0;
+}
+
+.compact-home-recent .browse-recent-row {
+  min-height: 52px;
+}
+
+@media (min-width: 960px) {
+  .compact-home .browse-kpis { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
+@media (max-width: 1270px) {
+  .compact-home .browse-kpi-value { font-size: 24px; }
+  .compact-home .browse-kpi-hint { font-size: 11px; }
+  .compact-home .browse-bars { gap: 2px; right: 10px; }
+  .compact-home .browse-bars i { width: 3px; }
+  .compact-home :is(.browse-value-mix,.browse-net-mix) { width: 20%; right: 11px; }
+}
+@media (max-width: 1039px) {
+  .compact-home .browse-kpis {
+    gap: 12px;
+  }
+
+  .compact-holdings-labels,
+  .compact-home-holdings .browse-holding-row {
+    grid-template-columns: minmax(220px, 1fr) 92px 130px 120px 80px;
+    column-gap: 10px;
+  }
+}
+
+@media (max-width: 785px) {
+  .compact-home {
+    gap: 12px;
+  }
+
+  .compact-home-performance, .compact-home-holdings, .compact-home-recent { padding: 12px; }
+  .compact-trend-figure { height: 218px; }
+  .compact-home-performance > .browse-card-head p { display:none; }
+  .compact-holdings-labels {
+    display: none;
+  }
+
+  .compact-home-holdings .browse-holding-row {
+    display: flex;
+    min-height: 72px;
+    padding: 0;
+  }
+
+  .compact-home-holdings .browse-holding-meta {
+    display: grid;
+    gap: 2px;
+  }
+
+  .compact-home-holdings .browse-holding-meta > span:first-child {
+    order: 1;
+  }
+
+  .compact-home-holdings .browse-holding-share {
+    width: 74px;
+  }
+}
+
+@media (max-width: 620px) {
+  .compact-home .browse-kpi { min-height: 144px; padding: 11px; }
+  .compact-home .browse-kpi-value { font-size: clamp(17px,5.25vw,24px); }
+  .compact-home .browse-kpi-hint { line-height: 15px; }
+  .compact-home :is(.browse-value-mix,.browse-net-mix) { width: 43%; }
+  .compact-home-performance > .browse-card-head > div:first-child { display:block; }
+  .compact-home-performance > .browse-card-head p { display:block; font-size:11px; margin-top:3px; }
+  .compact-view-switch { position: static; transform:none; }
+  .compact-home-performance .browse-card-note { display:none; }
+  .compact-home .browse-bars { bottom: 9px; }
+}

@@ -14,7 +14,15 @@ for (const file of ['app.js','base.css','data.js','browse.js','browse.css','revi
   files.set('/' + file, file)
 }
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' }
-const host = '127.0.0.1:4186'
+const compact = process.argv.includes('--compact')
+const port = compact ? 4187 : 4186
+const host = '127.0.0.1:' + port
+if (compact) {
+  files.set('/', 'compact/index.html')
+  for (const file of ['app.js', 'shell.css', 'detail.css', 'home.js', 'home.css']) {
+    files.set('/' + file, 'compact/' + file)
+  }
+}
 createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
@@ -30,4 +38,4 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end()
   }
-}).listen(4186, '127.0.0.1', () => console.log('TradeReview prototype http://' + host + '/?page=analysis&variant=light'))
+}).listen(port, '127.0.0.1', () => console.log('TradeReview prototype http://' + host + '/?page=analysis&variant=light'))

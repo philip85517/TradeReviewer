@@ -1,5 +1,25 @@
 # TradeReview 明暗主题原型
 
+## V2 · 保留原布局
+
+[我的交易室](http://127.0.0.1:4187/?page=home) · [盈亏日历](http://127.0.0.1:4187/?page=home&homeView=calendar) · [交易库](http://127.0.0.1:4187/?page=library) · [复盘](http://127.0.0.1:4187/?page=review&id=T1124) · [分析浅色](http://127.0.0.1:4187/?page=analysis&variant=light) · [分析深色](http://127.0.0.1:4187/?page=analysis&variant=dark)
+
+在仓库根目录执行以下命令。V1 与 V2 可以同时打开，按 Ctrl+C 停止当前服务。
+
+```sh
+./scripts/native-node.sh docs/design-system/iterations/2026-12-30-tradelens-themes/prototype/serve.mjs --compact
+```
+
+本轮沿用 V1 的图标、数字、主题和样本。布局以 TradeReview 原工作区为准，桌面左栏从 214px 收回到 72px，图标在上、文字在下，底部只保留设置。宽度低于 1040px 时从顶部展开导航。策略、数据和设置仅展示原位置，暂不可用。
+
+- 首页四卡下方可在同一区域切换趋势和日历，之后依次是持仓、最近完成。曲线只累计当月已平仓结果，浮盈变动单列。
+- 从交易库选中交易进入复盘，导航仍选中交易库。复盘将概要收成一行，K 线与成交信息并排。
+- 分析在收益结构标题旁切换期间，保留图标与大数字、盈亏走势和收益分布。策略分组只放在分析页。
+
+建议先在两版 [首页 V1](http://127.0.0.1:4186/?page=home) 和 [首页 V2](http://127.0.0.1:4187/?page=home) 比较左栏与主图空间，再从交易库进入复盘。V2 的覆盖样式和入口在 [compact](prototype/compact)，沿用下文的样本、统计口径及只读范围。
+
+## V1 · 宽侧栏对照
+
 [统计分析 · 浅色](http://127.0.0.1:4186/?page=analysis&variant=light) · [统计分析 · 深色](http://127.0.0.1:4186/?page=analysis&variant=dark) · [首页](http://127.0.0.1:4186/?page=home) · [交易库](http://127.0.0.1:4186/?page=library) · [复盘](http://127.0.0.1:4186/?page=review&id=T1124)
 
 在项目根目录启动，仅监听本机回环地址。无需安装前端依赖。按 Ctrl+C 停止。

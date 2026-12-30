@@ -1,3 +1,4 @@
+import { ThemeToggle } from "../theme/theme-toggle";
 import { useState } from "react";
 import { BarChart3, BookOpenCheck, Database, LayoutDashboard, Menu, Settings2, Workflow } from "lucide-react";
 import { RoomNavIcon } from "../room-navigation";
@@ -75,6 +76,7 @@ export function WorkspaceNavigation({ current, roomRail, library, inert, onSelec
           })}
         </nav>
         <div className="app-nav-secondary" aria-label="辅助导航">
+          <ThemeToggle />
           <button type="button" className={current === "settings" ? "active" : ""} aria-current={current === "settings" ? "page" : undefined} aria-label="设置" title="设置" onClick={() => select("settings")}>
             {roomRail ? <RoomNavIcon name="设置" /> : <Settings2 size={16} aria-hidden="true" />}
             <span className="app-nav-label">设置</span>

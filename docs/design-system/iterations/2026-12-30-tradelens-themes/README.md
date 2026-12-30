@@ -1,4 +1,8 @@
-# TradeReview 明暗主题原型
+# TradeReview 明暗主题
+
+## V3 · 已接入应用
+
+[全局开关与四页启动说明](prototype/v3/README.md)
 
 ## V2 · 保留原布局
 

@@ -26,7 +26,7 @@
 .retained h2 { margin: 0; font-size: 18px; color: var(--text); }
 .retained summary { cursor: pointer; padding-block: 10px; }
 
-.bar .marketScope { color: #b9d9ff; font-size: 14px; }
+.bar .marketScope { color: var(--lens-accent, #b9d9ff); font-size: 14px; }
 
 .healthScopeFilters {
   min-width: 0;

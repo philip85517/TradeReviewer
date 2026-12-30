@@ -953,3 +953,13 @@
     font: var(--settings-action-font);
   }
 }
+
+:global(:root[data-theme="light"] .settings-page .data-management-card) .previewButton:not(:disabled) {
+  border-color: var(--blue);
+  color: #fff;
+  background: var(--lens-solid);
+}
+
+:global(:root[data-theme="light"] .settings-page .data-management-card) .previewButton:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lens-solid) 88%, #000);
+}

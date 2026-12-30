@@ -6,3 +6,9 @@
 @import "./styles/library-and-insights.css";
 @import "./styles/import-and-data.css";
 @import "./styles/modals-and-drawers.css";
+@import "./styles/themes/base.css";
+@import "./styles/themes/home.css";
+@import "./styles/themes/library.css";
+@import "./styles/themes/analysis.css";
+@import "./styles/themes/review.css";
+@import "./styles/themes/adjacent.css";

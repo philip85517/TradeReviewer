@@ -1,3 +1,4 @@
+import { ThemeToggle } from "./theme/theme-toggle";
 import "./room-navigation.css";
 import { Menu, Settings2 } from "lucide-react";
 import { useRef, useState } from "react";
@@ -113,6 +114,7 @@ export function CompactRoomNavigation({ current, editing = false, onLibrary }: C
           );
         })}
       </nav>
+      <ThemeToggle showLabel />
     </details>
   );
 }
@@ -140,6 +142,7 @@ export function LinkedRoomRail(props: LinkedRailProps) {
       <a className="room-item" href="/trades?view=insights"><RoomNavIcon name="分析" /><span>分析</span></a>
       <a className="room-item" href={PRIMARY_NAV_HREFS.strategy}><RoomNavIcon name="策略" /><span>策略</span></a>
       <a className="room-item" href="/trades?view=data"><RoomNavIcon name="数据" /><span>数据</span></a>
+      <ThemeToggle className="rail-theme-toggle" />
       <a className="room-item room-settings" href="/trades?view=settings"><RoomNavIcon name="设置" /><span>设置</span></a>
     </Tag>
   );

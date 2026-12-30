@@ -1,5 +1,6 @@
 'use client';
 
+import { ThemeToggle } from "../theme/theme-toggle";
 import {
   createContext,
   useCallback,
@@ -143,6 +144,7 @@ function RoomRail({ config, pathname, search }: { config: RoomShellConfig; pathn
             <span>{roomLabels[room]}</span>
           </a>
         ))}
+        <ThemeToggle className="rail-theme-toggle" />
         <a
           href={hrefFor('settings')}
           className="room-item room-settings"

@@ -825,11 +825,9 @@ export function ReplayChart({
     chartRef.current?.applyOptions({
       grid: {
         vertLines: {
-          color: "#1c2634",
           visible: settings.showGrid,
         },
         horzLines: {
-          color: "#1c2634",
           visible: settings.showGrid,
         },
       },

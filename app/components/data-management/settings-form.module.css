@@ -43,3 +43,13 @@
     outline-offset: 1px;
   }
 }
+
+:global(:root[data-theme="light"] .settings-page .data-management-card) .actions button:first-of-type:not(:disabled) {
+  border-color: var(--blue);
+  color: #fff;
+  background: var(--lens-solid);
+}
+
+:global(:root[data-theme="light"] .settings-page .data-management-card) .actions button:first-of-type:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lens-solid) 88%, #000);
+}

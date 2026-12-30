@@ -816,3 +816,29 @@
   .stripGuideHeader > span:last-child { display: none; }
   .stripGuideScale { font-size: 10px; }
 }
+
+:root[data-theme="light"] :global(.pattern-insights) :is(.sample, .episodeSymbol) { color: var(--blue); }
+:root[data-theme="light"] :global(.pattern-insights) .section {
+  & :is(.metric,.bucket,.contributionGroup,.oddsPlot,.histogram details,.stripViewport,.stripGuide) {
+    background:var(--surface-soft);
+    border-color:var(--line);
+    color:var(--text);
+  }
+  & :is(h2,h3,h4,dd,summary,.episode,table) {color:var(--text)}
+  & :is(p,dt,caption,th,small,.episodeDate,.barLabel,.stripTick) {color:var(--muted)}
+  & :is(th,td,.stripGridLine) {border-color:var(--line)}
+  & .oddsPlotGrid {stroke:var(--line)}
+  & .breakEvenLine {stroke:var(--gold)}
+  & .oddsPoint::before {background:var(--blue);border-color:var(--surface)}
+  & .stripGuideZero {color:var(--gold)}
+  & .episode:is(:focus,:hover) {color:var(--blue);background:var(--surface-selected)}
+  & [data-insight-strip] {
+    background:color-mix(in srgb,var(--blue) 76%,var(--surface)) !important;
+    border-color:var(--surface) !important;
+    box-shadow:0 0 0 1px var(--line);
+  }
+  & [data-insight-strip]:is(:hover,:focus) {
+    background:var(--blue) !important;
+    box-shadow:0 0 0 2px var(--blue);
+  }
+}

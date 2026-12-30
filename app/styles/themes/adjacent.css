@@ -1,0 +1,178 @@
+/*
+ * V3 theme bridge for surfaces that still carry legacy, dark-only literals.
+ *
+ * The V3 palette is owned by the theme root (base.css).  This file is kept
+ * deliberately adjacent: it only translates ink, borders and fills for the
+ * strategy/data/settings surfaces.  No dimensions, flow, or interaction
+ * selectors are changed here.
+ */
+
+:root[data-theme="light"] :is(.st-workbench, .sc-library, .st-editor, .st-linked) {
+  color: var(--text);
+}
+
+/* Strategy: preserve the existing workbench geometry while making the
+ * remaining legacy blue/dark disabled and primary states theme-aware. */
+:root[data-theme="light"] .st-workbench :is(button, input, select, textarea) {
+  color: var(--text);
+  border-color: var(--border-subtle);
+  background-color: var(--surface);
+}
+
+:root[data-theme="light"] .st-workbench :is(button, input, select, textarea)::placeholder {
+  color: var(--faint);
+}
+
+:root[data-theme="light"] .st-workbench :is(button, input, select, textarea):is(:disabled, [aria-disabled="true"]) {
+  color: var(--faint);
+  border-color: var(--line);
+  background-color: var(--surface-soft);
+}
+
+:root[data-theme="light"] .st-workbench :is(button, input, select, textarea):focus-visible,
+:root[data-theme="light"] .st-editor :is(button, input, select, textarea):focus-visible,
+:root[data-theme="light"] .st-linked :is(button, input, select, textarea):focus-visible {
+  outline-color: var(--blue);
+}
+
+:root[data-theme="light"] .st-workbench button:not(:disabled, [aria-disabled="true"]):hover,
+:root[data-theme="light"] .st-workbench button[aria-pressed="true"] {
+  border-color: var(--blue);
+}
+
+:root[data-theme="light"] .st-workbench button.st-primary {
+  border-color: var(--blue);
+  color: #fff;
+  background: var(--lens-solid, var(--blue));
+}
+
+:root[data-theme="light"] .st-workbench button.st-primary:not(:disabled, [aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--lens-solid, var(--blue)) 88%, #000);
+}
+
+:root[data-theme="light"] :is(.st-workbench, .sc-library) :is(.st-hint, .st-empty-state, [role="status"]) {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] :is(.st-workbench, .sc-library) :is([role="alert"], .st-editor p[role="alert"]) {
+  color: var(--lens-danger, var(--red));
+}
+
+/* The strategy catalog and composer use a few fixed blue literals for active
+ * rows and links.  Keep those accents tied to the theme without touching row
+ * sizing or the selection contract. */
+:root[data-theme="light"] :is(.sc-library, .st-workbench, .st-editor, .st-linked) :is(
+  .sc-heading [aria-current],
+  .st-event-link,
+  .st-inspector .st-event-link,
+  [data-segment][aria-current="page"]
+) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+:root[data-theme="light"] :is(.sc-library, .st-workbench, .st-editor, .st-linked) :is(
+  .sc-heading [aria-current],
+  .sc-tabs button.is-active,
+  [data-segment][aria-current="page"]
+) {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+:root[data-theme="light"] .sc-library :is(.sc-link, .st-event-link) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+}
+
+:root[data-theme="light"] .sc-library :is(.sc-link, .st-event-link):hover {
+  border-color: transparent;
+  background: transparent;
+  color: var(--blue);
+}
+
+:root[data-theme="light"] .sc-library :is(.sc-version, .sc-summary-row b) {
+  color: var(--blue);
+}
+
+/* Data and settings: the existing page modules already own their layout;
+ * these overrides only replace dark-only fills/ink with V3 surface tokens. */
+:root[data-theme="light"] :is(.data-management-page, .data-management) {
+  color: var(--text);
+  background: var(--page);
+}
+
+:root[data-theme="light"] :is(.data-management-unified-header, .data-management-header) {
+  color: var(--text);
+  background: var(--page);
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .data-management :is(.data-management-scope, .data-management-card) {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+:root[data-theme="light"] .data-management :is(.data-management-card-heading > span, .data-management-scope, .data-management-empty) {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .data-management :is(.data-management-card h2, .data-management-header h1) {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .data-management :is(.data-management-fx-rate, .data-management-fx-refresh, .data-management-retained-list button, .data-management-notice button) {
+  color: var(--text);
+  border-color: var(--border-subtle);
+  background: var(--surface-soft);
+}
+
+:root[data-theme="light"] .data-management :is(.data-management-fx-rate-value strong, .data-management-fx-details summary) {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .data-management :is(.data-management-fx-error, .data-management-notice) {
+  color: var(--lens-warning, var(--gold));
+}
+
+:root[data-theme="light"] .data-management .data-management-notice {
+  border-color: color-mix(in srgb, var(--lens-warning, var(--gold)) 42%, var(--line));
+  background: color-mix(in srgb, var(--lens-warning, var(--gold)) 10%, var(--surface));
+}
+
+:root[data-theme="light"] .settings-page .data-management-card :is(input, select, textarea) {
+  color-scheme: light;
+  color: var(--text);
+  border-color: var(--border-subtle);
+  background-color: var(--surface-soft);
+}
+
+:root[data-theme="light"] .settings-page .data-management-card :is(button, input, select, textarea):focus-visible {
+  outline-color: var(--blue);
+}
+
+:root[data-theme="light"] .settings-page .data-management-card :is(button, input, select, textarea):disabled {
+  color: var(--faint);
+  border-color: var(--line);
+  background-color: var(--surface);
+}
+
+/* Shared controls on the data/settings room header. */
+:root[data-theme="light"] :is(.data-management-unified-header, .settings-page-unified-header) :is(input, select, button) {
+  color: var(--text);
+  border-color: var(--border-subtle);
+  background: var(--surface-soft);
+}
+
+:root[data-theme="light"] :is(.data-management-unified-header, .settings-page-unified-header) :is(input, select, button):focus-visible {
+  outline-color: var(--blue);
+}
+
+:root[data-theme="light"] :is(.data-management-unified-header, .settings-page-unified-header) :is(.module-tabs button[aria-selected="true"], .room-item[aria-current="page"]) {
+  color: var(--blue);
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}

@@ -1,0 +1,136 @@
+/* The original dark palette stays in tokens.css and the component styles. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page: #f5f6fb;
+  --surface: #fff;
+  --surface-elevated: #fafbfe;
+  --surface-soft: #f4f6fb;
+  --surface-hover: #f6f5ff;
+  --surface-selected: #eeebff;
+  --line: #e1e5f0;
+  --line-soft: #eceef6;
+  --border-subtle: #d2d8e8;
+  --text: #19213a;
+  --muted: #576382;
+  --faint: #697594;
+  --blue: #6546e4;
+  --blue-soft: #efeefe;
+  --lens-shadow: 0 2px 5px #24335f04, 0 4px 14px #24335f03;
+  --lens-warning: #915800;
+  --lens-danger: #bc3653;
+  --lens-grid: #e9edf5;
+  --lens-plot: #fff;
+  --lens-crosshair: #8d95b0;
+  --lens-axis: #65728c;
+  --lens-up: #008563;
+  --lens-down: #d63755;
+  --lens-green: #118245;
+  --lens-orange: #be5200;
+  --lens-blue: #2466ce;
+  --lens-text: var(--text);
+  --lens-muted: var(--muted);
+  --lens-soft: var(--surface-soft);
+  --lens-solid: #6748e5;
+  --lens-accent: var(--blue);
+  --link: var(--blue);
+  --gold: var(--lens-warning);
+  --green: var(--lens-up);
+  --red: var(--lens-down);
+  --dashboard-line: var(--line);
+}
+:root[data-theme="light"], :root[data-theme="light"] [data-color-scheme] {
+  --market-up: var(--lens-up);
+  --market-down: var(--lens-down);
+}
+:root[data-theme="light"][data-color-scheme="red-green"], :root[data-theme="light"] [data-color-scheme="red-green"] {
+  --market-up: var(--lens-down);
+  --market-down: var(--lens-up);
+}
+:root[data-theme="light"][data-color-scheme="green-red"], :root[data-theme="light"] [data-color-scheme="green-red"] {
+  --market-up: var(--lens-green);
+}
+:root[data-theme="light"][data-color-scheme="blue-orange"], :root[data-theme="light"] [data-color-scheme="blue-orange"] {
+  --market-up: var(--lens-blue);
+  --market-down: var(--lens-orange);
+}
+:root[data-theme="light"] .app-shell-rail {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--muted);
+}
+:root[data-theme="light"] .app-shell-rail .room-logo {color: var(--blue); font-weight: 800; letter-spacing:-1px}
+:root[data-theme="light"] .app-shell-rail .room-item {color:var(--muted);border-radius:11px}
+:root[data-theme="light"] .app-shell-rail .room-item:hover:not(:disabled):not([aria-current="page"]) {color:var(--blue);background:var(--surface-hover)}
+:root[data-theme="light"] .app-shell-rail .room-item[aria-current="page"] {color:var(--blue);background:var(--blue-soft);font-weight:600}
+:root[data-theme="light"] :focus-visible {outline-color:var(--blue)}
+:root[data-theme="light"] :is(input,select,textarea) {accent-color:var(--lens-solid)}
+:root[data-theme="light"] ::selection {background:color-mix(in srgb,var(--blue) 22%, transparent)}
+
+/* Below the desktop shell breakpoint these pages use WorkspaceNavigation. */
+:root[data-theme="light"] .trade-review-app .app-header.app-sidebar {
+  color:var(--text);
+  background:var(--surface);
+  border-color:var(--line);
+}
+:root[data-theme="light"] .app-sidebar .brand-mark {background:var(--lens-solid);color:white}
+:root[data-theme="light"] .app-sidebar .brand strong {color:var(--text)}
+:root[data-theme="light"] .app-sidebar :is(.brand span,.app-nav a,.app-nav button,.app-nav-secondary a) {color:var(--muted)}
+:root[data-theme="light"] .app-sidebar .app-nav :is(.active,[aria-current=page],a:hover,button:hover) {background:var(--blue-soft);color:var(--blue)}
+:root[data-theme="light"] .trade-review-app .room-control-bar :is(.library-scope-choice,.library-scope-account) {color:var(--muted)}
+
+/* The icon describes the destination. CSS also selects it before hydration. */
+:root[data-theme="dark"] .theme-toggle .theme-moon,
+:root[data-theme="light"] .theme-toggle .theme-sun {
+  display: none;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+:root[data-theme] .theme-toggle:hover {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+:root[data-theme] .room-rail .rail-theme-toggle {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  margin-top: auto;
+  align-self: center;
+  color: var(--blue);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+:root[data-theme] .room-rail .rail-theme-toggle:hover {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}
+:root[data-theme] .room-rail .rail-theme-toggle + .room-settings {
+  margin-top: 0;
+}
+:root[data-theme] .app-sidebar .app-nav-secondary .theme-toggle {
+  justify-content: center;
+  color: var(--blue);
+}
+:root[data-theme] .app-nav-secondary .theme-toggle svg {
+  color: inherit;
+}
+:root[data-theme] .room-mobile-nav .theme-toggle {
+  width: 100%;
+  margin-bottom: 8px;
+  color: var(--blue);
+  background: var(--surface-soft);
+}

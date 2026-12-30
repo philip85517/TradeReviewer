@@ -42,7 +42,7 @@
 
 .identity h1 {
   margin: 0;
-  color: #f1f5fb;
+  color: var(--lens-text, #f1f5fb);
   font-size: 24px;
   font-weight: 600;
   line-height: 32px;
@@ -51,7 +51,7 @@
 
 .identity p {
   margin: 2px 0 0;
-  color: #91a9c9;
+  color: var(--lens-muted, #91a9c9);
   font-size: 14px;
   line-height: 20px;
 }
@@ -68,7 +68,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 36px;
-  color: #9ab0ca;
+  color: var(--lens-muted, #9ab0ca);
   font-size: 12px;
   white-space: nowrap;
 }

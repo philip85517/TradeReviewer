@@ -36,7 +36,7 @@
   border: 0;
   font-size: 14px;
   border-radius: 6px;
-  color: #95c7ff;
+  color: var(--lens-accent, #95c7ff);
   background: transparent;
   margin-left: auto;
 }

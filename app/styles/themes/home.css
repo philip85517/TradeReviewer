@@ -1,0 +1,329 @@
+:root[data-theme="light"] body:has(.hp-preview) {
+  background: var(--page);
+  color: var(--text);
+}
+
+:root[data-theme="light"] .hp-preview {
+  --hp-page: var(--page);
+  --hp-surface: var(--surface);
+  --hp-overlay: var(--surface-elevated);
+  --hp-line: var(--line);
+  --hp-text: var(--text);
+  --hp-muted: var(--muted);
+  color: var(--text);
+  background: var(--page);
+}
+
+:root[data-theme="light"] .hp-preview .hp-page-header {
+  border-color: var(--line);
+  background: var(--page);
+}
+
+:root[data-theme="light"] .hp-preview .hp-page-header h1 {
+  color: var(--text);
+  font-weight: 650;
+}
+
+:root[data-theme="light"] .hp-preview .hp-scope button,
+:root[data-theme="light"] .hp-preview .hp-page-header select,
+:root[data-theme="light"] .hp-preview .hp-account {
+  color: var(--muted);
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(30, 39, 71, 0.03);
+}
+
+:root[data-theme="light"] .hp-preview .hp-scope button[aria-pressed="true"] {
+  color: var(--lens-accent);
+  background: var(--blue-soft);
+  border-color: color-mix(in srgb, var(--lens-accent) 40%, var(--line));
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-period-selector__shortcut, .hp-period-selector__trigger) {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .hp-preview .hp-period-selector__shortcut[aria-pressed="true"],
+:root[data-theme="light"] .hp-preview .hp-period-selector__trigger[aria-expanded="true"] {
+  color: var(--lens-accent);
+  background: var(--blue-soft);
+  border-color: var(--lens-accent);
+}
+
+:root[data-theme="light"] .hp-preview .hp-period-selector__cutoff,
+:root[data-theme="light"] .hp-preview .hp-period-selector__message {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .hp-preview .hp-period-selector__popover,
+:root[data-theme="light"] .hp-preview .hp-period-selector__field input {
+  color: var(--text);
+  background: var(--surface-elevated);
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .hp-preview .hp-main {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-metric-cards__card, .hp-holdings, .hp-performance-chart, .hp-full-calendar__body, .hp-history-card, .hp-history-chart, .hp-contribution) {
+  border-color: var(--line);
+  background: var(--surface);
+  box-shadow: var(--lens-shadow);
+}
+
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__card h3,
+:root[data-theme="light"] .hp-preview .hp-history-card > span {
+  color: var(--muted);
+}
+
+/* Small line icons keep the four headline metrics scannable without adding
+   markup or changing their fixed card geometry. */
+:root[data-theme="light"] .hp-preview .hp-metric-cards__card h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__card h3::before {
+  content: "";
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  background: var(--lens-accent);
+  opacity: .9;
+  mask: center / contain no-repeat;
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__card:nth-child(1) h3::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 15l4-5 3 3 6-8M13 5h3v3' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__card:nth-child(2) h3::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='7' fill='none' stroke='white' stroke-width='1.6'/%3E%3Cpath d='m6.7 10.2 2.2 2.2 4.6-5' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__card:nth-child(3) h3::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 2.7v14.6M2.7 10h14.6' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='m5.2 5.2 9.6 9.6m0-9.6-9.6 9.6' fill='none' stroke='white' stroke-width='1.2' stroke-linecap='round' opacity='.75'/%3E%3C/svg%3E");
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__card:nth-child(4) h3::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 6.2h14v9.2H3zM6 6.2V4.6h8v1.6' fill='none' stroke='white' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M3 9.4h14M8 9.4v2.1h4V9.4' fill='none' stroke='white' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__affordance {
+  color: var(--lens-accent);
+  background: var(--blue-soft);
+  border-color: color-mix(in srgb, var(--lens-accent) 32%, var(--line));
+  font-weight: 600;
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__skeleton {
+  background: color-mix(in srgb, var(--lens-accent) 12%, var(--surface));
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__value {
+  color: var(--text);
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.35px;
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__value--positive,
+:root[data-theme="light"] .hp-preview .positive,
+:root[data-theme="light"] .hp-preview .hp-contrib-positive,
+:root[data-theme="light"] .hp-preview .hp-performance-chart__positive,
+:root[data-theme="light"] .hp-preview .hp-history-line-cumulative .hp-history-series {
+  color: var(--market-up) !important;
+}
+
+:root[data-theme="light"] .hp-preview .hp-metric-cards__value--negative,
+:root[data-theme="light"] .hp-preview .negative,
+:root[data-theme="light"] .hp-preview .hp-contrib-negative,
+:root[data-theme="light"] .hp-preview .hp-performance-chart__negative {
+  color: var(--market-down) !important;
+}
+
+/* Keep chart geometry and interaction hit areas unchanged; only the ink,
+   grid and purple trace move to the lens palette. */
+:root[data-theme="light"] .hp-preview .hp-performance-chart {
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line), var(--lens-shadow);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-performance-chart svg text, .hp-history-tick) {
+  fill: var(--muted);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-performance-chart__grid, .hp-history-grid) {
+  stroke: var(--line-soft);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-performance-chart__zero, .hp-history-zero) {
+  stroke: var(--border-subtle);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-performance-chart__line, .hp-history-series, .hp-history-point, .hp-performance-chart__isolated, .hp-performance-chart__locator circle, .hp-history-crosshair) {
+  stroke: var(--lens-accent);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-performance-chart__line, .hp-history-series) {
+  fill: none !important;
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-history-point, .hp-performance-chart__isolated, .hp-performance-chart__locator circle) {
+  fill: var(--lens-accent);
+}
+
+:root[data-theme="light"] .hp-preview .hp-history-line-cumulative .hp-history-series {
+  stroke: color-mix(in srgb, var(--lens-accent) 60%, #c9bfff);
+}
+
+:root[data-theme="light"] .hp-preview .hp-performance-chart__detail,
+:root[data-theme="light"] .hp-preview .hp-metric-cards__detail,
+:root[data-theme="light"] .hp-preview .hp-history-tooltip,
+:root[data-theme="light"] .hp-preview .hp-contrib-tooltip {
+  color: var(--text);
+  background: var(--surface-elevated);
+  border-color: color-mix(in srgb, var(--lens-accent) 50%, var(--border-subtle));
+  box-shadow: var(--lens-shadow);
+}
+
+
+:root[data-theme="light"] .hp-preview :is(.hp-full-calendar__cell, .hp-full-calendar__switch button, .hp-full-calendar__levels button) {
+  color: var(--text);
+  background: var(--surface-soft);
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .hp-preview .hp-full-calendar__cell--positive {
+  background: color-mix(in srgb, var(--market-up) 13%, var(--surface));
+}
+
+:root[data-theme="light"] .hp-preview .hp-full-calendar__cell--negative {
+  background: color-mix(in srgb, var(--market-down) 12%, var(--surface));
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-full-calendar__cell[aria-pressed="true"], .hp-full-calendar__switch button[aria-pressed="true"], .hp-full-calendar__levels button[aria-pressed="true"]) {
+  color: var(--lens-accent);
+  background: var(--blue-soft);
+  border-color: var(--lens-accent);
+  box-shadow: inset 0 0 0 1px var(--lens-accent);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-full-calendar__cell--positive span, .hp-full-calendar__amount--positive) { color: var(--market-up) !important; }
+:root[data-theme="light"] .hp-preview :is(.hp-full-calendar__cell--negative span, .hp-full-calendar__amount--negative) { color: var(--market-down) !important; }
+
+:root[data-theme="light"] .hp-preview .hp-holdings-title,
+:root[data-theme="light"] .hp-preview .hp-history-heading {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-holdings-title p, .hp-holdings small, .hp-history-win small, .hp-history-chart-title > span, .hp-history-scroll-hint) {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-holdings td, .hp-holdings footer) {
+  border-color: var(--line-soft);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-search, .hp-export, .hp-holdings footer button) {
+  color: var(--muted) !important;
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-eye, .hp-review, .hp-contrib-crumb button) {
+  color: var(--lens-accent) !important;
+}
+
+:root[data-theme="light"] .hp-preview .hp-holdings th,
+:root[data-theme="light"] .hp-preview .hp-contrib-controls > div > span {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .hp-preview .hp-contribution {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-contrib-heading p, .hp-contrib-position, .hp-contrib-legend, .hp-contrib-name small, .hp-contrib-footer, .hp-contrib-neutral) {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .hp-preview .hp-contrib-modes button,
+:root[data-theme="light"] .hp-preview .hp-contrib-sort > span:last-child:before {
+  background: var(--surface-soft);
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .hp-preview .hp-full-contrib-market > span:last-child::before,
+:root[data-theme="light"] .hp-preview .hp-full-contrib-market select,
+:root[data-theme="light"] .hp-preview .hp-full-contrib-market option {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-contrib-modes button[aria-selected="true"], .hp-contrib-category button[aria-pressed="true"]) {
+  color: var(--lens-accent);
+  border-color: var(--lens-accent);
+  background: var(--blue-soft);
+}
+
+:root[data-theme="light"] .hp-preview .hp-contrib-plot:before { border-color: var(--border-subtle); }
+
+:root[data-theme="light"] .hp-preview :is(.hp-history-controls, .hp-history-select, .hp-history-range-panel, .hp-history-range-panel select, .hp-history-range-actions button) {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+:root[data-theme="light"] .hp-preview .hp-history-range-actions button:last-child {
+  color: var(--lens-accent);
+  background: var(--blue-soft);
+  border-color: var(--lens-accent);
+}
+
+:root[data-theme="light"] .hp-preview .hp-read-status > div,
+:root[data-theme="light"] .hp-preview .hp-full-calendar__detail {
+  color: var(--text);
+  background: var(--surface-elevated);
+  border-color: var(--border-subtle);
+}
+
+:root[data-theme="light"] .hp-preview :is(.hp-read-warning, .hp-full-calendar__note, .hp-mock-note) { color: var(--lens-warning); }
+:root[data-theme="light"] .hp-preview :is(.hp-read-error, .hp-history-feedback [role="alert"]) { color: var(--lens-danger); }
+
+/* All controls keep their existing dimensions; these rules only make the
+   hover/selected/focus feedback read as one coherent lens. */
+:root[data-theme="light"] .hp-preview :is(button, select, input):focus-visible {
+  outline-color: var(--lens-accent);
+}
+
+:root[data-theme="light"] .hp-preview button:hover:not(:disabled) {
+  color: var(--lens-accent);
+}
+
+:root[data-theme="light"] .hp-preview .hp-full-readout,
+:root[data-theme="light"] .hp-preview .hp-holding-detail {
+  color: var(--text);
+  background: var(--surface-elevated);
+  border-color: var(--border-subtle);
+  box-shadow: var(--lens-shadow);
+}
+
+:root[data-theme="light"] .hp-preview .hp-primary {
+  color: #fff;
+  background: var(--lens-solid);
+  border-color: var(--lens-solid);
+}
+
+:root[data-theme="light"] .hp-preview {--hp-secondary:var(--muted)}
+:root[data-theme="light"] .hp-preview .hp-performance-chart__coverage {color:var(--lens-warning)}
+:root[data-theme="light"] .hp-preview :is(.hp-history-chart-title>span,.hp-history-feedback,.hp-performance-chart__heading small:not(.hp-performance-chart__coverage)) {color:var(--muted)}
+:root[data-theme="light"] .hp-preview .hp-history-zone.empty {fill:color-mix(in srgb,var(--gold) 15%,var(--surface))}
+:root[data-theme="light"] .hp-preview .hp-history-zone.source-missing {fill:color-mix(in srgb,var(--gold) 25%,var(--surface))}
+:root[data-theme="light"] .hp-preview .hp-history-zone.future {fill:var(--surface-soft)}

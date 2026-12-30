@@ -7,6 +7,7 @@ import type {
   TickMarkType,
 } from "lightweight-charts";
 
+import { watchReplayPalette } from "./replay-palette";
 import type { Candle } from "../../lib/market/types";
 import { episodeViewport, type EpisodeViewport } from "../../lib/reviews/episode-viewport";
 import {
@@ -134,6 +135,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
   if (typeof ResizeObserver === "undefined") return undefined;
 
   let disposed = false;
+  let stopPalette: (() => void) | undefined;
   let observer: ResizeObserver | null = null;
   let lastGeometry: ReplayChartGeometry | null = null;
 
@@ -337,6 +339,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
     refs.visibleLogicalRangeHandler.current = handleVisibleLogicalRangeChange;
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
 
+    stopPalette = watchReplayPalette(chart, ColorType.Solid, density === undefined ? "#101722" : "#0c1421");
     refs.chart.current = chart;
     refs.series.current = candleSeries;
     refs.volumeSeries.current = volumeSeries;
@@ -432,6 +435,7 @@ export function mountReplayChartLifecycle(options: ReplayChartLifecycleOptions):
 
   return () => {
     disposed = true;
+    stopPalette?.();
     observer?.disconnect();
     const clickCapableChart = refs.chart.current as (IChartApi & {
       unsubscribeClick?: (handler: (param: ReplayChartClickParam) => void) => void;

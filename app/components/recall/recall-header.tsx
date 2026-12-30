@@ -1,5 +1,6 @@
 "use client";
 
+import { ThemeToggle } from "../theme/theme-toggle";
 import {
   BarChart3, ChartNoAxesColumn, ChartSpline, LocateFixed, Ellipsis,
   Download,
@@ -219,6 +220,7 @@ export function RecallHeader({
           <button type="button" className="recall-header-action" aria-label="统计" aria-pressed={statsOpen} onClick={onToggleStats}><BarChart3 size={17} />统计</button>
           <button type="button" className="recall-export-button" title="导出已留存内容" onClick={onOpenExport}><Download size={15} />导出</button>
               {headerActions}
+              <ThemeToggle className="recall-header-action" showLabel />
             </div>
           </div>
         </div>

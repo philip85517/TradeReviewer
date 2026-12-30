@@ -5,6 +5,7 @@ import { readServerColorScheme } from "./components/chart/color-scheme-server";
 import { ChartSettingsBootstrap } from "./components/chart/chart-settings-bootstrap";
 import { AppShell } from "./components/shell/app-shell";
 import { ToastProvider } from "./components/ui/toast-provider";
+import { THEME_BOOT_SCRIPT } from "./components/theme/theme";
 import "./globals.css";
 import "./fonts.css";
 
@@ -61,8 +62,9 @@ export default function RootLayout({
 }>) {
   const colorScheme = readServerColorScheme();
   return (
-    <html lang="zh-CN" data-color-scheme={colorScheme} suppressHydrationWarning>
+    <html lang="zh-CN" data-theme="dark" data-color-scheme={colorScheme} suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: COLOR_SCHEME_BOOT_SCRIPT }} />
       </head>
       <body

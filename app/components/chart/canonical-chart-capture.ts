@@ -615,8 +615,11 @@ export function createReplayPlot(
         : chart.addSeries(CandlestickSeries, candles);
     const size = options.layout?.fontSize ?? 12;
     const font = size + 'px ' + (options.layout?.fontFamily ?? 'sans-serif');
-    const background = options.layout?.background;
-    const axisColor = (background && 'color' in background && background.color) || '#101722';
+    // Tick erasure must match the current canvas even if its palette changes.
+    function axisColor() {
+        const background = chart.options?.().layout?.background ?? options.layout?.background;
+        return (background && 'color' in background && background.color) || '#101722';
+    }
     const spacing = Math.ceil(size * 1.5);
     // A native price line paints its title inside the candle pane. Keep the
     // entire cost badge on the axis, where the chart aligns it with last price.
@@ -641,7 +644,7 @@ export function createReplayPlot(
     let fixed: number[] = [];
     const regular: number[] = [];
     function clearTick(context: CanvasRenderingContext2D, y: number, width: number) {
-        context.fillStyle = axisColor;
+        context.fillStyle = axisColor();
         context.fillRect(1, Math.floor(y - size * .65), width - 1, Math.ceil(size * 1.3));
     }
     let cursor: number | null = null;
@@ -718,7 +721,7 @@ export function createReplayPlot(
                 const badge = Math.ceil(context.measureText(text).width + 1.5 * size);
                 const left = Math.max(0, Math.min(x - badge / 2, width - badge));
                 context.globalCompositeOperation = 'destination-over';
-                context.fillStyle = axisColor;
+                context.fillStyle = axisColor();
                 context.font = 'bold ' + font;
                 for (const mark of dates) {
                     if (!mark.label || mark.coord < left - size * 4 || mark.coord > left + badge + size * 4) continue;

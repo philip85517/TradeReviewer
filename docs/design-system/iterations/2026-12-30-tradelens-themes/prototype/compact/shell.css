@@ -1,0 +1,80 @@
+/* Keep the dimensions of TradeReview's room rail and workspace. */
+:root { --rail:72px; --pad:24px; --gap:16px; }
+#side { padding:16px 8px; gap:8px; height:100dvh; align-items:center; }
+.brand { color:var(--purple); justify-content:center; width:56px; height:48px; flex:none; }
+.nav-list { display:flex; flex-direction:column; flex:1; gap:8px; width:56px; }
+.nav-item { width:56px; height:56px; padding:0; flex:none; flex-direction:column; gap:4px; justify-content:center; border-radius:8px; font-weight:400; font-size:12px; line-height:16px; }
+.nav-item:last-child { margin-top:auto; }
+.nav-item:disabled { background:none; color:var(--dim); cursor:default; opacity:.8; }
+.menu { display:none; }
+#app-main { padding:0 0 32px; max-width:none; }
+#top { min-height:64px; background:var(--surface); border-bottom:1px solid var(--line); padding:10px var(--pad); }
+h1 { font-size:20px; }
+#content { padding:16px var(--pad) 0; max-width:1448px; margin:auto; }
+.panel { border-radius:12px; }
+.date-pill { order:-1; border:0; }
+.outcome-heading { display:flex; align-items:center; gap:12px; margin-bottom:-6px; }
+.outcome-heading h2 { font-size:18px; }
+.periods { margin-left:auto; background:var(--surface); border:1px solid var(--line); padding:2px; border-radius:9px; }
+.periods button { height:30px; padding:0 13px; }
+.periods button.active { background:var(--tint); }
+.metrics-grid { gap:12px; }
+.metric-card { min-height:112px; padding:13px 16px; }
+.metric-card h3 svg { color:var(--purple); }
+.metric-value { margin-top:6px; font-size:28px; }
+.metric-sub { margin-top:5px; }
+.metric-art { height:40px; width:29%; bottom:15px; }
+.chart-panel,.distribution-panel { min-height:0; padding:13px 18px 17px; }
+.legend { margin:0; }
+.chart-wrap { margin-top:10px; height:285px; }
+.distribution-summary { margin:5px 0; }
+.distribution { height:146px; }
+.dist-stats { margin-top:36px; }
+.table-head { padding:14px 18px; }
+.group-table th,.group-table td { padding:9px 18px; font-size:13px; }
+.group-table th { font-size:12px; }
+@media (min-width: 960px) {
+  .analysis-grid { grid-template-columns:minmax(0,1.72fr) minmax(338px,1fr); }
+  .metrics-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@media (max-width: 1210px) {
+  .metric-card:first-child .metric-art { height:24px; bottom:13px; }
+  .metric-value { font-size:25px; }
+  .metric-art { width:26%; }
+}
+@media (max-width: 1039px) {
+  :root { --rail:0px; --pad:16px; }
+  #side { position:static; flex-direction:row; height:auto; width:100%; padding:0 var(--pad); border:0; border-bottom:1px solid var(--line); flex-wrap:wrap; gap:0; }
+  .brand { width:auto; height:56px; font-size:0; gap:0; }
+  .brand::after { content:'TradeReview'; color:var(--ink); font-size:16px; letter-spacing:-.45px; }
+  .menu { display:flex; align-items:center; gap:7px; margin-left:auto; padding:0 12px; min-height:42px; border-radius:8px; border:1px solid var(--line); }
+  .nav-list { display:none; }
+  .menu[aria-expanded="true"] + .nav-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(98px,1fr)); flex:0 0 100%; padding-bottom:10px; gap:4px; }
+  .nav-item { flex-direction:row; width:100%; height:44px; gap:7px; }
+  .nav-item svg { width:20px; height:20px; }
+}
+@media (max-width: 720px) {
+  :root { --pad:12px; --gap:12px; }
+  .date-pill { order:1; }
+  .outcome-heading { gap:8px; margin-bottom:0; }
+  .metric-art { width:23%; }
+  .metric-value { font-size:23px; }
+  .metric-card { padding:13px; }
+  .chart-panel,.distribution-panel { padding:12px; }
+  .legend { gap:10px; font-size:11px; }
+  .table-head { padding:14px 12px; }
+}
+@media (max-width: 560px) {
+  .metric-card { min-height:138px; padding:11px; }
+  .metric-value { font-size:clamp(17px,5.25vw,24px); letter-spacing:-.5px; }
+  .metric-art,.metric-card:first-child .metric-art { height:28px; bottom:11px; width:68px; }
+  .periods button { padding:0 9px; }
+  .outcome-heading h2 { font-size:16px; }
+  .outcome-heading .muted { font-size:11px; }
+  .table-head .muted { font-size:10px; }
+  .table-head h2 { font-size:14px; }
+}
+@media (max-width: 375px) {
+  .periods button { padding:0 7px; }
+  .metric-value { font-size:17px; }
+}

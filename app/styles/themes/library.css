@@ -1,0 +1,294 @@
+/* The live library shares the theme palette with the rest of the shell. */
+:root[data-theme="light"] .trade-library {
+  background: var(--page);
+  color: var(--text);
+}
+
+:root[data-theme="light"] .library-route-header {
+  background: var(--page);
+}
+
+:root[data-theme="light"] .library-route-title {
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .library-route-title h1 {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .library-route-tabs {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+:root[data-theme="light"] .library-route-tools {
+  background: var(--page);
+}
+
+/* Shared scope controls: the same compact control rail on library and analysis. */
+:root[data-theme="light"] .trade-library .library-route-scope,
+:root[data-theme="light"] .trade-library .library-shared-browse-controls {
+  border-color: var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--lens-shadow);
+}
+
+:root[data-theme="light"] .trade-library .library-scope-choice > span,
+:root[data-theme="light"] .trade-library .library-scope-account > span,
+:root[data-theme="light"] .trade-library .library-scope-run > span,
+:root[data-theme="light"] .trade-library .library-shared-browse-controls label > span {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .trade-library .library-shared-browse-controls :is(input, select),
+:root[data-theme="light"] .trade-library .library-scope-run :is(input, select),
+:root[data-theme="light"] .library-route-scope :is(input, select) {
+  border-color: var(--border-subtle) !important;
+  border-radius: 8px;
+  color: var(--text) !important;
+  background: var(--surface-soft) !important;
+}
+
+/* The live toolbar owns the first three scope selects; keep them local to the library. */
+:root[data-theme="light"] .trade-library .library-route-tabs :is(select, .selectField select) {
+  border-color: var(--border-subtle) !important;
+  color: var(--text) !important;
+  background: var(--surface-soft) !important;
+}
+
+:root[data-theme="light"] .trade-library .library-shared-browse-controls :is(input, select)::placeholder {
+  color: var(--faint);
+}
+
+:root[data-theme="light"] .trade-library .library-shared-browse-controls :is(input, select):focus,
+:root[data-theme="light"] .trade-library .library-scope-run :is(input, select):focus {
+  border-color: var(--lens-accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lens-accent) 15%, transparent);
+}
+
+:root[data-theme="light"] .trade-library .library-shared-browse-controls > .secondary-action {
+  border-color: var(--line);
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+
+:root[data-theme="light"] .trade-library .library-shared-browse-controls > .secondary-action:hover {
+  border-color: color-mix(in srgb, var(--lens-accent) 42%, var(--line));
+  color: var(--lens-accent);
+  background: var(--blue-soft);
+}
+
+:root[data-theme="light"] .trade-library .library-shared-browse-controls > .primary-action,
+:root[data-theme="light"] .trade-library .review-queue .primary-action {
+  border-color: var(--lens-accent);
+  color: #fff;
+  background: var(--lens-solid);
+  box-shadow: 0 7px 16px color-mix(in srgb, var(--lens-accent) 18%, transparent);
+}
+
+:root[data-theme="light"] .trade-library .library-shared-browse-controls > .primary-action:hover,
+:root[data-theme="light"] .trade-library .review-queue .primary-action:hover {
+  color: #fff;
+  background: color-mix(in srgb, var(--lens-solid) 88%, #000);
+}
+
+:root[data-theme="light"] .trade-library .library-shared-browse-controls > .primary-action[data-library-focus="start-review"] {
+  border-color: var(--lens-accent) !important;
+  color: #fff !important;
+  background: var(--lens-solid) !important;
+}
+
+:root[data-theme="light"] .trade-library .library-filter-chip {
+  border-color: color-mix(in srgb, var(--lens-accent) 24%, var(--line));
+  color: var(--link);
+  background: var(--blue-soft);
+}
+
+:root[data-theme="light"] .trade-library .library-filter-chip button {
+  color: var(--link);
+}
+
+/* Tabs, summaries and disclosures keep their existing dimensions. */
+:root[data-theme="light"] .trade-library .module-tabs {
+  border-color: var(--line);
+}
+
+:root[data-theme="light"] .trade-library .module-tabs button {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .trade-library .module-tabs button[aria-selected="true"] {
+  color: var(--lens-accent);
+  background: var(--blue-soft);
+  box-shadow: inset 0 -2px var(--lens-accent);
+}
+
+:root[data-theme="light"] .trade-library .library-fx-strip,
+:root[data-theme="light"] .trade-library .library-simulation-scope-notice {
+  border-color: var(--line);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--lens-shadow);
+}
+
+:root[data-theme="light"] .trade-library .library-fx-strip span,
+:root[data-theme="light"] .trade-library .library-route-status,
+:root[data-theme="light"] .trade-library .library-start-review-preview {
+  color: var(--muted);
+}
+
+/* Four large figures read like the TradeLens dashboard without changing card geometry. */
+:root[data-theme="light"] .trade-library .library-performance-summary {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .trade-library .metricCard {
+  border-color: var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: var(--lens-shadow);
+}
+
+:root[data-theme="light"] .trade-library .metricLabel,
+:root[data-theme="light"] .trade-library .metricCard small {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .trade-library .metricValue,
+:root[data-theme="light"] .trade-library .metricCard .neutral {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .trade-library .library-performance-summary :is(.header h2, .sectionHeading h3) {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .trade-library .library-performance-summary :is(.scopeControl select, .scopeBadge) {
+  border-color: var(--line);
+  color: var(--text);
+  background: var(--surface-soft);
+}
+
+/* Stock and round browse: airy rows, explicit identity badge, restrained rules. */
+:root[data-theme="light"] .trade-library .library-stock-list,
+:root[data-theme="light"] .trade-library .review-queue {
+  border-color: var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--lens-shadow);
+}
+
+:root[data-theme="light"] .trade-library .library-stock-head,
+:root[data-theme="light"] .trade-library .review-queue-head {
+  border-color: var(--line);
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+
+:root[data-theme="light"] .trade-library .library-stock-row,
+:root[data-theme="light"] .trade-library .review-queue-row {
+  border-color: var(--line-soft);
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .trade-library .library-stock-row:hover,
+:root[data-theme="light"] .trade-library .review-queue-row:hover {
+  background: var(--surface-hover) !important;
+}
+
+:root[data-theme="light"] .trade-library .library-stock-identity > b {
+  color: var(--lens-accent);
+  background: var(--blue-soft);
+}
+
+:root[data-theme="light"] .trade-library .library-stock-identity strong,
+:root[data-theme="light"] .trade-library .review-queue-identity strong,
+:root[data-theme="light"] .trade-library .review-queue-window strong,
+:root[data-theme="light"] .trade-library .review-queue-status strong {
+  color: var(--text);
+}
+
+:root[data-theme="light"] .trade-library .library-stock-identity small,
+:root[data-theme="light"] .trade-library .library-stock-meta small,
+:root[data-theme="light"] .trade-library .library-stock-status small,
+:root[data-theme="light"] .trade-library .library-stock-pnl small,
+:root[data-theme="light"] .trade-library .review-queue-row small {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .trade-library .library-stock-status b,
+:root[data-theme="light"] .trade-library .review-queue-status strong {
+  color: var(--market-up);
+  background: color-mix(in srgb, var(--market-up) 12%, var(--surface));
+}
+
+:root[data-theme="light"] .trade-library .library-stock-status b.open {
+  color: var(--lens-warning);
+  background: color-mix(in srgb, var(--gold) 14%, var(--surface));
+}
+
+:root[data-theme="light"] .trade-library .review-queue-result.neutral strong {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .trade-library .review-queue-list,
+:root[data-theme="light"] .trade-library .review-queue-row-shell {
+  border-color: var(--line-soft);
+}
+
+:root[data-theme="light"] .trade-library .review-queue-currency-heading {
+  border-color: var(--line);
+  color: var(--link);
+  background: var(--surface-soft);
+}
+
+:root[data-theme="light"] .trade-library .review-queue-full-name p {
+  border-color: var(--line);
+  color: var(--text);
+  background: var(--surface-elevated);
+}
+
+:root[data-theme="light"] .trade-library .library-empty {
+  border-color: var(--border-subtle);
+  color: var(--muted);
+  background: var(--surface);
+}
+
+:root[data-theme="light"] .trade-library .library-empty strong {
+  color: var(--text);
+}
+
+/* Keep direction colors independent from the skin. */
+:root[data-theme="light"] .trade-library .positive { color: var(--market-up) !important; }
+:root[data-theme="light"] .trade-library .negative { color: var(--market-down) !important; }
+
+/* Existing route/detail controls and empty states share the same visual contract. */
+:root[data-theme="light"] .trade-library :is(.library-back, .library-open-review, .stock-data-entry) {
+  border-color: var(--line);
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+
+:root[data-theme="light"] .trade-library .library-open-review {
+  border-color: color-mix(in srgb, var(--lens-accent) 40%, var(--line));
+  color: var(--link);
+  background: var(--blue-soft);
+}
+
+:root[data-theme="light"] .trade-library .library-detail-header,
+:root[data-theme="light"] .trade-library .library-episode-rail {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+:root[data-theme="light"] .trade-library :is(.library-episode-card, .library-metric-card) {
+  border-color: var(--line);
+  background: var(--surface-elevated);
+}
+
+@media (max-width: 759px) {
+  :root[data-theme="light"] .trade-library .library-shared-browse-controls {
+    box-shadow: none;
+  }
+}

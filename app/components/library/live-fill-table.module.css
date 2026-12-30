@@ -44,7 +44,7 @@
 }
 
 .pagination { margin-left: auto; gap: 12px; }
-.error { color: #efc37a; }
+.error { color: var(--lens-warning, #efc37a); }
 
 .toolbar button, .dates input {
   height: 36px;
@@ -127,8 +127,8 @@
 }
 
 .status { justify-self: start; color: var(--muted); }
-.status[data-status="completed"] { color: #87dfb5; }
-.status[data-status="pending"] { color: #efc37a; }
+.status[data-status="completed"] { color: var(--lens-up, #87dfb5); }
+.status[data-status="pending"] { color: var(--lens-warning, #efc37a); }
 .empty { padding: 36px 12px; text-align: center; color: var(--muted); font-size: 14px; }
 .message { padding: 8px 12px; color: var(--muted); font-size: 12px; }
 

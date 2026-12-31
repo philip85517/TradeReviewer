@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, mkdir, writeFile, rm, symlink, readFile, lstat } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, writeFile, rm, symlink, readFile, lstat, rename, readdir, truncate } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,6 +30,11 @@ async function fixture() {
     const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
     const host = process.argv[process.argv.indexOf("--hostname") + 1];
     const server = http.createServer((req, res) => {
+      if (req.url.startsWith("/probe")) {
+        process.stdout.write("片段");
+        console.error("stderr " + req.url);
+        setTimeout(() => console.log("续写 " + req.url), 10);
+      }
       res.writeHead(req.url === "/api/storage/status" || req.url === "/" ? 200 : 404);
       res.end("ok");
     });
@@ -92,7 +97,7 @@ test("recognizes the production launcher's separate web and worker groups across
   const { root, release, config } = await fixture();
   const scripts = join(release, "scripts");
   await mkdir(scripts);
-  for (const name of ["start-local.mjs", "runtime-config.mjs", "runtime-database-identity.mjs"]) {
+  for (const name of ["start-local.mjs", "service-log.mjs", "runtime-config.mjs", "runtime-database-identity.mjs"]) {
     await copyFile(join(import.meta.dirname, name), join(scripts, name));
   }
   const database = new DatabaseSync(config.databasePath);
@@ -103,6 +108,9 @@ test("recognizes the production launcher's separate web and worker groups across
       import { DatabaseSync } from "node:sqlite";
       const db = new DatabaseSync(process.env.TRADEREVIEW_DB_PATH, { timeout: 3000 });
       db.prepare("INSERT INTO launches VALUES (?, ?)").run("${name}", process.env.TRADEREVIEW_DB_ROLE);
+      if (process.env.TRADEREVIEW_SERVICE_LOG) throw Error("leaked log configuration");
+      console.log("out ${name}");
+      console.error("err ${name}");
       // Retain the connection while serving, as the production web does.
       setTimeout(() => { db.close(); process.exit(1); }, 15000);
       ${name === "start-production" ? 'await import("../server.mjs");' : ""}
@@ -120,6 +128,33 @@ test("recognizes the production launcher's separate web and worker groups across
     const observed = await next.inspect();
     assert.equal(observed.pid, web.pid);
     assert.equal(observed.owner.pid, owner.pid);
+    const logs = join(root, "logs"), active = join(logs, `service-${config.port}.log`);
+    async function expectLog(...markers) {
+      for (let i = 0; i < 100; i++) {
+        const text = await readFile(active, "utf8").catch(() => "");
+        if (markers.every(m => text.includes(m))) return;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.fail("missing log markers " + markers);
+    }
+    await expectLog(...["home-worker", "library-worker", "start-production"].flatMap(n => ["out " + n, "err " + n]));
+    const original = await readFile(active);
+    await rename(active, active + ".old");
+    const probe = async path => {
+      await fetch(`http://${config.hostname}:${config.port}${path}`);
+      await expectLog("stderr " + path, "片段续写 " + path);
+    };
+    await probe("/probe-reopen");
+    assert.deepEqual(await readFile(active + ".old"), original);
+    const reopenedId = (await lstat(active)).ino;
+    await truncate(active, 8 * 1024 * 1024);
+    await probe("/probe-limit");
+    assert.notEqual((await lstat(active)).ino, reopenedId);
+    const files = await readdir(logs);
+    const archived = files.filter(n => n !== active.split("/").at(-1) && n.endsWith(".log"));
+    assert.equal(archived.length, 1);
+    assert.equal((await lstat(join(logs, archived[0]))).ino, reopenedId);
+    assert.equal((await next.inspect()).owner.pid, owner.pid);
     // A controller may start after an operator has repointed runtime.json.
     // The working directory, program, port and parent are still identical.
     const other = join(root, "other.sqlite");

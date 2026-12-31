@@ -146,7 +146,28 @@ function processGroups() {
   return groups.map(Number);
 }
 
-export function startLocalServer(args = process.argv.slice(2)) {
+// Keep short records from separate children together across pipe reads. Bound
+// memory even for output without a newline, and preserve the original bytes.
+function pipeLog(stream, write, onError) {
+  let pending = Buffer.alloc(0);
+  stream.on('data', chunk => {
+    const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    let offset = 0;
+    for (let end; (end = data.indexOf(10, offset)) !== -1; offset = end + 1) {
+      write(data.subarray(offset, end + 1));
+    }
+    pending = data.subarray(offset);
+    if (pending.length >= 65536) {
+      write(pending);
+      pending = Buffer.alloc(0);
+    }
+  });
+  stream.once('close', () => { if (pending.length) write(pending); });
+  stream.on('error', onError);
+}
+
+export function startLocalServer(args = process.argv.slice(2), serviceLog) {
+  const report = serviceLog ? text => serviceLog.write(text + '\n') : console.error;
   const command = process.platform === "win32" ? "vinext.cmd" : "vinext";
   const runtime = resolveRuntimeConfig();
   // Initialization is a one-shot operation, separate from help or launch.
@@ -161,7 +182,7 @@ export function startLocalServer(args = process.argv.slice(2)) {
       prepareNewDatabase(runtime.databasePath);
     }
     const identity = inspectDatabaseIdentity(runtime.databasePath, explicit && !needsFile && runtime.databaseRole !== "deployment");
-    console.log('[TradeReview database] ' + JSON.stringify({ role: runtime.databaseRole, pathSource: runtime.databasePathSource, ...identity }));
+    (serviceLog ? report : console.log)('[TradeReview database] ' + JSON.stringify({ role: runtime.databaseRole, pathSource: runtime.databasePathSource, ...identity }));
     environment.TRADEREVIEW_MANAGED_DATABASE = JSON.stringify({ path: runtime.databasePath, role: runtime.databaseRole });
   }
   const development = launchArguments[0] === 'dev';
@@ -199,7 +220,7 @@ export function startLocalServer(args = process.argv.slice(2)) {
       failure ??= 1;
       const key=`${child.pid}:${signal}`;
       if(!signalFailuresReported.has(key)){
-        console.error(`无法停止本地服务进程组 ${child.pid} (${signal})：${error.message}`);
+        report(`无法停止本地服务进程组 ${child.pid} (${signal})：${error.message}`);
         signalFailuresReported.add(key);
       }
     }
@@ -225,10 +246,10 @@ export function startLocalServer(args = process.argv.slice(2)) {
         // Unknown membership must not skip the remaining cleanup/escalation.
         groupsGone=false;
         failure ??= 1;
-        if(!probeFailureReported){console.error(`无法检查本地服务进程组：${error.message}`);probeFailureReported=true;}
+        if(!probeFailureReported){report(`无法检查本地服务进程组：${error.message}`);probeFailureReported=true;}
       }
       if(groupsGone || Date.now()-started>=3000){
-        if(!groupsGone){failure ??= 1;console.error('本地服务进程组未全部退出，保留失败状态');}
+        if(!groupsGone){failure ??= 1;report('本地服务进程组未全部退出，保留失败状态');}
         clearInterval(timer);
         for(const [name,handler]of handlers)process.off(name,handler);
         process.exitCode=failure ?? 0;
@@ -239,10 +260,17 @@ export function startLocalServer(args = process.argv.slice(2)) {
     const handler=()=>stop(0,signal);handlers.set(signal,handler);process.on(signal,handler);
   }
   const launch = (program, parameters, worker=null) => {
-    const child=spawn(program,parameters,{env:environment,stdio:'inherit',detached:grouped});
+    const stdio = serviceLog ? ['inherit', 'pipe', 'pipe'] : 'inherit';
+    const child=spawn(program,parameters,{env:environment,stdio,detached:grouped});
     owned.push(child);
-    child.on('error',error=>{console.error(`无法启动${worker ?? '本地服务'}：${error.message}`);stop(1);});
-    child.on('close',(code,signal)=>{if(!stopping)stop(worker ? (code || 1) : (signal ? 1 : code ?? 1));});
+    if (serviceLog) {
+      const forward = data => {
+        try { serviceLog.write(data); } catch { stop(1); }
+      };
+      for (const stream of [child.stdout, child.stderr]) pipeLog(stream, forward, () => stop(1));
+    }
+    child.on('error',error=>{report(`无法启动${worker ?? '本地服务'}：${error.message}`);stop(1);});
+    child.on(serviceLog ? 'exit' : 'close',(code,signal)=>{if(!stopping)stop(worker ? (code || 1) : (signal ? 1 : code ?? 1));});
     return child;
   };
   if(environment.TRADEREVIEW_HOME_WORKER === '1' && !launchArguments.includes('--help'))launch(process.execPath,[fileURLToPath(new URL('./home-worker.mjs',import.meta.url))],'首页后台进程');
@@ -255,5 +283,17 @@ export function isMainModule(moduleUrl = import.meta.url, argvPath = process.arg
 }
 
 if (isMainModule()) {
-  startLocalServer();
+  const path = process.env.TRADEREVIEW_SERVICE_LOG;
+  delete process.env.TRADEREVIEW_SERVICE_LOG;
+  let log;
+  if (path && process.env.TRADEREVIEW_DB_ROLE === 'deployment') {
+    const { createServiceLog } = await import('./service-log.mjs');
+    log = createServiceLog(path);
+    process.once('exit', () => log.close());
+    process.on('uncaughtExceptionMonitor', error => {
+      try { log.write('[TradeReview launcher] ' + (error.code || error.name) + '\n'); } catch {}
+    });
+    setInterval(() => log.check(), 5000).unref();
+  }
+  startLocalServer(process.argv.slice(2), log);
 }

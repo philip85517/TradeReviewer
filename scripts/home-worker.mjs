@@ -19,6 +19,27 @@ function errorCategory(error){
  if(error?.code==='SQLITE_BUSY'||error?.code==='SQLITE_LOCKED')return 'database-busy';
  return 'error';
 }
+const FAILURE_STEPS=['initialize','read','diagnostics','build','full','reuse','stage','publish','child-exit','child-signal','settle'];
+const FAILURE_REASONS=['lease-expired','heartbeat-rejected','head-changed','release-not-validated','required-full-missing','older-release','database-busy','child-exit','child-signal','settle','error'];
+function failureStep(error){
+ const value=typeof error?.homePhase==='string'?error.homePhase:typeof error?.step==='string'?error.step:'unknown';
+ return FAILURE_STEPS.includes(value)?value:'unknown';
+}
+function sqliteBusyReason(error){
+ const errcode=Number(error?.errcode) & 255;
+ return error?.code==='SQLITE_BUSY'||error?.code==='SQLITE_LOCKED'||(error?.code==='ERR_SQLITE_ERROR'&&(errcode===5||errcode===6));
+}
+function failureReason(error){
+ if(sqliteBusyReason(error))return 'database-busy';
+ const message=String(error?.message||'').trim().toLowerCase();
+ if(message==='publication lease expired')return 'lease-expired';
+ if(message==='publication head changed')return 'head-changed';
+ if(message==='release not validated')return 'release-not-validated';
+ if(message==='required full manifest missing')return 'required-full-missing';
+ if(message==='older release')return 'older-release';
+ return 'error';
+}
+function safeTimestamp(value){return Number.isFinite(value)&&value>0?new Date(value).toISOString():undefined;}
 function safeCount(value){return Number.isFinite(value)&&value>=0?Math.trunc(value):0;}
 function safeDuration(value){return Number.isFinite(value)&&value>=0?Math.round(value*100)/100:0;}
 function safeUuid(value){return typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)?value:'unknown';}
@@ -52,9 +73,14 @@ function buildSummary(result,leaseId,chainId,attempt,retryCount=0){
  };
  return JSON.parse(boundedPayload(summary,RESULT_PREFIX));
 }
-function failureLog(chainId,leaseId,attempt,retryCount,error){
+function failureLog(chainId,leaseId,attempt,retryCount,error,meta={}){
  const category=['aborted','type-error','range-error','syntax-error','database-busy','error'].includes(error)?error:'error';
- return boundedPayload({schemaVersion:LOG_SCHEMA_VERSION,stage:'build',chainId:safeUuid(chainId),leaseId:safeUuid(leaseId),attempt:safeCount(attempt),retryCount:safeCount(retryCount),error:category},FAILURE_PREFIX);
+ const reason=FAILURE_REASONS.includes(meta.reason)?meta.reason:'error';
+ const payload={schemaVersion:LOG_SCHEMA_VERSION,stage:'build',chainId:safeUuid(chainId),leaseId:safeUuid(leaseId),attempt:safeCount(attempt),retryCount:safeCount(retryCount),error:category,reason,step:failureStep(meta),startedAt:safeTimestamp(meta.startedAt),failedAt:safeTimestamp(meta.failedAt),elapsedMs:safeDuration(meta.elapsedMs),wallMs:safeDuration(meta.wallMs),retryWaitMs:safeDuration(meta.retryWaitMs)};
+ return boundedPayload(payload,FAILURE_PREFIX);
+}
+function failureDetails(error){
+ return {reason:failureReason(error),step:failureStep(error),failedAt:Date.now(),elapsedMs:safeDuration(error?.homeElapsedMs)};
 }
 if(!process.env.TRADEREVIEW_DB_PATH||!isAbsolute(process.env.TRADEREVIEW_DB_PATH))throw new Error('后台首页进程需要显式绝对数据库路径');
 const path=resolveRuntimeConfig().databasePath;
@@ -87,10 +113,10 @@ if(childMode==='--sources'||childMode==='--sources-requested'){
  const chainId=process.argv[4],attempt=Number.isInteger(Number(process.argv[5]))&&Number(process.argv[5])>0?Number(process.argv[5]):1;
  const retryCount=Math.max(0,attempt-1);
  try{const result=buildOnce(path,undefined,process.argv[3]);process.send?.({result:buildSummary(result,process.argv[3],chainId,attempt,retryCount)});}
- catch(error){process.send?.({error:errorCategory(error),retryCount});process.exitCode=1;}
+ catch(error){process.send?.({error:errorCategory(error),failure:failureDetails(error),retryCount});process.exitCode=1;}
 }else{
  const {coordinator,sourceCompletion}=await import(pathToFileURL(bundle).href);
- const {db,refresh,close}=coordinator(path),sourceJobs=sourceCompletion(db).jobs;let child=null,owner=null,stopped=false,collector=null,pendingResult=null,retryCount=0,chainId=randomUUID(),activeAttempt=0;
+ const {db,refresh,close}=coordinator(path),sourceJobs=sourceCompletion(db).jobs;let child=null,owner=null,heartbeatRejected=false,stopped=false,collector=null,pendingResult=null,retryCount=0,chainId=randomUUID(),activeAttempt=0,attemptStartedAt=0,lastFailureAt=0;
  // Maintenance cannot hold the scheduler hostage or turn an accepted release
  // into a failed calculation. SQLite contention while settling a lease is
  // retried by the parent before it can claim any further calculation.
@@ -98,9 +124,9 @@ if(childMode==='--sources'||childMode==='--sources-requested'){
   if(!pendingResult)return true;
   const result=pendingResult;
   try{if(result.success)refresh.finish(result.owner);else refresh.fail(result.owner,result.error);}
-  catch(error){console.error(FAILURE_PREFIX+failureLog(chainId,result.owner,activeAttempt,retryCount,errorCategory(error)));return false;}
+  catch(error){const failedAt=Date.now();console.error(FAILURE_PREFIX+failureLog(chainId,result.owner,activeAttempt,retryCount,errorCategory(error),{step:'settle',reason:'settle',startedAt:attemptStartedAt,failedAt,wallMs:failedAt-attemptStartedAt,retryWaitMs:0}));return false;}
   pendingResult=null;
-  if(result.success)retryCount=0;
+  if(result.success){retryCount=0;lastFailureAt=0;}
   if(result.success&&!stopped&&!collector){
    collector=fork(fileURLToPath(import.meta.url),['--collect'],{stdio:['ignore','inherit','inherit','ipc']});
    collector.on('error',error=>console.error('首页清理进程未启动:',errorCategory(error)));
@@ -117,17 +143,30 @@ if(childMode==='--sources'||childMode==='--sources-requested'){
   if(!settle())return;
   const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);refresh.tick(day);
   const candidate=randomUUID();if(!refresh.claim(candidate))return;
-  owner=candidate;if(retryCount===0)chainId=randomUUID();const attempt=retryCount+1;activeAttempt=attempt;
+  owner=candidate;heartbeatRejected=false;if(retryCount===0)chainId=randomUUID();const attempt=retryCount+1;activeAttempt=attempt;attemptStartedAt=Date.now();
   child=fork(fileURLToPath(import.meta.url),['--child',owner,chainId,String(attempt)],{stdio:['ignore','inherit','inherit','ipc'],execArgv:['--max-old-space-size=8192']});
   let reported=false;
+  const recordFailure=(error,meta={})=>{
+   retryCount+=1;pendingResult={owner:candidate,success:false,error,retryCount};settle();
+   const failedAt=Number.isFinite(meta.failedAt)?meta.failedAt:Date.now();
+   const retryWaitMs=lastFailureAt?Math.max(0,attemptStartedAt-lastFailureAt):0;
+   console.error(FAILURE_PREFIX+failureLog(chainId,candidate,attempt,retryCount,error,{...meta,startedAt:attemptStartedAt,failedAt,wallMs:failedAt-attemptStartedAt,retryWaitMs}));
+   lastFailureAt=failedAt;
+  };
   child.on('message',message=>{
-   if(message.error){reported=true;retryCount+=1;pendingResult={owner:candidate,success:false,error:message.error,retryCount};settle();console.error(FAILURE_PREFIX+failureLog(chainId,candidate,attempt,retryCount,message.error));}
+   if(message.error){reported=true;recordFailure(message.error,message.failure||{});}
    if(message.result){reported=true;console.log('首页结果已发布:',JSON.stringify(message.result));pendingResult={owner:candidate,success:true};settle();}
   });
-  child.on('error',error=>{reported=true;retryCount+=1;pendingResult={owner:candidate,success:false,error:errorCategory(error),retryCount};settle();console.error(FAILURE_PREFIX+failureLog(chainId,candidate,attempt,retryCount,errorCategory(error)));});
-  child.on('exit',()=>{if(!reported){retryCount+=1;pendingResult={owner:candidate,success:false,error:'child-exit',retryCount};settle();console.error(FAILURE_PREFIX+failureLog(chainId,candidate,attempt,retryCount,'child-exit'));}child=null;owner=null;if(stopped)close();});
+  child.on('error',error=>{reported=true;recordFailure(errorCategory(error),{step:'child-exit',reason:'child-exit'});});
+  child.on('exit',(_code,signal)=>{
+   if(!reported){
+    const step=signal?'child-signal':'child-exit';
+    recordFailure('child-exit',{step,reason:heartbeatRejected?'heartbeat-rejected':step});
+   }
+   child=null;owner=null;if(stopped)close();
+  });
  };
- const timer=setInterval(()=>{try{if(child&&owner){if(!refresh.heartbeat(owner))child.kill('SIGTERM');}else run();}catch(error){console.error('首页调度失败:',errorCategory(error));}},2000);
+ const timer=setInterval(()=>{try{if(child&&owner){if(!refresh.heartbeat(owner)){heartbeatRejected=true;child.kill('SIGTERM');}}else run();}catch(error){console.error('首页调度失败:',errorCategory(error));}},2000);
  const stop=()=>{stopped=true;clearInterval(timer);sources?.kill('SIGTERM');collector?.kill('SIGTERM');settle();if(child)child.kill('SIGTERM');else close();};
  process.on('SIGTERM',stop);process.on('SIGINT',stop);run();
 }

@@ -2,11 +2,12 @@ import { openSqliteDatabase } from "../../../../db/sqlite";
 import type { CoverageSegment, DailyCandleRecord, IntervalCoverageSegment, MarketCandleRecord } from "../../../lib/market/contracts";
 import type { MarketDataJob } from "../../../lib/storage/market-data-jobs";
 import { getSqliteStore } from "../../../lib/storage/sqlite-store";
-import { readSameOriginJson, apiErrorResponse, mapLegacyDomainError } from "../../../lib/http";
+import { assertSameOriginMutation, readBoundedJson, readSameOriginJson, apiErrorResponse, mapLegacyDomainError } from "../../../lib/http";
 
 export const runtime = "nodejs";
 const intervals = new Set(["15m", "1h", "1D"]);
 const coverageStatuses = new Set(["not-requested", "syncing", "complete", "latest-available", "partial", "stale", "source-rate-limited", "source-forbidden", "source-unavailable", "invalid-response", "storage-error"]);
+const LARGE_MARKET_DATA_JOB_BODY_LIMIT = 1024 * 1024;
 function response(body: unknown, status = 200) { return Response.json(body, { status, headers: { "Cache-Control": "no-store" } }); }
 function invalid() { return response({ error: { code: "invalid-request", message: "invalid request" } }, 400); }
 function validId(value: string | null) { return Boolean(value?.trim()); }
@@ -102,8 +103,20 @@ export async function POST(request: Request) {
   }
 }
 export async function PUT(request: Request) {
-  let value: unknown; try { value = await readSameOriginJson(request); } catch (error) { return apiErrorResponse(error); }
+  const markers = new URL(request.url).searchParams.getAll("kind");
+  const largeJobMarker = markers.length === 1 && markers[0] === "job";
+  if (markers.length > 0 && !largeJobMarker) return invalid();
+  let value: unknown;
+  try {
+    if (largeJobMarker) {
+      assertSameOriginMutation(request);
+      value = await readBoundedJson(request, LARGE_MARKET_DATA_JOB_BODY_LIMIT);
+    } else {
+      value = await readSameOriginJson(request);
+    }
+  } catch (error) { return apiErrorResponse(error); }
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid(); const body = value as Record<string, unknown>;
+  if (largeJobMarker && body.kind !== "job") return invalid();
   if (body.kind === "daily") { const result = parseDailyCommit(body.result); if (!result) return invalid(); try { getSqliteStore(openSqliteDatabase()).commitMarketData(result); return response({ ok: true }); } catch (caught) { const mapped = mapLegacyDomainError(caught); if (mapped?.code === "not-found") return response({ error: { code: "not-found", message: "not found" } }, 404); if (mapped?.code === "invalid-request") return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }
   if (body.kind === "interval") { const result = parseIntervalCommit(body.result); if (!result) return invalid(); try { getSqliteStore(openSqliteDatabase()).commitIntervalMarketData(result); return response({ ok: true }); } catch (caught) { const mapped = mapLegacyDomainError(caught); if (mapped?.code === "not-found") return response({ error: { code: "not-found", message: "not found" } }, 404); if (mapped?.code === "invalid-request") return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }
   if (body.kind === "job") { const job = parseJob(body.job); if (!job) return invalid(); try { getSqliteStore(openSqliteDatabase()).putMarketDataJob(job); return response(job); } catch (caught) { const mapped = mapLegacyDomainError(caught); if (mapped?.code === "not-found") return response({ error: { code: "not-found", message: "not found" } }, 404); if (mapped?.code === "invalid-request") return invalid(); return response({ error: { code: "storage-unavailable", message: "storage unavailable" } }, 503); } }

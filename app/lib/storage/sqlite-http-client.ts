@@ -73,6 +73,8 @@ export type SqliteHttpClient = Omit<
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 type ReadOptions = { force?: boolean };
 
+const LARGE_MARKET_DATA_JOB_THRESHOLD = 256 * 1024;
+
 function errorFromResponse(status: number, body: unknown): StorageHttpError {
   const error = body && typeof body === "object" && "error" in body
     ? (body as { error?: unknown }).error
@@ -104,6 +106,18 @@ function jsonRequest(method: "POST" | "PUT", body: unknown): RequestInit {
     cache: "no-store",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+  };
+}
+
+function marketDataJobRequest(job: MarketDataJob): { url: string; init: RequestInit } {
+  const body = { kind: "job", job };
+  const init = jsonRequest("PUT", body);
+  const serialized = init.body;
+  const isLarge = typeof serialized === "string" &&
+    new TextEncoder().encode(serialized).byteLength > LARGE_MARKET_DATA_JOB_THRESHOLD;
+  return {
+    url: isLarge ? "/api/storage/market-data?kind=job" : "/api/storage/market-data",
+    init,
   };
 }
 
@@ -247,7 +261,10 @@ export function createSqliteHttpClient(fetcher: Fetcher = fetch): {
       }, { signal });
     },
     putMarketData: async (input) => write(() => fetcher("/api/storage/market-data", jsonRequest("PUT", input)).then(parseResponse<{ ok: true }>)),
-    putMarketDataJob: async (job) => write(() => fetcher("/api/storage/market-data", jsonRequest("PUT", { kind: "job", job })).then(parseResponse<MarketDataJob>)),
+    putMarketDataJob: async (job) => write(() => {
+      const request = marketDataJobRequest(job);
+      return fetcher(request.url, request.init).then(parseResponse<MarketDataJob>);
+    }),
     getSettings: async (options) => read("GET /api/storage/settings", () => fetcher("/api/storage/settings", { cache: "no-store" }).then(parseResponse<ChartSettings>), options),
     putSettings: async (settings) => write(() => fetcher("/api/storage/settings", jsonRequest("PUT", settings)).then(parseResponse<ChartSettings>)),
   };

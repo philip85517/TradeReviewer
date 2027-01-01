@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_CHART_SETTINGS } from "./chart-settings-contract";
 import type { BrowserStatePayload } from "./sqlite-contracts";
+import type { MarketDataJob } from "./market-data-jobs";
 import {
   createSqliteHttpClient,
   StorageHttpError,
@@ -236,6 +237,48 @@ describe("createSqliteHttpClient", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(metadata),
       },
+    );
+  });
+
+  it("marks only oversized market-data jobs for the bounded large-job route", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ ok: true }));
+    const job: MarketDataJob = {
+      instrumentId: "US:AAPL",
+      symbol: "AAPL",
+      market: "US",
+      requestedAt: "2027-01-01T00:00:00.000Z",
+      status: "error",
+      message: "x".repeat(300 * 1024),
+      intervals: [],
+    };
+
+    await createSqliteHttpClient(fetcher).putMarketDataJob(job);
+
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/storage/market-data?kind=job",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ kind: "job", job }),
+      }),
+    );
+  });
+
+  it("keeps small market-data jobs on the default route", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ ok: true }));
+    const job: MarketDataJob = {
+      instrumentId: "US:AAPL",
+      symbol: "AAPL",
+      market: "US",
+      requestedAt: "2027-01-01T00:00:00.000Z",
+      status: "complete",
+      intervals: [],
+    };
+
+    await createSqliteHttpClient(fetcher).putMarketDataJob(job);
+
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/storage/market-data",
+      expect.objectContaining({ method: "PUT" }),
     );
   });
 });

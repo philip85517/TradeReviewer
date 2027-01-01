@@ -471,11 +471,6 @@ export function useMarketRefreshController({
           });
           const marketDataSymbol =
             historicalIdentity?.marketDataSymbol ?? instrument.symbol;
-          const ranges = marketRanges(summary);
-          const summaryEpisodes = sortedEpisodes(summary);
-          const intradayRanges = market
-            ? buildIntradaySyncRanges(summaryEpisodes, market)
-            : [];
           const requestedAt = new Date().toISOString();
           try {
             await storageClient.putMarketDataJob({
@@ -502,6 +497,30 @@ export function useMarketRefreshController({
               dailyStatus: "storage-error",
               dailyMessage: "无法记录本地行情更新状态",
             };
+          }
+          let ranges: ReturnType<typeof marketRanges> | undefined;
+          let summaryEpisodes: ReturnType<typeof sortedEpisodes> = [];
+          let intradayRanges: ReturnType<typeof buildIntradaySyncRanges> = [];
+          let preparationFailure: ReturnType<typeof marketReadFailure> | undefined;
+          try {
+            // Range planning and its dependent episode/session preparation are
+            // synchronous. Preserve explicit cancellation and record only
+            // genuine preparation failures below.
+            if (cancellation.signal.aborted) {
+              throw cancellation.signal.reason ?? new DOMException("行情更新已取消", "AbortError");
+            }
+            ranges = marketRanges(summary);
+            summaryEpisodes = sortedEpisodes(summary);
+            intradayRanges = market
+              ? buildIntradaySyncRanges(summaryEpisodes, market)
+              : [];
+          } catch (error) {
+            if (cancellation.signal.aborted || isAbortError(error)) throw error;
+            preparationFailure = marketReadFailure(
+              error,
+              "range-preparation-error",
+              "无法计算行情更新范围",
+            );
           }
           let metadataPersistenceFailed = false;
           let noEligibleHourly = false;
@@ -538,8 +557,10 @@ export function useMarketRefreshController({
               return current.map((item, itemIndex) => itemIndex === index ? next : item);
             });
           };
-          const metadataRefresh = historicalIdentity
-            ? persistInstrumentName(historicalIdentity.displayName)
+          const metadataRefresh = preparationFailure || !ranges
+            ? Promise.resolve()
+            : historicalIdentity
+              ? persistInstrumentName(historicalIdentity.displayName)
               : options.refreshMetadata && market
               ? (() => {
                   const existingRefresh = metadataRefreshes.current[instrumentId];
@@ -585,7 +606,24 @@ export function useMarketRefreshController({
           let next = { ...cached };
           let dailySaved = false;
           let dailyReturnedBeforeCoverageFailure = false;
-          if (!market) {
+          if (preparationFailure || !ranges) {
+            const failure = preparationFailure ?? {
+              code: "range-preparation-error",
+              message: "无法计算行情更新范围",
+            };
+            const preparationMessage = `行情更新准备失败：${failure.message}；可重试`;
+            next = {
+              ...next,
+              dailyStatus: "error",
+              dailyMessage: preparationMessage,
+              dailyError: failure,
+              ...(includeIntraday ? {
+                intradayStatus: "error" as const,
+                intradayMessage: preparationMessage,
+                intradayError: failure,
+              } : {}),
+            };
+          } else if (!market) {
             next = {
               ...next,
               dailyStatus: "source-unavailable",
@@ -690,22 +728,24 @@ export function useMarketRefreshController({
           ) {
             throw new DOMException("行情更新已被较新的请求取代", "AbortError");
           }
-          let overallStatus = displayMarketDataStatus(
-            next.dailyStatus,
-            next.intradayStatus,
-            {
-              hasDailyData: Boolean(next.daily.length),
-              hasIntradayData: Boolean(
-                next.intraday.length,
-              ),
-              // A deliberate no-eligible-hours result is complete at the
-              // instrument aggregate level when daily data is complete; the
-              // interval itself remains not-requested with its reason.
-              intradayJobStatus: noEligibleHourly
-                ? "complete"
-                : undefined,
-            },
-          );
+          let overallStatus: MarketDataSyncStatus = preparationFailure || !ranges
+            ? "error"
+            : displayMarketDataStatus(
+                next.dailyStatus,
+                next.intradayStatus,
+                {
+                  hasDailyData: Boolean(next.daily.length),
+                  hasIntradayData: Boolean(
+                    next.intraday.length,
+                  ),
+                  // A deliberate no-eligible-hours result is complete at the
+                  // instrument aggregate level when daily data is complete;
+                  // the interval itself remains not-requested with its reason.
+                  intradayJobStatus: noEligibleHourly
+                    ? "complete"
+                    : undefined,
+                },
+              );
           const completedJob: MarketDataJob = {
             instrumentId,
             symbol: instrument.symbol,
@@ -723,8 +763,10 @@ export function useMarketRefreshController({
                 interval: "1D",
                 status: next.dailyStatus,
                 message: next.dailyMessage,
-                coverageStart: ranges.daily.startDate,
-                coverageEnd: ranges.daily.endDate,
+                ...(ranges ? {
+                  coverageStart: ranges.daily.startDate,
+                  coverageEnd: ranges.daily.endDate,
+                } : {}),
                 ...(next.dailyError ? { error: next.dailyError } : {}),
               },
               {

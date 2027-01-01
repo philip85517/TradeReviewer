@@ -138,6 +138,76 @@ describe("syncIntradayMarketData cache policy", () => {
     });
   });
 
+  it("retries an unverified partial gap during an explicit refresh", async () => {
+    const repo = repository();
+    await repo.commitIntervalSyncResult({
+      instrumentId: "US:F",
+      interval: "1h",
+      candles: [],
+      coverage: [{
+        interval: "1h",
+        requestedStart: "2025-01-02T14:30:00.000Z",
+        requestedEnd: "2025-01-02T15:30:00.000Z",
+        status: "partial",
+        reason: "未取得通过核验的历史小时线",
+        fetchedAt: "2025-02-01T00:00:00.000Z",
+      }],
+    });
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      expect(init).toMatchObject({ cache: "no-store" });
+      const url = new URL(String(input), "http://localhost");
+      return Response.json({
+        provider: "yahoo",
+        providerSymbol: "F",
+        fetchedAt: "2025-02-01T00:00:00.000Z",
+        interval: "1h",
+        adjustmentMode: "raw",
+        warnings: [],
+        request: {
+          instrumentId: "US:F",
+          symbol: "F",
+          market: "US",
+          interval: "1h",
+          startTime: url.searchParams.get("start"),
+          endTime: url.searchParams.get("end"),
+        },
+        candles: [
+          "2025-01-02T14:30:00.000Z",
+          "2025-01-02T15:30:00.000Z",
+        ].map((timestamp) => ({
+          timestamp,
+          open: "10",
+          high: "11",
+          low: "9",
+          close: "10.5",
+          volume: "100",
+        })),
+      });
+    });
+
+    const result = await syncIntradayMarketData({
+      instrumentId: "US:F",
+      symbol: "F",
+      market: "US",
+      currency: "USD",
+      required: {
+        startTime: "2025-01-02T14:30:00.000Z",
+        endTime: "2025-01-02T15:30:00.000Z",
+      },
+      interval: "1h",
+      repository: repo,
+      fetcher,
+      forceRefresh: true,
+    });
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ source: "network", status: "complete" });
+    expect(result.requestedRanges).toEqual([{
+      startTime: "2025-01-02T14:30:00.000Z",
+      endTime: "2025-01-02T15:30:00.000Z",
+    }]);
+  });
+
   it("reconciles a force-refreshed hourly window from every stored legal bar", async () => {
     const repo = repository();
     const candles: MarketCandleRecord[] = [

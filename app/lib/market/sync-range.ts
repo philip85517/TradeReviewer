@@ -32,6 +32,12 @@ const REGULAR_MARKET_SESSION_CLOSES = {
  *   https://www.nyse.com/trade/hours-calendars?ecid=psgonsgcgaen1n
  * - HKEX 2026 securities calendar (CE_SEHK_CT_075_2025, p. 2):
  *   https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2025/ce_SEHK_CT_075_2025.pdf
+ * - HKEX 2027 securities calendar (CT/077/26, pp. 1–2):
+ *   https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf
+ * - SSE 2027 market-closure notice:
+ *   https://english.sse.com.cn/news/newsrelease/c/c_20261231_10842936.shtml
+ * - SZSE 2027 market-closure notice:
+ *   https://www.szse.cn/disclosure/notice/general/t20261223_624535.html
  * - HKEX securities trading hours (CAS latest 12:10):
  *   https://www.hkex.com.hk/Services/Trading-hours-and-Severe-Weather-Arrangements/Trading-Hours/Securities-Market?sc_lang=en
  * - SSE trading rules (regular session ends at 15:00):
@@ -67,6 +73,9 @@ const EARLY_MARKET_SESSION_CLOSES: Partial<
     "2026-02-16": "12:10:00",
     "2026-12-24": "12:10:00",
     "2026-12-31": "12:10:00",
+    "2027-02-05": "12:10:00",
+    "2027-12-24": "12:10:00",
+    "2027-12-31": "12:10:00",
   },
 };
 
@@ -74,12 +83,12 @@ const VERIFIED_SESSION_SCHEDULE_YEARS: Partial<
   Record<SupportedMarket, ReadonlySet<number>>
 > = {
   US: new Set([2026, 2027, 2028]),
-  HK: new Set([2026]),
-  // The current ticket has source-backed regular-session evidence for 2026
-  // only. Historical CN sessions may have exceptional intraday closures;
-  // no early-close dates are inferred for those years.
-  "CN-SH": new Set([2026]),
-  "CN-SZ": new Set([2026]),
+  HK: new Set([2026, 2027]),
+  // Historical CN sessions may have exceptional intraday closures; only
+  // source-backed years are admitted here, and no early-close dates are
+  // inferred for years beyond the published calendar.
+  "CN-SH": new Set([2026, 2027]),
+  "CN-SZ": new Set([2026, 2027]),
 };
 
 function hasVerifiedSessionSchedule(

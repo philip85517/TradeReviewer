@@ -198,6 +198,63 @@ describe("requiredMarketDataRange", () => {
     expect(hkAtClose.endDate).toBe("2026-12-31");
   });
 
+  it("uses verified 2027 HK half-day closes", () => {
+    for (const date of ["2027-02-05", "2027-12-24", "2027-12-31"]) {
+      expect(marketSessionClose("HK", date)).toEqual({
+        time: "12:10:00",
+        source: "verified-early-close",
+      });
+    }
+
+    const beforeClose = requiredMarketDataRange(
+      "2027-12-01T01:00:00.000Z",
+      "2027-12-01T01:00:00.000Z",
+      {
+        open: true,
+        market: "HK",
+        now: new Date("2027-12-31T04:09:59.000Z"),
+      },
+    );
+    const atClose = requiredMarketDataRange(
+      "2027-12-01T01:00:00.000Z",
+      "2027-12-01T01:00:00.000Z",
+      {
+        open: true,
+        market: "HK",
+        now: new Date("2027-12-31T04:10:00.000Z"),
+      },
+    );
+
+    expect(beforeClose.endDate).toBe("2027-12-30");
+    expect(atClose.endDate).toBe("2027-12-31");
+  });
+
+  it("uses the published 2027 full-year CN calendars and regular close", () => {
+    for (const market of ["CN-SH", "CN-SZ"] as const) {
+      const beforeClose = requiredMarketDataRange(
+        "2027-01-04T01:00:00.000Z",
+        "2027-01-04T01:00:00.000Z",
+        {
+          open: true,
+          market,
+          now: new Date("2027-01-04T06:59:59.000Z"),
+        },
+      );
+      const atClose = requiredMarketDataRange(
+        "2027-01-04T01:00:00.000Z",
+        "2027-01-04T01:00:00.000Z",
+        {
+          open: true,
+          market,
+          now: new Date("2027-01-04T07:00:00.000Z"),
+        },
+      );
+
+      expect(beforeClose.endDate).toBe("2026-12-31");
+      expect(atClose.endDate).toBe("2027-01-04");
+    }
+  });
+
   it("uses verified NYSE early closes in 2027 and 2028", () => {
     const us2027 = requiredMarketDataRange(
       "2027-11-01T15:00:00.000Z",
@@ -267,12 +324,12 @@ describe("requiredMarketDataRange", () => {
     expect(usHoliday.endDate).toBe("2029-11-21");
     expect(() =>
       requiredMarketDataRange(
-        "2027-12-01T01:00:00.000Z",
-        "2027-12-01T01:00:00.000Z",
+        "2028-12-01T01:00:00.000Z",
+        "2028-12-01T01:00:00.000Z",
         {
           open: true,
           market: "HK",
-          now: new Date("2027-12-31T04:00:00.000Z"),
+          now: new Date("2028-12-29T04:00:00.000Z"),
         },
       ),
     ).toThrow(CalendarOutOfRangeError);
@@ -350,12 +407,12 @@ describe("hasOpenPosition", () => {
   it("fails closed when the exchange calendar is not published yet", () => {
     expect(() =>
       requiredMarketDataRange(
-        "2026-12-01T00:00:00.000Z",
-        "2026-12-20T00:00:00.000Z",
+        "2027-12-01T00:00:00.000Z",
+        "2027-12-20T00:00:00.000Z",
         {
           open: true,
           market: "CN-SH",
-          now: new Date("2027-01-06T12:00:00.000Z"),
+          now: new Date("2028-01-06T12:00:00.000Z"),
         },
       ),
     ).toThrow(CalendarOutOfRangeError);

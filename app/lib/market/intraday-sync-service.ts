@@ -309,6 +309,17 @@ function coverageGaps(
       )) {
         return false;
       }
+      // An explicit refresh must retry every partial marker without a
+      // verified subrange, including legacy markers with provider-specific
+      // or localized reasons. Keep partial segments with actual bars so only
+      // their unverified sides are retried.
+      if (
+        options.retryUnavailable &&
+        segment.status === "partial" &&
+        !(segment.actualStart && segment.actualEnd)
+      ) {
+        return false;
+      }
       return true;
     })
     .map((segment) => ({

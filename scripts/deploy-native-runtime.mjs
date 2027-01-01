@@ -8,7 +8,7 @@ import { assertNativeEnvironment } from "./native-environment.mjs";
 
 const DEFAULT_COMMAND_TIMEOUT = 10 * 60 * 1000;
 const POLL_INTERVAL = 50;
-const OVERRIDE_VARS = ["TRADEREVIEW_DB_PATH", "TRADEREVIEW_RUNTIME_CONFIG", "TRADEREVIEW_PORT", "PORT", "HOST", "HOSTNAME"];
+const OVERRIDE_VARS = ["TRADEREVIEW_SERVICE_LOG", "TRADEREVIEW_DB_PATH", "TRADEREVIEW_RUNTIME_CONFIG", "TRADEREVIEW_PORT", "PORT", "HOST", "HOSTNAME"];
 
 function fail(message) { throw new Error(`Invalid native runtime: ${message}`); }
 
@@ -93,7 +93,7 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
   function ensureLogFile(path) {
     try {
       const stat = lstatSync(path);
-      if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`log file must be an ordinary file: ${path}`);
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error(`log file must be an ordinary file: ${path}`);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -225,15 +225,24 @@ export function createNativeRuntime({ targetDir, runtimeConfig, env = process.en
     ensureLogFile(join(logsDir, "wrangler.log"));
     const logPath = join(logsDir, `service-${runtime.port}.log`);
     ensureLogFile(logPath);
-    const output = openSync(logPath, "a");
+    // Old releases must remain bootable during rollback.
+    const managedLog = !startCommand && existsSync(join(cwd, "scripts", "service-log.mjs"));
     const serviceEnv = makeEnvironment({ env, runtime, binDir: cwd, targetDir: target, nodeExecutable: native.nodeExecutable });
+    if (managedLog) serviceEnv.TRADEREVIEW_SERVICE_LOG = logPath;
     const spec = { releaseDir: cwd, cwd, env: serviceEnv, hostname: runtime.hostname, port: runtime.port, command: native.nodeExecutable, args: [join(cwd, "scripts", "start-local.mjs"), "--hostname", runtime.hostname, "--port", String(runtime.port)], logPath };
     let child;
     try {
-      child = startCommand ? await startCommand(spec) : spawn(spec.command, spec.args, { cwd, env: serviceEnv, detached: true, stdio: ["ignore", output, output], shell: false });
+      const output = managedLog ? undefined : openSync(logPath, "a", 0o600);
+      try {
+        child = startCommand ? await startCommand(spec) : spawn(spec.command, spec.args, {
+          cwd, env: serviceEnv, detached: true, shell: false,
+          stdio: managedLog ? "ignore" : ["ignore", output, output],
+        });
+      } finally {
+        if (output !== undefined) closeSync(output);
+      }
       if (!child?.pid) throw new Error("start command did not return a process");
       child.unref?.();
-      closeSync(output);
       let observed = await processInfo(child.pid);
       const identityDeadline = Date.now() + 500;
       while (!observed && Date.now() < identityDeadline) {

@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 const worker = join(import.meta.dirname, "home-worker.mjs");
 
-function fixture(failing = false) {
+function fixture(failing = false, failureMode = "generic") {
   const root = mkdtempSync(join(tmpdir(), "tradereview-home-log-"));
   const database = join(root, "test.sqlite");
   const bundle = join(root, "fake-home-worker.mjs");
@@ -19,12 +19,22 @@ function fixture(failing = false) {
   copyFileSync(join(import.meta.dirname, "runtime-config.mjs"), join(releaseScripts, "runtime-config.mjs"));
   writeFileSync(database, "");
   writeFileSync(bundle, `
-    const refresh = { claim: () => true, tick() {}, heartbeat: () => true,
-      finish() {}, fail(_owner, error) { if (error === "${failing ? "PRIVATE_FAILURE" : "never"}") throw new Error("unexpected"); } };
+    let rejectSettlement = ${failureMode === "settle"};
+    const refresh = { claim: () => true, tick() {}, heartbeat: () => ${failureMode !== "heartbeat"},
+      finish() {}, fail(_owner, error) {
+        if (rejectSettlement) {
+          rejectSettlement = false;
+          throw new Error("PRIVATE_FAILURE".repeat(2000));
+        }
+        if (error === "${failing ? "PRIVATE_FAILURE" : "never"}") throw new Error("unexpected"); } };
     export function coordinator() { return { db: {}, refresh, store: { collect() {} }, close() {} }; }
     export function sourceCompletion() { return { jobs: { hasRunnable: () => false } }; }
     export function buildOnce() {
-      ${failing ? 'throw new Error("PRIVATE_FAILURE details should never cross IPC");' : `
+      ${failureMode === "heartbeat" ? 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10000);' : ""}
+      ${failureMode === "lease" ? 'const e=new Error("publication lease expired");e.homePhase="publish";throw e;' : ""}
+      ${failing ? (failureMode === "busy"
+        ? 'const error = new Error("database is locked: PRIVATE_FAILURE"); error.code = "ERR_SQLITE_ERROR"; error.errcode = 5; error.homePhase = "stage"; throw error;'
+        : 'const error = new Error("publication head changed"); error.homePhase = "publish"; error.homeElapsedMs = 12.34; error.privateData = "PRIVATE_FAILURE"; throw error;') : `
       const diagnostics = Array.from({ length: 240 }, (_, i) => ({
         scope: { accountId: "PRIVATE_ACCOUNT_" + i, instrumentId: "PRIVATE_SYMBOL_" + i },
         status: i % 2 ? "blocked" : "ready", reasons: ["source-private-reason", "missing-content-ref"],
@@ -100,7 +110,7 @@ test("shrinks a genuine child-process result before IPC and preserves counts/tim
   }
 });
 
-test("sends only an error category for a failed child build", async () => {
+test("reports the publication failure without raw child diagnostics", async () => {
   const fixtureData = fixture(true);
   const run = runFixture(fixtureData);
   try {
@@ -112,6 +122,13 @@ test("sends only an error category for a failed child build", async () => {
     assert.match(payload.leaseId, /^[0-9a-f-]{36}$/);
     assert.equal(payload.attempt, 1);
     assert.equal(payload.error, "error");
+    assert.equal(payload.reason, "head-changed");
+    assert.equal(payload.step, "publish");
+    assert.equal(payload.elapsedMs, 12.34);
+    assert.match(payload.startedAt, /^20\d\d-/);
+    assert.match(payload.failedAt, /^20\d\d-/);
+    assert.equal(payload.retryWaitMs, 0);
+    assert.ok(payload.wallMs >= 0);
     assert.doesNotMatch(`${run.stdout}\n${run.stderr}`, /PRIVATE_FAILURE/);
   } finally {
     await stop(run.child);
@@ -129,12 +146,17 @@ test("keeps one retry chain while lease IDs change", async () => {
     const second = JSON.parse(lines[1].slice(lines[1].indexOf("{")));
     assert.equal(first.error, "error");
     assert.equal(second.error, "error");
+    assert.equal(first.reason, "head-changed");
+    assert.equal(second.reason, "head-changed");
     assert.equal(first.chainId, second.chainId);
     assert.notEqual(first.leaseId, second.leaseId);
     assert.equal(first.attempt, 1);
     assert.equal(second.attempt, 2);
     assert.equal(first.retryCount, 1);
     assert.equal(second.retryCount, 2);
+    assert.equal(first.retryWaitMs, 0);
+    assert.ok(second.retryWaitMs >= 0);
+    assert.ok(second.wallMs >= 0);
     assert.ok(Buffer.byteLength(`${lines[0]}\n`, "utf8") < 4_096);
     assert.ok(Buffer.byteLength(`${lines[1]}\n`, "utf8") < 4_096);
     assert.doesNotMatch(`${lines[0]}\n${lines[1]}`, /PRIVATE_FAILURE/);
@@ -143,3 +165,43 @@ test("keeps one retry chain while lease IDs change", async () => {
     rmSync(fixtureData.root, { recursive: true, force: true });
   }
 });
+
+test("classifies SQLite busy failures without exposing the raw message", async () => {
+  const fixtureData = fixture(true, "busy");
+  const run = runFixture(fixtureData);
+  try {
+    await waitFor(run, () => run.stderr.includes("首页后台计算失败:"));
+    const line = run.stderr.split("\n").find(value => value.includes("首页后台计算失败:"));
+    const payload = JSON.parse(line.slice(line.indexOf("{") ));
+    assert.equal(payload.error, "error");
+    assert.equal(payload.reason, "database-busy");
+    assert.equal(payload.step, "stage");
+    assert.doesNotMatch(`${run.stdout}\n${run.stderr}`, /database is locked|PRIVATE_FAILURE/);
+  } finally {
+    await stop(run.child);
+    rmSync(fixtureData.root, { recursive: true, force: true });
+  }
+});
+
+for (const [mode, reason, step] of [
+  ["settle", "settle", "settle"],
+  ["lease", "lease-expired", "publish"],
+  ["heartbeat", "heartbeat-rejected", "child-signal"],
+]) {
+  test("distinguishes " + reason + " without exposing the exception", async () => {
+    const data = fixture(true, mode);
+    const run = runFixture(data);
+    try {
+      await waitFor(run, () => run.stderr.includes("首页后台计算失败:"));
+      const line = run.stderr.split("\n").find(value => value.includes("首页后台计算失败:"));
+      const payload = JSON.parse(line.slice(line.indexOf("{")));
+      assert.equal(payload.reason, reason);
+      assert.equal(payload.step, step);
+      assert.equal(payload.error, "error");
+      assert.doesNotMatch(run.stderr, /publication lease expired|PRIVATE_FAILURE/);
+    } finally {
+      await stop(run.child);
+      rmSync(data.root, { recursive: true, force: true });
+    }
+  });
+}

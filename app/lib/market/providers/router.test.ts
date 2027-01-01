@@ -172,4 +172,75 @@ describe("intraday provider router", () => {
     expect(result.provider).toBe("baidu");
     expect(result.candles).toHaveLength(2);
   });
+
+  it.each([
+    {
+      label: "winter",
+      startTime: "2026-12-29T04:30:00.000Z",
+      endTime: "2026-12-29T14:30:00.000Z",
+      eastmoneyLocal: "2026-12-28 23:30:00",
+      sinaEnd: "2026-12-29 10:30:00",
+      expectedTimestamp: "2026-12-29T14:30:00.000Z",
+    },
+    {
+      label: "summer",
+      startTime: "2026-06-29T04:30:00.000Z",
+      endTime: "2026-06-29T13:30:00.000Z",
+      eastmoneyLocal: "2026-06-29 00:30:00",
+      sinaEnd: "2026-06-29 10:30:00",
+      expectedTimestamp: "2026-06-29T13:30:00.000Z",
+    },
+  ])("rejects out-of-session Eastmoney US 1h data in $label", async ({
+    startTime,
+    endTime,
+    eastmoneyLocal,
+    sinaEnd,
+    expectedTimestamp,
+  }) => {
+    const hosts: string[] = [];
+    const result = await createProviderRouter(async (input) => {
+      const url = new URL(String(input));
+      hosts.push(url.host);
+      if (url.host === "ifzq.gtimg.cn") {
+        throw new Error("Tencent unavailable");
+      }
+      if (url.host.includes("eastmoney.com")) {
+        return Response.json({
+          data: {
+            code: "SNDK",
+            klines: [`${eastmoneyLocal},100,101,102,99,100`],
+          },
+        });
+      }
+      if (url.host === "stock.finance.sina.com.cn") {
+        return Response.json([{
+          d: sinaEnd,
+          o: "100",
+          h: "101",
+          l: "99",
+          c: "100.5",
+          v: "100",
+        }]);
+      }
+      throw new Error("later providers should not be requested");
+    }).fetchIntraday({
+      instrumentId: "US:SNDK",
+      symbol: "SNDK",
+      market: "US",
+      interval: "1h",
+      startTime,
+      endTime,
+    });
+
+    expect(hosts).toEqual([
+      "ifzq.gtimg.cn",
+      "63.push2his.eastmoney.com",
+      "stock.finance.sina.com.cn",
+    ]);
+    expect(result).toMatchObject({
+      provider: "sina",
+      interval: "1h",
+      candles: [expect.objectContaining({ timestamp: expectedTimestamp })],
+    });
+  });
 });

@@ -9,8 +9,14 @@ import {
   readTigerOpenApiConfig,
   type TigerOpenApiConfig,
 } from "../tiger-config";
+import { expectedTradingDates } from "../calendar";
+import { marketSessionClose } from "../sync-range";
+import { marketTimeZone } from "../trading-date";
 import { EastmoneyProvider } from "./eastmoney";
-import { MarketDataProviderError } from "./errors";
+import {
+  MarketDataProviderError,
+  utcIsoToMarketLocal,
+} from "./errors";
 import { BaiduProvider } from "./baidu";
 import { SinaUsProvider } from "./sina-us";
 import { TencentProvider } from "./tencent";
@@ -94,6 +100,49 @@ function likelySparseHourlyResult(
   }
   const spanDays = (end - start) / (24 * 60 * 60 * 1000);
   return spanDays >= 3 && result.candles.length < Math.ceil(spanDays * 2);
+}
+
+const US_HOURLY_SESSION_START_MINUTE = 9 * 60 + 30;
+
+function isUsHourlySessionStart(timestamp: string) {
+  let local: string;
+  try {
+    if (!timestamp.endsWith(":00.000Z")) return false;
+    local = utcIsoToMarketLocal(timestamp, marketTimeZone("US"));
+    const date = local.slice(0, 10);
+    if (expectedTradingDates("US", date, date).length === 0) return false;
+    const close = marketSessionClose("US", date).time;
+    const closeMinute = Number(close.slice(0, 2)) * 60 + Number(close.slice(3, 5));
+    const minute = Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16));
+    return (
+      minute >= US_HOURLY_SESSION_START_MINUTE &&
+      minute < closeMinute &&
+      (minute - US_HOURLY_SESSION_START_MINUTE) % 60 === 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+function rejectMisalignedEastmoneyUSHourly(
+  provider: MarketDataProvider,
+  request: IntradayCandleRequest,
+  result: IntradayProviderResult,
+) {
+  if (
+    provider.id !== "eastmoney" ||
+    request.market !== "US" ||
+    request.interval !== "1h"
+  ) {
+    return result;
+  }
+  if (result.candles.some((candle) => !isUsHourlySessionStart(candle.timestamp))) {
+    throw new MarketDataProviderError(
+      "invalid-response",
+      "东方财富美股小时线包含常规交易时段外的时间点",
+    );
+  }
+  return result;
 }
 
 export async function fetchWithProviderFallback<
@@ -268,8 +317,12 @@ export function createProviderRouter(
           : providers,
         request,
         fetcher,
-        (provider, nextRequest, boundedFetch, attempt) =>
-          provider.fetchIntraday(nextRequest, boundedFetch, attempt),
+        async (provider, nextRequest, boundedFetch, attempt) =>
+          rejectMisalignedEastmoneyUSHourly(
+            provider,
+            nextRequest,
+            await provider.fetchIntraday(nextRequest, boundedFetch, attempt),
+          ),
         options.signal,
         (result, nextRequest) =>
           likelySparseHourlyResult(nextRequest, result),

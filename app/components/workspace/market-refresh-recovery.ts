@@ -37,6 +37,7 @@ export type MarketRecoveryJobIdentity = {
     message?: string;
     errorCode?: string;
     errorMessage?: string;
+    archive?: MarketDataJob["intervals"][number]["archive"];
   }>;
 };
 
@@ -88,6 +89,7 @@ function jobIdentity(job: MarketDataJob): MarketRecoveryJobIdentity {
       ...(interval.message === undefined ? {} : { message: interval.message }),
       ...(interval.error?.code === undefined ? {} : { errorCode: interval.error.code }),
       ...(interval.error?.message === undefined ? {} : { errorMessage: interval.error.message }),
+      ...(interval.archive === undefined ? {} : { archive: interval.archive }),
     })),
   };
 }

@@ -1,4 +1,5 @@
 import type {
+  CoverageSegment,
   DailyCandleRequest,
   DailyCandleRecord,
   MarketDataProviderId,
@@ -24,6 +25,7 @@ import type { MarketDataSyncStatus } from "./sync-status";
 import { canonicalInstrumentId } from "../instruments/display-name";
 import type { MarketDataRepository } from "../storage/market-data-repository";
 import type { SessionExclusion } from "./verified-nontrading";
+import { isArchivedGap } from "./archived-gap";
 
 export type SyncMarketDataOptions = {
   instrumentId: string;
@@ -219,6 +221,18 @@ function hasCoverageFailureInRange(
       segment.reason !== undefined &&
       segment.reason !== "provider-latest-available",
   );
+}
+
+function isArchivedDailySegment(segment: CoverageSegment) {
+  if (
+    segment.status !== "partial" ||
+    segment.startDate !== segment.endDate ||
+    segment.missingTradingDates.length !== 1 ||
+    segment.missingTradingDates[0] !== segment.startDate ||
+    !isArchivedGap(segment.archive) ||
+    segment.archive.keys.length !== 1
+  ) return false;
+  return segment.archive.keys[0] === segment.startDate;
 }
 
 export function retainCoveragePart(
@@ -500,6 +514,7 @@ export async function syncMarketData({
     undefined,
   );
   const planningCoverage = coverage.filter((segment) => {
+    if (isArchivedDailySegment(segment)) return true;
     if (segment.status !== "partial") return true;
     const reason = segment.reason ?? "";
     // A source or response failure never proves that this date range is
@@ -550,7 +565,12 @@ export async function syncMarketData({
       if (!(error instanceof CalendarOutOfRangeError)) throw error;
     }
   }
-  const gaps = planCoverageGaps(required, planningCoverage, {
+  const planningCoverageWithArchives = planningCoverage.map((segment) =>
+    isArchivedDailySegment(segment)
+      ? { ...segment, status: "complete" as const, missingTradingDates: [] }
+      : segment,
+  );
+  const gaps = planCoverageGaps(required, planningCoverageWithArchives, {
     retryLatestAvailable: true,
     ...(retryUnavailable
       ? { mergeAcrossNonTradingDates: nonTradingDateBridge(market, required, excludeSession) }

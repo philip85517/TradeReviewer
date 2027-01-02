@@ -120,6 +120,29 @@ describe("market data jobs", () => {
       ),
     ).toMatchObject({ version: 2 });
   });
+
+  it("round-trips a reviewed archive on an interval job", () => {
+    const archive = {
+      category: "intraday-unavailable" as const,
+      reason: "目标时段没有可信分时记录",
+      reviewedAt: "2027-01-02T00:00:00.000Z",
+      keys: ["2022-05-24T09:00:00.000Z"],
+    };
+    saveMarketDataJob({
+      instrumentId: "US:VGFC",
+      symbol: "VGFC",
+      market: "US",
+      requestedAt: "2027-01-02T00:00:00.000Z",
+      status: "partial",
+      intervals: [{ interval: "1h", status: "partial", archive }],
+    });
+
+    expect(loadMarketDataJobs()[0]?.intervals[0]).toMatchObject({
+      interval: "1h",
+      status: "partial",
+      archive,
+    });
+  });
 });
 
 describe("recoverStaleMarketDataJob", () => {

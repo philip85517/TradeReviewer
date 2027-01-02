@@ -25,6 +25,7 @@ import { refreshInstrumentMetadata } from "../../lib/instruments/resolve-service
 import { localizedInstrumentOverlay } from "../../lib/reviews/instrument-display-overlay";
 import { buildIntradaySyncRanges } from "../../lib/market/intraday-sync-ranges";
 import { displayMarketDataStatus, type MarketDataSyncStatus } from "../../lib/market/sync-status";
+import { isArchivedGap, type ArchivedGap } from "../../lib/market/archived-gap";
 import { buildInstrumentTradeSummaries } from "../../lib/trades/instruments";
 import { resolveHistoricalInstrumentIdentity } from "../../lib/instruments/historical-instrument-identity";
 import { type HomeMarketReadScheduler } from "../../lib/market/home-market-read-scheduler";
@@ -41,6 +42,37 @@ import {
 } from "./market-refresh-recovery";
 
 const EMPTY_MARKET_DATA_REFRESH: GlobalMarketRefreshState = EMPTY_GLOBAL_MARKET_REFRESH;
+
+/**
+ * Turn the reviewed partial coverage records into the durable interval hint.
+ * Archive metadata is intentionally merged only when all records agree on
+ * category/reason/review time; a conflicting review must not silently make a
+ * different gap look permanently resolved.
+ */
+function archivedGapFromCoverage<T extends { status: string; archive?: ArchivedGap }>(
+  coverage: ReadonlyArray<T>,
+  isRelevant: (segment: T) => boolean = () => true,
+  isRelevantKey: (key: string) => boolean = () => true,
+): ArchivedGap | undefined {
+  const archives = coverage
+    .filter((segment) => isRelevant(segment) && segment.status === "partial" && isArchivedGap(segment.archive))
+    .map((segment) => {
+      const archive = segment.archive!;
+      return { ...archive, keys: archive.keys.filter(isRelevantKey) };
+    })
+    .filter((archive) => archive.keys.length > 0);
+  if (archives.length === 0) return undefined;
+  const first = archives[0]!;
+  if (archives.some((archive) =>
+    archive.category !== first.category ||
+    archive.reason !== first.reason ||
+    archive.reviewedAt !== first.reviewedAt
+  )) return undefined;
+  return {
+    ...first,
+    keys: [...new Set(archives.flatMap((archive) => archive.keys))].sort(),
+  };
+}
 
 export type ActiveMarketRefreshRun = {
   key: string;
@@ -471,11 +503,6 @@ export function useMarketRefreshController({
           });
           const marketDataSymbol =
             historicalIdentity?.marketDataSymbol ?? instrument.symbol;
-          const ranges = marketRanges(summary);
-          const summaryEpisodes = sortedEpisodes(summary);
-          const intradayRanges = market
-            ? buildIntradaySyncRanges(summaryEpisodes, market)
-            : [];
           const requestedAt = new Date().toISOString();
           try {
             await storageClient.putMarketDataJob({
@@ -502,6 +529,30 @@ export function useMarketRefreshController({
               dailyStatus: "storage-error",
               dailyMessage: "无法记录本地行情更新状态",
             };
+          }
+          let ranges: ReturnType<typeof marketRanges> | undefined;
+          let summaryEpisodes: ReturnType<typeof sortedEpisodes> = [];
+          let intradayRanges: ReturnType<typeof buildIntradaySyncRanges> = [];
+          let preparationFailure: ReturnType<typeof marketReadFailure> | undefined;
+          try {
+            // Range planning and its dependent episode/session preparation are
+            // synchronous. Preserve explicit cancellation and record only
+            // genuine preparation failures below.
+            if (cancellation.signal.aborted) {
+              throw cancellation.signal.reason ?? new DOMException("行情更新已取消", "AbortError");
+            }
+            ranges = marketRanges(summary);
+            summaryEpisodes = sortedEpisodes(summary);
+            intradayRanges = market
+              ? buildIntradaySyncRanges(summaryEpisodes, market)
+              : [];
+          } catch (error) {
+            if (cancellation.signal.aborted || isAbortError(error)) throw error;
+            preparationFailure = marketReadFailure(
+              error,
+              "range-preparation-error",
+              "无法计算行情更新范围",
+            );
           }
           let metadataPersistenceFailed = false;
           let noEligibleHourly = false;
@@ -538,8 +589,10 @@ export function useMarketRefreshController({
               return current.map((item, itemIndex) => itemIndex === index ? next : item);
             });
           };
-          const metadataRefresh = historicalIdentity
-            ? persistInstrumentName(historicalIdentity.displayName)
+          const metadataRefresh = preparationFailure || !ranges
+            ? Promise.resolve()
+            : historicalIdentity
+              ? persistInstrumentName(historicalIdentity.displayName)
               : options.refreshMetadata && market
               ? (() => {
                   const existingRefresh = metadataRefreshes.current[instrumentId];
@@ -585,7 +638,24 @@ export function useMarketRefreshController({
           let next = { ...cached };
           let dailySaved = false;
           let dailyReturnedBeforeCoverageFailure = false;
-          if (!market) {
+          if (preparationFailure || !ranges) {
+            const failure = preparationFailure ?? {
+              code: "range-preparation-error",
+              message: "无法计算行情更新范围",
+            };
+            const preparationMessage = `行情更新准备失败：${failure.message}；可重试`;
+            next = {
+              ...next,
+              dailyStatus: "error",
+              dailyMessage: preparationMessage,
+              dailyError: failure,
+              ...(includeIntraday ? {
+                intradayStatus: "error" as const,
+                intradayMessage: preparationMessage,
+                intradayError: failure,
+              } : {}),
+            };
+          } else if (!market) {
             next = {
               ...next,
               dailyStatus: "source-unavailable",
@@ -690,22 +760,39 @@ export function useMarketRefreshController({
           ) {
             throw new DOMException("行情更新已被较新的请求取代", "AbortError");
           }
-          let overallStatus = displayMarketDataStatus(
-            next.dailyStatus,
-            next.intradayStatus,
-            {
-              hasDailyData: Boolean(next.daily.length),
-              hasIntradayData: Boolean(
-                next.intraday.length,
-              ),
-              // A deliberate no-eligible-hours result is complete at the
-              // instrument aggregate level when daily data is complete; the
-              // interval itself remains not-requested with its reason.
-              intradayJobStatus: noEligibleHourly
-                ? "complete"
-                : undefined,
-            },
-          );
+          let overallStatus: MarketDataSyncStatus = preparationFailure || !ranges
+            ? "error"
+            : displayMarketDataStatus(
+                next.dailyStatus,
+                next.intradayStatus,
+                {
+                  hasDailyData: Boolean(next.daily.length),
+                  hasIntradayData: Boolean(
+                    next.intraday.length,
+                  ),
+                  // A deliberate no-eligible-hours result is complete at the
+                  // instrument aggregate level when daily data is complete;
+                  // the interval itself remains not-requested with its reason.
+                  intradayJobStatus: noEligibleHourly
+                    ? "complete"
+                    : undefined,
+                },
+              );
+          const dailyRange = ranges?.daily;
+          const dailyArchive = dailyRange
+            ? archivedGapFromCoverage<typeof next.dailyCoverage[number]>(next.dailyCoverage, (segment) =>
+                segment.endDate >= dailyRange.startDate &&
+                segment.startDate <= dailyRange.endDate,
+              (key) => key >= dailyRange.startDate && key <= dailyRange.endDate)
+            : undefined;
+          const hourlyArchive = intradayRanges.length > 0
+            ? archivedGapFromCoverage<typeof next.intradayCoverage[number]>(next.intradayCoverage, (segment) =>
+                intradayRanges.some((range) =>
+                  segment.requestedEnd >= range.startTime &&
+                  segment.requestedStart <= range.endTime),
+                (key) => intradayRanges.some((range) =>
+                  key >= range.startTime && key <= range.endTime))
+            : undefined;
           const completedJob: MarketDataJob = {
             instrumentId,
             symbol: instrument.symbol,
@@ -723,14 +810,18 @@ export function useMarketRefreshController({
                 interval: "1D",
                 status: next.dailyStatus,
                 message: next.dailyMessage,
-                coverageStart: ranges.daily.startDate,
-                coverageEnd: ranges.daily.endDate,
+                ...(dailyArchive ? { archive: dailyArchive } : {}),
+                ...(ranges ? {
+                  coverageStart: ranges.daily.startDate,
+                  coverageEnd: ranges.daily.endDate,
+                } : {}),
                 ...(next.dailyError ? { error: next.dailyError } : {}),
               },
               {
                 interval: "1h",
                 status: next.intradayStatus,
                 message: next.intradayMessage,
+                ...(hourlyArchive ? { archive: hourlyArchive } : {}),
                 ...(noEligibleHourly ? { reason: "no-eligible-hours" as const } : {}),
                 ...(intradayRanges[0]
                   ? {

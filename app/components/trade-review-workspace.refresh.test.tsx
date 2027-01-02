@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import type { DemoReplayFrame } from "../lib/demo/replay-frame";
 import type { MarketDataJob } from "../lib/storage/market-data-jobs";
-import { saveMarketDataJob } from "../lib/storage/market-data-jobs";
+import { loadMarketDataJobs, saveMarketDataJob } from "../lib/storage/market-data-jobs";
 import type { SqliteHttpClient } from "../lib/storage/sqlite-http-client";
 import { saveImportedExecutions } from "../lib/storage/import-library";
 import type { TradeExecution } from "../lib/trades/types";
@@ -123,6 +123,23 @@ function refreshExecutionFor(symbol: string): TradeExecution {
       symbol,
       name: `刷新测试 ${symbol}`,
     },
+  };
+}
+
+function calendarBoundaryExecution(): TradeExecution {
+  const base = refreshExecution();
+  return {
+    ...base,
+    id: "refresh-calendar-boundary",
+    instrument: {
+      ...base.instrument,
+      id: "CN-SH:600111",
+      symbol: "600111",
+      name: "跨年日历测试标的",
+      market: "CN-SH",
+      currency: "CNY",
+    },
+    executedAt: "2026-12-29T01:30:00.000Z",
   };
 }
 
@@ -608,6 +625,70 @@ describe("TradeReviewWorkspace global refresh seam", () => {
     expect(within(refreshedDetails).getByRole("region", { name: "1h 行情详情" })).toBeVisible();
     expect(within(refreshedDetails).queryByRole("region", { name: "15m 行情详情" })).not.toBeInTheDocument();
     expect(screen.queryByText("待重试 0 个标的")).not.toBeInTheDocument();
+  });
+
+  it("persists a range-preparation failure and retries successfully after the calendar boundary is available", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2028-01-03T12:00:00.000Z"));
+      saveImportedExecutions([calendarBoundaryExecution()]);
+      refreshMocks.daily.mockResolvedValue({
+        source: "network" as const,
+        status: "complete" as const,
+        candles: [],
+        requestedRanges: [],
+      });
+      refreshMocks.intraday.mockResolvedValue({
+        source: "network" as const,
+        status: "complete" as const,
+        candles: [],
+        coverage: [],
+        requestedRanges: [],
+      });
+
+      render(
+        <TradeReviewWorkspace
+          formalSimulationEntry
+          homeLibraryEntry={openLiveWorkspaceEntry()}
+          initialFrame={initialFrame}
+          showDemo={false}
+          storageClient={createLegacySqliteClient()}
+        />,
+      );
+
+      const user = await openDataManagement();
+      await user.click(await screen.findByRole("button", { name: "更新全部数据" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "更新全部数据" })).toBeEnabled(),
+      );
+      expect(refreshMocks.daily).not.toHaveBeenCalled();
+      expect(refreshMocks.intraday).not.toHaveBeenCalled();
+      const failed = loadMarketDataJobs().find((job) => job.instrumentId === "CN-SH:600111");
+      expect(failed).toMatchObject({
+        status: "error",
+        error: {
+          code: "calendar-out-of-range",
+        },
+        intervals: expect.arrayContaining([
+          expect.objectContaining({ interval: "1D", status: "error" }),
+        ]),
+      });
+      expect(failed?.requestedAt).toBe("2028-01-03T12:00:00.000Z");
+      expect(screen.getByLabelText("更新失败 1 个标的")).toBeVisible();
+      await user.click(screen.getByText("查看重试明细"));
+      expect(screen.getAllByText(/CN-SH:600111/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/交易日历仅覆盖/)[0]).toBeVisible();
+
+      vi.setSystemTime(new Date("2027-12-30T12:00:00.000Z"));
+      await user.click(screen.getByRole("button", { name: "重试全部 1 只" }));
+      await waitFor(() => expect(refreshMocks.daily).toHaveBeenCalledOnce());
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "更新全部数据" })).toBeEnabled(),
+      );
+      expect(loadMarketDataJobs().find((job) => job.instrumentId === "CN-SH:600111")?.status).toBe("complete");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refreshes the global failure summary and details after a single hard failure", async () => {

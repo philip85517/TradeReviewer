@@ -10,6 +10,11 @@ import {
 } from "lucide-react";
 
 import {
+  ARCHIVE_LABELS,
+  isArchivedGap,
+  type ArchivedGap,
+} from "../lib/market/archived-gap";
+import {
   summarizeGlobalMarketRefresh,
   type GlobalMarketRefreshFailureDetail,
   type GlobalMarketRefreshPartialDetail,
@@ -275,9 +280,17 @@ function overlapDetails(
   },
 ) {
   if (!comparison || (comparison.retryOnly.length === 0 && comparison.partialOnly.length === 0)) return null;
+  const partialOnlyArchived = comparison.partialOnly.filter(instrumentId => isArchivedOnlyDetail(
+    counts.partialDetails.find(item => item.instrumentId === instrumentId),
+  ));
   const partialPeriods = [...new Set(comparison.partialOnly.flatMap(instrumentId => (
     counts.partialDetails.find(item => item.instrumentId === instrumentId)?.intervals.map(interval => intervalLabel(interval.interval)) ?? []
   )))].join("、") || "相关周期";
+  const partialOnlyNote = partialOnlyArchived.length === comparison.partialOnly.length
+    ? "这些缺口已归档，后续行情更新自动跳过，不进入重试队列。"
+    : partialOnlyArchived.length > 0
+      ? `其中已归档 ${partialOnlyArchived.length} 只，后续行情更新自动跳过，不进入重试队列。其余缺口可能不连续，待来源补齐后用“更新全部”重新检查。`
+      : `这组的${partialPeriods}可能不连续，待来源补齐后用“更新全部”重新检查。`;
   return (
     <details className={styles.identityDetails}>
       <summary>{workspace ? "查看两组差异" : "查看各自独有标的（完整标识）"}</summary>
@@ -300,13 +313,15 @@ function overlapDetails(
             <strong>部分可用独有（{comparison.partialOnly.length}）</strong>
             <p className={styles.identityNote}>
               共 {counts.partial} 只部分可用；本组 {comparison.partialOnly.length} 只不在待重试 {counts.retryable} 只范围。
-              这组的{partialPeriods}可能不连续，待来源补齐后用“更新全部”重新检查。
+              {partialOnlyNote}
             </p>
             <ul className={styles.identityItems}>
               {comparison.partialOnly.map(instrumentId => {
                 const detail = counts.partialDetails.find(item => item.instrumentId === instrumentId);
                 const evidence = detail?.intervals
-                  .map(item => `${intervalLabel(item.interval)} · ${item.reason.replace(/^\s*[^：:]+[：:]\s*/, "")}`)
+                  .map(item => isArchivedGap(item.archive)
+                    ? `${intervalLabel(item.interval)} · ${ARCHIVE_LABELS[item.archive.category]}（${item.archive.keys.length} 个缺口）`
+                    : `${intervalLabel(item.interval)} · ${item.reason.replace(/^\s*[^：:]+[：:]\s*/, "")}`)
                   .join("；");
                 return (
                   <li key={instrumentId}>
@@ -339,6 +354,106 @@ function failureSummary(detail: GlobalMarketRefreshFailureDetail) {
         </span>
       ))}
     </>
+  );
+}
+
+type ArchivedGapEntry = {
+  instrumentId: string;
+  symbol: string;
+  market: string;
+  interval: GlobalMarketRefreshPartialDetail["intervals"][number]["interval"];
+  gap: ArchivedGap;
+};
+
+function archivedGapEntries(details: GlobalMarketRefreshPartialDetail[]): ArchivedGapEntry[] {
+  return details.flatMap(({ instrumentId, symbol, market, intervals }) =>
+    intervals.flatMap(({ interval, archive }) =>
+      isArchivedGap(archive) ? [{ instrumentId, symbol, market, interval, gap: archive }] : [],
+    ),
+  );
+}
+
+function isArchivedOnlyDetail(detail: GlobalMarketRefreshPartialDetail | undefined) {
+  return !!detail?.intervals.length && detail.intervals.every(item => isArchivedGap(item.archive));
+}
+
+function archivedKeySummary(gap: ArchivedGap, market: string) {
+  const keys = [...gap.keys].sort();
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+  const daily = keys.every(key => /^\d{4}-\d{2}-\d{2}$/.test(key));
+  if (daily) {
+    const range = keys.length <= 5
+      ? keys.join("、")
+      : first === last ? first : `${first} 至 ${last}`;
+    return `交易日 ${range}`;
+  }
+  const timeZone = market === "US" ? "America/New_York" : "UTC";
+  const zoneLabel = market === "US" ? "美东时间" : "UTC";
+  const display = (key: string) => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(key));
+    const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value ?? "";
+    return `${value("year")}-${value("month")}-${value("day")} ${value("hour")}:${value("minute")} ${zoneLabel}`;
+  };
+  const range = first === last ? display(first) : `${display(first)} 至 ${display(last)}`;
+  const dayFormatter = new Intl.DateTimeFormat("en-CA", { timeZone });
+  const days = new Set(keys.map(key => dayFormatter.format(new Date(key)))).size;
+  return `时段 ${range} · ${days} 天`;
+}
+
+function ArchivedGapDetails({ entries }: { entries: ArchivedGapEntry[] }) {
+  if (entries.length === 0) return null;
+  const symbols = new Set(entries.map(entry => entry.instrumentId));
+  const keyCount = entries.reduce((count, entry) => count + entry.gap.keys.length, 0);
+  const groups = Object.keys(ARCHIVE_LABELS).flatMap(category => {
+    const group = entries.filter(entry => entry.gap.category === category);
+    return group.length ? [{ category: category as keyof typeof ARCHIVE_LABELS, entries: group }] : [];
+  });
+
+  return (
+    <details className={styles.archiveDetails} aria-label="已归档行情缺口">
+      <summary>
+        <span className={styles.taskName}>已归档 {symbols.size} 只 · {keyCount} 个缺口，更新时跳过</span>
+        <span className={styles.entryAction}>
+          <span className={styles.archiveOpenAction}>查看已归档缺口</span>
+          <span className={styles.archiveCloseAction}>收起</span>
+        </span>
+      </summary>
+      <p className={styles.archiveHint}>
+        后续行情更新将跳过这些已归档缺口。同一标的出现的新缺口仍会正常检查。
+      </p>
+      <div className={styles.archiveGroups}>
+        {groups.map(group => (
+          <section key={group.category} className={styles.archiveGroup} aria-labelledby={`archive-${group.category}`}>
+            <h4 id={`archive-${group.category}`}>{ARCHIVE_LABELS[group.category]} <small>（{group.entries.reduce((count, entry) => count + entry.gap.keys.length, 0)} 个缺口）</small></h4>
+            <ul className={styles.archiveItems}>
+              {group.entries.map(entry => (
+                <li key={`${entry.instrumentId}:${entry.interval}:${entry.gap.reviewedAt}`}>
+                  <div className={styles.archiveInstrument}>
+                    <strong>{entry.symbol}</strong>
+                    {entry.market && <span> · {entry.market}</span>}
+                    {entry.instrumentId !== `${entry.market}:${entry.symbol}` && <small>{entry.instrumentId}</small>}
+                  </div>
+                  <div className={styles.archiveMeta}>
+                    <span>{intervalLabel(entry.interval)}</span>
+                    <span>{entry.gap.keys.length} 个缺口 · {archivedKeySummary(entry.gap, entry.market)}</span>
+                  </div>
+                  <p>{entry.gap.reason}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -1048,6 +1163,7 @@ export function GlobalMarketRefresh({
   const retryableIds = completeInstrumentIds(state.retryableInstrumentIds, summary.retryable);
   const partialIds = completeInstrumentIds(state.partialInstrumentIds, summary.partial);
   const partialDetails = state.partialDetails ?? [];
+  const archiveEntries = archivedGapEntries(partialDetails);
   const retryableCount = summary.retryable;
   const scopedRun = state.running && summary.total !== instrumentCount;
   const runningLabel = scopedRun ? "正在更新行情" : "正在更新全部行情";
@@ -1070,13 +1186,25 @@ export function GlobalMarketRefresh({
   ));
   const identityComparison = compareInstrumentSets(retryableIds, partialIds);
   const hasPartialIdentity = summary.partial > 0 && Boolean(partialIds);
-  const retryPurpose = identityComparison && summary.partial > 0
+  const allPartialGapsArchived = Boolean(
+    summary.retryable === 0 &&
+    partialIds &&
+    partialIds.length === summary.partial &&
+    partialIds.length > 0 &&
+    partialIds.every(instrumentId => isArchivedOnlyDetail(
+      partialDetails.find(detail => detail.instrumentId === instrumentId),
+    )),
+  );
+  const retryPurposeBase = identityComparison && summary.partial > 0
     ? identityComparison.overlap > 0
       ? `其中 ${identityComparison.overlap} 只行情部分可用，可查看受影响的周期与原因`
       : `待重试 ${retryableCount} 只与部分可用名单没有相同标的，可查看受影响的周期与原因`
     : identityComparison
       ? "待重试标的可查看受影响的周期与原因"
       : "名单未完整核对，可查看受影响的周期与原因";
+  const retryPurpose = archiveEntries.length > 0
+    ? `${retryPurposeBase}，已归档缺口不会重试`
+    : retryPurposeBase;
 
   // A cancelled run can still be showing a local snapshot. Keep its filters
   // and selection mounted, but separate it from the authoritative recovery list.
@@ -1405,6 +1533,7 @@ export function GlobalMarketRefresh({
             </div>
           </div>
         )}
+        {!state.running && <ArchivedGapDetails entries={archiveEntries} />}
         <div
           className={`${styles.statusArea} ${!state.running ? styles.idleStatusArea : ""}`}
           aria-live="polite"
@@ -1457,11 +1586,13 @@ export function GlobalMarketRefresh({
                             : ""}
                         </>
                       ) : (
-                        <>部分可用 {summary.partial} 只，当前待重试名单为 0 只；以下名单仅说明已保存的部分可用状态。</>
+                        allPartialGapsArchived
+                          ? <>当前待重试 0 只。</>
+                          : <>部分可用 {summary.partial} 只，当前待重试名单为 0 只，以下名单仅说明已保存的部分可用状态。</>
                       )}</>
                     )}
                   </p>
-                  {(retryableCount > 0 || hasPartialIdentity) && overlapDetails(identityComparison, Boolean(recovery), {
+                  {(retryableCount > 0 || hasPartialIdentity) && !allPartialGapsArchived && overlapDetails(identityComparison, Boolean(recovery), {
                     partial: summary.partial,
                     retryable: retryableCount,
                     partialDetails,

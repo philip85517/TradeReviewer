@@ -5,6 +5,14 @@ import {
   summarizeGlobalMarketRefresh,
   summarizePersistedMarketDataJobs,
 } from "./refresh-summary";
+import { archiveMessage, type ArchivedGap } from "./archived-gap";
+
+const archivedGap: ArchivedGap = {
+  category: "delisted-symbol",
+  reason: "原证券代码已退市，未找到可信历史行情源",
+  reviewedAt: "2027-01-02T00:00:00.000Z",
+  keys: ["2016-08-08", "2016-08-09"],
+};
 
 describe("global market refresh summary", () => {
   it("keeps retryable items separate from mutually exclusive result categories", () => {
@@ -324,5 +332,65 @@ describe("global market refresh summary", () => {
     });
     expect(summary.partialInstrumentIds).toEqual([]);
     expect(summary.retryableInstrumentIds).toEqual([]);
+  });
+
+  it("keeps an archived-only partial visible without retry or failure error", () => {
+    const summary = summarizePersistedMarketDataJobs([{
+      instrumentId: "US:ARCHIVED",
+      symbol: "ARCHIVED",
+      market: "US",
+      requestedAt: "2027-01-02T00:00:00.000Z",
+      status: "partial",
+      intervals: [{
+        interval: "1D",
+        status: "partial",
+        archive: archivedGap,
+      }],
+    }]);
+
+    expect(summary).toMatchObject({
+      partial: 1,
+      failed: 0,
+      retryable: 0,
+      partialInstrumentIds: ["US:ARCHIVED"],
+      retryableInstrumentIds: [],
+      failureDetails: [],
+      partialDetails: [{
+        instrumentId: "US:ARCHIVED",
+        intervals: [{
+          interval: "1D",
+          archive: archivedGap,
+          reason: archiveMessage(archivedGap),
+        }],
+      }],
+    });
+  });
+
+  it("retains an archive hint while retrying another failing interval", () => {
+    const summary = summarizePersistedMarketDataJobs([{
+      instrumentId: "US:MIXED-ARCHIVE",
+      symbol: "MIXED-ARCHIVE",
+      market: "US",
+      requestedAt: "2027-01-02T00:00:00.000Z",
+      status: "partial",
+      intervals: [
+        { interval: "1D", status: "partial", archive: archivedGap },
+        {
+          interval: "1h",
+          status: "source-unavailable",
+          message: "小时线暂不可用",
+        },
+      ],
+    }]);
+
+    expect(summary.retryableInstrumentIds).toEqual(["US:MIXED-ARCHIVE"]);
+    expect(summary.partialDetails[0]?.intervals[0]).toMatchObject({
+      interval: "1D",
+      archive: archivedGap,
+      reason: archiveMessage(archivedGap),
+    });
+    expect(summary.failureDetails[0]?.intervals).toEqual([
+      expect.objectContaining({ interval: "1h", reason: "小时线暂不可用" }),
+    ]);
   });
 });

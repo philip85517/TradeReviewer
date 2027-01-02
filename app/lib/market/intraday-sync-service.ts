@@ -22,6 +22,7 @@ import { canonicalInstrumentId } from "../instruments/display-name";
 import type { MarketDataRepository } from "../storage/market-data-repository";
 import { mergeIntradayTimeRanges } from "./intraday-sync-ranges";
 import { marketSessionClose } from "./sync-range";
+import { isArchivedGap } from "./archived-gap";
 import type {
   MarketDataFailedRange,
   MarketDataSyncErrorDetail,
@@ -159,6 +160,27 @@ function failedCoverageSegment(
   };
 }
 
+function isArchivedIntradaySegment(
+  segment: IntervalCoverageSegment,
+  market: SupportedMarket,
+  interval: NativeIntradayInterval,
+) {
+  if (segment.status !== "partial" || !isArchivedGap(segment.archive)) {
+    return false;
+  }
+  const expected = expectedIntradayTimestamps(
+    {
+      startTime: segment.requestedStart,
+      endTime: segment.requestedEnd,
+    },
+    market,
+    interval,
+  );
+  return expected !== undefined &&
+    expected.length === segment.archive.keys.length &&
+    expected.every((timestamp) => segment.archive!.keys.includes(timestamp));
+}
+
 function shiftTime(timestamp: string, milliseconds: number) {
   return new Date(new Date(timestamp).getTime() + milliseconds).toISOString();
 }
@@ -273,6 +295,8 @@ function contiguousCandleRuns(
 function coverageGaps(
   required: IntradayTimeRange,
   coverage: IntervalCoverageSegment[],
+  market: SupportedMarket,
+  interval: NativeIntradayInterval,
   options: { retryUnavailable?: boolean } = {},
 ) {
   let gaps = [{ ...required }];
@@ -286,6 +310,10 @@ function coverageGaps(
       ) {
         return false;
       }
+      // An explicitly reviewed historical hole is a deliberate negative
+      // cache entry. It remains covered even during a force refresh; only
+      // ranges with no archive marker may be retried.
+      if (isArchivedIntradaySegment(segment, market, interval)) return true;
       const reason = segment.reason ?? "";
       const retryableSourceFailure = [
         "source-unavailable",
@@ -452,6 +480,8 @@ function replaceCoverageForRange(
 function clearCalendarEmptyRangeCoverage(
   coverage: IntervalCoverageSegment[],
   range: IntradayTimeRange,
+  market: SupportedMarket,
+  interval: NativeIntradayInterval,
 ) {
   let changed = false;
   const next = coverage.flatMap((segment) => {
@@ -459,6 +489,7 @@ function clearCalendarEmptyRangeCoverage(
     // replace a negative/failed marker, never a segment carrying actual bars.
     if (
       segment.status !== "partial" ||
+      isArchivedIntradaySegment(segment, market, interval) ||
       segment.actualStart ||
       segment.actualEnd
     ) {
@@ -618,9 +649,13 @@ export async function syncIntradayMarketData({
       });
     }
   }
-  const uncoveredRanges = coverageGaps(required, coverage, {
-    retryUnavailable: forceRefresh,
-  }).flatMap((range) => splitIntradayRequestRange(range));
+  const uncoveredRanges = coverageGaps(
+    required,
+    coverage,
+    market,
+    interval,
+    { retryUnavailable: forceRefresh },
+  ).flatMap((range) => splitIntradayRequestRange(range));
 
   // A known trading calendar can prove that a sliced range contains no bar
   // start at all (for example, US 16:07–16:29Z on 2024-11-27). Treat that
@@ -633,7 +668,12 @@ export async function syncIntradayMarketData({
   for (const range of uncoveredRanges) {
     const expected = expectedIntradayTimestamps(range, market, interval);
     if (expected?.length === 0) {
-      const cleared = clearCalendarEmptyRangeCoverage(coverage, range);
+      const cleared = clearCalendarEmptyRangeCoverage(
+        coverage,
+        range,
+        market,
+        interval,
+      );
       if (cleared.changed) {
         coverage = [
           ...cleared.coverage,

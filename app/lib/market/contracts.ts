@@ -1,3 +1,5 @@
+import type { ArchivedGap } from "./archived-gap";
+
 export type SupportedMarket = "US" | "HK" | "CN-SH" | "CN-SZ";
 
 /** Providers that may be contacted by the online market-data routes. */
@@ -92,6 +94,7 @@ export type CoverageStatus =
   | "storage-error";
 
 export type CoverageSegment = {
+  archive?: ArchivedGap;
   startDate: string;
   endDate: string;
   status: CoverageStatus;
@@ -104,6 +107,7 @@ export type CoverageSegment = {
 };
 
 export type IntervalCoverageSegment = {
+  archive?: ArchivedGap;
   interval: NativeMarketInterval;
   requestedStart: string;
   requestedEnd: string;

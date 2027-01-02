@@ -10,6 +10,124 @@ import {
 afterEach(cleanup);
 
 describe("GlobalMarketRefresh", () => {
+  it("shows reviewed archived gaps in a collapsed, grouped disclosure", async () => {
+    const user = userEvent.setup();
+    render(
+      <GlobalMarketRefresh
+        instrumentCount={2}
+        state={{
+          ...EMPTY_GLOBAL_MARKET_REFRESH,
+          total: 2,
+          processed: 2,
+          partial: 2,
+          partialInstrumentIds: ["US:RUSS", "US:VGFC"],
+          partialDetails: [
+            {
+              instrumentId: "US:RUSS",
+              symbol: "RUSS",
+              market: "US",
+              requestedAt: "2027-01-02T03:00:00.000Z",
+              intervals: [{
+                interval: "1h",
+                status: "partial",
+                reason: "历史证券代码已无法查询",
+                archive: {
+                  category: "delisted-symbol",
+                  reason: "历史行情接口返回 INVALID_SYMBOL",
+                  reviewedAt: "2027-01-02T03:00:00.000Z",
+                  keys: ["2016-08-08T13:30:00.000Z", "2016-08-08T14:30:00.000Z"],
+                },
+              }],
+            },
+            {
+              instrumentId: "US:VGFC",
+              symbol: "VGFC",
+              market: "US",
+              requestedAt: "2027-01-02T03:00:00.000Z",
+              intervals: [{
+                interval: "1D",
+                status: "partial",
+                reason: "历史价格缺口已核对",
+                archive: {
+                  category: "intraday-unavailable",
+                  reason: "分时无可用记录且价格无法安全重建",
+                  reviewedAt: "2027-01-02T03:00:00.000Z",
+                  keys: ["2022-05-24"],
+                },
+              }],
+            },
+          ],
+        }}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    const disclosure = screen.getByText("查看已归档缺口");
+    expect(disclosure.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText(/已归档 2 只 · 3 个缺口，更新时跳过/)).toBeVisible();
+    await user.click(disclosure);
+    expect(screen.getByText("历史行情接口返回 INVALID_SYMBOL")).toBeVisible();
+    expect(screen.getByText("分时无可用记录且价格无法安全重建")).toBeVisible();
+    expect(screen.getByText("RUSS")).toBeVisible();
+    expect(screen.getByText("VGFC")).toBeVisible();
+    expect(screen.getAllByText(/2 个缺口/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/2016-08-08 09:30.*10:30 美东时间/)).toBeVisible();
+    expect(screen.getByText(/1 个缺口.*2022-05-24/)).toBeVisible();
+    expect(screen.getByText(/后续行情更新将跳过这些已归档缺口/)).toBeVisible();
+  });
+
+  it("keeps mixed retry actions while marking archived intervals as skipped", async () => {
+    const user = userEvent.setup();
+    render(
+      <GlobalMarketRefresh
+        instrumentCount={2}
+        state={{
+          ...EMPTY_GLOBAL_MARKET_REFRESH,
+          total: 2,
+          processed: 2,
+          partial: 1,
+          failed: 1,
+          retryable: 1,
+          partialInstrumentIds: ["US:WBAI"],
+          retryableInstrumentIds: ["US:PLL"],
+          partialDetails: [{
+            instrumentId: "US:WBAI",
+            symbol: "WBAI",
+            market: "US",
+            requestedAt: "2027-01-02T03:00:00.000Z",
+            intervals: [{
+              interval: "1D",
+              status: "partial",
+              reason: "历史证券代码已归档",
+              archive: {
+                category: "symbol-history",
+                reason: "更名后原证券历史接口不再返回该日线",
+                reviewedAt: "2027-01-02T03:00:00.000Z",
+                keys: ["2014-07-16"],
+              },
+            }],
+          }],
+          failureDetails: [{
+            instrumentId: "US:PLL",
+            symbol: "PLL",
+            market: "US",
+            requestedAt: "2027-01-02T03:00:00.000Z",
+            intervals: [{ interval: "1D", status: "error", reason: "网络暂时不可用" }],
+          }],
+        }}
+        onRefresh={vi.fn()}
+        onRetryFailed={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "重试队列中的 1 个标的" })).toBeEnabled();
+    expect(screen.getByText(/已归档 1 只 · 1 个缺口，更新时跳过/)).toBeVisible();
+    expect(screen.queryByText(/后续行情更新将跳过这些已归档缺口/)).not.toBeVisible();
+    await user.click(screen.getByText("查看已归档缺口"));
+    expect(screen.getByText(/后续行情更新将跳过这些已归档缺口/)).toBeVisible();
+    expect(screen.getByText("收起")).toBeVisible();
+  });
+
   it("requires a durable re-read before exposing a recovery execution range", async () => {
     const user = userEvent.setup();
     const start = vi.fn(async () => undefined);

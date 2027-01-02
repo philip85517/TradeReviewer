@@ -47,6 +47,44 @@ afterEach(async () => {
 });
 
 describe("syncMarketData", () => {
+  it("skips an exact archived daily hole during an explicit retry", async () => {
+    const repo = repository();
+    const archived: CoverageSegment = {
+      startDate: "2025-01-03",
+      endDate: "2025-01-03",
+      status: "partial",
+      missingTradingDates: ["2025-01-03"],
+      reason: "no-data",
+      archive: {
+        category: "delisted-symbol",
+        reason: "历史代码无法查询",
+        reviewedAt: "2027-01-02T00:00:00.000Z",
+        keys: ["2025-01-03"],
+      },
+    };
+    await repo.commitSyncResult({
+      instrumentId: "US:WBAI",
+      candles: [],
+      coverage: [archived],
+    });
+    const fetcher = vi.fn<typeof fetch>();
+
+    const result = await syncMarketData({
+      instrumentId: "US:WBAI",
+      symbol: "WBAI",
+      market: "US",
+      currency: "USD",
+      required: { startDate: "2025-01-03", endDate: "2025-01-03" },
+      repository: repo,
+      fetcher,
+      retryUnavailable: true,
+    });
+
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ source: "cache", status: "partial", requestedRanges: [] });
+    expect(await repo.getCoverage("US:WBAI")).toEqual([archived]);
+  });
+
   it("rejects a short Yahoo gap whose price scale disagrees with both raw neighbors", async () => {
     const repo = repository();
     const neighbor = (tradingDate: string, close: string): DailyCandleRecord => ({

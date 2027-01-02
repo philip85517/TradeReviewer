@@ -1246,6 +1246,74 @@
 }
 .taskName b { font-size: 24px; font-variant-numeric: tabular-nums; line-height: 32px; }
 .queues:has([open]) .taskName b { font-size: 20px; }
+
+/* Reviewed gaps are a read-only sibling of the saved summary. Keep them
+ * compact when closed and make the future-skip rule explicit when opened. */
+.archiveDetails {
+  min-width: 0;
+  margin: 4px 20px 0;
+  border-top: 1px solid var(--line);
+}
+.archiveDetails > summary {
+  min-width: 0;
+  min-height: 48px;
+  padding: 10px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.archiveDetails > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 0 5px;
+  border-right: 2px solid #9ac9ff;
+  border-bottom: 2px solid #9ac9ff;
+  transform: rotate(-45deg);
+}
+.archiveDetails[open] > summary::before { transform: rotate(45deg); }
+.archiveDetails .entryAction {
+  display: inline-block;
+  margin-left: auto;
+  color: #b9d9ff;
+  font-size: 14px;
+  font-weight: 500;
+}
+.archiveCloseAction { display: none; }
+.archiveDetails[open] .archiveOpenAction { display: none; }
+.archiveDetails[open] .archiveCloseAction { display: inline; }
+.archiveHint {
+  margin: 0 0 8px 18px;
+  color: var(--refresh-muted);
+  font-size: 13px;
+  line-height: 19px;
+}
+.archiveGroups { display: grid; gap: 8px; margin: 0 0 10px 18px; }
+.archiveGroup {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(47, 128, 237, 0.06);
+}
+.archiveGroup h4 { margin: 0 0 4px; color: var(--text); font-size: 14px; line-height: 20px; }
+.archiveGroup h4 small { color: var(--refresh-muted); font-size: 12px; font-weight: 400; }
+.archiveItems { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.archiveItems li { min-width: 0; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+.archiveItems li:last-child { border-bottom: 0; }
+.archiveInstrument { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 5px; }
+.archiveInstrument strong { color: var(--text); }
+.archiveInstrument span,
+.archiveInstrument small { color: var(--refresh-muted); font-size: 12px; }
+.archiveInstrument small { margin-left: auto; overflow-wrap: anywhere; }
+.archiveMeta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: #b9d9ff; font-size: 12px; line-height: 18px; }
+.archiveMeta span:last-child { overflow-wrap: anywhere; }
+.archiveItems p { margin: 2px 0 0; color: var(--lens-text, #d8e3f1); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+
 .savedHeading {
   display: flex;
   flex-wrap: wrap;

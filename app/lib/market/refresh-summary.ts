@@ -1,4 +1,5 @@
 import { noEligibleHours } from "../storage/market-job-contract";
+import { archiveMessage, isArchivedGap, type ArchivedGap } from "./archived-gap";
 import type { NativeMarketInterval } from "./contracts";
 import type { MarketDataSyncStatus } from "./sync-status";
 import type {
@@ -38,6 +39,7 @@ export type GlobalMarketRefreshFailureInterval = {
   interval: NativeMarketInterval | "overall";
   status: MarketDataSyncStatus;
   reason: string;
+  archive?: ArchivedGap;
   coverageStart?: string;
   coverageEnd?: string;
 };
@@ -273,9 +275,11 @@ function intervalReason(
   job: MarketDataJob,
   interval: MarketDataIntervalJob,
 ) {
+  const archive = isArchivedGap(interval.archive) ? interval.archive : undefined;
   return (
     interval.error?.message ??
     interval.message ??
+    (archive ? archiveMessage(archive) : undefined) ??
     job.error?.message ??
     job.message ??
     "该周期更新未完成"
@@ -289,6 +293,7 @@ function failureDetail(job: MarketDataJob): GlobalMarketRefreshFailureDetail {
       interval: interval.interval,
       status: interval.status,
       reason: intervalReason(job, interval),
+      ...(isArchivedGap(interval.archive) ? { archive: interval.archive } : {}),
       ...(interval.coverageStart
         ? { coverageStart: interval.coverageStart }
         : {}),
@@ -326,6 +331,7 @@ function partialDetail(job: MarketDataJob): GlobalMarketRefreshPartialDetail {
         interval: interval.interval,
         status: interval.status,
         reason: intervalReason(job, interval),
+        ...(isArchivedGap(interval.archive) ? { archive: interval.archive } : {}),
         ...(interval.coverageStart
           ? { coverageStart: interval.coverageStart }
           : {}),

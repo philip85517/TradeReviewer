@@ -25,6 +25,7 @@ import { refreshInstrumentMetadata } from "../../lib/instruments/resolve-service
 import { localizedInstrumentOverlay } from "../../lib/reviews/instrument-display-overlay";
 import { buildIntradaySyncRanges } from "../../lib/market/intraday-sync-ranges";
 import { displayMarketDataStatus, type MarketDataSyncStatus } from "../../lib/market/sync-status";
+import { isArchivedGap, type ArchivedGap } from "../../lib/market/archived-gap";
 import { buildInstrumentTradeSummaries } from "../../lib/trades/instruments";
 import { resolveHistoricalInstrumentIdentity } from "../../lib/instruments/historical-instrument-identity";
 import { type HomeMarketReadScheduler } from "../../lib/market/home-market-read-scheduler";
@@ -41,6 +42,37 @@ import {
 } from "./market-refresh-recovery";
 
 const EMPTY_MARKET_DATA_REFRESH: GlobalMarketRefreshState = EMPTY_GLOBAL_MARKET_REFRESH;
+
+/**
+ * Turn the reviewed partial coverage records into the durable interval hint.
+ * Archive metadata is intentionally merged only when all records agree on
+ * category/reason/review time; a conflicting review must not silently make a
+ * different gap look permanently resolved.
+ */
+function archivedGapFromCoverage<T extends { status: string; archive?: ArchivedGap }>(
+  coverage: ReadonlyArray<T>,
+  isRelevant: (segment: T) => boolean = () => true,
+  isRelevantKey: (key: string) => boolean = () => true,
+): ArchivedGap | undefined {
+  const archives = coverage
+    .filter((segment) => isRelevant(segment) && segment.status === "partial" && isArchivedGap(segment.archive))
+    .map((segment) => {
+      const archive = segment.archive!;
+      return { ...archive, keys: archive.keys.filter(isRelevantKey) };
+    })
+    .filter((archive) => archive.keys.length > 0);
+  if (archives.length === 0) return undefined;
+  const first = archives[0]!;
+  if (archives.some((archive) =>
+    archive.category !== first.category ||
+    archive.reason !== first.reason ||
+    archive.reviewedAt !== first.reviewedAt
+  )) return undefined;
+  return {
+    ...first,
+    keys: [...new Set(archives.flatMap((archive) => archive.keys))].sort(),
+  };
+}
 
 export type ActiveMarketRefreshRun = {
   key: string;
@@ -746,6 +778,21 @@ export function useMarketRefreshController({
                     : undefined,
                 },
               );
+          const dailyRange = ranges?.daily;
+          const dailyArchive = dailyRange
+            ? archivedGapFromCoverage<typeof next.dailyCoverage[number]>(next.dailyCoverage, (segment) =>
+                segment.endDate >= dailyRange.startDate &&
+                segment.startDate <= dailyRange.endDate,
+              (key) => key >= dailyRange.startDate && key <= dailyRange.endDate)
+            : undefined;
+          const hourlyArchive = intradayRanges.length > 0
+            ? archivedGapFromCoverage<typeof next.intradayCoverage[number]>(next.intradayCoverage, (segment) =>
+                intradayRanges.some((range) =>
+                  segment.requestedEnd >= range.startTime &&
+                  segment.requestedStart <= range.endTime),
+                (key) => intradayRanges.some((range) =>
+                  key >= range.startTime && key <= range.endTime))
+            : undefined;
           const completedJob: MarketDataJob = {
             instrumentId,
             symbol: instrument.symbol,
@@ -763,6 +810,7 @@ export function useMarketRefreshController({
                 interval: "1D",
                 status: next.dailyStatus,
                 message: next.dailyMessage,
+                ...(dailyArchive ? { archive: dailyArchive } : {}),
                 ...(ranges ? {
                   coverageStart: ranges.daily.startDate,
                   coverageEnd: ranges.daily.endDate,
@@ -773,6 +821,7 @@ export function useMarketRefreshController({
                 interval: "1h",
                 status: next.intradayStatus,
                 message: next.intradayMessage,
+                ...(hourlyArchive ? { archive: hourlyArchive } : {}),
                 ...(noEligibleHourly ? { reason: "no-eligible-hours" as const } : {}),
                 ...(intradayRanges[0]
                   ? {

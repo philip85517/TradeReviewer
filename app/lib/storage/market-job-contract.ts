@@ -1,5 +1,6 @@
 import type { MarketDataSyncStatus } from "../market/sync-status";
 import type { NativeMarketInterval } from "../market/contracts";
+import { isArchivedGap, type ArchivedGap } from "../market/archived-gap";
 
 export type MarketDataErrorDetail = {
   code: string;
@@ -24,6 +25,7 @@ export type MarketDataIntervalJob = {
   status: MarketDataSyncStatus;
   message?: string;
   error?: MarketDataErrorDetail;
+  archive?: ArchivedGap;
   /** A verified plan with zero regular sessions is terminal, unlike cancellation. */
   reason?: "no-eligible-hours";
   coverageStart?: string;
@@ -77,6 +79,7 @@ export function isLegacyMarketDataIntervalJob(value: unknown): value is MarketDa
     VALID_STATUSES.includes(candidate.status) &&
     (candidate.message === undefined || typeof candidate.message === "string") &&
     (candidate.error === undefined || isMarketDataErrorDetail(candidate.error)) &&
+    (candidate.archive === undefined || isArchivedGap(candidate.archive)) &&
     (candidate.reason === undefined || noEligibleHours(candidate)) &&
     (candidate.coverageStart === undefined ||
       typeof candidate.coverageStart === "string") &&
